@@ -250,6 +250,64 @@ test("search rows carry tag/artist/series/group/character/language metadata reso
   assert.ok(tagIdsUrls[0].includes("ids=10,20,30,40,50,60,70"));
 });
 
+/** A tag as nHentai's API describes it. */
+const apiTag = (id: number, name: string, type = "tag") => ({
+  id,
+  type,
+  name,
+  slug: name.replaceAll(" ", "-"),
+  url: `/${type}/${id}/`,
+  count: 1,
+});
+
+for (const edition of ["uncensored", "censored"])
+  test(`search rows and gallery details keep the ${edition} tag of a gallery with more than 40 tags`, async () => {
+    // Tags are remembered by id, so each edition has ids of its own.
+    const firstId = edition === "uncensored" ? 8_000 : 8_100;
+    const tags = [
+      ...Array.from({ length: 45 }, (_, index) =>
+        apiTag(firstId + index, `tag ${index + 1}`)
+      ),
+      apiTag(firstId + 45, "censored", "character"),
+      apiTag(firstId + 46, edition),
+      apiTag(firstId + 47, "last tag"),
+    ];
+    handler = (url) => {
+      if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+      if (url.includes("/api/v2/tags/ids")) return jsonResponse(tags);
+      if (url.includes("/api/v2/galleries/123"))
+        return jsonResponse({ ...(galleryDetailPayload() as object), tags });
+      if (url.includes("/api/v2/search"))
+        return jsonResponse({
+          result: [
+            {
+              id: 123,
+              media_id: "m123",
+              english_title: "Some Title",
+              num_pages: 12,
+              tag_ids: tags.map(({ id }) => id),
+            },
+          ],
+          num_pages: 1,
+          per_page: 25,
+          total: 1,
+        });
+      return jsonResponse({}, 404);
+    };
+
+    const [row] = await nhentaiProvider.search("some query");
+    const gallery = await nhentaiProvider.getGallery("123");
+
+    for (const result of [row, gallery]) {
+      assert.deepEqual(result.tags, [
+        ...Array.from({ length: 40 }, (_, index) => `tag ${index + 1}`),
+        edition,
+      ]);
+      assert.deepEqual(result.tagNamespaces, Array(41).fill("tag"));
+      assert.deepEqual(result.characters, ["censored"]);
+    }
+  });
+
 test("search URL uses the documented query/page/sort parameters (no limit param)", async () => {
   handler = (url) => {
     if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);

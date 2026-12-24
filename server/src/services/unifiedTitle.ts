@@ -192,6 +192,14 @@ function tagCensorship(tag: string): "uncensored" | "censored" | null {
   return null;
 }
 
+/**
+ * Whether a source tag states a censorship edition. The adapters keep such a
+ * tag past their tag limit: without it the gallery would read as unmarked.
+ */
+export function statesCensorship(tag: string): boolean {
+  return tagCensorship(tag) !== null;
+}
+
 function tagName(tag: string): string {
   return tag
     .normalize("NFKC")
