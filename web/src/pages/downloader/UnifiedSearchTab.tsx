@@ -68,6 +68,8 @@ const isFailed = (p: ProviderSearchStatus) =>
   p.status === "rate-limited";
 const isOk = (p: ProviderSearchStatus) =>
   p.status === "success" || p.status === "exhausted";
+/** Ran, but reads the query more loosely than it is typed, and says how. */
+const hasNote = (p: ProviderSearchStatus) => isOk(p) && !!p.message;
 const isSearching = (p: ProviderSearchStatus) => p.status === "searching";
 const listNames = (providers: ProviderSearchStatus[]) =>
   providers.map((p) => SOURCE_LABELS[p.source]).join(", ");
@@ -91,8 +93,9 @@ function chipClass(status: ProviderSearchStatus["status"]): string {
 }
 
 /**
- * Sources that answered collapse into one quiet line; only a source that needs
- * attention gets its own chip, with a full-size Retry beside it. Failures are
+ * Sources that answered collapse into one quiet line, and one with a note about
+ * its results gets a quiet line of its own; only a source that needs attention
+ * gets its own chip, with a full-size Retry beside it. Failures are
  * announced once, together, instead of one alert per chip.
  */
 function ProviderStatusSummary({
@@ -107,7 +110,8 @@ function ProviderStatusSummary({
   canRetry: boolean;
 }) {
   if (!providers.length) return null;
-  const answered = providers.filter(isOk);
+  const answered = providers.filter((p) => isOk(p) && !hasNote(p));
+  const noted = providers.filter(hasNote);
   const attention = providers.filter((p) => !isOk(p));
   const failed = providers.filter(isFailed);
   return (
@@ -125,6 +129,21 @@ function ProviderStatusSummary({
           Searched {listNames(answered)}
         </span>
       )}
+      {noted.map((p) => (
+        <span
+          key={p.source}
+          className="inline-flex max-w-full items-start gap-1.5 text-muted"
+        >
+          <CheckCircle2
+            className="mt-px h-3.5 w-3.5 shrink-0 text-success"
+            aria-hidden="true"
+          />
+          <span className="min-w-0 break-words">
+            <span className="font-medium">{SOURCE_LABELS[p.source]}</span>:{" "}
+            {p.message}
+          </span>
+        </span>
+      ))}
       {attention.map((p) => {
         const label = SOURCE_LABELS[p.source];
         const icon = isSearching(p) ? (
@@ -419,11 +438,37 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
             ))}
           </Select>
         </form>
-        <SearchHint id="unified-search-hint" />
+        <SearchHint id="unified-search-hint" tagFilters />
       </CardContent>
     </Card>
   );
 });
+
+function LoadMoreButton({
+  status,
+  onLoadMore,
+}: {
+  status: UnifiedSearchValue["status"];
+  onLoadMore: () => void;
+}) {
+  return (
+    <div className="flex justify-center pt-4">
+      <Button
+        variant="outline"
+        className="min-h-11"
+        onClick={onLoadMore}
+        disabled={status !== "idle"}
+      >
+        {status === "loading-more" ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Search className="h-4 w-4" />
+        )}
+        {status === "loading-more" ? "Loading more…" : "Load more"}
+      </Button>
+    </div>
+  );
+}
 
 const galleries = (n: number) => `${n} ${n === 1 ? "gallery" : "galleries"}`;
 
@@ -554,17 +599,37 @@ export function UnifiedSearchTab({
             </div>
           </Card>
         ) : (
-          <Card className="flex items-center justify-center">
-            <EmptyState
-              icon={<Search className="h-8 w-8" />}
-              title="No results"
-              description={
-                okProviders.length
-                  ? `No galleries for “${committed}” on ${okProviders.map((p) => SOURCE_LABELS[p.source]).join(", ")}.${failedProviders.length ? ` ${failedProviders.length === 1 ? "1 source" : `${failedProviders.length} sources`} did not answer, so more may exist.` : ""}`
-                  : `No galleries for “${committed}”.`
-              }
+          <div className="flex flex-col gap-3">
+            {/* Only what explains the missing results: a source that could not
+                run this query, or that read it loosely. */}
+            <ProviderStatusSummary
+              providers={providers.filter(
+                (p) => p.status === "unsupported-query" || hasNote(p)
+              )}
+              onRetry={(s) => unified.retrySource(s)}
+              busy={retrying}
+              canRetry={!!cursor}
             />
-          </Card>
+            <Card className="flex items-center justify-center">
+              <EmptyState
+                icon={<Search className="h-8 w-8" />}
+                title={hasMore ? "No matches yet" : "No results"}
+                description={
+                  hasMore
+                    ? `None of the results checked so far match “${committed}”. Load more to keep looking.`
+                    : okProviders.length
+                      ? `No galleries for “${committed}” on ${okProviders.map((p) => SOURCE_LABELS[p.source]).join(", ")}.${failedProviders.length ? ` ${failedProviders.length === 1 ? "1 source" : `${failedProviders.length} sources`} did not answer, so more may exist.` : ""}`
+                      : `No galleries for “${committed}”.`
+                }
+              />
+            </Card>
+            {hasMore && (
+              <LoadMoreButton
+                status={status}
+                onLoadMore={() => unified.loadMore()}
+              />
+            )}
+          </div>
         ))}
 
       {committed !== null && !error && entries.length > 0 && (
@@ -611,21 +676,10 @@ export function UnifiedSearchTab({
             )}
           />
           {hasMore && (
-            <div className="flex justify-center pt-4">
-              <Button
-                variant="outline"
-                className="min-h-11"
-                onClick={() => unified.loadMore()}
-                disabled={status !== "idle"}
-              >
-                {status === "loading-more" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Search className="h-4 w-4" />
-                )}
-                {status === "loading-more" ? "Loading more…" : "Load more"}
-              </Button>
-            </div>
+            <LoadMoreButton
+              status={status}
+              onLoadMore={() => unified.loadMore()}
+            />
           )}
         </div>
       )}

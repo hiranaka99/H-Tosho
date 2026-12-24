@@ -710,7 +710,8 @@ behaviour is documented in the [README](../README.md) and the
 - Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
   search result needs per gallery id (title, artists, groups, series,
   characters, tags with namespaces, gallery type, language, page count, upload
-  date, and the cover's file hash and extension), in memory for 6 hours, at
+  date, the cover's file hash and extension, and the uncut titles, tags and
+  names a phrase is looked for in), in memory for 6 hours, at
   most 5,000 entries, least recently used evicted first. Search and search
   pages read it, so Following checks, recommendations and All sources lanes
   only fetch galleries they haven't seen recently; concurrent detail requests
@@ -829,8 +830,26 @@ behaviour is documented in the [README](../README.md) and the
   answers. On that streamed first page Hitomi is asked for one 12-item
   hydration wave per chunk. Under either sort any lane slower than the
   12-second lane deadline is reported unavailable and retryable while the
-  others settle. `services/unifiedQuery.ts` compiles the shared query syntax
-  per Doujin Provider.
+  others settle, unless it has checked part of a phrase chunk (below).
+- `services/unifiedQuery.ts` parses the shared query syntax once and compiles it
+  per Doujin Provider. A lane runs only if its Doujin Provider can represent
+  the query without widening it, and is `unsupported-query` otherwise. The one
+  exception is `female:`/`male:` on nHentai, whose tags have no gender: they
+  search the plain tag, and the lane carries a `note`, sent as the `message` of
+  a status that ran. Hitomi files a tag under three lists, so `tag:` compiles
+  to an OR group over them (an exclusion to three exclusions). Hitomi reads a
+  bare `or` as an operator and indexes no punctuation around a word, so both
+  are dropped there; a query left without words is unsupported.
+- Phrases on Hitomi: its index has none, but it also lists a punctuated word by
+  its parts, so a phrase's words find every gallery that contains it. The lane
+  searches them and `services/unifiedPhrases.ts` checks the results' uncut
+  titles, tags and names (`searchText`). A chunk checks up to 100 candidates,
+  25 at a time, and stops at a full page; its continuation is the first
+  candidate not checked. One that reaches the lane deadline returns what it
+  has, and its lane is not fetched again for that page. Under **Newest** such a
+  lane stops holding the other lanes back once the page's extra chunks are
+  spent, so its later matches can follow older cards. It offers no watch query,
+  because a watch would run without the check.
 - Upload date estimates: nHentai's search results have no date, so its lane
   would otherwise never merge by date. A Doujin Provider can offer
   `estimateUploadTimes()`; under Newest the search asks it for a chunk's
@@ -879,7 +898,9 @@ behaviour is documented in the [README](../README.md) and the
   (`labelProviderTitle()`, from the current title's label or, without one, the
   series' censorship tags).
 - `services/unifiedSuggestions.ts` merges Doujin Provider autocomplete into
-  deduplicated shared filters. Every source is asked at once under one shared
+  deduplicated shared filters. A `mixed:` or `other:` tag is offered as `tag:`,
+  a `tag:` lookup asks Hitomi for all three of its lists, and a filter the
+  shared parser would refuse is left out. Every source is asked at once under one shared
   2-second deadline, passed to each as its `waitBudgetMs`: a throttled source
   that could not start within it skips at once (`SuggestionsSkipped`) instead
   of queueing. The first real answer, even an empty one, opens a 350ms grace

@@ -206,11 +206,24 @@ export interface CommonSearchQuery {
   phrases: string[];
   /** Supported shared filters. */
   filters: Array<{
-    namespace: "artist" | "group" | "parody" | "character" | "language";
+    namespace:
+      | "artist"
+      | "group"
+      | "parody"
+      | "character"
+      | "language"
+      | "tag"
+      | "female"
+      | "male";
     value: string;
   }>;
-  /** Negated terms: `-term` for keywords, `{namespace, value}` for filters. */
-  exclusions: Array<{ namespace: string | null; value: string }>;
+  /** Negated terms: `-term` for keywords, `{namespace, value}` for filters;
+   *  `phrase` marks exact text rather than a keyword. */
+  exclusions: Array<{
+    namespace: string | null;
+    value: string;
+    phrase?: true;
+  }>;
 }
 
 /** One real provider gallery inside a unified search entry. */
@@ -248,8 +261,9 @@ export type ProviderLaneStatus = (typeof PROVIDER_LANE_STATUSES)[number];
 export interface ProviderSearchStatus {
   source: DoujinSource;
   status: ProviderLaneStatus;
-  /** Sanitized user-facing guidance. Never cookies, upstream bodies, or URLs
-   *  carrying credentials. */
+  /** Sanitized user-facing guidance: why a lane did not run or failed, or, on
+   *  one that ran, how its results differ from the query. Never cookies,
+   *  upstream bodies, or URLs carrying credentials. */
   message?: string;
   retryable: boolean;
   /** The provider-native query this lane ran, for lanes that searched and can
