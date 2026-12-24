@@ -628,9 +628,26 @@ export interface FetchCoverOptions {
   keep?: boolean;
 }
 
+/**
+ * Why an image can't be had:
+ * `too-large`: it is over the size cap, and will be next time.
+ * `rate-limited`: the host had too many requests; ask less often.
+ */
+type MediaFailure = "too-large" | "rate-limited" | "unavailable";
+
 type MediaResult =
-  | ({ ok: true } & Media)
-  | { ok: false; error: string; tooLarge?: true; rateLimited?: boolean };
+  ({ ok: true } & Media) | { ok: false; reason: MediaFailure; error: string };
+
+const unavailable = (error: string): MediaResult => ({
+  ok: false,
+  reason: "unavailable",
+  error,
+});
+const TOO_LARGE: MediaResult = {
+  ok: false,
+  reason: "too-large",
+  error: "Response too large",
+};
 
 /** Parse and allowlist-check a proxy target; null when it must not be fetched. */
 function validTarget(target: string | null): URL | null {
@@ -686,7 +703,7 @@ async function loadMedia(
 
   const signal =
     cancelFetch || isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
-  if (signal?.aborted) return { ok: false, error: "Request cancelled" };
+  if (signal?.aborted) return unavailable("Request cancelled");
   let entry = inflight.get(key);
   if (!entry) {
     const controller = new AbortController();
@@ -711,7 +728,7 @@ async function loadMedia(
   try {
     return await awaitWithSignal(shared.promise, signal);
   } catch (error) {
-    if (signal?.aborted) return { ok: false, error: "Request cancelled" };
+    if (signal?.aborted) return unavailable("Request cancelled");
     throw error;
   } finally {
     if (--shared.waiters === 0 && signal?.aborted) {
@@ -745,16 +762,11 @@ async function loadMediaUncached(
     try {
       out = await ehentaiPreviewBytes(target, signal);
     } catch (error) {
-      return {
-        ok: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "E-Hentai preview unavailable",
-      };
+      return unavailable(
+        error instanceof Error ? error.message : "E-Hentai preview unavailable"
+      );
     }
-    if (out.buf.length > MAX_DOWNLOAD_BYTES)
-      return { ok: false, error: "Response too large", tooLarge: true };
+    if (out.buf.length > MAX_DOWNLOAD_BYTES) return TOO_LARGE;
     return storeMedia(key, file, out.type, out.buf, keep);
   }
 
@@ -789,15 +801,15 @@ async function loadMediaUncached(
       }
     }
   } catch {
-    return { ok: false, error: "Upstream fetch failed" };
+    return unavailable("Upstream fetch failed");
   }
 
   if (!res.ok) {
     discardBody(res);
     return {
       ok: false,
+      reason: res.status === 429 ? "rate-limited" : "unavailable",
       error: `Upstream returned HTTP ${res.status}`,
-      rateLimited: res.status === 429,
     };
   }
 
@@ -806,8 +818,8 @@ async function loadMediaUncached(
     buf = await readBodyWithCap(res, MAX_DOWNLOAD_BYTES);
   } catch (error) {
     return error instanceof SizeCapError
-      ? { ok: false, error: "Response too large", tooLarge: true }
-      : { ok: false, error: "Upstream fetch failed" };
+      ? TOO_LARGE
+      : unavailable("Upstream fetch failed");
   }
 
   // E-Hentai serves quota/denial HTML with image content types under load:
@@ -816,11 +828,7 @@ async function loadMediaUncached(
   const type = isEhentaiCoverHost(parsed.hostname)
     ? sniffImageType(buf)
     : safeMediaType(res.headers.get("content-type"), buf);
-  if (!type)
-    return {
-      ok: false,
-      error: "Upstream did not return an image",
-    };
+  if (!type) return unavailable("Upstream did not return an image");
   return storeMedia(key, file, type, buf, keep);
 }
 
@@ -844,12 +852,8 @@ export type CoverFetchResult =
   | { ok: true; type: string; bytes: Buffer; etag: string }
   | {
       ok: false;
-      /**
-       * `not-allowed`: the URL is never fetched (bad URL, host or path).
-       * `too-large`: the image is over the size cap, and will be next time.
-       * `rate-limited`: the host had too many requests; ask less often.
-       */
-      reason: "not-allowed" | "too-large" | "rate-limited" | "unavailable";
+      /** `not-allowed`: the URL is never fetched (bad URL, host or path). */
+      reason: "not-allowed" | MediaFailure;
       error: string;
     };
 
@@ -870,16 +874,7 @@ export async function fetchCover(
   if (!parsed)
     return { ok: false, reason: "not-allowed", error: "Invalid media URL" };
   const result = await loadMedia(url, parsed, signal, options);
-  if (!result.ok)
-    return {
-      ok: false,
-      reason: result.tooLarge
-        ? "too-large"
-        : result.rateLimited
-          ? "rate-limited"
-          : "unavailable",
-      error: result.error,
-    };
+  if (!result.ok) return result;
   // Re-checked on every result: disk-cache entries written by older builds
   // may carry an unvalidated upstream type.
   const type = safeMediaType(result.type, result.buf);
