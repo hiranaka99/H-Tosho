@@ -1,7 +1,11 @@
-/** Title keys for grouping search cards, never replacements for source titles.
- * Leading square-bracket credits are catalogue metadata; chapter, language and
- * edition labels and unknown suffixes remain significant. Censorship labels
- * are retained as an independent part of the group key. */
+/**
+ * What a doujin title says about its work, read from the labels sources wrap
+ * around the work's name: "(C97) [Circle (Artist)] Title (Parody) [English]
+ * [Translator] [Digital]". For comparing galleries, never a replacement for a
+ * source's title. `coreTitle()` is the one definition of a work's own name;
+ * library checks use it as is, and search grouping (`readWorkTitles()`) adds
+ * what a gallery's metadata tells about the remaining labels.
+ */
 import { COMMON_LANGUAGE_NAMES } from "./unifiedQuery.js";
 
 const compact = (value: string): string =>
@@ -10,11 +14,61 @@ const compact = (value: string): string =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+// Bracketed annotation groups doujin titles wrap around the work's name:
+// "(C97) [Circle (Artist)] Title (Parody) [English] [Decensored]".
+const ANNOTATION = String.raw`(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}|【[^【】]*】)`;
+const LEADING_ANNOTATION = new RegExp(String.raw`^\s*${ANNOTATION}\s*`);
+const TRAILING_ANNOTATION = new RegExp(String.raw`\s*(${ANNOTATION})\s*$`);
+// A trailing annotation that may distinguish one part of a work from another
+// ("(2)", "(Jou)"/"(Ge)", "[Zenpen]", "(Final)", "(II)") is kept, never stripped.
+export const PART_MARKER =
+  /\d|[①-⑳]|^.\s*(?:[上中下続]|[前中後]編|[前中後]篇|完結編?|続編|総集編)\s*.$|chapter|volume|part|final|\b(?:ch|vol|ep|jou|chuu|ge|zenpen|chuuhen|kouhen|kanketsu|zoku|sequel|prequel|extra|omake|bonus|after|side|another|ex|[ivx]+)\b/i;
+
+/** Core titles with fewer letters and digits than this are too short to compare. */
+export const MIN_CORE_TITLE_LENGTH = 3;
+
+/** The work's own name with event, circle/artist, parody, language and release annotations removed. */
+export function coreTitle(raw: string): string {
+  let title = raw.normalize("NFKC").trim();
+  for (
+    let match = LEADING_ANNOTATION.exec(title);
+    match && match[0].length < title.length;
+    match = LEADING_ANNOTATION.exec(title)
+  ) {
+    title = title.slice(match[0].length);
+  }
+  for (
+    let match = TRAILING_ANNOTATION.exec(title);
+    match && match.index > 0 && !PART_MARKER.test(match[1]);
+    match = TRAILING_ANNOTATION.exec(title)
+  ) {
+    title = title.slice(0, match.index);
+  }
+  return title.trim();
+}
+
+/** A title, and each side of it when it is a bilingual "Japanese | English" one. */
+export function titleVariants(title: string): string[] {
+  const sides = title.split(/\s+\|\s+/);
+  return sides.length > 1 ? [title, ...sides] : [title];
+}
+
 function releaseLabel(value: string): boolean {
   return (
     /^(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?(?:\s+by\s+.+)?$/i.test(
       value.trim()
-    ) || /^(?:digital|digital edition|digital version)$/i.test(value.trim())
+    ) ||
+    /^(?:digital|digital edition|digital version|dl版)$/i.test(value.trim())
+  );
+}
+
+/** A Comiket label, the one event also given behind a title: "(C97)". */
+const EVENT_LABEL = /^\s*(?:c|comiket|comic market)\s*\d+\s*$/i;
+
+/** A label saying the copy is in colour ("[Full Color]", "[Colorized by X]"). */
+function colourLabel(value: string): boolean {
+  return /^(?:(?:full[ -]?)?colou?r(?:ed|i[sz]ed)?(?:\s+(?:ver(?:sion)?\.?|edition))?(?:\s+by\s+.+)?|フルカラー版?|カラー[化版])$/i.test(
+    value.trim()
   );
 }
 
@@ -41,19 +95,18 @@ function leadingLabel(
   return null;
 }
 
-/** A credit-shaped prefix can still describe an edition rather than its author. */
-function meaningfulLabel(value: string): boolean {
-  const label = value.trim().toLowerCase();
+const PART_LABEL =
+  /^(?:\d+(?:[.\s-]\d+)*$|(?:ch(?:apter)?s?\.?|vol(?:ume)?s?\.?|parts?|pt\.?|episodes?|ep\.?|books?|issues?|no\.?|seasons?|ver(?:sion)?\.?|v)(?=$|[\s\d._:#-]))/i;
+
+/** A label naming a language, a part, an edition or a release's state. */
+function describesRelease(label: string): boolean {
   return (
     !/[\p{L}\p{N}]/u.test(label) ||
-    /^\d+(?:[.\s-]\d+)*$/.test(label) ||
+    PART_LABEL.test(label) ||
     COMMON_LANGUAGE_NAMES.has(
       label.replace(/\s+(?:translation|translated)$/, "")
     ) ||
-    /^(?:ch(?:apter)?s?\.?|vol(?:ume)?s?\.?|parts?|pt\.?|episodes?|ep\.?|books?|issues?|no\.?|seasons?|ver(?:sion)?\.?|v)(?=$|[\s\d._:#-])/i.test(
-      label
-    ) ||
-    /\b(?:colou?r(?:ized|ised|ed)?|monochrome|gr[ae]yscale|rewrite|rewritten|redraw|redrawn|revised|revision|remake|reprint|edition|version|translation|translated|translator|scanlation|textless|uncensored|decensored|censored)\b/i.test(
+    /\b(?:colou?r(?:ized|ised|ed)?|monochrome|gr[ae]yscale|rewrite|rewritten|redraw|redrawn|revised|revision|remake|reprint|edition|version|textless|uncensored|decensored|censored)\b/i.test(
       label
     ) ||
     /^(?:compilation|collection|anthology|omnibus|complete|incomplete|ongoing|extras?|bonus|omake|samples?|preview)$/i.test(
@@ -62,6 +115,65 @@ function meaningfulLabel(value: string): boolean {
     /^(?:b\s*[/&]\s*w|black\s*(?:and|&)\s*white|raw)$/i.test(label)
   );
 }
+
+/** A credit-shaped prefix can still describe an edition rather than its author. */
+function meaningfulLabel(value: string): boolean {
+  const label = value.trim().toLowerCase();
+  return (
+    describesRelease(label) ||
+    /\b(?:translation|translated|translator|scanlation)\b/i.test(label)
+  );
+}
+
+/** One word of a label or title that names a part: "2", "ch2", "II", "zenpen", "前編". */
+const PART_WORD =
+  /^(?:(?:ch|chapter|vol|volume|part|pt|ep|episode|no|v)?\d+|[①-⑳]|[ivx]+|jou|chuu|ge|zenpen|chuuhen|kouhen|kanketsu(?:hen)?|zoku|sequel|prequel|final|extras?|omake|bonus|after|another|[上中下続]|[前中後][編篇]|完結編?|続編|総集編|第?\d+[話巻章部編回号])$/i;
+/** Words that only go with a part's name: "Final Chapter", "After Story". */
+const PART_FILLER = /^(?:ch|chapter|vol|volume|part|side|story|hen)$/i;
+
+const words = (value: string): string[] =>
+  value.split(/[^\p{L}\p{N}①-⑳]+/u).filter(Boolean);
+
+/** Whether a label or a title's side names only a part ("Chapter 2", "After Story"). */
+const namesOnlyPart = (value: string): boolean =>
+  words(value).every((w) => PART_WORD.test(w) || PART_FILLER.test(w));
+
+/**
+ * A trailing square-bracketed label of a recognised kind that still sets the
+ * copy apart; any other one names the translator.
+ */
+function significantLabel(value: string): boolean {
+  const label = value.trim().toLowerCase();
+  return (
+    describesRelease(label) ||
+    namesOnlyPart(label) ||
+    /^(?:進行中|見本|サンプル)$/.test(label)
+  );
+}
+
+/** Short and native names sources give a language in a title label. */
+const LANGUAGE_LABELS: Record<string, readonly string[]> = {
+  english: ["en", "eng"],
+  japanese: ["ja", "jp", "jpn", "日本語"],
+  chinese: ["zh", "cn", "chi", "chn", "中国語", "中文"],
+  korean: ["ko", "kr", "kor", "韓国語", "한국어"],
+  spanish: ["es", "esp", "spa", "español"],
+  portuguese: ["pt", "pt-br", "ptbr"],
+  french: ["fr", "fra"],
+  german: ["de", "ger"],
+  italian: ["it", "ita"],
+  russian: ["ru", "rus"],
+  thai: ["th", "ภาษาไทย"],
+  vietnamese: ["vi", "vie", "tiếng việt"],
+};
+/** What may follow a language's name in its label: "[English Translation]",
+ *  "[Portuguese-BR]", "[Thai ภาษาไทย]". */
+const LANGUAGE_LABEL_ENDING =
+  /[\s-]+(?:translation|translated|br|[^\p{ASCII}].*|tiếng việt)$/u;
+/** The Japanese and Chinese label of an uncensored copy. */
+const UNCENSORED_LABEL = /^[無无]修正$/;
+/** "[英訳]", "[中国翻訳]", "[スペイン翻訳]": the translation labels of Japanese titles. */
+const JAPANESE_TRANSLATION_LABEL = /^(?:英訳|[中韓]国翻訳|[ァ-ヶー]+翻訳)$/;
 
 /** Censorship edition read from title labels and, optionally, source tags. */
 export type CensorshipEdition =
@@ -239,20 +351,60 @@ export function labelProviderTitle(input: {
   return { kind: "labelled", title: `${providerTitle} ${label}`, label };
 }
 
-export function unifiedTitleKey(
+/** What a source states about a gallery, as far as its titles need it. */
+export interface TitledGallery {
+  title: string;
+  titleAlt?: string;
+  /** Its artists and circles. */
+  credits: readonly string[];
+  /** Its language's name in lowercase English. */
+  language: string;
+  /** Its tags, which also name the parodies a title label may give. */
+  tags: readonly string[];
+}
+
+/** A title split into the work's name and the labels grouping compares apart. */
+interface TitleReading {
+  name: string;
+  coloured: boolean;
+  /** Stated by a label `censorshipEdition()` doesn't read. */
+  uncensored: boolean;
+  translators: string[];
+}
+
+/**
+ * Take the labels off a title. Event, credit, parody, language, digital,
+ * censorship, colour and translator labels go; part labels and those of other
+ * editions stay in the name.
+ */
+function readTitle(
   title: string,
-  artists: string[],
-  language: string
-): string {
-  const edition = censorshipEdition([title]);
-  const names = new Set(artists.map(compact).filter(Boolean));
-  const languageLabels = new Set([language]);
-  if (language === "english") languageLabels.add("en");
-  const annotation = (value: string): boolean => {
+  { credits, language, tags }: Omit<TitledGallery, "title" | "titleAlt">
+): TitleReading {
+  const names = new Set(credits.map(compact).filter(Boolean));
+  const named = new Set([
+    ...names,
+    ...tags.map((tag) => compact(tagName(tag))).filter(Boolean),
+  ]);
+  const languageLabels = new Set([
+    language,
+    ...(LANGUAGE_LABELS[language] ?? []),
+  ]);
+  let coloured = false;
+  let uncensored = false;
+  /** Whether to take a label off wherever it stands, noting what it states. */
+  const readLabel = (value: string): boolean => {
     const text = value.trim().toLowerCase();
+    const colour = colourLabel(text);
+    const unmasked = UNCENSORED_LABEL.test(text);
+    coloured ||= colour;
+    uncensored ||= unmasked;
     return (
+      colour ||
+      unmasked ||
       releaseLabel(text) ||
-      languageLabels.has(text.replace(/\s+(?:translation|translated)$/, ""))
+      JAPANESE_TRANSLATION_LABEL.test(text) ||
+      languageLabels.has(text.replace(LANGUAGE_LABEL_ENDING, ""))
     );
   };
   let core = title
@@ -264,31 +416,190 @@ export function unifiedTitleKey(
         square: string | undefined,
         round: string | undefined,
         corner: string | undefined
-      ) => (annotation(square ?? round ?? corner ?? "") ? " " : whole)
+      ) => (readLabel(square ?? round ?? corner ?? "") ? " " : whole)
     );
   // Catalogue grammar, independent of artist spelling or the search query:
-  // [Artist], [Circle], [Circle (Artist)] and stacked credits precede the work.
-  // Metadata artist/language/page-count agreement is enforced by the caller.
-  // Ordinary parenthesized title text and meaningful edition labels survive.
-  const retained: string[] = [];
+  // (Event), [Artist], [Circle], [Circle (Artist)] and stacked credits precede
+  // the work. Ordinary parenthesized title text and meaningful edition labels
+  // survive.
+  const leading: string[] = [];
   for (;;) {
     core = core.trimStart();
     const prefix = leadingLabel(core);
     if (!prefix) break;
-    const event = /^(?:c|comiket|comic market)\s*\d+$/i.test(
-      prefix.text.trim()
-    );
+    const rest = core.slice(prefix.end);
+    const meaningful = meaningfulLabel(prefix.text);
+    const event =
+      !prefix.square &&
+      !meaningful &&
+      (/\d/.test(prefix.text) || /^\s*[[【]/.test(rest));
     const credit =
-      names.has(compact(prefix.text)) ||
-      (prefix.square && !meaningfulLabel(prefix.text));
-    if (!event && !credit) retained.push(core.slice(0, prefix.end));
-    core = core.slice(prefix.end);
+      names.has(compact(prefix.text)) || (prefix.square && !meaningful);
+    if (!event && !credit) leading.push(core.slice(0, prefix.end));
+    core = rest;
   }
-  core = [...retained, core].join(" ");
+  // Behind the work come its parody, its translator and what else a source
+  // notes. Which round labels tell parts apart is coreTitle's to decide.
+  const translators: string[] = [];
+  const round: string[] = [];
+  const trailing: string[] = [];
+  for (
+    let match = TRAILING_ANNOTATION.exec(core);
+    match && match.index > 0;
+    match = TRAILING_ANNOTATION.exec(core)
+  ) {
+    core = core.slice(0, match.index);
+    const text = match[1].slice(1, -1);
+    // "(Persona 4, Persona 5)" gives several parodies.
+    if (
+      EVENT_LABEL.test(text) ||
+      named.has(compact(text)) ||
+      text.split(",").every((name) => named.has(compact(name)))
+    )
+      continue;
+    if (significantLabel(text)) trailing.unshift(match[1]);
+    else if (match[1].startsWith("(")) round.unshift(match[1]);
+    else if (!match[1].startsWith("{")) translators.push(text);
+  }
   // Also recognize an explicitly separated edition suffix, not ordinary words
   // in titles such as "Uncensored Love".
   const suffix = /\s+[-–—|]\s+([^[\]()【】]+)\s*$/u.exec(core);
-  if (suffix && releaseLabel(suffix[1])) core = core.slice(0, suffix.index);
-  const normalized = compact(core);
-  return normalized ? `${edition}:${normalized}` : "";
+  if (suffix && readLabel(suffix[1])) core = core.slice(0, suffix.index);
+  return {
+    name: [...leading, coreTitle([core, ...round].join(" ")), ...trailing].join(
+      " "
+    ),
+    coloured,
+    uncensored,
+    translators,
+  };
+}
+
+const titleKey = (name: string, edition: CensorshipEdition): string =>
+  `${edition}:${compact(name)}`;
+
+/**
+ * The key two titles of one work share in the censorship edition they state,
+ * or "" when the title names no work. A gallery's keys, which also take in its
+ * tags and other titles, come from `readWorkTitles()`.
+ */
+export function unifiedTitleKey(
+  title: string,
+  credits: readonly string[],
+  language: string
+): string {
+  const { name } = readTitle(title, { credits, language, tags: [] });
+  return compact(name) ? titleKey(name, censorshipEdition([title])) : "";
+}
+
+/** The chapters, volumes and parts a gallery's titles name. */
+interface NamedParts {
+  /** Every part named: "Title Vol. 1 Ch. 2" gives 1 and 2. */
+  marks: ReadonlySet<string>;
+  /** Names that end in a part, without it. */
+  numbered: ReadonlySet<string>;
+  /** Names that end in none. */
+  plain: ReadonlySet<string>;
+}
+
+/** What a gallery's titles and tags say about its work and release. */
+export interface WorkTitles {
+  /** Core titles with the censorship edition; two copies must share one. */
+  keys: ReadonlySet<string>;
+  coloured: boolean;
+  /** Empty when no translator is named. */
+  translators: ReadonlySet<string>;
+  parts: NamedParts;
+}
+
+/** The parts names end in ("Title 2", "Title (Jou)") or number ("Title Ch. 2: Umi"). */
+function readParts(names: readonly string[]): NamedParts {
+  const marks: string[] = [];
+  const numbered = new Set<string>();
+  const plain = new Set<string>();
+  for (const name of names) {
+    const rest = words(name.toLowerCase());
+    const length = rest.length;
+    while (rest.length > 1 && PART_WORD.test(rest[rest.length - 1]))
+      marks.push(...rest.splice(-1));
+    if (rest.length === length) plain.add(rest.join(""));
+    else {
+      while (rest.length > 1 && PART_FILLER.test(rest[rest.length - 1]))
+        rest.pop();
+      numbered.add(rest.join(""));
+    }
+    for (const [, number] of name.matchAll(
+      /(?:\b(?:ch(?:apter)?|vol(?:ume)?|part|pt|ep(?:isode)?|sono)\.?\s*|第)(\d+)/gi
+    ))
+      marks.push(number);
+  }
+  return {
+    marks: new Set(marks.map((mark) => mark.replace(/^\D*0*(?=\d)/, ""))),
+    numbered,
+    plain,
+  };
+}
+
+const isWithin = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  [...a].every((value) => b.has(value));
+
+/**
+ * Whether two galleries that share a title can be the same part of it. Titles
+ * can agree on one side ("Umi 2 | Sea") and still name different parts. One
+ * may name a part the other leaves out, unless the other has the very same
+ * name without it.
+ */
+export function sameParts(a: NamedParts, b: NamedParts): boolean {
+  return (
+    (isWithin(a.marks, b.marks) || isWithin(b.marks, a.marks)) &&
+    ![...a.numbered].some((name) => b.plain.has(name)) &&
+    ![...b.numbered].some((name) => a.plain.has(name))
+  );
+}
+
+/** A pipe inside a label ("(Parody | Its Other Name)") doesn't part a title. */
+const withoutLabelPipes = (title: string): string =>
+  title
+    .normalize("NFKC")
+    .replace(new RegExp(ANNOTATION, "g"), (label) =>
+      label.replaceAll("|", " ")
+    );
+
+/** Read the titles of a gallery for grouping it with copies from other sources. */
+export function readWorkTitles(gallery: TitledGallery): WorkTitles {
+  const titles = [gallery.title, gallery.titleAlt ?? ""].filter(Boolean);
+  const wholes = titles.map((title) => readTitle(title, gallery));
+  const sides = titles
+    .flatMap((title) => titleVariants(withoutLabelPipes(title)).slice(1))
+    .map((side) => readTitle(side, gallery).name)
+    // A side that only says "Part 2" would match any other work's part 2.
+    .filter((name) => !namesOnlyPart(name));
+  const names = [...wholes.map((title) => title.name), ...sides];
+  const edition = censorshipEdition(
+    titles,
+    wholes.some((title) => title.uncensored)
+      ? [...gallery.tags, "uncensored"]
+      : gallery.tags
+  );
+  return {
+    keys: new Set(
+      names
+        .filter((name) => compact(name).length >= MIN_CORE_TITLE_LENGTH)
+        .map((name) => titleKey(name, edition))
+    ),
+    coloured:
+      wholes.some((title) => title.coloured) ||
+      gallery.tags.some((tag) => colourLabel(tagName(tag))),
+    translators: new Set(
+      wholes
+        .flatMap((title) => title.translators)
+        // "[Translated by A + B]" names both.
+        .flatMap((label) =>
+          label.replace(/^.*\btranslat(?:ed|ion)\s+by\s+/i, "").split(/[+,&]/)
+        )
+        .map(compact)
+        .filter(Boolean)
+    ),
+    parts: readParts(names),
+  };
 }

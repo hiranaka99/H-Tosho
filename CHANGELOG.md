@@ -7,6 +7,8 @@
   - Titles with a colon (`Re:Zero`) and quoted phrases now run on Hitomi too, matched against titles, tags, parodies, characters, artists and circles. **Load more** keeps looking when a rare phrase gives a short page. Following such a search watches the other sources but not Hitomi.
   - The word "or" in a title (`trick or treat`) is no longer an operator on Hitomi, and punctuation around a word (`love live!`) no longer hides its results there.
   - Two different `language:` filters now ask you to choose one, instead of E-Hentai silently using the last.
+- **All sources: Newest now includes every source.** nHentai's search results carry no upload date and used to fill every page ahead of the other sources. H-Tosho now estimates those dates to place nHentai cards among Hitomi.la and E-Hentai/ExHentai ones, with at most two extra nHentai requests for each batch of results. An estimate is never shown as the upload date, and when dates can't be estimated the sources take turns. Without an nHentai API key, the first page can take a few seconds longer.
+- **All sources: one card per work.** Copies of a work now share a card even when a source adds an event, circle, parody, language or translator to the title, lists only one side of a `Japanese | English` title, or credits the circle instead of the artist. Copies by different translators, other editions, and chapters or volumes stay on separate cards.
 
 ## v5.2.0
 
