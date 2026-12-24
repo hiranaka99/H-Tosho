@@ -49,6 +49,7 @@ import {
 import type { NotificationSettings } from "../contracts/notifications.js";
 import {
   findBetterEditions,
+  searchResultIdentity,
   type BetterEditionOf,
 } from "./galleryDuplicates.js";
 import {
@@ -1427,17 +1428,7 @@ async function recordBetterEditions(
   if (!finds.length) return new Map();
   let better: Map<string, BetterEditionOf>;
   try {
-    better = await findBetterEditions(
-      finds.map((gallery) => ({
-        source: gallery.source,
-        galleryId: gallery.galleryId,
-        title: gallery.title,
-        artists: gallery.artists ?? [],
-        language: gallery.language,
-        ...pageCountMetadata(gallery.pageCount),
-        tags: gallery.tags ?? [],
-      }))
-    );
+    better = await findBetterEditions(finds.map(searchResultIdentity));
   } catch (error) {
     log(
       "warn",

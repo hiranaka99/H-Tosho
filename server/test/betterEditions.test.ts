@@ -486,6 +486,135 @@ test("an owned uncensored copy of another work, or with far more pages, does not
   assert.deepEqual([...better.keys()], ["nhentai:60"]);
 });
 
+/** A search result by the same artist whose edition only its title states. */
+const upload = (galleryId: string, title: string) => ({
+  ...decensoredLantern,
+  source: "nhentai" as const,
+  galleryId,
+  title,
+  tags: [],
+});
+
+test("an Edition Label written as a suffix is matched like a bracketed one, on either gallery", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper");
+  archive("Moth.cbz", "Moth and Flame - Censored");
+  const items = [
+    upload("70", "The Lantern Keeper - Decensored Version"),
+    upload("71", "The Lantern Keeper - Uncensored"),
+    upload("72", "Moth and Flame (Decensored)"),
+    upload("73", "Moth and Flame - Uncensored"),
+    upload("74", "The Lantern Keeper 2 - Uncensored"),
+  ];
+
+  const better = await findBetterEditions(items);
+
+  assert.deepEqual(
+    [...better].map(([key, { title }]) => [key, title]),
+    [
+      ["nhentai:70", "The Lantern Keeper"],
+      ["nhentai:71", "The Lantern Keeper"],
+      ["nhentai:72", "Moth and Flame - Censored"],
+      ["nhentai:73", "Moth and Flame - Censored"],
+    ]
+  );
+  const { reports } = await lookupLibraryMatches(items);
+  assert.deepEqual(
+    reports.map(({ matches }) => matches.map((match) => match.betterEdition)),
+    [[true], [true], [true], [true], []],
+    "The Discover badge agrees"
+  );
+});
+
+test("a work owned uncensored under a suffix label has no Better Edition, whichever way the label is written", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper");
+  archive("Lantern (uncensored).cbz", "The Lantern Keeper - Uncensored");
+  const better = await findBetterEditions([
+    { ...decensoredLantern, title: "The Lantern Keeper (Decensored)" },
+    {
+      ...decensoredLantern,
+      galleryId: "61",
+      title: "The Lantern Keeper - Decensored Version",
+    },
+  ]);
+  assert.deepEqual([...better.keys()], []);
+});
+
+test("suffix labels raise no duplicate warning for galleries that are no Better Edition", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper");
+  archive("Moth.cbz", "Moth and Flame - Uncensored");
+  // A download's check relies on an earlier scan.
+  await findBetterEditions([decensoredLantern]);
+  const { reports } = await findDuplicateReports([
+    { ...decensoredLantern, title: "The Lantern Keeper - Censored" },
+    { ...decensoredLantern, galleryId: "61", title: "Moth and Flame" },
+    {
+      ...decensoredLantern,
+      galleryId: "62",
+      title: "Moth and Flame (Decensored)",
+    },
+    {
+      ...decensoredLantern,
+      galleryId: "63",
+      title: "Moth and Flame - Uncensored",
+    },
+  ]);
+  assert.deepEqual(
+    reports.map(({ matches }) => matches.map(({ title }) => title)),
+    [[], [], [], ["Moth and Flame - Uncensored"]]
+  );
+});
+
+test("Following recognises a Better Edition by its alternate title or a suffix label, and one already owned by its circle", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper");
+  archive("Harbour.cbz", "Minato no Akari");
+  archive("Moth.cbz", "Moth and Flame");
+  // Owned uncensored, and credited to the circle.
+  recordGalleryIdentity({
+    source: "hitomi",
+    galleryId: "1",
+    title: "Moth and Flame [Uncensored]",
+    artists: ["Sample Circle"],
+    language: "English",
+    tags: [],
+    pageCount: 2,
+  });
+  getDb()
+    .insert(schema.ownedGalleries)
+    .values({ source: "hitomi", galleryId: "1" })
+    .run();
+  addWatchedSearch("nhentai", 'artist:"sample artist"');
+  await checkWatchedSearches(() => {});
+  results = [
+    upload("50", "The Lantern Keeper - Decensored Version"),
+    {
+      ...upload("51", "The Harbour Light [Uncensored]"),
+      titleAlt: "Minato no Akari",
+    },
+    {
+      ...upload("52", "Moth and Flame [Uncensored]"),
+      groups: ["Sample Circle"],
+    },
+  ];
+
+  const result = await checkWatchedSearches(() => {});
+
+  assert.equal(result.newGalleries, 3);
+  assert.equal(result.betterEditions, 2);
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" })
+      .items.toSorted((a, b) => a.galleryId.localeCompare(b.galleryId))
+      .map(({ galleryId, betterEditionOf }) => [
+        galleryId,
+        betterEditionOf?.title,
+      ]),
+    [
+      ["50", "The Lantern Keeper"],
+      ["51", "Minato no Akari"],
+      ["52", undefined],
+    ]
+  );
+});
+
 test("a language code with a region, and the codes of the languages the Doujin Providers name, compare as that language", () => {
   for (const [code, name] of [
     ["en-US", "english"],
