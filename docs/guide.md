@@ -735,7 +735,8 @@ list of finds. What to expect:
   nHentai its pages must match too, and it can be much longer than your copy,
   such as an extended release. On E-Hentai it may have at most 30% more or fewer
   pages than your copy. A work you already own uncensored under another title is left out
-  in the same way.
+  in the same way, on Hitomi and nHentai also when your copy is a much longer
+  release that contains it.
 - Images are compared on your server, and yours are sent nowhere. E-Hentai pages
   count against your image quota, so none are requested. If H-Tosho can't load its image decoder, the search runs
   without comparing images and the Task says so.

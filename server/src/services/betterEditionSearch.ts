@@ -659,7 +659,9 @@ function stillOwnedUncensored(
   { uncensoredCopies: copiesOf }: SharedSearch
 ): string[] {
   if (!before.length) return [];
-  const candidates = new Set(copiesOf(gallery).map((copy) => copy.path));
+  const candidates = new Set(
+    copiesOf(gallery).map(({ archivePath }) => archivePath)
+  );
   return before.filter((file) => {
     const verdict = verdicts?.get(file);
     return candidates.has(file) && (!verdict || isNotCompared(verdict));
@@ -877,12 +879,6 @@ function resultsToCompare(
   });
 }
 
-/** Ask for the images of copies whose titles say nothing about the gallery. */
-const underAnotherTitle = (copies: readonly { path?: string }[]) =>
-  copies.flatMap(({ path: archivePath }) =>
-    archivePath ? [{ archivePath, titlesMatch: false }] : []
-  );
-
 /** Compare one result with the Owned Copies searched for and, should it be a find, with the uncensored ones. */
 async function compareResult(
   { result, gallery, byTitle, otherwise }: ResultToCompare,
@@ -894,7 +890,10 @@ async function compareResult(
     result,
     [
       ...byTitle.map((copy) => ({ archivePath: copy.path, titlesMatch: true })),
-      ...underAnotherTitle(otherwise),
+      ...otherwise.map((copy) => ({
+        archivePath: copy.path,
+        titlesMatch: false,
+      })),
     ],
     requests
   );
@@ -906,7 +905,11 @@ async function compareResult(
   if (!uncensored.length) return { verdicts, byCover, ownedUncensored: [] };
   const owned = await images.compare(
     result,
-    underAnotherTitle(uncensored),
+    uncensored.map(({ archivePath, muchLonger }) => ({
+      archivePath,
+      titlesMatch: false,
+      muchLonger,
+    })),
     requests
   );
   return {

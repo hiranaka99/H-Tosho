@@ -1335,7 +1335,12 @@ behaviour is documented in the [README](../README.md) and the
     are those the query covers. A result that would be a find is then compared
     with the same artist's uncensored copies in every library
     (`uncensoredCopies()`), and a match there means the work is already owned,
-    so it is no find. One stored by an earlier search then keeps those copies'
+    so it is no find. Where the adapter has `getSmallPages()`, that includes
+    copies more than 30% longer or shorter. In a much longer copy
+    (`muchLonger`) most pages aren't the gallery's, so the gallery's six sampled
+    pages are looked for among the archive's first 120 instead
+    (`CopyImages.withPages()`, which opens the archive only for a page no
+    search has read). One stored by an earlier search then keeps those copies'
     archive paths in its row (`owned_uncensored_json`, migration 50), which
     takes it off the lists. The Better Edition check gives the same answer from
     titles first: a result it reports as `held` is not compared at all.

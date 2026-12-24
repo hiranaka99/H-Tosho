@@ -2091,6 +2091,51 @@ test("a find hidden by an uncensored copy is listed again once that copy turns o
   assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
 });
 
+test("a work owned in a much longer uncensored release is no find once the gallery's pages are seen in it, and a cover alone hides nothing", async () => {
+  await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(100, 20) },
+  });
+  const [retitled, titled] = answers.hitomi!("");
+  answers.hitomi = () => {
+    opened = [];
+    return [retitled, { ...titled, title: "The Lantern Keeper [Decensored]" }];
+  };
+  saveEhentaiAccount({
+    site: "e-hentai",
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  const coverUrl = await listCover(ehentaiCover(), 1);
+  answers.ehentai = () => [
+    gallery("ehentai", "701-abcdef0123", { ...RETITLED, coverUrl }),
+  ];
+  // 35 pages: extra ones before and after the work's.
+  const release = async (work: readonly number[]) => {
+    archive("release.cbz", await picture(1), {
+      title: "Evening Broadcast [Uncensored]",
+      inside: await pictures([...seeds(300, 8), ...work, ...seeds(400, 7)]),
+    });
+    invalidateDuplicateLibrary();
+  };
+  // E-Hentai offers no pages that could confirm it.
+  const others = { "ehentai:701-abcdef0123": ["cover"] };
+
+  await release(seeds(500, 19));
+  await searchAgain();
+  assert.deepEqual(await evidence(), {
+    ...others,
+    "hitomi:501": ["pages"],
+    "hitomi:502": ["cover"],
+  });
+
+  await release(seeds(101, 19));
+  await searchAgain();
+  assert.deepEqual(await evidence(), others);
+  assert.deepEqual(await searchAgain(), NOTHING);
+  assert.deepEqual(await evidence(), others);
+});
+
 test("an uncensored copy whose images can't be compared, or differ, hides no find, and its archive is only opened when there is one", async () => {
   await retitledGalleries({
     "501": { pages: seeds(100, 20) },
