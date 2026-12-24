@@ -218,6 +218,8 @@ beforeEach(() => {
       ...originalProviders[source],
       // No images to compare: these tests are about the queries.
       getSmallPages: undefined,
+      // One artist at a time, unless a test turns joint searches on.
+      uncensoredArtistsQueries: undefined,
       async getGallery(idOrUrl) {
         if (source !== "ehentai")
           throw new Error("A Better Edition Search fetches no gallery page");
@@ -507,6 +509,172 @@ test("the search after E-Hentai stopped queries the artists it left, and only th
     limitReached: [],
   });
   assert.deepEqual(await found(), ["ehentai-A", "ehentai-B", "ehentai-C"]);
+});
+
+/** Let E-Hentai be asked for several artists at once, as its adapter allows. */
+function searchJointly(): void {
+  doujinProviders.ehentai = {
+    ...doujinProviders.ehentai,
+    uncensoredArtistsQueries:
+      originalProviders.ehentai.uncensoredArtistsQueries,
+  };
+}
+const jointQueries = (...letters: string[]) => {
+  const either = letters.length > 1 ? "~" : "";
+  const artists = letters.map((letter) => `${either}a:"Artist ${letter}$"`);
+  return [
+    `uncensored l:"english$" ${artists.join(" ")}`,
+    `decensored -o:uncensored$ l:"english$" ${artists.join(" ")}`,
+  ];
+};
+/** The Better Editions of every artist a joint query names. */
+const editionsOfAll = (query: string) =>
+  [...query.matchAll(/Artist [A-F]/g)].map(([artist]) =>
+    uncensoredEdition("ehentai", artist)
+  );
+
+test("one E-Hentai search covers several artists, and each artist gets its own finds and is remembered", async () => {
+  saveAccount();
+  copiesByArtists(3);
+  searchJointly();
+  // The first query finds what is tagged, the second what only a title marks.
+  answers.ehentai = (query) =>
+    editionsOfAll(query).filter(
+      ({ galleryId }) =>
+        (galleryId === "ehentai-B") === query.startsWith("decensored")
+    );
+
+  const summary = await run();
+
+  assert.deepEqual(received.ehentai, jointQueries("A", "B", "C"));
+  assert.deepEqual(await found(), ["ehentai-A", "ehentai-B", "ehentai-C"]);
+  assert.deepEqual(summary.providers[2], {
+    source: "ehentai",
+    artistsSearched: 3,
+    limitReached: [],
+  });
+  received.ehentai = [];
+  await run();
+  assert.deepEqual(received.ehentai, [], "every artist is remembered");
+});
+
+test("copies in several languages are searched jointly by language", async () => {
+  saveAccount();
+  copiesByArtists(2);
+  for (const letter of ["A", "B"])
+    archive(`${letter}-ja.cbz`, {
+      title: `Other ${letter}`,
+      artist: `Artist ${letter}`,
+      language: "ja",
+    });
+  searchJointly();
+
+  const summary = await run();
+
+  assert.deepEqual(received.ehentai, [
+    ...jointQueries("A", "B"),
+    ...jointQueries("A", "B").map((query) =>
+      query.replace("english", "japanese")
+    ),
+  ]);
+  assert.equal(summary.providers[2].artistsSearched, 2);
+});
+
+test("when a joint E-Hentai search fails, each artist is asked about alone, so only the failing one is left out", async () => {
+  saveAccount();
+  copiesByArtists(3);
+  searchJointly();
+  answers.ehentai = (query) => {
+    if (query.includes("Artist B"))
+      throw new EhentaiUpstreamError("No answer.", "unavailable");
+    return editionsOfAll(query);
+  };
+
+  const summary = await run();
+
+  assert.deepEqual(received.ehentai, [
+    jointQueries("A", "B", "C")[0],
+    ...jointQueries("A"),
+    jointQueries("B")[0],
+    ...jointQueries("C"),
+  ]);
+  assert.deepEqual(await found(), ["ehentai-A", "ehentai-C"]);
+  assert.deepEqual(summary.providers[2], {
+    source: "ehentai",
+    artistsSearched: 2,
+    limitReached: [],
+    failed: 1,
+  });
+});
+
+test("an outage during joint E-Hentai searches stops the lane after three artists", async () => {
+  saveAccount();
+  copiesByArtists(6);
+  searchJointly();
+  answers.ehentai = () => {
+    throw new EhentaiUpstreamError("No answer.", "unavailable");
+  };
+
+  const summary = await run();
+
+  assert.deepEqual(received.ehentai, [
+    jointQueries("A", "B", "C", "D", "E", "F")[0],
+    jointQueries("A")[0],
+    jointQueries("B")[0],
+    jointQueries("C")[0],
+  ]);
+  assert.deepEqual(summary.providers[2].stopped, {
+    reason: "3 queries in a row failed",
+    artistsLeft: 6,
+  });
+});
+
+test("a joint E-Hentai search that finds too much is sent again artist by artist, each up to its own limit", async () => {
+  saveAccount();
+  copiesByArtists(2);
+  searchJointly();
+  answers.ehentai = (query) =>
+    query.startsWith("decensored")
+      ? []
+      : editionsOfAll(query).flatMap((edition) =>
+          Array.from(
+            { length: edition.galleryId === "ehentai-A" ? 201 : 1 },
+            (_, index) => ({
+              ...edition,
+              galleryId: `${edition.galleryId}-${index}`,
+            })
+          )
+        );
+
+  const summary = await run();
+
+  assert.deepEqual(received.ehentai, [
+    jointQueries("A", "B")[0],
+    ...jointQueries("A"),
+    ...jointQueries("B"),
+  ]);
+  assert.deepEqual(summary.providers[2], {
+    source: "ehentai",
+    artistsSearched: 2,
+    limitReached: ["Artist A"],
+  });
+});
+
+test("a refusal of a joint E-Hentai search that lasts stops the lane without another request", async () => {
+  saveAccount();
+  copiesByArtists(3);
+  searchJointly();
+  answers.ehentai = () => {
+    throw new EhentaiUpstreamError("Quota exhausted.", "quota", 509);
+  };
+
+  const summary = await run();
+
+  assert.equal(received.ehentai.length, 1);
+  assert.deepEqual(summary.providers[2].stopped, {
+    reason: "its quota for this account is exhausted",
+    artistsLeft: 3,
+  });
 });
 
 test("cancelling while an E-Hentai query waits on the request gate stops the Task promptly, after Hitomi and nHentai finished", async () => {

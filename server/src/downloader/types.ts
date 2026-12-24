@@ -368,6 +368,17 @@ export interface DoujinProvider {
     opts?: DoujinSearchPageOptions
   ): Promise<{ items: DoujinSearchResult[]; total: number }>;
   /**
+   * The queries that together find the galleries marked uncensored or
+   * decensored of any of `artists`, in one language, for `searchPage()`; null
+   * when that many artists don't fit one search. Left out by a Doujin Provider
+   * that can't ask for one artist or another: it is asked about each apart
+   * (`uncensoredArtistQuery()` in its descriptor).
+   */
+  uncensoredArtistsQueries?(
+    artists: readonly string[],
+    language: string
+  ): string[] | null;
+  /**
    * The complete results behind recent `detailsPending` ones. Galleries this
    * process no longer remembers are left out.
    */

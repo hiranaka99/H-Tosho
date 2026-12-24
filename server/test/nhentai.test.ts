@@ -1694,6 +1694,290 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
   ]);
 });
 
+/** A tag as nHentai's API lists it. */
+const siteTag = (id: number, type: string, name: string, count = 1) => ({
+  id,
+  type,
+  name,
+  slug: name.replaceAll(" ", "-"),
+  url: `/${type}/${name}/`,
+  count,
+});
+
+/**
+ * nHentai with one artist per name given, whose galleries are the rows. Its
+ * search finds the uncensored ones, as the live site does.
+ */
+function uncensoredArtistSite(
+  artists: Record<
+    string,
+    {
+      id: number;
+      count: number;
+      unknown?: boolean;
+      rows: ReturnType<typeof searchRow>[];
+    }
+  >
+) {
+  const byName = (name: string) => {
+    const artist = artists[name];
+    return artist && !artist.unknown
+      ? [siteTag(artist.id, "artist", name, artist.count)]
+      : [];
+  };
+  handler = (address, init) => {
+    const url = new URL(address);
+    const at = url.pathname.replace("/api/v2", "");
+    if (at === "/cdn") return jsonResponse(CDN);
+    if (at === "/tags/language/vietnamese")
+      return jsonResponse(siteTag(99010, "language", "vietnamese"));
+    if (at === "/tags/tag/uncensored")
+      return jsonResponse(siteTag(99080, "tag", "uncensored"));
+    if (at === "/tags/search")
+      return jsonResponse(
+        byName((JSON.parse(String(init?.body)) as { query: string }).query)
+      );
+    if (at === "/tags/ids")
+      return jsonResponse(
+        url.searchParams
+          .get("ids")!
+          .split(",")
+          .map((id) =>
+            id === "99010"
+              ? siteTag(99010, "language", "vietnamese")
+              : id === "99080"
+                ? siteTag(99080, "tag", "uncensored")
+                : (Object.keys(artists)
+                    .flatMap(byName)
+                    .find((artist) => artist.id === Number(id)) ??
+                  siteTag(Number(id), "tag", `tag ${id}`))
+          )
+      );
+    if (at === "/galleries/tagged") {
+      const artist = Object.values(artists).find(
+        ({ id }) => id === Number(url.searchParams.get("tag_id"))
+      )!;
+      return jsonResponse({
+        result: artist.rows,
+        num_pages: 1,
+        per_page: 100,
+      });
+    }
+    if (at === "/search") {
+      const name = /artist:"([^"]+)"/
+        .exec(url.searchParams.get("query")!)![1]
+        .toLowerCase();
+      const result = artists[name].rows.filter(
+        (row) =>
+          row.tag_ids.includes(99010) &&
+          (row.tag_ids.includes(99080) || /uncensored/i.test(row.english_title))
+      );
+      return jsonResponse({
+        result,
+        num_pages: 1,
+        per_page: 25,
+        total: result.length,
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+  process.env.NHENTAI_API_KEY = "test-key";
+}
+const rowsOf = (artist: number, first: number) => [
+  searchRow(first, "Tagged", [artist, 99010, 99080]),
+  searchRow(first + 1, "Marked in its title [Uncensored]", [artist, 99010]),
+  searchRow(first + 2, "Censored", [artist, 99010]),
+  searchRow(first + 3, "Another language [Uncensored]", [artist, 99080]),
+];
+/** Ask nHentai's search for something, so that the next search has to wait `ms`. */
+async function searchTakenFor(ms: number, name: string): Promise<void> {
+  await uncensoredBy(name);
+  requests = [];
+  nhentaiRateLimits.intervalMs.search = ms;
+}
+const askedFor = (endpoint: string) =>
+  requests.filter(({ url }) => new URL(url).pathname.endsWith(endpoint)).length;
+const uncensoredBy = (name: string) =>
+  nhentaiProvider.searchPage!(
+    `artist:"${name}" uncensored language:"vietnamese"`,
+    0,
+    100,
+    undefined,
+    { requireMetadata: true, exactTotal: false }
+  );
+const idsIn = ({ items }: { items: { galleryId: string }[] }) =>
+  items.map(({ galleryId }) => galleryId);
+
+test("while nHentai's searches are taken, an artist's uncensored galleries are read off the artist's listing, with the same results", async () => {
+  uncensoredArtistSite({
+    "listing artist a": { id: 77101, count: 4, rows: rowsOf(77101, 77101_0) },
+    "listing artist b": { id: 77102, count: 4, rows: rowsOf(77102, 77102_0) },
+  });
+  const searched = await uncensoredBy("Listing Artist A");
+  assert.equal(askedFor("/api/v2/search"), 1, "a free search is used");
+  assert.deepEqual(idsIn(searched), ["771010", "771011"]);
+  await searchTakenFor(60_000, "Listing Artist A");
+
+  const listed = await uncensoredBy("Listing Artist B");
+
+  assert.equal(askedFor("/api/v2/search"), 0);
+  assert.equal(askedFor("/galleries/tagged"), 1);
+  assert.deepEqual(idsIn(listed), ["771020", "771021"]);
+  assert.equal(listed.total, 2);
+});
+
+test("an artist nHentai lists too many galleries for, or doesn't know by that name, is searched for", async () => {
+  uncensoredArtistSite({
+    "paged artist a": { id: 77201, count: 4, rows: rowsOf(77201, 77201_0) },
+    "paged artist b": { id: 77202, count: 350, rows: rowsOf(77202, 77202_0) },
+    "paged artist c": {
+      id: 77203,
+      count: 4,
+      unknown: true,
+      rows: rowsOf(77203, 77203_0),
+    },
+  });
+  await searchTakenFor(20, "Paged Artist A");
+
+  const answers = await Promise.all(
+    ["b", "c"].map((letter) => uncensoredBy(`Paged Artist ${letter}`))
+  );
+
+  assert.equal(askedFor("/tags/search"), 2, "both were looked up");
+  assert.equal(askedFor("/api/v2/search"), 2);
+  assert.deepEqual(answers.map(idsIn), [
+    ["772020", "772021"],
+    ["772030", "772031"],
+  ]);
+});
+
+test("an artist search whose listing states more pages than nHentai shows ends at the page that isn't full", async () => {
+  const listed: string[] = [];
+  handler = (address) => {
+    const url = new URL(address);
+    const at = url.pathname.replace("/api/v2", "");
+    if (at === "/cdn") return jsonResponse(CDN);
+    if (at === "/tags/artist/partly-hidden")
+      return jsonResponse(siteTag(77501, "artist", "partly hidden"));
+    if (at === "/tags/ids") return jsonResponse([]);
+    if (at !== "/galleries/tagged") return jsonResponse({}, 404);
+    const page = url.searchParams.get("page")!;
+    listed.push(page);
+    return jsonResponse({
+      result: page === "1" ? rowsOf(77501, 775010) : [],
+      num_pages: 4,
+      per_page: 100,
+      total: null,
+    });
+  };
+
+  const { items, total } = await nhentaiProvider.searchPage!(
+    'artist:"partly hidden" language:all',
+    0,
+    48
+  );
+
+  assert.equal(items.length, 4);
+  assert.equal(total, 4);
+  assert.deepEqual(listed, ["1"]);
+});
+
+test("artists read off their nHentai listings at the same time look up the language and the uncensored tag once", async () => {
+  uncensoredArtistSite({
+    "shared artist a": { id: 77601, count: 4, rows: rowsOf(77601, 776010) },
+    "shared artist b": { id: 77602, count: 4, rows: rowsOf(77602, 776020) },
+  });
+  const site = handler;
+  // A language no other test looked up.
+  handler = (url, init) =>
+    url.endsWith("/tags/language/polish")
+      ? jsonResponse({
+          id: 99010,
+          type: "language",
+          name: "polish",
+          slug: "polish",
+        })
+      : site(url, init);
+  await searchTakenFor(60_000, "Shared Artist A");
+
+  const answers = await Promise.all(
+    ["a", "b"].map((letter) =>
+      nhentaiProvider.searchPage!(
+        `artist:"Shared Artist ${letter}" uncensored language:"polish"`,
+        0,
+        100
+      )
+    )
+  );
+
+  assert.equal(askedFor("/api/v2/search"), 0);
+  assert.equal(askedFor("/tags/language/polish"), 1);
+  assert.deepEqual(answers.map(idsIn), [
+    ["776010", "776011"],
+    ["776020", "776021"],
+  ]);
+});
+
+test("banned tags apply to galleries read off an nHentai artist listing", async () => {
+  uncensoredArtistSite({
+    "banned artist a": { id: 77301, count: 4, rows: [] },
+    "banned artist b": {
+      id: 77302,
+      count: 2,
+      rows: [
+        searchRow(773020, "Kept", [77302, 99010, 99080]),
+        searchRow(773021, "Banned", [77302, 99010, 99080, 77399]),
+      ],
+    },
+  });
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    nhentaiBannedTags: ["tag:tag 77399"],
+  });
+  await searchTakenFor(60_000, "Banned Artist A");
+
+  const second = await uncensoredBy("Banned Artist B");
+
+  assert.equal(askedFor("/galleries/tagged"), 1);
+  assert.deepEqual(idsIn(second), ["773020"]);
+});
+
+test("tag lookups that wait for their turn at the same time share one request", async () => {
+  uncensoredArtistSite({
+    "tags artist a": {
+      id: 77401,
+      count: 1,
+      rows: [searchRow(774010, "One", [77401, 99010, 99080, 77411])],
+    },
+    "tags artist b": {
+      id: 77402,
+      count: 1,
+      rows: [searchRow(774020, "Two", [77402, 99010, 99080, 77412])],
+    },
+    "tags artist c": {
+      id: 77403,
+      count: 1,
+      rows: [searchRow(774030, "Three", [77403, 99010, 99080, 77413])],
+    },
+  });
+  // The first lookup takes the turn; the next two wait together.
+  nhentaiRateLimits.intervalMs.tags = 30;
+  nhentaiRateLimits.intervalMs.listing = 10_000;
+  await uncensoredBy("Tags Artist A");
+  const before = askedFor("/tags/ids");
+
+  const answers = await Promise.all([
+    uncensoredBy("Tags Artist B"),
+    uncensoredBy("Tags Artist C"),
+  ]);
+
+  assert.equal(askedFor("/tags/ids") - before, 1);
+  assert.deepEqual(
+    answers.map(({ items }) => items[0].artists),
+    [["tags artist b"], ["tags artist c"]]
+  );
+});
+
 /** Hold the first tag request open while another search reads its rows. */
 function overlappingLookups(first: number[], second = first) {
   const started = Promise.withResolvers<void>();
