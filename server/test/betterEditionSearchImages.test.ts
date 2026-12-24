@@ -1,6 +1,6 @@
 /**
- * Comparing covers in a Better Edition Search: real searches over real
- * archives with generated pictures, stand-in Doujin Providers and a stand-in
+ * Comparing covers and pages in a Better Edition Search: real searches over
+ * real archives with generated pictures, stand-in Doujin Providers and a stand-in
  * network that answers the image requests.
  */
 import assert from "node:assert/strict";
@@ -9,10 +9,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { inflateRawSync } from "node:zlib";
 import sharp from "sharp";
 import type { DoujinSource } from "../src/contracts/doujin.js";
-import type { DoujinSearchResult } from "../src/downloader/types.js";
-import { picture } from "./helpers/pictures.js";
+import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
+import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
 import { until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
@@ -62,15 +63,25 @@ let images: Map<
 >;
 /** Every image request, in order, with the Referer it carried. */
 let requested: { url: string; referer: string | null }[];
+/** The small pages stand-in Hitomi lists, by gallery ID; it fails for any other gallery. */
+let smallPages: Map<string, SmallPage[]>;
+/** The galleries whose pages were asked for, in order. */
+let pagesAsked: string[];
+/** Every piece of an archive read since the test asked. */
+let archiveReads: Buffer[];
 /** The archives opened since the test asked, by file name. */
 let opened: string[];
 let nextCover = 0;
 
-/** An archive in the searched series whose first page is `cover`. */
+/** An archive in the searched series whose first page is `cover`; its other pages are unreadable unless given. */
 function archive(
   name: string,
   cover: Buffer,
-  { title = "The Lantern Keeper", artist = "Sample Artist" } = {},
+  {
+    title = "The Lantern Keeper",
+    artist = "Sample Artist",
+    inside = Array.from({ length: 19 }, () => Buffer.from("page")),
+  }: { title?: string; artist?: string; inside?: Buffer[] } = {},
   dir = seriesDir
 ): string {
   const file = path.join(dir, name);
@@ -83,9 +94,9 @@ function archive(
           `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>en</LanguageISO></ComicInfo>`
         ),
       },
-      ...Array.from({ length: 20 }, (_, index) => ({
+      ...[cover, ...inside].map((data, index) => ({
         name: `${String(index + 1).padStart(3, "0")}.jpg`,
-        data: index ? Buffer.from("page") : cover,
+        data,
       })),
     ])
   );
@@ -119,6 +130,64 @@ function hitomiCover() {
     small: `https://tn.gold-usergeneratedcontent.net/webpsmallsmalltn/${hash.at(-1)}/${hash.slice(-3, -1)}/${hash}.webp`,
   };
 }
+
+/** Pictures by seed, each made once: as an archive's pages, and as small ones. */
+type Page = Awaited<ReturnType<typeof picture>>;
+const largePictures = new Map<number, Promise<Page>>();
+const smallPictures = new Map<number, Promise<Page>>();
+function pictures(
+  seeds: readonly number[],
+  made = largePictures,
+  options: Parameters<typeof picture>[1] = { width: 360 }
+): Promise<Page[]> {
+  return Promise.all(
+    seeds.map((seed) => {
+      const known = made.get(seed) ?? picture(seed, options);
+      made.set(seed, known);
+      return known;
+    })
+  );
+}
+/** How often each of these pages was read from an archive since the test asked. */
+function timesRead(pages: readonly Buffer[]): number[] {
+  // An archive stores a page as it is, or deflated.
+  const contents = archiveReads.flatMap((read) => {
+    try {
+      return [read, inflateRawSync(read)];
+    } catch {
+      return [read];
+    }
+  });
+  return pages.map(
+    (page) => contents.filter((content) => content.equals(page)).length
+  );
+}
+
+const seeds = (from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => from + index);
+
+/** Have Hitomi list small pages for a gallery, showing the pictures of these seeds. Returns their addresses. */
+async function listPages(
+  galleryId: string,
+  shown: readonly number[]
+): Promise<string[]> {
+  const files = await pictures(shown, smallPictures, {
+    format: "webp",
+    quality: 60,
+    width: 100,
+  });
+  const urls = files.map((bytes) => {
+    const url = hitomiCover().small;
+    images.set(url, bytes);
+    return url;
+  });
+  smallPages.set(
+    galleryId,
+    urls.map((url) => ({ url }))
+  );
+  return urls;
+}
+
 const nhentaiCover = () =>
   `https://t1.nhentai.net/galleries/${++nextCover}/thumb.webp`;
 
@@ -175,6 +244,9 @@ beforeEach(() => {
   images = new Map();
   requested = [];
   opened = [];
+  smallPages = new Map();
+  pagesAsked = [];
+  archiveReads = [];
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     if (url.endsWith("/api/Library/libraries"))
@@ -200,14 +272,24 @@ beforeEach(() => {
   };
   fs.promises.open = (async (...args: Parameters<typeof originalOpen>) => {
     const file = String(args[0]);
-    if (file.endsWith(".cbz")) opened.push(path.basename(file));
-    return originalOpen(...args);
+    const handle = await originalOpen(...args);
+    if (!file.endsWith(".cbz")) return handle;
+    opened.push(path.basename(file));
+    const read = handle.read.bind(handle) as (
+      ...given: unknown[]
+    ) => Promise<{ bytesRead: number; buffer: Buffer }>;
+    handle.read = (async (...given: unknown[]) => {
+      const result = await read(...given);
+      archiveReads.push(result.buffer);
+      return result;
+    }) as typeof handle.read;
+    return handle;
   }) as typeof originalOpen;
   for (const source of ["hitomi", "nhentai", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
       async getGallery() {
-        throw new Error("Comparing covers asks for no gallery");
+        throw new Error("Comparing images asks for no gallery");
       },
       async searchPage(query) {
         queries[source]++;
@@ -215,6 +297,12 @@ beforeEach(() => {
         return { items, total: items.length };
       },
     };
+  doujinProviders.hitomi.getSmallPages = async (galleryId) => {
+    pagesAsked.push(galleryId);
+    const pages = smallPages.get(galleryId);
+    if (!pages) throw new Error("Hitomi did not answer");
+    return pages;
+  };
   invalidateDuplicateLibrary();
 });
 afterEach(async () => {
@@ -378,22 +466,82 @@ test("an Owned Copy whose cover cannot be read keeps its title match", async () 
   assert.deepEqual(await evidence(), { "hitomi:501": ["title"] });
 });
 
+const enlarged = async (width: number, height: number) =>
+  sharp(await picture(1)).resize({ width, height, fit: "fill" });
+
 test("an image too large to decode safely is not compared", async () => {
-  const huge = await sharp({
-    create: { width: 11_000, height: 11_000, channels: 3, background: "white" },
-  })
-    .png({ compressionLevel: 1 })
+  const huge = await (
+    await enlarged(8_000, 8_000)
+  )
+    .jpeg({ quality: 50 })
+    .toBuffer();
+  // AVIF needs far more memory per pixel than the other formats.
+  const hugeAvif = await (
+    await enlarged(5_100, 5_100)
+  )
+    .avif({ effort: 0, quality: 30 })
     .toBuffer();
   const plain = await sharp(huge).resize({ width: 100 }).webp().toBuffer();
-  archive("huge.cbz", huge);
-  archive("plain.cbz", plain);
+  archive("a-huge.cbz", huge);
+  archive("b-huge-avif.cbz", hugeAvif);
+  archive("c-plain.cbz", plain);
   const { coverUrl, small } = hitomiCover();
   images.set(small, plain);
   answers.hitomi = () => [gallery("hitomi", "501", { coverUrl })];
 
   await run();
 
-  assert.deepEqual(await evidence(), { "hitomi:501": ["title", "cover"] });
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["title", "title", "cover"],
+  });
+});
+
+test("two covers with next to nothing on them don't count as matching", async () => {
+  archive("lantern.cbz", await nearlyBlank(1));
+  const covers = [hitomiCover(), hitomiCover()];
+  images.set(covers[0].small, await nearlyBlank(1));
+  images.set(covers[1].small, await nearlyBlank(2));
+  answers.hitomi = () =>
+    covers.map(({ coverUrl }, index) =>
+      gallery("hitomi", `50${index}`, { coverUrl })
+    );
+
+  await run();
+
+  assert.deepEqual(await evidence(), {
+    "hitomi:500": ["title"],
+    "hitomi:501": ["title"],
+  });
+});
+
+test("only raster pictures are read, whatever type or name they come with", async () => {
+  archive("a-vector.cbz", drawing(1));
+  archive("b-lantern.cbz", await picture(1));
+  const vector = hitomiCover();
+  const covers: ReturnType<typeof hitomiCover>[] = [];
+  // The stand-in network calls everything image/webp.
+  images.set(vector.small, drawing(1));
+  for (const format of ["jpeg", "png", "webp", "avif", "gif"] as const) {
+    const cover = hitomiCover();
+    images.set(cover.small, await picture(1, { format, width: 200 }));
+    covers.push(cover);
+  }
+  answers.hitomi = () =>
+    [vector, ...covers].map(({ coverUrl }, index) =>
+      gallery("hitomi", `50${index}`, { coverUrl })
+    );
+
+  await run();
+
+  const raster = ["title", "cover"];
+  assert.deepEqual(await evidence(), {
+    "hitomi:500": ["title", "title"],
+    "hitomi:501": raster,
+    "hitomi:502": raster,
+    "hitomi:503": raster,
+    "hitomi:504": raster,
+    "hitomi:505": raster,
+  });
 });
 
 test("covers are fetched only from the hosts the media proxy allows, redirects included", async () => {
@@ -572,7 +720,273 @@ test("a later search keeps what an earlier one saw when it cannot compare, and c
   const again = { scope: libraryScope([2]), searchEverythingAgain: true };
   await run(again);
   assert.equal((await matches()).get(outside), "cover");
+  answers.nhentai = () => [gallery("nhentai", "601", { coverUrl: undefined })];
+  await run(again);
+  assert.equal((await matches()).get(outside), "cover");
+  answers.nhentai = () => [gallery("nhentai", "601", { coverUrl: gone })];
   images.set(gone, await picture(3, { format: "webp" }));
   await run(again);
   assert.equal((await matches()).get(outside), "title");
+});
+
+/**
+ * A copy of 20 pages (pictures 100 to 119) under a cover of its own, and a
+ * Hitomi gallery with another cover for each list of pictures.
+ */
+async function copyAndGalleries(
+  galleries: Record<string, readonly number[]>
+): Promise<Map<string, string[]>> {
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  const pages = new Map<string, string[]>();
+  const results: DoujinSearchResult[] = [];
+  for (const [galleryId, shown] of Object.entries(galleries)) {
+    const cover = hitomiCover();
+    images.set(cover.small, await picture(2, { format: "webp", width: 100 }));
+    pages.set(galleryId, await listPages(galleryId, shown));
+    results.push(
+      gallery("hitomi", galleryId, {
+        coverUrl: cover.coverUrl,
+        pageCount: shown.length,
+      })
+    );
+  }
+  answers.hitomi = () => {
+    // The library scan has read every archive by now.
+    opened = [];
+    archiveReads = [];
+    return results;
+  };
+  return pages;
+}
+
+test("where the covers differ, inside pages say whether a find shows the same pictures", async () => {
+  await copyAndGalleries({
+    "501": seeds(100, 20),
+    "502": seeds(200, 20),
+    // Two of the six sampled pages are the same: too few to match, too many to differ.
+    "503": [...seeds(100, 8), ...seeds(208, 12)],
+  });
+
+  const summary = await run();
+
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["pages"],
+    "hitomi:502": ["pages-different"],
+    "hitomi:503": ["title"],
+  });
+  assert.equal(summary.newFinds, 3);
+});
+
+test("a matching cover settles it, and no page is asked for or read", async () => {
+  const pages = await pictures(seeds(101, 19));
+  archive("lantern.cbz", await picture(1), { inside: pages });
+  const { coverUrl, small: cover } = hitomiCover();
+  images.set(cover, await picture(1, { format: "webp", width: 100 }));
+  await listPages("501", seeds(200, 20));
+  answers.hitomi = () => {
+    archiveReads = [];
+    return [gallery("hitomi", "501", { coverUrl })];
+  };
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:501": ["cover"] });
+  assert.deepEqual(pagesAsked, []);
+  assert.deepEqual(
+    requested.map(({ url }) => url),
+    [cover]
+  );
+  assert.deepEqual(timesRead([await picture(1), ...pages]), [
+    1,
+    ...pages.map(() => 0),
+  ]);
+});
+
+test("a find whose cover cannot be read is told by its pages", async () => {
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  await listPages("501", seeds(100, 20));
+  await listPages("502", seeds(100, 20));
+  answers.hitomi = () => [
+    gallery("hitomi", "501", { coverUrl: hitomiCover().coverUrl }),
+    gallery("hitomi", "502", { coverUrl: undefined }),
+  ];
+
+  await run();
+
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["pages"],
+    "hitomi:502": ["pages"],
+  });
+});
+
+test("a few pages more or fewer at either end don't make the same work look different", async () => {
+  await copyAndGalleries({
+    "501": [...seeds(300, 2), ...seeds(100, 20)],
+    "502": [...seeds(100, 20), ...seeds(300, 2)],
+    "503": seeds(102, 18),
+    "504": seeds(100, 18),
+    // As many pages as the copy: a credits page added, the last page dropped.
+    "505": [300, ...seeds(100, 19)],
+  });
+
+  await run();
+
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["pages"],
+    "hitomi:502": ["pages"],
+    "hitomi:503": ["pages"],
+    "hitomi:504": ["pages"],
+    "hitomi:505": ["pages"],
+  });
+});
+
+test("nearly blank pages say nothing, and fewer than three others are too few to tell", async () => {
+  const blank = await nearlyBlank(1);
+  const inside = await pictures(seeds(101, 19));
+  // Pages 2, 5, 8, 11, 14 and 17 are sampled, counted from 0; `inside` starts at 1.
+  const withBlank = (...positions: number[]) =>
+    inside.map((page, index) => (positions.includes(index + 1) ? blank : page));
+  archive("a-four.cbz", await picture(1), { inside: withBlank(2, 5, 8, 11) });
+  archive("b-three.cbz", await picture(1), { inside: withBlank(2, 5, 8) });
+  const { coverUrl, small: cover } = hitomiCover();
+  images.set(cover, await picture(2, { format: "webp", width: 100 }));
+  const pages = await listPages("501", seeds(100, 20));
+  // The gallery's are blank too, which is no match.
+  for (const position of [2, 5, 8, 11])
+    images.set(pages[position], await nearlyBlank(1));
+  answers.hitomi = () => [gallery("hitomi", "501", { coverUrl })];
+
+  await run();
+
+  // The second archive's page 11 is missing from the gallery: two of three are found.
+  assert.deepEqual(await evidence(), { "hitomi:501": ["title", "pages"] });
+});
+
+test("a Doujin Provider that lists no small pages is asked for none, and the archive's pages stay unread", async () => {
+  saveEhentaiAccount({
+    site: "e-hentai",
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  const cover = `https://ehgt.org/w/01/${++nextCover}.webp`;
+  images.set(cover, await picture(2, { format: "webp", width: 250 }));
+  answers.ehentai = () => {
+    opened = [];
+    return [gallery("ehentai", "701-abcdef0123", { coverUrl: cover })];
+  };
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "ehentai:701-abcdef0123": ["title"] });
+  assert.deepEqual(
+    requested.map(({ url }) => url),
+    [cover]
+  );
+  assert.deepEqual(opened, ["lantern.cbz"]);
+});
+
+test("only the cover and the sampled pages of an archive are read, once however many finds need them", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20), "502": seeds(200, 20) });
+
+  await run();
+
+  const pages = [await picture(1), ...(await pictures(seeds(101, 19)))];
+  assert.deepEqual(
+    timesRead(pages),
+    pages.map((_, index) => ([0, 2, 5, 8, 11, 14, 17].includes(index) ? 1 : 0))
+  );
+});
+
+test("pages that cannot be fetched are tried twice and never make a find look different", async () => {
+  const pages = await copyAndGalleries({ "501": seeds(200, 20) });
+  for (const url of pages.get("501")!) images.delete(url);
+  answers.hitomi = ((before) => (query: string) => [
+    ...before(query),
+    // Its page list fails as a whole.
+    gallery("hitomi", "599", { coverUrl: undefined }),
+  ])(answers.hitomi!);
+
+  const summary = await run();
+
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["title"],
+    "hitomi:599": ["title"],
+  });
+  const third = pages.get("501")![2];
+  assert.equal(requested.filter(({ url }) => url === third).length, 2);
+  assert.equal(pagesAsked.filter((id) => id === "599").length, 2);
+  assert.ok(
+    summary.providers.every((provider) => provider.failed === undefined)
+  );
+});
+
+test("a later search keeps what the pages said when it cannot read them again, and corrects it when it can", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20), "502": seeds(200, 20) });
+  await run();
+  const seen = { "hitomi:501": ["pages"], "hitomi:502": ["pages-different"] };
+  assert.deepEqual(await evidence(), seen);
+
+  smallPages.clear();
+  await run();
+  assert.deepEqual(await evidence(), seen);
+
+  await listPages("501", seeds(200, 20));
+  await listPages("502", [...seeds(100, 8), ...seeds(208, 12)]);
+  await run();
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["pages-different"],
+    "hitomi:502": ["title"],
+  });
+});
+
+test("cancelling while pages are compared stops the requests, and the next search compares them", async () => {
+  const pages = await copyAndGalleries({ "501": seeds(100, 20) });
+  const urls = pages.get("501")!;
+  const answersAgain = urls.map((url) => images.get(url)!);
+  let underway = 0;
+  let aborted = 0;
+  // Never answers: only cancelling ends a request.
+  for (const url of urls)
+    images.set(
+      url,
+      (signal) =>
+        new Promise<Response>((_resolve, reject) => {
+          underway++;
+          signal?.addEventListener("abort", () => {
+            aborted++;
+            reject(
+              new DOMException("This operation was aborted", "AbortError")
+            );
+          });
+        })
+    );
+  const controller = new AbortController();
+  const scope = libraryScope([1]);
+  const search = run({
+    scope,
+    signal: controller.signal,
+    checkCancelled: () => {
+      if (controller.signal.aborted) throw new Error("Cancelled");
+    },
+  });
+  const outcome = assert.rejects(search, /^Error: Cancelled$/);
+  await until(() => underway === 4, "four pages to be requested");
+  controller.abort();
+  await outcome;
+
+  assert.equal(aborted, 4);
+  assert.equal(underway, 4, "no other page was requested");
+  assert.deepEqual(await evidence(), { "hitomi:501": ["title"] });
+
+  for (const [index, url] of urls.entries())
+    images.set(url, answersAgain[index]);
+  await run({ scope });
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
 });

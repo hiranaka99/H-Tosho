@@ -118,6 +118,14 @@ export interface DoujinSearchResult {
 
 export type DoujinGalleryMetadata = DoujinSearchResult;
 
+/** A small rendition of a gallery's page (`DoujinProvider.getSmallPages`). */
+export interface SmallPage {
+  url: string;
+  /** The size in pixels of the page itself, not of the rendition, where the source states it. */
+  width?: number;
+  height?: number;
+}
+
 /** Full gallery metadata + image list resolved by a provider fetcher. */
 export interface DoujinGallery extends DoujinGalleryMetadata {
   /** Ordered list of full-resolution (or best available) image URLs. */
@@ -307,6 +315,13 @@ export interface DoujinProvider {
    * none. Without it, the listed cover is small already.
    */
   smallCoverUrl?(coverUrl: string): string | null;
+  /**
+   * The pages of a gallery as small renditions, in reading order, for comparing
+   * them without fetching full-size ones. One request at most. Left out by a
+   * Doujin Provider that lists none, or whose pages cost the user something, as
+   * E-Hentai's count against an image quota: it is then asked for no page.
+   */
+  getSmallPages?(galleryId: string, signal?: AbortSignal): Promise<SmallPage[]>;
   /** Optional full-count paging without hydrating the entire catalog match. */
   searchPage?(
     query: string,

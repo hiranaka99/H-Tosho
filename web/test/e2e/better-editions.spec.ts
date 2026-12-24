@@ -880,6 +880,8 @@ test("a find's card states what its match with the first Owned Copy rests on", a
   const finds = {
     "Same cover": [copy("Lantern Keeper", "cover")],
     "Another cover": [copy("Harbour Light", "title")],
+    "Same pages": [copy("Winter Garden", "pages")],
+    "Other pages": [copy("Glass Orchard", "pages-different")],
     "Several copies": [
       copy("Quiet Meadow", "cover"),
       copy("Quiet Meadow, scanned", "title"),
@@ -903,7 +905,7 @@ test("a find's card states what its match with the first Owned Copy rests on", a
             foundAt: "2026-12-01T08:00:00Z",
             ownedCopies,
           })),
-          total: 4,
+          total: 6,
         },
       })
   );
@@ -918,6 +920,16 @@ test("a find's card states what its match with the first Owned Copy rests on", a
   await expect(improvesOn("Another cover")).toHaveText(
     "Improves on Harbour LightTitle match only"
   );
+  await expect(improvesOn("Same pages")).toHaveText(
+    "Improves on Winter GardenPages match"
+  );
+  await expect(improvesOn("Other pages")).toHaveText(
+    "Improves on Glass OrchardPages look different"
+  );
+  // That is information: the find can still be downloaded.
+  await expect(
+    findCard(page, "Other pages").getByRole("button", { name: /^Download/ })
+  ).toBeEnabled();
   await expect(improvesOn("Several copies")).toHaveText(
     "Improves on Quiet Meadowand 1 more copyCover matches"
   );

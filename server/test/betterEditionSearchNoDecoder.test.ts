@@ -104,7 +104,7 @@ test("without an image decoder the search finds titles, fetches no image and say
   assert.equal(finds.length, 2);
   assert.ok(finds.every((find) => find.ownedCopies[0].match === "title"));
   const note =
-    "Covers were not compared, because H-Tosho could not load its image decoder";
+    "Covers and pages were not compared, because H-Tosho could not load its image decoder";
   assert.ok(
     lines.includes(`${note}: Could not load the sharp module`),
     lines.join("\n")

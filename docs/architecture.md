@@ -1216,22 +1216,47 @@ behaviour is documented in the [README](../README.md) and the
   - Images: `services/imageComparison.ts` owns comparing images, and the
     search knows nothing of hashes. `openImageComparison(signal)` loads `sharp`
     once the search starts and returns one search's `ImageComparison`, whose
-    `compare(gallery, archivePaths)` gives a verdict per archive: `cover`,
-    `different` or `not-compared`. `commitQuery()` asks for the verdicts of a
-    query's finds, against the archives in scope that each improves on, before
-    it commits anything. A gallery's cover comes through `fetchCover()`, so
-    the media proxy's hosts, redirect checks, size cap and caches apply, at
-    most four at once per Doujin Provider. The address is the listed cover's,
-    or the smaller one the adapter's optional `smallCoverUrl()` gives (Hitomi's
-    `webpsmallsmalltn` thumbnails). An archive's cover is read with
-    `readCoverImage()`, once per search and only after the gallery's cover was
-    read, two archives at a time. Each image is tried twice. Two images are
-    decoded at once, each on one thread, and none above 100 megapixels. The
-    thresholds and why the last resize step isn't sharp's are in ADR 0002.
-    Covers that differ or can't be compared leave the title match in place.
-    When `sharp` can't load, the search runs on metadata alone, logs why and
-    sets `imagesNotCompared` in its summary, which is not a warning. Following
-    checks and Discover badges never compare images.
+    `compare(gallery, archivePaths)` gives an `ImageVerdict` per archive: what
+    the covers said and, unless they match, what the inside pages said. Each is
+    `same`, `different`, `unclear` (read, but it doesn't tell), `unread` (could
+    not be fetched or read) or `not-offered` (the Doujin Provider lists none).
+    `matchAfter()` turns a verdict into what a find says. `commitQuery()` asks
+    for the verdicts of a query's finds, against the archives in scope that
+    each improves on, before it commits anything. Three modules do the work:
+    - `services/comparedImages.ts` fetches a gallery's images and reads an
+      archive's, each only when asked for and tried twice. A gallery's come
+      through `fetchCover()`, so the media proxy's hosts, redirect checks, size
+      cap and caches apply, at most four at once per Doujin Provider. The
+      cover's address is the listed one, or the smaller one the adapter's
+      optional `smallCoverUrl()` gives. The pages' come from the adapter's
+      optional `getSmallPages(galleryId, signal)`, one request that also gives
+      page sizes where the source states them. Hitomi alone has both
+      (`webpsmallsmalltn` thumbnails). A Doujin Provider without
+      `getSmallPages()` is asked for no page: E-Hentai's count against the
+      account's image quota. An archive's cover is read with
+      `readCoverImage()` and its sampled pages with `withPageImages()`, each
+      once per search, two archives at a time, and only once the gallery's side
+      was read.
+    - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
+      and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
+      by their bytes, whatever they are called, so SVG never reaches the
+      decoder. One image is decoded at a time, on one thread, and none above
+      60 megapixels, or 25 for AVIF, which keeps a decode under about 450 MB.
+    - `services/pageSampling.ts` holds which pages are looked at and what they
+      add up to. Six pages of the Owned Copy, at 10, 25, 40, 55, 70 and 85% of
+      its length, are each looked for near the same position in the gallery,
+      nearest first, as many pages away as the two lengths differ by and one
+      more. Nearly blank pages are skipped, and so is a page that wasn't found
+      while one it could have been failed to load. At least half found is
+      `same`, at most one in six is `different`, and anything else, or fewer
+      than three usable pages, is `unclear`.
+
+    The thresholds, their measurements and why the last resize step isn't
+    sharp's are in ADR 0002. Whatever the images say, the title match stays in
+    place. When `sharp` can't load, the search runs on metadata alone, logs why
+    and sets `imagesNotCompared` in its summary, which is not a warning.
+    Following checks and Discover badges never compare images.
+
   - Finds: once a query is accepted and its images are compared,
     `commitQuery()` puts its results, with the metadata the search returned,
     through the snapshot's checker
@@ -1255,8 +1280,9 @@ behaviour is documented in the [README](../README.md) and the
     Seeing a stored find again updates the row and keeps `found_at` and
     `dismissed_at`; a later search whose scope holds another copy the gallery
     improves on adds that copy. Each copy carries what the match rests on
-    (`match`: `cover` or `title`, worded by `EDITION_MATCH_LABELS`), and the
-    card shows the first copy's. Rows from before images were compared have
+    (`match`: `cover`, `pages`, `pages-different` or `title`, worded by
+    `EDITION_MATCH_LABELS`), and the card shows the first copy's. None of them
+    hides a find or blocks its download. Rows from before images were compared have
     none. A search that couldn't compare a copy, or didn't have it in scope,
     keeps what an earlier search saw; without that the match rests on the
     title. A search cancelled while it compares a query's images stores that

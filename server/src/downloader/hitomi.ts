@@ -21,6 +21,7 @@ import type {
   DoujinSearchResult,
   DoujinSuggestion,
   DoujinSort,
+  SmallPage,
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
@@ -259,12 +260,14 @@ function hitomiImageRef(url: string): HitomiPageRef | null {
   };
 }
 
-/** The small thumbnail (about 100 pixels wide) of the page a compressed-image URL shows; its path never rotates. */
-function smallThumbnailUrl(url: string): string | null {
+/** The small thumbnail (about 100 pixels wide) of a page; its path never rotates. */
+const smallThumbnailUrl = (hash: string) =>
+  `https://tn.${HITOMI_CDN}/webpsmallsmalltn/${hash.slice(-1)}/${hash.slice(-3, -1)}/${hash}.webp`;
+
+/** The small thumbnail of the page a compressed-image URL shows. */
+function smallCoverUrl(url: string): string | null {
   const hash = hitomiImageRef(url)?.hash;
-  return hash
-    ? `https://tn.${HITOMI_CDN}/webpsmallsmalltn/${hash.slice(-1)}/${hash.slice(-3, -1)}/${hash}.webp`
-    : null;
+  return hash ? smallThumbnailUrl(hash) : null;
 }
 
 /**
@@ -1844,7 +1847,22 @@ async function hydrateSearchIds(
 export const hitomiProvider: DoujinProvider = {
   ...descriptorIdentity(hitomiDescriptor),
   meta: { paging: "offset" },
-  smallCoverUrl: smallThumbnailUrl,
+  smallCoverUrl,
+
+  async getSmallPages(
+    galleryId: string,
+    signal?: AbortSignal
+  ): Promise<SmallPage[]> {
+    const { files } = await loadGalleryInfo(galleryId, signal);
+    if (!files?.length)
+      throw new Error(
+        `Could not find any images for Hitomi gallery ${galleryId}.`
+      );
+    return files.map(({ hash, width, height }) => ({
+      url: smallThumbnailUrl(hash),
+      ...(width && height ? { width, height } : {}),
+    }));
+  },
 
   async search(
     query: string,

@@ -14,8 +14,8 @@ function seeded(seed: number): () => number {
 const WIDTH = 720;
 const HEIGHT = 1018;
 
-/** A generated page of coloured shapes; another seed gives another picture. */
-function drawing(seed: number): Buffer {
+/** A generated page of coloured shapes, as SVG; another seed gives another picture. */
+export function drawing(seed: number): Buffer {
   const next = seeded(seed);
   const upTo = (limit: number) => Math.floor(next() * limit);
   const colour = () => `rgb(${upTo(256)},${upTo(256)},${upTo(256)})`;
@@ -41,13 +41,26 @@ export function picture(
     quality = 90,
     width = WIDTH,
   }: {
-    format?: "jpeg" | "png" | "webp" | "avif";
+    format?: "jpeg" | "png" | "webp" | "avif" | "gif";
     quality?: number;
     width?: number;
   } = {}
 ): Promise<Buffer> {
-  return sharp(drawing(seed))
-    .resize({ width })
-    .toFormat(format, { quality })
+  const drawn = sharp(drawing(seed)).resize({ width });
+  // GIF has no quality setting.
+  return (
+    format === "gif" ? drawn.gif() : drawn.toFormat(format, { quality })
+  ).toBuffer();
+}
+
+/** A page with nothing on it but a faint line, whose place `seed` decides: covers and pages left blank. */
+export function nearlyBlank(seed: number): Promise<Buffer> {
+  const y = 100 + ((seed * 131) % (HEIGHT - 200));
+  return sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}"><rect width="100%" height="100%" fill="#fff"/><rect x="60" y="${y}" width="${WIDTH - 120}" height="8" fill="#999"/></svg>`
+    )
+  )
+    .jpeg()
     .toBuffer();
 }
