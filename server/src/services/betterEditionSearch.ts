@@ -21,12 +21,15 @@ import {
   describeLaneSkip,
   describeLaneStop,
   describeLimitReached,
-  isOwnedCopyRefs,
+  IMAGES_NOT_COMPARED,
+  isImprovedCopies,
   LANE_SKIP_REASONS,
   LANE_STOP_REASONS,
   type BetterEditionFind,
   type BetterEditionFindPage,
   type BetterEditionFindView,
+  type EditionMatch,
+  type ImprovedCopy,
   type OwnedCopyRef,
   type BetterEditionSearchLaneStop,
   type BetterEditionSearchProviderSummary,
@@ -86,6 +89,11 @@ import {
   type LibrarySnapshot,
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
+import {
+  openImageComparison,
+  type ImageComparison,
+  type ImageVerdict,
+} from "./imageComparison.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { listSeriesArchives } from "./seriesFiles.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
@@ -549,6 +557,22 @@ function plannedProgress(
 const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
   galleryKey(source, galleryId);
 
+/** Per gallery compared (`keyOf()`), the verdict on each Owned Copy it was compared with, by archive path. */
+type ImageVerdicts = ReadonlyMap<string, ReadonlyMap<string, ImageVerdict>>;
+
+/**
+ * What a match rests on after a search. A search that could not compare the
+ * images learnt nothing about them, so what an earlier one saw still stands.
+ */
+function matchAfter(
+  verdict: ImageVerdict | undefined,
+  before: EditionMatch | undefined
+): EditionMatch {
+  if (verdict === "cover") return "cover";
+  if (verdict === "different") return "title";
+  return before ?? "title";
+}
+
 /**
  * Store a find, or update the stored one. Returns whether the gallery is new.
  *
@@ -556,12 +580,14 @@ const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
  * came across: of the copies the gallery improves on, those in this search's
  * scope, those an earlier search stored, and galleries on record with no
  * archive, which lie in no library. A copy in a library left out of every
- * search therefore never appears among the finds.
+ * search therefore never appears among the finds. Each copy is stored with
+ * what its match rests on.
  */
 function storeFind(
   tx: Tx,
   result: DoujinSearchResult,
   improvesOn: readonly OwnedCopyRef[],
+  verdicts: ReadonlyMap<string, ImageVerdict> | undefined,
   inScope: InScope
 ): boolean {
   const stored = tx
@@ -576,7 +602,20 @@ function storeFind(
     )
     .get();
   const before = stored ? parseJson(stored.ownedCopiesJson) : [];
-  const named = new Set((isOwnedCopyRefs(before) ? before : []).map(keyOf));
+  const named = new Map(
+    (isImprovedCopies(before) ? before : []).map((copy) => [keyOf(copy), copy])
+  );
+  const ownedCopies = improvesOn
+    .filter(
+      (copy) => !copy.path || inScope(copy.path) || named.has(keyOf(copy))
+    )
+    .map((copy): ImprovedCopy => ({
+      ...copy,
+      match: matchAfter(
+        copy.path ? verdicts?.get(copy.path) : undefined,
+        named.get(keyOf(copy))?.match
+      ),
+    }));
   const seen = {
     title: result.title,
     artistsJson: JSON.stringify(result.artists ?? []),
@@ -584,11 +623,7 @@ function storeFind(
     pageCount: searchResultIdentity(result).pageCount ?? null,
     coverUrl: result.coverUrl ?? null,
     url: result.url ?? null,
-    ownedCopiesJson: JSON.stringify(
-      improvesOn.filter(
-        (copy) => !copy.path || inScope(copy.path) || named.has(keyOf(copy))
-      )
-    ),
+    ownedCopiesJson: JSON.stringify(ownedCopies),
   };
   if (stored) {
     tx.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
@@ -608,57 +643,124 @@ function storeFind(
   return true;
 }
 
+/** A result that is a find: a Better Edition of at least one Owned Copy in scope. */
+interface FoundEdition {
+  result: DoujinSearchResult;
+  /** Every Owned Copy the check says it improves on. */
+  improvesOn: OwnedCopyRef[];
+  /** The archives in scope among them. Never empty. */
+  searchedFor: (OwnedCopyRef & { path: string })[];
+}
+
+/** A query's finds, from the Better Edition check's verdicts on its results. */
+function findsAmong(
+  results: readonly DoujinSearchResult[],
+  better: ReadonlyMap<string, BetterEditionOf>,
+  { inScope }: SharedSearch
+): FoundEdition[] {
+  return results.flatMap((result) => {
+    const improvesOn = better.get(keyOf(result))?.ownedCopies ?? [];
+    const searchedFor = improvesOn.flatMap((copy) =>
+      copy.path && inScope(copy.path) ? [{ ...copy, path: copy.path }] : []
+    );
+    return searchedFor.length ? [{ result, improvesOn, searchedFor }] : [];
+  });
+}
+
+/** Compare the images of a query's finds with those of the Owned Copies searched for. */
+async function compareFinds(
+  results: readonly DoujinSearchResult[],
+  search: SharedSearch
+): Promise<ImageVerdicts> {
+  const { images } = search;
+  if (!images) return new Map();
+  const finds = await search.withBetterEditions(
+    results.map(searchResultIdentity),
+    (better) => findsAmong(results, better, search)
+  );
+  return new Map(
+    await Promise.all(
+      finds.map(
+        async ({ result, searchedFor }) =>
+          [
+            keyOf(result),
+            await images.compare(
+              result,
+              searchedFor.map((copy) => copy.path)
+            ),
+          ] as const
+      )
+    )
+  );
+}
+
 /**
- * Commit one accepted query: put its results through the Better Edition
- * check against the search's library snapshot, then store the finds (Better
- * Editions of at least one Owned Copy in scope) and remember the copies the
- * query covered, in one transaction. A query with no finds is remembered all
- * the same; when any write fails, nothing of the query is kept, so the next
- * search sends it again. Resolves to how many finds were not stored before.
+ * Commit one accepted query: compare the images of its finds, put its results
+ * through the Better Edition check against the search's library snapshot, then
+ * store the finds (Better Editions of at least one Owned Copy in scope) and
+ * remember the copies the query covered, in one transaction. A query with no
+ * finds is remembered all the same; when any write fails, nothing of the query
+ * is kept, so the next search sends it again. It also sends again a query
+ * whose images were being compared when the search was cancelled: its finds are
+ * kept, but not remembered as searched, and this throws once they are stored.
+ * Resolves to how many finds were not stored before.
  *
  * The archives the check asks about are looked up on disk first, without
  * blocking; from the check to the commit it is synchronous, so lanes, or
  * queries of one lane, that run side by side never interleave their writes.
  */
-function commitQuery(
+async function commitQuery(
   source: DoujinSource,
   planned: ArtistQuery,
   results: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  return search.withBetterEditions(
+  const verdicts = await compareFinds(results, search);
+  const cutShort = verdicts.size > 0 && search.signal?.aborted === true;
+  const added = await search.withBetterEditions(
     results.map(searchResultIdentity),
-    (better) => storeQuery(source, planned, results, better, search)
+    (better) =>
+      storeQuery(
+        source,
+        cutShort ? null : planned,
+        findsAmong(results, better, search),
+        verdicts,
+        search
+      )
   );
+  if (cutShort) {
+    search.checkCancelled();
+    search.signal?.throwIfAborted();
+  }
+  return added;
 }
 
-/** Store what one query found and remember what it covered (`commitQuery()`). */
+/** Store what one query found and remember what it covered, unless that is null (`commitQuery()`). */
 function storeQuery(
   source: DoujinSource,
-  planned: ArtistQuery,
-  results: readonly DoujinSearchResult[],
-  better: ReadonlyMap<string, BetterEditionOf>,
+  covered: ArtistQuery | null,
+  finds: readonly FoundEdition[],
+  verdicts: ImageVerdicts,
   search: SharedSearch
 ): number {
-  const finds = results.flatMap((result) => {
-    const owned = better.get(keyOf(result));
-    const searchedFor = owned?.ownedCopies.find(
-      (copy) => copy.path && search.inScope(copy.path)
-    );
-    return owned && searchedFor ? [{ result, owned, searchedFor }] : [];
-  });
   const added = getDb().transaction((tx) => {
-    const stored = finds.filter(({ result, owned }) =>
-      storeFind(tx, result, owned.ownedCopies, search.inScope)
+    const stored = finds.filter(({ result, improvesOn }) =>
+      storeFind(
+        tx,
+        result,
+        improvesOn,
+        verdicts.get(keyOf(result)),
+        search.inScope
+      )
     );
-    rememberSearched(tx, source, planned);
+    if (covered) rememberSearched(tx, source, covered);
     return stored;
   });
   if (finds.length) search.wroteFinds = true;
   for (const { result, searchedFor } of added)
     search.log(
       "success",
-      `Better edition found: ${result.title} improves on “${searchedFor.title}”`
+      `Better edition found: ${result.title} improves on “${searchedFor[0].title}”`
     );
   search.newFinds += added.length;
   return added.length;
@@ -669,6 +771,8 @@ interface SharedSearch {
   inScope: InScope;
   /** Better Edition verdicts against the library as the search found it when it started (`LibrarySnapshot`). */
   withBetterEditions: LibrarySnapshot["withBetterEditions"];
+  /** Compares the images of finds and Owned Copies; null when images cannot be read here. */
+  images: ImageComparison | null;
   log: LogFn;
   checkCancelled: () => void;
   signal?: AbortSignal;
@@ -949,6 +1053,23 @@ async function runLane(
   };
 }
 
+/** The search's image comparison, or null when it has to run on metadata alone; the log then says why. */
+async function comparisonFor({
+  signal,
+  log,
+}: BetterEditionSearchOptions): Promise<ImageComparison | null> {
+  try {
+    return await openImageComparison(signal);
+  } catch (error) {
+    // The decoder's message goes on with installation advice, line after line.
+    const [reason] = String(
+      error instanceof Error ? error.message : error
+    ).split("\n", 1);
+    log("warn", `${IMAGES_NOT_COMPARED}: ${reason}`);
+    return null;
+  }
+}
+
 /**
  * Run a Better Edition Search for a scope and store what it finds. The
  * library is scanned and its duplicate checker built once, when the search
@@ -989,6 +1110,7 @@ export async function runBetterEditionSearch(
   const search: SharedSearch = {
     inScope,
     withBetterEditions: library.withBetterEditions,
+    images: await comparisonFor(options),
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
@@ -1039,6 +1161,7 @@ export async function runBetterEditionSearch(
   return {
     providers,
     ...(skipped.length ? { skipped } : {}),
+    ...(search.images ? {} : { imagesNotCompared: true }),
     newFinds: search.newFinds,
     missingMetadata,
   };
@@ -1079,7 +1202,7 @@ function findIdentity(find: BetterEditionFind): GalleryIdentity {
 /** A stored find's row, with the Owned Copies it names, before the archives are looked up. */
 interface StoredFind {
   find: Omit<BetterEditionFind, "ownedCopies">;
-  ownedCopies: OwnedCopyRef[];
+  ownedCopies: ImprovedCopy[];
 }
 
 /**
@@ -1134,7 +1257,7 @@ export async function listBetterEditionFinds(
         url: row.url,
         foundAt: row.foundAt,
       },
-      ownedCopies: isOwnedCopyRefs(copies) ? copies : [],
+      ownedCopies: isImprovedCopies(copies) ? copies : [],
     });
   }
   const disk = asyncDiskLookup();
@@ -1293,7 +1416,7 @@ async function pruneFinds(): Promise<void> {
     const doomed = await mapLimit(rows, FINDS_AT_ONCE, async (row) => {
       if (acquired(row)) return true;
       const stored = parseJson(row.ownedCopiesJson);
-      const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];
+      const ownedCopies = isImprovedCopies(stored) ? stored : [];
       // A copy without an archive never lists a find (`listBetterEditionFinds()`).
       for (const copy of ownedCopies)
         if (copy.path && !(await archiveDeleted(copy.path, storage)))

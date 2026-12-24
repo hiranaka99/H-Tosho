@@ -177,6 +177,10 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
   await expect(
     card.getByText(`Improves on ${fixture.series.ownedTitle}`, { exact: true })
   ).toBeVisible();
+  // The stand-in gallery lists no cover to compare.
+  await expect(
+    card.getByText("Title match only", { exact: true })
+  ).toBeVisible();
   // The list fits a phone: nothing scrolls sideways.
   expect(
     await page.evaluate(
@@ -859,6 +863,68 @@ const findCard = (page: Page, title: string) =>
     .filter({ has: page.getByText(title, { exact: true }) });
 const pager = (page: Page) =>
   page.getByRole("tabpanel").getByRole("navigation", { name: "Pages" });
+
+/** An archive a stand-in find improves on. */
+const copy = (title: string, match?: string) => ({
+  title,
+  source: "library",
+  galleryId: title,
+  path: `/library/${title}.cbz`,
+  ...(match ? { match } : {}),
+});
+
+test("a find's card states what its match with the first Owned Copy rests on", async ({
+  page,
+}) => {
+  await signIn(page);
+  const finds = {
+    "Same cover": [copy("Lantern Keeper", "cover")],
+    "Another cover": [copy("Harbour Light", "title")],
+    "Several copies": [
+      copy("Quiet Meadow", "cover"),
+      copy("Quiet Meadow, scanned", "title"),
+    ],
+    "Earlier find": [copy("Paper Boats")],
+  };
+  await page.route(
+    (url) => url.pathname === "/api/doujin/better-editions",
+    (route) =>
+      route.fulfill({
+        json: {
+          items: Object.entries(finds).map(([title, ownedCopies]) => ({
+            source: "hitomi",
+            galleryId: title,
+            title,
+            artists: ["Stand-in Artist"],
+            language: "english",
+            pageCount: 20,
+            coverUrl: null,
+            url: null,
+            foundAt: "2026-12-01T08:00:00Z",
+            ownedCopies,
+          })),
+          total: 4,
+        },
+      })
+  );
+
+  await page.goto("/downloader?tab=better-editions");
+
+  const improvesOn = (title: string) =>
+    findCard(page, title).locator("[data-improves-on]");
+  await expect(improvesOn("Same cover")).toHaveText(
+    "Improves on Lantern KeeperCover matches"
+  );
+  await expect(improvesOn("Another cover")).toHaveText(
+    "Improves on Harbour LightTitle match only"
+  );
+  await expect(improvesOn("Several copies")).toHaveText(
+    "Improves on Quiet Meadowand 1 more copyCover matches"
+  );
+  await expect(improvesOn("Earlier find")).toHaveText(
+    "Improves on Paper Boats"
+  );
+});
 
 test("switching Discover tabs and back keeps the Better editions view and page", async ({
   page,

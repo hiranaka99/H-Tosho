@@ -61,6 +61,8 @@ const BASE = "https://hitomi.la";
 /** Hitomi's CDN domain: the API, tag index and every image host live under it. */
 export const HITOMI_CDN = "gold-usergeneratedcontent.net";
 const API_BASE = `https://ltn.${HITOMI_CDN}`;
+/** Hosts of full-size images (`a1.`, `w2.`, `3.`, …), whose paths rotate; thumbnail hosts like `tn.` are not among them. */
+export const HITOMI_IMAGE_HOST = /^[aw]?\d*\.gold-usergeneratedcontent\.net$/i;
 // Tag-autocomplete index. GET {TAG_INDEX}/{field}/{c1}/{c2}...json returns an
 // array of [name, count, namespace] triples for the character-prefix query — this
 // is exactly what powers the live site's search dropdown (see search.js).
@@ -248,13 +250,21 @@ function hitomiImageRef(url: string): HitomiPageRef | null {
   } catch {
     return null;
   }
-  if (!parsed.hostname.endsWith(`.${HITOMI_CDN}`)) return null;
+  if (!HITOMI_IMAGE_HOST.test(parsed.hostname)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
   if (!match) return null;
   return {
     hash: match[1].toLowerCase(),
     ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
   };
+}
+
+/** The small thumbnail (about 100 pixels wide) of the page a compressed-image URL shows; its path never rotates. */
+function smallThumbnailUrl(url: string): string | null {
+  const hash = hitomiImageRef(url)?.hash;
+  return hash
+    ? `https://tn.${HITOMI_CDN}/webpsmallsmalltn/${hash.slice(-1)}/${hash.slice(-3, -1)}/${hash}.webp`
+    : null;
 }
 
 /**
@@ -1834,6 +1844,7 @@ async function hydrateSearchIds(
 export const hitomiProvider: DoujinProvider = {
   ...descriptorIdentity(hitomiDescriptor),
   meta: { paging: "offset" },
+  smallCoverUrl: smallThumbnailUrl,
 
   async search(
     query: string,

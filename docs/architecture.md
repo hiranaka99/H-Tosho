@@ -717,7 +717,8 @@ behaviour is documented in the [README](../README.md) and the
   while that table is warm (`routeHitomiImageUrl`), and after a CDN 404
   (`refreshHitomiImageUrl`) tries the cached table first, reloading `gg.js`
   only when that gives the same URL and the table is over 5 seconds old, so a
-  grid of 404s reloads it at most once.
+  grid of 404s reloads it at most once. Only full-size image hosts are
+  rerouted: thumbnails (`tn.`) have a fixed address.
 - Paged-search caches: single-source search pages (`POST /doujin/search` with
   an offset or limit) always go through the Doujin Provider's `searchPage`; a
   provider without it answers 400, never a slice of one capped search. Hitomi
@@ -788,7 +789,8 @@ behaviour is documented in the [README](../README.md) and the
   passes older waiting work at most 4 times, and none follows a cooldown.
   Aborting a waiting request removes it at no cost: `/media` passes the
   browser's abort to `fetchCover`, which cancels an E-Hentai page once nobody
-  waits for it. Every other image is still fetched to the end and cached.
+  waits for it. Every other image is still fetched to the end and cached,
+  unless its caller passes `cancelFetch` (image comparison does).
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are
@@ -1002,7 +1004,8 @@ behaviour is documented in the [README](../README.md) and the
   on new finds (`watched_search_new.better_edition_json`) for the feed, Home
   and Discord. Nothing is replaced or deleted automatically.
 - `services/betterEditionSearch.ts` is the **Better Edition Search** module
-  ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md)). It owns
+  ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md),
+  [ADR 0002](adr/0002-better-edition-search-compares-images.md)). It owns
   candidate selection, grouping by artist, querying, the memory of what was
   searched and the stored finds; the job executor, the routes and the tests
   reach it only through its exported functions:
@@ -1210,8 +1213,28 @@ behaviour is documented in the [README](../README.md) and the
     Leave it alone for changes to the wording of queries, pacing, progress or
     how finds are listed: a rise makes the next search of every library a full
     one, at about six seconds per artist on E-Hentai.
-  - Finds: once a query is accepted, `commitQuery()` puts its results,
-    with the metadata the search returned, through the snapshot's checker
+  - Images: `services/imageComparison.ts` owns comparing images, and the
+    search knows nothing of hashes. `openImageComparison(signal)` loads `sharp`
+    once the search starts and returns one search's `ImageComparison`, whose
+    `compare(gallery, archivePaths)` gives a verdict per archive: `cover`,
+    `different` or `not-compared`. `commitQuery()` asks for the verdicts of a
+    query's finds, against the archives in scope that each improves on, before
+    it commits anything. A gallery's cover comes through `fetchCover()`, so
+    the media proxy's hosts, redirect checks, size cap and caches apply, at
+    most four at once per Doujin Provider. The address is the listed cover's,
+    or the smaller one the adapter's optional `smallCoverUrl()` gives (Hitomi's
+    `webpsmallsmalltn` thumbnails). An archive's cover is read with
+    `readCoverImage()`, once per search and only after the gallery's cover was
+    read, two archives at a time. Each image is tried twice. Two images are
+    decoded at once, each on one thread, and none above 100 megapixels. The
+    thresholds and why the last resize step isn't sharp's are in ADR 0002.
+    Covers that differ or can't be compared leave the title match in place.
+    When `sharp` can't load, the search runs on metadata alone, logs why and
+    sets `imagesNotCompared` in its summary, which is not a warning. Following
+    checks and Discover badges never compare images.
+  - Finds: once a query is accepted and its images are compared,
+    `commitQuery()` puts its results, with the metadata the search returned,
+    through the snapshot's checker
     (`LibrarySnapshot.withBetterEditions()`, the same verdicts as
     `findBetterEditions()`). The archives the check asks about are looked up
     first; the check runs again until it asks about none it has not looked
@@ -1231,7 +1254,14 @@ behaviour is documented in the [README](../README.md) and the
     out of every search is therefore never named by a find (`storeFind()`).
     Seeing a stored find again updates the row and keeps `found_at` and
     `dismissed_at`; a later search whose scope holds another copy the gallery
-    improves on adds that copy.
+    improves on adds that copy. Each copy carries what the match rests on
+    (`match`: `cover` or `title`, worded by `EDITION_MATCH_LABELS`), and the
+    card shows the first copy's. Rows from before images were compared have
+    none. A search that couldn't compare a copy, or didn't have it in scope,
+    keeps what an earlier search saw; without that the match rests on the
+    title. A search cancelled while it compares a query's images stores that
+    query's finds without remembering its copies, so the next search compares
+    them.
   - Summary: the Task's result is a `BetterEditionSearchSummary`
     (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists
     searched, artists skipped as recently searched (`artistsRecentlySearched`,

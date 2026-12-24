@@ -160,6 +160,8 @@ interface GalleryCardProps {
   onOriginSelect?: (searchId: number) => void;
   /** Titles of the Owned Copies this gallery is a Better Edition of (Better editions). */
   improvesOn?: readonly string[];
+  /** What the match with the first of those copies rests on, e.g. "Cover matches"; left out when no search has said. */
+  matchEvidence?: string;
 }
 
 /**
@@ -236,7 +238,11 @@ function sameGalleryCardProps(
     prev.origin?.removed !== next.origin?.removed
   )
     return false;
-  if (!sameTitles(prev.improvesOn, next.improvesOn)) return false;
+  if (
+    prev.matchEvidence !== next.matchEvidence ||
+    !sameTitles(prev.improvesOn, next.improvesOn)
+  )
+    return false;
   const prevReasons = prev.reasons;
   const nextReasons = next.reasons;
   if (prevReasons !== nextReasons) {
@@ -335,6 +341,7 @@ export const GalleryCard = React.memo(function GalleryCard({
   origin,
   onOriginSelect,
   improvesOn,
+  matchEvidence,
 }: GalleryCardProps) {
   const selectMode = selection?.mode === "select",
     selected = selection?.selected ?? false;
@@ -588,6 +595,7 @@ export const GalleryCard = React.memo(function GalleryCard({
                 {improvesOn.length === 2 ? "copy" : "copies"}
               </span>
             )}
+            {matchEvidence && <span className="block">{matchEvidence}</span>}
           </p>
         )}
         <div className="flex min-w-0 items-stretch gap-2">

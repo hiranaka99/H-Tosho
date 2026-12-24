@@ -252,6 +252,7 @@ test("the list returns each find with the Owned Copy it improves on and a public
         source: "library",
         galleryId: lantern,
         path: lantern,
+        match: "title",
       },
     ],
   });
@@ -264,6 +265,7 @@ test("the list returns each find with the Owned Copy it improves on and a public
       source: "library",
       galleryId: harbour,
       path: harbour,
+      match: "title",
     },
   ]);
   // What the module keeps is raw: only the route's reply is made public.
