@@ -86,8 +86,8 @@ const inlineLinkClass = "text-primary underline underline-offset-4";
  * start a search, the search's progress or outcome, then the finds a Better
  * Edition Search stored, each with the Owned Copy it improves on, waiting to
  * be reviewed or dismissed. The Settle tracker refreshes the lists when
- * a search settles and when a download completes. Dismissing or restoring a
- * find changes the cached pages and Home's count at once
+ * a search settles and when a download is queued, fails or completes.
+ * Dismissing or restoring a find changes the cached pages and Home's count at once
  * (`useFindDismissal()`), then reads only the two views and the count again,
  * never the search status.
  */

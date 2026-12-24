@@ -817,9 +817,12 @@ at once.
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the
 gallery is downloaded it leaves the list. The review compares titles, so for a
-find whose title differs from your copy's the download starts without it. The same edition is often found on
-more than one source: when you queue or download one of them, the others leave
-the list too, because you already hold an uncensored edition of that work. A
+find whose title differs from your copy's the download starts without it. The same work is often found on
+more than one source, sometimes under another title: when you queue or download
+one of the finds for a copy, the others leave **Waiting** and **Dismissed** too.
+They come back if that download fails or is cancelled. A find that improves on
+several of your galleries stays until each of them has another find that is
+queued or downloaded, or until you have an uncensored edition under its title. A
 find also leaves the list when the copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
 from the list, and it stays dismissed when a later search finds it again;
 choose **Dismissed** to see those finds and **Restore** one. Nothing is

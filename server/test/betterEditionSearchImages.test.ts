@@ -232,6 +232,7 @@ async function matches(): Promise<Map<string, string | undefined>> {
 
 beforeEach(() => {
   for (const table of [
+    schema.downloadQueue,
     schema.ownedGalleries,
     schema.galleryTags,
     schema.keyValueStore,
@@ -2019,6 +2020,23 @@ test("a find by cover names only copies in the libraries searched, and keeps wha
 
   await run({ scope: libraryScope([1]), searchEverythingAgain: true });
   assert.deepEqual(await matches(), both);
+});
+
+test("queueing a find made by its cover hides the one made by its title, until the download fails", async () => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  answers.nhentai = () => [gallery("nhentai", "901")];
+  await run();
+  const both = await evidence();
+  assert.deepEqual(both, { "hitomi:501": ["pages"], "nhentai:901": ["title"] });
+
+  getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "501", status: "queued" })
+    .run();
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+
+  getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
+  assert.deepEqual(await evidence(), both);
 });
 
 test("a copy found by its cover stays named while a later search can't compare it, and goes once its pages differ", async () => {
