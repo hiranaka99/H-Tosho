@@ -168,6 +168,8 @@ beforeEach(() => {
   for (const source of ["hitomi", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
+      // No images to compare: these tests are about the queries.
+      getSmallPages: undefined,
       async searchPage() {
         return { items: [], total: 0 };
       },

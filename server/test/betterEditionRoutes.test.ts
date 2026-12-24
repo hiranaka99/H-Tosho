@@ -189,6 +189,8 @@ beforeEach(() => {
   for (const source of ["hitomi", "nhentai", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
+      // No images to compare: these tests are about the queries.
+      getSmallPages: undefined,
       async getGallery() {
         throw new Error("A Better Edition Search fetches no gallery page");
       },

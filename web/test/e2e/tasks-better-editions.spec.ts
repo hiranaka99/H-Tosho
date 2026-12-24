@@ -169,6 +169,41 @@ test("a Better Edition Search with failed queries and a stopped Doujin Provider 
   ).toBeVisible();
 });
 
+test("galleries that could not be compared are stated on the Task without asking for attention", async ({
+  page,
+}) => {
+  const counted = {
+    ...search,
+    result: { ...search.result, galleriesNotCompared: 2 },
+  };
+  await page.route("**/api/jobs", (route) =>
+    route.fulfill({ json: [counted] })
+  );
+  await page.route("**/api/jobs/*", (route) =>
+    route.fulfill({ json: { job: counted, logs: [] } })
+  );
+  await page.goto("/jobs");
+
+  await expect(row(page, 410).getByText("2 new finds")).toBeVisible();
+  await expect(row(page, 410).getByText("Completed with warnings")).toHaveCount(
+    0
+  );
+  await expect(
+    page.getByRole("tab", { name: /^Needs attention/ })
+  ).toHaveAttribute("aria-selected", "false");
+  await page
+    .getByRole("button", {
+      name: "View details for task #410: Summer anthology",
+      exact: true,
+    })
+    .click();
+  await expect(
+    taskPanel(page).getByText(
+      "2 galleries could not be fully compared, because images could not be fetched or read"
+    )
+  ).toBeVisible();
+});
+
 test("a running Better Edition Search shows its progress per Doujin Provider on the Task, and a cancelled one says what it found", async ({
   page,
 }) => {

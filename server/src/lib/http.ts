@@ -111,6 +111,13 @@ export async function fetchJson(
   return { status: res.status, data, headers: res.headers };
 }
 
+/** A response body is larger than its reader accepts. */
+export class SizeCapError extends Error {
+  constructor() {
+    super("Response exceeds size cap");
+  }
+}
+
 /** Read a response body into a Buffer, throwing once the byte cap is exceeded. */
 export async function readBodyWithCap(
   res: Response,
@@ -118,7 +125,7 @@ export async function readBodyWithCap(
 ): Promise<Buffer> {
   if (Number(res.headers.get("content-length")) > maxBytes) {
     void res.body?.cancel().catch(() => undefined);
-    throw new Error("Response exceeds size cap");
+    throw new SizeCapError();
   }
   // Test doubles and some fetch polyfills hand back a body without a reader.
   const body = res.body;
@@ -134,7 +141,7 @@ export async function readBodyWithCap(
         received += value.byteLength;
         if (received > maxBytes) {
           void reader.cancel?.().catch(() => undefined);
-          throw new Error("Response exceeds size cap");
+          throw new SizeCapError();
         }
         // Zero-copy view; the single concat below is the only copy.
         chunks.push(
@@ -147,7 +154,7 @@ export async function readBodyWithCap(
     return Buffer.concat(chunks, received);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new Error("Response exceeds size cap");
+  if (buf.length > maxBytes) throw new SizeCapError();
   return buf;
 }
 
