@@ -256,6 +256,7 @@ export async function openPageMeasurer(): Promise<PageMeasurer> {
   const sharp = await loadDecoder();
   return async (bytes) => readSize(openImage(sharp, bytes));
 }
+
 /** How many bits two hashes differ by. */
 function distance(a: bigint, b: bigint): number {
   let bits = 0;

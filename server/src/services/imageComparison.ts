@@ -8,6 +8,7 @@
  * `pageSampling.ts` says which pages to look at and what they add up to
  * (docs/adr/0002-better-edition-search-compares-images.md).
  */
+import { galleryKey } from "../contracts/doujinProviders/index.js";
 import type { PageSize } from "../contracts/pageSize.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
@@ -45,7 +46,7 @@ export type ImageAnswer =
 /** What comparing a gallery's images with an Owned Copy's said. */
 export interface ImageVerdict {
   cover: ImageAnswer;
-  /** Left out when their covers match, which spares looking inside. */
+  /** Left out when the covers settled it, which spares looking inside. */
   pages?: ImageAnswer;
 }
 
@@ -55,24 +56,42 @@ export type { ImageRequests } from "./comparedImages.js";
  * Whether an image that could not be fetched or read kept a comparison from
  * settling. One that failed beside others that settled it did no harm.
  */
-export const isNotCompared = ({ cover, pages }: ImageVerdict): boolean =>
-  cover !== "same" &&
-  pages !== "same" &&
-  pages !== "different" &&
-  (cover === "unread" || pages === "unread");
+export function isNotCompared({ cover, pages }: ImageVerdict): boolean {
+  if (cover === "same") return pages === "unread";
+  return (
+    pages !== "same" &&
+    pages !== "different" &&
+    (cover === "unread" || pages === "unread")
+  );
+}
 
-/** The images of one search: each archive's are read at most once, and none an earlier search knew. */
+/** An Owned Copy to compare a gallery with. */
+export interface ComparedCopy {
+  archivePath: string;
+  /**
+   * Whether the titles already say they are one work. A matching cover then
+   * settles it, and the pages are looked at where the covers don't match.
+   * Otherwise the pages only confirm a matching cover.
+   */
+  titlesMatch: boolean;
+}
+
+/**
+ * The images of one search: each archive's are read at most once, each
+ * gallery's fetched at most once per query, and none an earlier search knew.
+ */
 export interface ImageComparison {
   /**
-   * Compare a gallery with Owned Copies, given by archive path: their covers,
-   * and inside pages where those don't match. An image that cannot be fetched
-   * or read never rejects this. When the search is cancelled there are no
-   * verdicts. How the requests to the Doujin Provider ended is added to
-   * `requests`.
+   * Compare a gallery with Owned Copies: their covers, and inside pages where
+   * those are needed (`ComparedCopy`). The verdicts are by archive path. An
+   * image that cannot be fetched or read never rejects this. When the search
+   * is cancelled there are no verdicts. How the requests to the Doujin
+   * Provider ended is added to `requests`, which stands for one query: a
+   * gallery compared again with the same one is not fetched again.
    */
   compare(
     gallery: ComparedGallery,
-    archivePaths: readonly string[],
+    copies: readonly ComparedCopy[],
     requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
   /**
@@ -138,10 +157,11 @@ async function comparePages(
 
 async function compareImages(
   gallery: GalleryImages,
-  copy: CopyImages
+  copy: CopyImages,
+  titlesMatch: boolean
 ): Promise<ImageVerdict> {
   const cover = await compareCovers(gallery, copy);
-  if (cover === "same") return { cover };
+  if ((cover === "same") === titlesMatch) return { cover };
   return { cover, pages: await comparePages(gallery, copy) };
 }
 
@@ -166,19 +186,29 @@ export async function openImageComparison(
     stampOf,
     signal
   );
+  // A gallery found by its images is asked about again for uncensored copies.
+  const fetchedFor = new WeakMap<ImageRequests, Map<string, GalleryImages>>();
+  const imagesOf = (gallery: ComparedGallery, requests: ImageRequests) => {
+    const known = fetchedFor.get(requests) ?? new Map<string, GalleryImages>();
+    fetchedFor.set(requests, known);
+    const key = galleryKey(gallery.source, gallery.galleryId);
+    const images = known.get(key) ?? galleryImages(gallery, requests);
+    known.set(key, images);
+    return images;
+  };
   const compare: ImageComparison["compare"] = async (
     gallery,
-    archivePaths,
+    copies,
     requests
   ) => {
-    const images = galleryImages(gallery, requests);
+    const images = imagesOf(gallery, requests);
     return new Map(
       await Promise.all(
-        archivePaths.map(
-          async (archivePath) =>
+        copies.map(
+          async ({ archivePath, titlesMatch }) =>
             [
               archivePath,
-              await compareImages(images, copyImages(archivePath)),
+              await compareImages(images, copyImages(archivePath), titlesMatch),
             ] as const
         )
       )
@@ -202,9 +232,9 @@ export async function openImageComparison(
     }
   };
   return {
-    compare: (gallery, archivePaths, requests) =>
+    compare: (gallery, copies, requests) =>
       saved(
-        () => compare(gallery, archivePaths, requests),
+        () => compare(gallery, copies, requests),
         () => new Map()
       ),
     copyPageSize: (archivePath) =>
