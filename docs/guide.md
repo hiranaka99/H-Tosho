@@ -489,14 +489,31 @@ are available. nHentai results use native pages with the full matching count,
 replacing the old 250-result browsing limit.
 
 **Unified search** runs one query on all three sources at once. The shared
-syntax — `artist:`, `group:`, `parody:`, `character:`, `language:` filters,
-quoted phrases, `-` exclusions, and plain keywords — is compiled into each
-provider's native syntax; a filter a source does not support is reported on
-that source's status chip while the search still runs on the other sources.
+syntax — `artist:`, `group:`, `parody:`, `character:`, `language:`, `tag:`,
+`female:` and `male:` filters, quoted phrases, `-` exclusions, and plain
+keywords — is compiled into each provider's native syntax; a filter a source
+does not support is reported on that source's status chip while the search
+still runs on the other sources. A search takes one language; name
+`language:all` for every language.
+
+`tag:"full color"` finds a tag however a source files it, while `female:` and
+`male:` are exact on Hitomi.la and E-Hentai/ExHentai. nHentai doesn't separate
+them, so it matches both and says so beside its name. A filter that only some
+sources offer, such as `mixed:` or `pages:`, is refused with a prompt to search
+a single source.
+
 Punctuation in a pasted title is title text, not syntax: a dash between words
 (`Sword Art - Extra`) excludes nothing, and a colon inside a word (`Re:Zero`)
-is searched as an exact phrase. A filter that only one source offers, such as
-`female:` or `tag:`, is refused with a prompt to search that source on its own.
+is searched as an exact phrase. On Hitomi.la, punctuation around a word
+(`love live!`) and the word "or" are left out of the search, and a query of
+nothing else is not run there. Hitomi.la can't search phrases itself, so
+H-Tosho searches for the words and keeps the galleries that contain the phrase
+in one title, tag, parody, character, artist or circle. A rare phrase can give
+a short or empty page while there is more to check: **Load more** carries on.
+The other sources don't wait for it, so under **Newest** a match found later can
+appear below older cards.
+Following a search with a phrase watches the other sources but not Hitomi.la.
+
 The sort menu next to the search box offers **Newest** (the default) and
 **Popular — today**, **Popular — this week** and **Popular — this month**, the
 popular periods both Hitomi.la and nHentai offer. Each source is asked for the

@@ -114,6 +114,9 @@ export interface DoujinSearchResult {
   url?: string;
   /** When the gallery was uploaded/published, as an ISO 8601 date string. */
   uploadedAt?: string;
+  /** Every title, tag and name a phrase can be in, uncut (see
+   *  `DoujinSearchPageOptions.searchText`). */
+  searchText?: string[];
   /** The artists and tags are still to come from `searchDetails`
    *  (see `DoujinSearchPageOptions.deferMetadata`). */
   detailsPending?: boolean;
@@ -262,6 +265,12 @@ export interface DoujinSearchPageOptions {
    * records a query as having covered its results sets it.
    */
   requireMetadata?: boolean;
+  /**
+   * Give each result its `searchText`, for a caller that checks phrases
+   * itself. A Doujin Provider whose results already carry all of it ignores
+   * this.
+   */
+  searchText?: boolean;
   /**
    * Return results without waiting for metadata that needs another request.
    * Such a result is marked `detailsPending` and has no artists or tags until

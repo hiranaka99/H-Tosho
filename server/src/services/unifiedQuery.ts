@@ -4,23 +4,32 @@
  *
  * Rules (plan P2.1):
  * - Keywords, quoted phrases, and the shared filters (artist, group, parody,
- *   character, language) with `-` exclusions are the supported surface.
+ *   character, language, tag, female, male) with `-` exclusions are the
+ *   supported surface.
  * - A filter that a provider cannot represent WITHOUT widening its query
- *   yields a per-lane `unsupported` state — never a silent drop.
- * - Provider-native operators (tag namespaces, gender scopes, sort directives,
- *   gallery IDs/URLs) belong to native Search, not unified search.
+ *   yields a per-lane `unsupported` state — never a silent drop. The one
+ *   exception is `female:`/`male:` on nHentai, whose tags have no gender: the
+ *   lane runs with a `note` that says so.
+ * - Provider-native operators (other tag namespaces, sort directives, gallery
+ *   IDs/URLs) belong to native Search, not unified search.
  * - A colon that is not part of a filter is title text ("Re:Zero"), searched
  *   as an exact phrase so no provider reads it as a filter.
  */
 
 import type { CommonSearchQuery } from "../contracts/doujin.js";
 import { ehentaiExactTag as exactTag } from "../contracts/doujinProviders/ehentai.js";
-import { hitomiFilterTerm as hitomiTerm } from "../contracts/doujinProviders/hitomi.js";
+import {
+  HITOMI_DEFAULT_LANGUAGE,
+  HITOMI_TAG_NAMESPACES,
+  hitomiDescriptor,
+  hitomiFilterTerm as hitomiTerm,
+} from "../contracts/doujinProviders/hitomi.js";
 import {
   nhentaiLanguageName,
   nhentaiQuoted as quote,
 } from "../contracts/doujinProviders/nhentai.js";
 import { isOneOf } from "../contracts/guards.js";
+import { type PhraseCheck, wordsOf } from "./unifiedPhrases.js";
 
 export const SHARED_FILTERS = [
   "artist",
@@ -28,6 +37,9 @@ export const SHARED_FILTERS = [
   "parody",
   "character",
   "language",
+  "tag",
+  "female",
+  "male",
 ] as const;
 type SharedFilter = (typeof SHARED_FILTERS)[number];
 
@@ -40,17 +52,23 @@ const FILTER_ALIASES_TO_CANONICAL: Record<string, SharedFilter> = {
   parodies: "parody",
   characters: "character",
   languages: "language",
+  tags: "tag",
 };
+
+/** The shared filter a name or one of its other spellings stands for. */
+export function sharedFilter(name: string): SharedFilter | null {
+  const lower = name.toLowerCase();
+  if (isOneOf(SHARED_FILTERS, lower)) return lower;
+  return Object.hasOwn(FILTER_ALIASES_TO_CANONICAL, lower)
+    ? FILTER_ALIASES_TO_CANONICAL[lower]
+    : null;
+}
 
 /**
  * Filters only some Doujin Providers read (with E-Hentai's short forms). They
  * are refused with guidance, so they are never mistaken for title text.
  */
 const PROVIDER_FILTERS = new Set([
-  "tag",
-  "tags",
-  "female",
-  "male",
   "mixed",
   "other",
   "misc",
@@ -135,6 +153,12 @@ export const COMMON_LANGUAGE_NAMES = new Set([
   "vietnamese",
 ]);
 
+/** One spelling per language, so repeating a language is not a second one. */
+function languageKey(value: string): string {
+  const name = value.toLowerCase().replace(/\s+/g, "");
+  return name === "ukranian" ? "ukrainian" : name;
+}
+
 export const MAX_QUERY_LENGTH = 400;
 
 export interface ParsedCommonQuery {
@@ -166,12 +190,7 @@ function readToken(raw: string, quotedValue: boolean): Token {
   const field = /^([a-z_]+):(.*)$/is.exec(value);
   if (field) {
     const alias = field[1].toLowerCase();
-    const namespace =
-      alias in FILTER_ALIASES_TO_CANONICAL
-        ? FILTER_ALIASES_TO_CANONICAL[alias]
-        : isOneOf(SHARED_FILTERS, alias)
-          ? alias
-          : null;
+    const namespace = sharedFilter(alias);
     if (namespace) return { kind: "filter", namespace, value: field[2].trim() };
     // `name:"value"` is filter syntax whatever the name.
     if (quotedValue || PROVIDER_FILTERS.has(alias))
@@ -185,9 +204,6 @@ function readToken(raw: string, quotedValue: boolean): Token {
   if (!word) return { kind: "separator" };
   return { kind: word.includes(":") ? "phrase" : "keyword", value: word };
 }
-
-/** Whether an excluded value is exact text rather than a single keyword. */
-const isExactText = (value: string): boolean => /[\s:]/.test(value);
 
 /** Tokenize raw input into plain terms, quoted phrases, and namespace filters.
  *  Rejects unmatched quotes, provider-only filters, and over-long input. */
@@ -305,16 +321,27 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
   const phrases = terms
     .filter((t) => t.kind === "phrase" && !t.excluded)
     .map((t) => t.value);
-  const filters = terms.flatMap((t) =>
-    t.kind === "filter" && !t.excluded && t.namespace
-      ? [{ namespace: t.namespace, value: t.value }]
-      : []
-  );
+  const languages = new Set<string>();
+  const filters = terms.flatMap((t) => {
+    if (t.kind !== "filter" || t.excluded || !t.namespace) return [];
+    if (t.namespace === "language") {
+      const key = languageKey(t.value);
+      if (languages.has(key)) return [];
+      languages.add(key);
+    }
+    return [{ namespace: t.namespace, value: t.value }];
+  });
+  if (languages.size > 1)
+    return {
+      error:
+        "This search names more than one language. Choose one language, or use language:all for every language.",
+    };
   const exclusions = terms
     .filter((t) => t.excluded)
-    .map((t): { namespace: string | null; value: string } => ({
+    .map((t): CommonSearchQuery["exclusions"][number] => ({
       namespace: t.kind === "filter" ? (t.namespace ?? null) : null,
       value: t.value,
+      ...(t.kind === "phrase" ? { phrase: true } : {}),
     }));
 
   if (
@@ -333,37 +360,105 @@ export interface CompiledLaneQuery {
   query: string;
   /** Lane-level language option, compiled by the provider into its native syntax. */
   language?: string;
+  /** Phrases the Doujin Provider's index can't search: the lane checks its
+   *  results. */
+  phrases?: PhraseCheck;
+  /** Set when the lane runs, but reads a filter more loosely than it is typed. */
+  note?: string;
   /** Set when a shared element cannot be represented without widening. */
   unsupported?: string;
 }
 
+/** A shared filter as Hitomi terms that each match some of its galleries. */
+const hitomiBranches = (namespace: string, value: string): string[] =>
+  namespace === "tag"
+    ? HITOMI_TAG_NAMESPACES.map((area) => hitomiTerm(area, value))
+    : [hitomiTerm(namespace, value)];
+
+/** Punctuation and symbols around a word: Hitomi's index has none there. */
+const AROUND_WORD = /^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu;
+
+/** Hitomi reads a bare `or` as an operator, never as a word. */
+const isHitomiWord = (word: string): boolean =>
+  word !== "" && word.toLowerCase() !== "or";
+
 /** Hitomi: namespace filters use underscored lowercase values; parody maps to
- *  `series`. It can neither search nor exclude exact phrases (lane-level gaps). */
+ *  `series`, and `tag` to an OR group over the lists a tag can be filed
+ *  under. Its index has no phrases, so a phrase is searched by its words
+ *  and the lane checks the results (`phrases`). A search left without words
+ *  is unsupported rather than a list of everything in the language. */
 export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
-  let unsupported: string | undefined;
-  for (const f of q.filters) out.push(hitomiTerm(f.namespace, f.value));
+  const excludedPhrases: string[] = [];
+  for (const f of q.filters)
+    out.push(hitomiBranches(f.namespace, f.value).join(" or "));
   for (const ex of q.exclusions) {
     if (ex.namespace) {
-      out.push(`-${hitomiTerm(ex.namespace, ex.value)}`);
-    } else if (isExactText(ex.value)) {
-      unsupported ??=
-        "Hitomi can't exclude exact phrases, so this search was not run there.";
+      for (const term of hitomiBranches(ex.namespace, ex.value))
+        out.push(`-${term}`);
+    } else if (ex.phrase) {
+      if (wordsOf(ex.value).length) excludedPhrases.push(ex.value);
     } else {
-      out.push(`-${ex.value}`);
+      const word = ex.value.replace(AROUND_WORD, "");
+      if (word) out.push(`-${word}`);
     }
   }
-  if (q.phrases.length) {
-    unsupported ??=
-      "Hitomi cannot search exact phrases, so this search was not run there.";
-  }
-  for (const kw of q.keywords) out.push(kw);
-  return { query: out.join(" "), unsupported };
+  const typed = [
+    ...q.phrases.map(wordsOf),
+    ...q.keywords.map((kw) => [kw.replace(AROUND_WORD, "")]),
+  ].map((words) => words.filter(isHitomiWord));
+  const words = typed.flat();
+  out.push(...words);
+
+  const lostWords = typed.some((kept) => !kept.length);
+  const hasSubject =
+    words.length > 0 || q.filters.some((f) => f.namespace !== "language");
+  if ((lostWords && !hasSubject) || (!out.length && !excludedPhrases.length))
+    return {
+      query: "",
+      unsupported:
+        "Hitomi can't search only punctuation or the word “or”, so this search was not run there.",
+    };
+
+  const phrases: PhraseCheck = {
+    required: q.phrases.filter((phrase) => wordsOf(phrase).length),
+    excluded: excludedPhrases,
+  };
+  // Name the default language when the phrase exclusions left no term, and next
+  // to a number, which Hitomi would open as a gallery ID on its own.
+  const query = out.join(" ");
+  const needsLanguage =
+    !query || hitomiDescriptor.parseGalleryReference(query, { bareId: true });
+  if (needsLanguage) out.push(`language:${HITOMI_DEFAULT_LANGUAGE}`);
+  return {
+    query: out.join(" "),
+    ...(phrases.required.length || phrases.excluded.length ? { phrases } : {}),
+  };
+}
+
+const isGendered = (term: { namespace: string | null }): boolean =>
+  term.namespace === "female" || term.namespace === "male";
+
+const nhentaiNamespace = (namespace: string): string =>
+  isGendered({ namespace }) ? "tag" : namespace;
+
+/** What nHentai makes of a query's `female:` and `male:` filters. */
+function nhentaiGenderNote(q: CommonSearchQuery): string | undefined {
+  const searched = q.filters.some(isGendered);
+  const excluded = q.exclusions.some(isGendered);
+  if (!searched && !excluded) return undefined;
+  const effect = !excluded
+    ? "this matches both"
+    : !searched
+      ? "both are left out"
+      : "searched tags match both and excluded ones leave out both";
+  return `nHentai doesn't separate male and female tags, so ${effect}.`;
 }
 
 /** nHentai: namespaced filters are quoted; languages go by nHentai's language
  *  tag names (`language:"japanese"`). `language:all` passes through as the
- *  nHentai Doujin Provider's "no language restriction" directive. */
+ *  nHentai Doujin Provider's "no language restriction" directive. Its tags
+ *  have no gender, so `female:` and `male:` search the plain tag, with a note. */
 export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let unsupported: string | undefined;
@@ -373,7 +468,7 @@ export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
       out.push(name === "all" ? "language:all" : `language:${quote(name)}`);
       continue;
     }
-    out.push(`${f.namespace}:${quote(f.value)}`);
+    out.push(`${nhentaiNamespace(f.namespace)}:${quote(f.value)}`);
   }
   for (const ex of q.exclusions) {
     if (ex.namespace === "language") {
@@ -388,15 +483,15 @@ export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
     }
     out.push(
       ex.namespace
-        ? `-${ex.namespace}:${quote(ex.value)}`
-        : isExactText(ex.value)
+        ? `-${nhentaiNamespace(ex.namespace)}:${quote(ex.value)}`
+        : ex.phrase
           ? `-${quote(ex.value)}`
           : `-${ex.value}`
     );
   }
   for (const phrase of q.phrases) out.push(quote(phrase));
   for (const kw of q.keywords) out.push(kw);
-  return { query: out.join(" "), unsupported };
+  return { query: out.join(" "), note: nhentaiGenderNote(q), unsupported };
 }
 
 /** E-Hentai: namespace:value pairs, quoted phrases, `-` exclusions.
@@ -420,7 +515,7 @@ export function compileEhentai(q: CommonSearchQuery): CompiledLaneQuery {
       out.push(`-${ex.namespace}:${exactTag(ex.value)}`);
     } else {
       out.push(
-        `-${isExactText(ex.value) ? `"` + ex.value.replace(/"/g, "") + '"' : ex.value}`
+        `-${ex.phrase ? `"` + ex.value.replace(/"/g, "") + '"' : ex.value}`
       );
     }
   }
