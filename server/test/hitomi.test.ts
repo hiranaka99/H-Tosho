@@ -460,6 +460,41 @@ test("a gallery with no pages, one that is gone, and a cancelled request give no
   release();
 });
 
+test("every tag of a Hitomi gallery is listed with one request, and one that is gone is told from an outage", async (t) => {
+  const names = Array.from({ length: 45 }, (_, index) => `tag ${index + 1}`);
+  const answering = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = answering;
+  });
+  let sent = 0;
+  let body = `var galleryinfo = ${JSON.stringify({
+    tags: [...names, "uncensored"].map((tag) => ({ tag })),
+  })}`;
+  let status = 200;
+  globalThis.fetch = async () => {
+    sent++;
+    return new Response(body, { status });
+  };
+  assert.deepEqual(await hitomiProvider.getGalleryTags!("101"), [
+    ...names,
+    "uncensored",
+  ]);
+  assert.equal(sent, 1);
+
+  body = "var galleryinfo = {}";
+  await assert.rejects(
+    hitomiProvider.getGalleryTags!("101"),
+    (error) => !(error instanceof ImagesGoneError)
+  );
+  for (const [code, expected] of [
+    [404, ImagesGoneError],
+    [503, HttpStatusError],
+  ] as const) {
+    status = code;
+    await assert.rejects(hitomiProvider.getGalleryTags!("101"), expected);
+  }
+});
+
 // Every accepted link shape is covered by the descriptor contract suite; these
 // check that lookup and search take the direct path for an ID and for a link.
 for (const input of [

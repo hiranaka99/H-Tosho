@@ -4,7 +4,7 @@ import { getDb, isDbInTransaction, schema } from "../db/index.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
-import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
@@ -25,7 +25,11 @@ import {
   galleryReferencesInText,
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
-import { onArchiveChange, readComicInfoAndImageCount } from "../lib/cbz.js";
+import {
+  onArchiveChange,
+  readComicInfo,
+  readComicInfoAndImageCount,
+} from "../lib/cbz.js";
 import { canonicalPathAsync, pathContains } from "../lib/paths.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
@@ -42,17 +46,30 @@ import {
   PART_MARKER,
   readTitleParts,
   shareTitlePart,
+  tagEdition,
   titleVariants,
   withoutCensorshipLabels,
   type CensorshipEdition,
+  type StatedEdition,
   type TitleParts,
 } from "./unifiedTitle.js";
+import {
+  cutOffGallery,
+  downloadedArchives,
+  isCutOffSource,
+  isStatedEdition,
+  keepStatedEdition,
+  statedEdition,
+  uncheckedRecords,
+  type CutOffGallery,
+  type DownloadedArchives,
+} from "./statedEditions.js";
+import { createBackoff } from "../lib/backoff.js";
 import { deleteOldest } from "../lib/collections.js";
 import { similarity } from "../match/normalize.js";
 import {
   errnoCode,
   hasFields,
-  isOneOf,
   isStringArray,
   parseJson,
   readField,
@@ -147,8 +164,6 @@ async function resolvePreparedGallery<T>(
 
 type GalleryKeyed = { source: string; galleryId: string };
 
-const GALLERY_EDITIONS = ["uncensored", "censored"] as const;
-
 /** A stored gallery identity; a malformed row throws, and callers skip it. */
 function parseGalleryIdentity(json: string): GalleryIdentity {
   return validGalleryIdentity(parseJson(json));
@@ -177,7 +192,8 @@ function validGalleryIdentity(value: unknown): GalleryIdentity {
     stamp = read("stamp"),
     storedSourceKeys = read("sourceKeys"),
     tags = read("tags"),
-    edition = read("edition");
+    edition = read("edition"),
+    cutOffKey = read("cutOffFrom");
   return {
     source: value.source,
     galleryId: value.galleryId,
@@ -195,7 +211,10 @@ function validGalleryIdentity(value: unknown): GalleryIdentity {
       ? { sourceKeys: [...storedSourceKeys] }
       : {}),
     ...(isStringArray(tags) ? { tags: [...tags] } : {}),
-    ...(isOneOf(GALLERY_EDITIONS, edition) ? { edition } : {}),
+    ...(isStatedEdition(edition) ? { edition } : {}),
+    ...(cutOffKey === null || typeof cutOffKey === "string"
+      ? { cutOffFrom: cutOffKey }
+      : {}),
   };
 }
 
@@ -215,7 +234,13 @@ export interface GalleryIdentity {
   /** Source tags of an incoming gallery; only their censorship edition is retained when stored. */
   tags?: string[];
   /** Censorship edition stated by tags (title labels are read separately). */
-  edition?: "uncensored" | "censored";
+  edition?: StatedEdition;
+  /**
+   * The gallery (`<source>:<id>`) an archive was downloaded from when the tag
+   * stating its edition may have been cut off (`cutOffGallery()`); null when it
+   * wasn't. Absent on an archive last read before H-Tosho looked for that.
+   */
+  cutOffFrom?: string | null;
 }
 
 /** Unknown or invalid provider counts stay absent rather than reading as zero pages. */
@@ -579,15 +604,6 @@ export function duplicateReasons(
 /** Censorship edition of a gallery, from its titles and any tag-stated edition. */
 export function galleryEdition(identity: GalleryIdentity): CensorshipEdition {
   return keySets(identity).computedEdition;
-}
-
-function tagEdition(
-  tags: readonly string[] | undefined
-): GalleryIdentity["edition"] {
-  const edition = censorshipEdition([], tags ?? []);
-  return edition === "uncensored" || edition === "censored"
-    ? edition
-    : undefined;
 }
 
 /**
@@ -1034,7 +1050,8 @@ function saveLibraryScan(
 ): void {
   const index = getStoredIndex();
   const updated = new Map<string, StoredEntry>();
-  for (const identity of identities) {
+  for (const read of identities) {
+    const identity = withStatedEdition(read);
     const key = storeKey(identity);
     const json = JSON.stringify(identity);
     if (index.entries.get(key)?.json !== json)
@@ -1148,6 +1165,10 @@ export function invalidateDuplicateLibrary(): void {
   invalidateBetterEditionFinds();
 }
 
+/** Tells whether an archive changed since it was read. v5 also reads the censorship edition stated by ComicInfo Tags. */
+const archiveStamp = ({ mtimeMs, size }: fs.Stats): string =>
+  `v5:${mtimeMs}:${size}`;
+
 /** Incrementally record a newly completed archive without forcing a full library directory rescan. */
 export async function noteDownloadedArchive(
   filePath: string,
@@ -1168,7 +1189,7 @@ export async function noteDownloadedArchive(
     invalidateDuplicateArchive(abs);
     return;
   }
-  const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
+  const stamp = archiveStamp(stat);
   const artists = (gallery.artists ?? [])
     .map((artist) => artist.trim())
     .filter(Boolean);
@@ -1199,6 +1220,8 @@ export async function noteDownloadedArchive(
     stamp,
     sourceKeys: keys,
     ...(edition ? { edition } : {}),
+    // Downloads keep the tag that states an edition however many there are.
+    cutOffFrom: null,
   });
   availableFiles.add(abs);
   changedArchives.delete(abs);
@@ -1375,6 +1398,7 @@ async function scanLibrary(
         if (identity.path && !changedArchives.has(identity.path))
           previous.set(identity.path, identity);
     const nextUntagged = new Map(affected ? [] : untaggedStamps);
+    const downloads = downloadedArchives();
     const seenArchiveFiles = new Set(files);
     const changed = await mapLimit([...seenArchiveFiles], 48, async (file) => {
       try {
@@ -1387,8 +1411,7 @@ async function scanLibrary(
           return null;
         }
         const stat = await fs.promises.stat(file);
-        // v5 also reads the censorship edition stated by ComicInfo Tags.
-        const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
+        const stamp = archiveStamp(stat);
         if (previous.get(file)?.stamp === stamp) {
           nextUntagged.delete(file);
           return null;
@@ -1450,7 +1473,7 @@ async function scanLibrary(
             )
             .trim();
           const edition = tagEdition((fields.Tags ?? "").split(","));
-          updatedIdentities.set(file, {
+          const identity: GalleryIdentity = {
             source: "library",
             galleryId: file,
             path: file,
@@ -1462,7 +1485,9 @@ async function scanLibrary(
             stamp,
             sourceKeys: keys,
             ...(edition ? { edition } : {}),
-          });
+          };
+          identity.cutOffFrom = await cutOffFrom(identity, fields, downloads);
+          updatedIdentities.set(file, identity);
         } catch {
           files.delete(file);
           failed.add(file);
@@ -1800,7 +1825,9 @@ export async function snapshotLibrary(): Promise<LibrarySnapshot> {
  * Ownership and tag profiles, held in memory.
  *
  * Both tables have one writer, recordGalleryTags in the recommendations
- * module, which calls noteGalleryTagsRecorded after its writes commit. Rows
+ * module, which calls noteGalleryTagsRecorded after its writes commit. A
+ * profile also takes the edition kept in gallery_editions, whose one writer,
+ * noteFullTagList, refreshes it. Rows
  * written any other way (legacy-database migration, tests) are only seen
  * after the database is reopened: a new handle drops both copies, and the next
  * check loads them again. Profiles keep the table's row order, which is the
@@ -1812,6 +1839,8 @@ interface TagRow {
   title: string | null;
   artistsJson: string;
   language: string | null;
+  /** What a check of its full tag list found (`gallery_editions`). */
+  edition: string | null;
 }
 let heldFor: ReturnType<typeof getDb> | null = null;
 let ownedKeys: Set<string> | null = null;
@@ -1854,7 +1883,19 @@ const TAG_ROW = {
   title: schema.galleryTags.title,
   artistsJson: schema.galleryTags.artistsJson,
   language: schema.galleryTags.language,
+  edition: schema.galleryEditions.edition,
 };
+const tagRows = (db: ReturnType<typeof getDb>) =>
+  db
+    .select(TAG_ROW)
+    .from(schema.galleryTags)
+    .leftJoin(
+      schema.galleryEditions,
+      and(
+        eq(schema.galleryEditions.source, schema.galleryTags.source),
+        eq(schema.galleryEditions.galleryId, schema.galleryTags.galleryId)
+      )
+    );
 /** A row's comparable identity, or null when its artists are unreadable. */
 function tagProfile(row: TagRow): GalleryIdentity | null {
   try {
@@ -1864,13 +1905,16 @@ function tagProfile(row: TagRow): GalleryIdentity | null {
       !artists.every((artist): artist is string => typeof artist === "string")
     )
       return null;
-    return {
-      source: row.source,
-      galleryId: row.galleryId,
-      title: row.title ?? "",
-      artists,
-      language: row.language,
-    };
+    return withEdition(
+      {
+        source: row.source,
+        galleryId: row.galleryId,
+        title: row.title ?? "",
+        artists,
+        language: row.language,
+      },
+      row.edition
+    );
   } catch {
     return null;
   }
@@ -1897,7 +1941,10 @@ function galleryTagIndex(): TagIndex {
       byGallery: new Map(),
       profiles: new Map(),
     };
-    for (const row of db.select(TAG_ROW).from(schema.galleryTags).all())
+    // In the table's own order, whatever order the join would choose.
+    for (const row of tagRows(db)
+      .orderBy(sql`${schema.galleryTags}.rowid`)
+      .all())
       setTagProfile(tagIndex, row);
   }
   return tagIndex;
@@ -1924,15 +1971,19 @@ export function noteGalleryTagsRecorded(
   galleryId: string,
   { owned }: { owned: boolean }
 ): void {
-  const db = heldDb();
+  heldDb();
   const key = identityKey({ source, galleryId });
   if (owned) ownedKeys?.add(key);
   // An owned gallery, or a held copy of its work, is never listed as a find.
   invalidateBetterEditionFinds();
+  refreshTagProfile(source, galleryId);
+}
+
+/** Read a gallery's row again into the held tag profiles, once those are loaded. */
+function refreshTagProfile(source: string, galleryId: string): void {
+  const db = heldDb();
   if (!tagIndex) return;
-  const row = db
-    .select(TAG_ROW)
-    .from(schema.galleryTags)
+  const row = tagRows(db)
     .where(
       and(
         eq(schema.galleryTags.source, source),
@@ -1941,6 +1992,177 @@ export function noteGalleryTagsRecorded(
     )
     .get();
   if (row) setTagProfile(tagIndex, row);
+}
+
+/* ---------------------------------------------------------------------------
+ * Editions whose tag was cut off from an earlier download.
+ *
+ * `statedEditions.ts` keeps what the full tag list of a gallery states. Here
+ * it becomes the edition of that gallery's Owned Copies: of an archive when it
+ * is read, and of every copy already held when the answer arrives. Only a copy
+ * that states no edition itself takes it.
+ * ------------------------------------------------------------------------- */
+
+const isUnmarked = (identity: GalleryIdentity): boolean =>
+  galleryEdition(identity) === "unmarked";
+
+function withEdition(
+  identity: GalleryIdentity,
+  edition: string | null | undefined
+): GalleryIdentity {
+  return isStatedEdition(edition) && isUnmarked(identity)
+    ? { ...identity, edition }
+    : identity;
+}
+
+/** The gallery an archive's `cutOffFrom` names. */
+function cutOffRef(identity: GalleryIdentity): CutOffGallery | null {
+  const [source, galleryId] = identity.cutOffFrom?.split(":") ?? [];
+  return galleryId && isCutOffSource(source) ? { source, galleryId } : null;
+}
+
+/** An archive just read, with the edition its gallery was found to state before. */
+function withStatedEdition(identity: GalleryIdentity): GalleryIdentity {
+  const from = cutOffRef(identity);
+  return from
+    ? withEdition(identity, statedEdition(from.source, from.galleryId))
+    : identity;
+}
+
+async function cutOffFrom(
+  identity: GalleryIdentity,
+  comicInfo: { Tags?: string; Web?: string },
+  downloads: DownloadedArchives
+): Promise<string | null> {
+  if (!identity.path || !isUnmarked(identity)) return null;
+  const gallery = await cutOffGallery(
+    identity.path,
+    comicInfo,
+    filenameReference(identity.path),
+    downloads
+  );
+  return gallery && galleryKey(gallery.source, gallery.galleryId);
+}
+
+/** Archives that could not be read below, by path: gone, changed since the scan, or on a share that is away. */
+const unreadEarlier = createBackoff({
+  baseMs: 60 * 60_000,
+  maxMs: 24 * 60 * 60_000,
+});
+
+/**
+ * Look at archives that were last read before H-Tosho noted `cutOffFrom`, at
+ * most `limit` at a time, so an update needs no new scan of the whole library.
+ * Only the unmarked ones that may come from an affected download are opened.
+ */
+export async function readEarlierArchives(
+  limit: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const downloads = downloadedArchives();
+  const earlier: { key: string; file: string; stamp: string }[] = [];
+  for (const [key, { identity }] of getStoredIndex().entries) {
+    if (earlier.length >= limit) break;
+    const { path: file, stamp, cutOffFrom: noted, sourceKeys: keys } = identity;
+    if (
+      !file ||
+      !stamp ||
+      noted !== undefined ||
+      !isUnmarked(identity) ||
+      unreadEarlier.waiting(file)
+    )
+      continue;
+    if (
+      keys?.some((from) => isCutOffSource(from.split(":")[0])) ||
+      downloads.mayHold(file)
+    )
+      earlier.push({ key, file, stamp });
+  }
+  await mapLimit(earlier, 2, async ({ key, file, stamp }) => {
+    signal?.throwIfAborted();
+    try {
+      const stat = await fs.promises.stat(file);
+      const read = getStoredIndex().entries.get(key)?.identity;
+      if (!read || stamp !== archiveStamp(stat))
+        throw new Error("The archive changed since it was scanned");
+      const { fields } = parseComicInfo((await readComicInfo(file)) ?? "");
+      const from = await cutOffFrom(read, fields, downloads);
+      signal?.throwIfAborted();
+      // A scan may have read the archive again meanwhile.
+      const identity = getStoredIndex().entries.get(key)?.identity;
+      if (identity?.stamp !== stamp || identity.cutOffFrom !== undefined)
+        return;
+      const noted = withStatedEdition({ ...identity, cutOffFrom: from });
+      saveIdentity(noted);
+      if (noted.edition) invalidateBetterEditionFinds();
+    } catch {
+      signal?.throwIfAborted();
+      unreadEarlier.failed(file);
+    }
+  });
+}
+
+/**
+ * The galleries of the Owned Copies whose edition may have been cut off, each
+ * once, without those already checked. An archive counts for itself; the record
+ * of a download only while no archive of the gallery states an edition.
+ */
+export function uncheckedCutOffGalleries(): CutOffGallery[] {
+  const index = getStoredIndex();
+  const owned = ownedGalleryKeys();
+  const found = new Map<string, CutOffGallery>();
+  for (const { identity } of index.entries.values()) {
+    const from = cutOffRef(identity);
+    if (!from || !isUnmarked(identity)) continue;
+    const key = galleryKey(from.source, from.galleryId);
+    if (
+      !found.has(key) &&
+      statedEdition(from.source, from.galleryId) === undefined
+    )
+      found.set(key, from);
+  }
+  for (const record of uncheckedRecords()) {
+    const key = galleryKey(record.source, record.galleryId);
+    const copies = [
+      ...(index.byGallery.get(key) ?? []),
+      ...(index.bySourceKey.get(key) ?? []),
+    ];
+    if (owned.has(key) && copies.every(isUnmarked)) found.set(key, record);
+  }
+  return [...found.values()];
+}
+
+/**
+ * A gallery's full tag list was read: remember the edition it states, and give
+ * it to every copy of the gallery that states none itself. Says whether it
+ * states one.
+ */
+export function noteFullTagList(
+  gallery: CutOffGallery,
+  tags: readonly string[]
+): boolean {
+  const edition = tagEdition(tags);
+  keepStatedEdition(gallery, edition ?? null);
+  if (!edition) return false;
+  const key = galleryKey(gallery.source, gallery.galleryId);
+  const index = getStoredIndex();
+  const copies = [...index.entries.values()]
+    .map(({ identity }) => identity)
+    .filter(
+      (identity) =>
+        identity.cutOffFrom === key ||
+        (!identity.path && identityKey(identity) === key)
+    );
+  for (const copy of copies) saveIdentity(withEdition(copy, edition));
+  refreshTagProfile(gallery.source, gallery.galleryId);
+  invalidateBetterEditionFinds();
+  return true;
+}
+
+/** Whether an archive, as last read, is an uncensored Owned Copy. */
+export function isUncensoredArchive(file: string): boolean {
+  const copy = getStoredIndex().entries.get(FILE_KEY_PREFIX + file)?.identity;
+  return copy !== undefined && galleryEdition(copy) === "uncensored";
 }
 
 type DuplicateCheck = Pick<LibraryInspection, "reports" | "warnings">;

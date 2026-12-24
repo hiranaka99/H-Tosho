@@ -505,6 +505,81 @@ test("after nHentai refuses a page check its details, only page checks stop aski
   assert.equal(detailRequests(), 3);
 });
 
+const tag = (type: string, name: string) => ({ type, name });
+
+test("a refused tag check leaves page checks going, and none is sent while those are refused", async (t) => {
+  const pause = nhentaiRateLimits.imagePauseMs;
+  t.after(() => {
+    nhentaiRateLimits.imagePauseMs = pause;
+  });
+  nhentaiRateLimits.imagePauseMs = 200;
+  // What an earlier test was refused lapses first.
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  let status = 429;
+  handler = (url) =>
+    url.includes("/api/v2/cdn")
+      ? jsonResponse(CDN)
+      : jsonResponse(status === 200 ? galleryDetailPayload() : {}, status);
+  await assert.rejects(
+    nhentaiProvider.getGalleryTags!("123"),
+    ImagesRefusedError
+  );
+  status = 200;
+  assert.ok((await nhentaiProvider.getSmallPages!("123")).length > 0);
+
+  status = 429;
+  await assert.rejects(
+    nhentaiProvider.getSmallPages!("123"),
+    ImagesRefusedError
+  );
+  const sent = detailRequests();
+  await assert.rejects(
+    nhentaiProvider.getGalleryTags!("123"),
+    ImagesRefusedError
+  );
+  assert.equal(detailRequests(), sent);
+});
+
+test("every tag of an nHentai gallery is listed with one request, and one that is gone is told from an outage", async (t) => {
+  const pause = nhentaiRateLimits.imagePauseMs;
+  t.after(() => {
+    nhentaiRateLimits.imagePauseMs = pause;
+  });
+  nhentaiRateLimits.imagePauseMs = 0;
+  const names = Array.from({ length: 45 }, (_, index) => `tag ${index + 1}`);
+  handler = () =>
+    jsonResponse({
+      ...(galleryDetailPayload() as object),
+      tags: [
+        tag("artist", "Censored"),
+        ...names.map((name) => tag("tag", name)),
+        tag("tag", "uncensored"),
+      ],
+    });
+  assert.deepEqual(await nhentaiProvider.getGalleryTags!("123"), [
+    ...names,
+    "uncensored",
+  ]);
+  assert.equal(requests.length, 1);
+
+  for (const [status, expected] of [
+    [404, ImagesGoneError],
+    [429, ImagesRefusedError],
+    [503, /HTTP 503/],
+  ] as const) {
+    requests.length = 0;
+    handler = () => jsonResponse({}, status);
+    await assert.rejects(nhentaiProvider.getGalleryTags!("123"), expected);
+    assert.equal(requests.length, 1, "asked once, whoever checks tries later");
+  }
+  // An answer that lists no tags at all says nothing about the gallery.
+  handler = () => jsonResponse({ id: 123 });
+  await assert.rejects(
+    nhentaiProvider.getGalleryTags!("123"),
+    (error) => !(error instanceof ImagesGoneError)
+  );
+});
+
 test("page URLs use the first image server with same-quality alternates as fallbacks", async () => {
   handler = (url) => {
     if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);

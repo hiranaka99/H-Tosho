@@ -84,6 +84,7 @@ import {
   asyncDiskLookup,
   galleryEdition,
   heldEditionKeys,
+  isUncensoredArchive,
   languageKey,
   ownedGalleryKeys,
   rememberDuplicateLibraryRoots,
@@ -1589,10 +1590,10 @@ interface StoredFind {
  * Copies it improves on that still exist: those waiting to be reviewed, newest
  * first, or those the user dismissed, latest dismissal first. In either view a
  * find is left out once its gallery is owned or downloaded, once none of the
- * archives it improves on exist any more, while another copy of its work
- * is held in the same or an uncensored edition, as its title
- * (`heldEditionKeys()`) or a search's image comparison says, and
- * while each of those archives has another find that is owned, downloaded or
+ * archives it improves on exist any more, once one of them is known to be
+ * uncensored itself, while another copy of its work is held in the same or an
+ * uncensored edition, as its title (`heldEditionKeys()`) or a search's image
+ * comparison says, and while each of those archives has another find that is owned, downloaded or
  * queued (`archivesTaken()`), which needs no matching title: the same work
  * found on a second Doujin Provider is no Better Edition any more
  * once the first one is downloaded.
@@ -1677,7 +1678,11 @@ export async function listBetterEditionFinds(
       const others = taken.get(pathKey(file));
       return others !== undefined && (others.size > 1 || !others.has(key));
     };
-    return held.has(key) || ownedCopies.every(hasAnother)
+    // A copy that was found to be uncensored since is not improved on.
+    const nowUncensored = ownedCopies.some(
+      ({ path: file }) => file && isUncensoredArchive(file)
+    );
+    return held.has(key) || nowUncensored || ownedCopies.every(hasAnother)
       ? []
       : [{ ...find, ownedCopies }];
   });

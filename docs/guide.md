@@ -12,7 +12,8 @@ that already has an account keeps the features on and skips the question.
 
 Change your answer under **Settings → Sources → Doujinshi features**.
 Until you turn them on, H-Tosho skips background recommendations, cover
-preloading, Following checks and Better Edition Searches. Matching your
+preloading, Following checks, checks of earlier downloads and Better Edition
+Searches. Matching your
 Kavita series against AniList, MangaDex or MyAnimeList works either way.
 
 With the features off, Home shows matches, provider updates and recent
@@ -401,6 +402,15 @@ existing copy is never replaced or deleted. Following finds that are better
 editions are counted on Home and called out in Discord notifications. To look
 for better editions of what you already own, see
 [Find better editions](#find-better-editions).
+
+Older versions kept only the first 40 tags of a Hitomi or nHentai download, so
+some uncensored galleries lost the tag that says so and looked unmarked.
+H-Tosho finds those downloads by itself and asks their source once for the full
+tag list, a few galleries at a time in the background. When the list states an
+edition, your copy counts as that edition from then on, and better editions
+found for a copy that turns out to be uncensored leave the list. A large library
+can take a day or more. Your files and Kavita are not changed, so the missing tag
+does not appear there.
 
 These are metadata matches, not image comparisons; only a Better Edition Search
 compares covers and pages, and finds works under another title by them. Known differences in language or page count stay separate;

@@ -31,11 +31,14 @@ import { mapLimit } from "../lib/http.js";
 import {
   closestOwnedCopy,
   linkGalleryToArchive,
+  noteFullTagList,
   noteGalleryTagsRecorded,
   searchLibraryArchives,
   unlinkGalleryFromArchive,
   type LibraryArchiveSearchResult,
 } from "./galleryDuplicates.js";
+import { isCutOffSource } from "./statedEditions.js";
+import { GALLERY_TAG_LIMIT } from "../downloader/util.js";
 import {
   getDownloaderSettings,
   getRecommendationSettings,
@@ -291,6 +294,10 @@ function persistGalleryTags(
       .onConflictDoNothing()
       .run();
     noteGalleryTagsRecorded(source, gallery.galleryId, { owned: true });
+    // Resolved just now, with any tag that states an edition: an older copy of
+    // the gallery may have lost it, and this one needs no check.
+    if (isCutOffSource(source) && tags.length >= GALLERY_TAG_LIMIT)
+      noteFullTagList({ source, galleryId: gallery.galleryId }, gallery.tags);
     if (invalidate) invalidateTasteInputs();
   } catch (err) {
     if (tagged)

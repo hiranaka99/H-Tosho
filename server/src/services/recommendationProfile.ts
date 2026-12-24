@@ -1,5 +1,6 @@
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { createBackoff } from "../lib/backoff.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery, DoujinSearchResult } from "../downloader/types.js";
 import { type DoujinSource, parseDoujinSource } from "../contracts/doujin.js";
@@ -23,12 +24,10 @@ import { readField } from "../contracts/guards.js";
 
 const BACKFILL_LIMIT = 25;
 /** Unreachable (deleted/404) galleries back off from one hour, doubling to a week. */
-const BACKFILL_RETRY_BASE_MS = 60 * 60_000;
-const BACKFILL_RETRY_MAX_MS = 7 * 24 * 60 * 60_000;
-const backfillFailures = new Map<
-  string,
-  { failures: number; retryAt: number }
->();
+const backfillFailures = createBackoff({
+  baseMs: 60 * 60_000,
+  maxMs: 7 * 24 * 60 * 60_000,
+});
 
 /**
  * Structural/meta Hitomi tags that appear on the majority of galleries and
@@ -989,10 +988,7 @@ async function backfillMissingTags(
   // strand large legacy libraries forever once any ten galleries were tagged.
   // Galleries in backoff are skipped, so the batch over-fetches by their count
   // to keep them from occupying every slot.
-  const now = Date.now();
-  const backingOff = new Set<string>();
-  for (const [key, entry] of backfillFailures)
-    if (entry.retryAt > now) backingOff.add(key);
+  const backingOff = backfillFailures.keysWaiting();
   const completed = db
     .select({
       source: schema.downloadQueue.source,
@@ -1050,19 +1046,11 @@ async function backfillMissingTags(
           try {
             const gallery = await provider.getGallery(row.galleryId);
             persistGalleryTags(source, gallery, false, row.finishedAt);
-            backfillFailures.delete(key);
+            backfillFailures.succeeded(key);
           } catch {
             // Unreachable galleries stay untagged and back off instead of being
             // re-requested on every refresh.
-            const failures = (backfillFailures.get(key)?.failures ?? 0) + 1;
-            const delay = Math.min(
-              BACKFILL_RETRY_MAX_MS,
-              BACKFILL_RETRY_BASE_MS * 2 ** (failures - 1)
-            );
-            backfillFailures.set(key, {
-              failures,
-              retryAt: Date.now() + delay,
-            });
+            backfillFailures.failed(key);
           }
         })
       );
