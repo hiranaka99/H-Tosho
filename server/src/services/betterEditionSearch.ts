@@ -594,6 +594,12 @@ type ComparedResults = ReadonlyMap<string, ComparedResult>;
 /** The typical page sizes of Owned Copies, by archive path; those not read are left out. */
 type CopyPageSizes = ReadonlyMap<string, PageSize>;
 
+/** What images say about one query's results and the Owned Copies its finds improve on. */
+interface QueryImages {
+  compared: ComparedResults;
+  copySizes: CopyPageSizes;
+}
+
 /** Whether an answer rests on no image at all, so it says nothing about what an earlier search saw. */
 const sawNothing = (answer: ImageAnswer | undefined) =>
   answer === "unread" || answer === "not-offered";
@@ -703,11 +709,11 @@ function markOwnedUncensored(
 function storeFind(
   tx: Tx,
   { result, improvesOn }: FoundEdition,
-  verdicts: ReadonlyMap<string, ImageVerdict> | undefined,
-  copySizes: CopyPageSizes,
+  { compared, copySizes }: QueryImages,
   search: SharedSearch
 ): boolean {
   const gallery = searchResultIdentity(result);
+  const verdicts = compared.get(keyOf(result))?.verdicts;
   const stored = tx
     .select({
       id: findsTable.id,
@@ -1025,8 +1031,7 @@ async function commitQuery(
         cutShort || imagesUnavailable ? null : planned,
         results,
         findsAmong(results, found, compared, search),
-        compared,
-        copySizes,
+        { compared, copySizes },
         search
       )
   );
@@ -1058,22 +1063,13 @@ function storeQuery(
   covered: ArtistQuery | null,
   results: readonly DoujinSearchResult[],
   finds: readonly FoundEdition[],
-  compared: ComparedResults,
-  copySizes: CopyPageSizes,
+  images: QueryImages,
   search: SharedSearch
 ): number {
   const added = getDb().transaction((tx) => {
-    const stored = finds.filter((find) =>
-      storeFind(
-        tx,
-        find,
-        compared.get(keyOf(find.result))?.verdicts,
-        copySizes,
-        search
-      )
-    );
+    const stored = finds.filter((find) => storeFind(tx, find, images, search));
     for (const result of results) {
-      const owned = compared.get(keyOf(result))?.ownedUncensored;
+      const owned = images.compared.get(keyOf(result))?.ownedUncensored;
       if (owned?.length && markOwnedUncensored(tx, result, owned))
         search.wroteFinds = true;
     }
