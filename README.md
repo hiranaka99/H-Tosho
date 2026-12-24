@@ -102,8 +102,9 @@ volumes:
   - /srv/books/doujinshi:/mnt/downloads
 ```
 
-Deleting a series, applying a title that rewrites ComicInfo, and uploading a
-cover from an archive's first page require access to the exact series folder.
+Deleting a series or one of its files, applying a title that rewrites ComicInfo,
+and uploading a cover from an archive's first page require access to the exact
+series folder.
 When Kavita and H-Tosho use different paths, open **Settings → Kavita → Kavita
 library folders** and enter H-Tosho's path to the same folder (for example,
 `/mnt/manga` for Kavita's `/media/Manga`). Restore access to the mounted folder

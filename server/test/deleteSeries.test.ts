@@ -12,6 +12,9 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
+const { parseJobCommand } = await import("../src/contracts/jobs.js");
+const { api } = await import("../src/routes/api/archives.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { lookupLibraryMatches, findOwnedWorkKeys } =
   await import("../src/services/galleryDuplicates.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
@@ -20,6 +23,7 @@ const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
 
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+Object.assign(kavitaScanTiming, { pollMs: 5, graceMs: 40, settleMs: 1 });
 const originalFetch = globalThis.fetch;
 
 afterEach(() => {
@@ -46,11 +50,11 @@ function makeSeriesFolder(
   return dir;
 }
 
-function makeJob(seriesId: number): Job {
+function makeJob(seriesId: number, file?: string): Job {
   return {
     id: 1,
-    type: "delete-series",
-    payload: { seriesId },
+    type: file === undefined ? "delete-series" : "delete-archive",
+    payload: { seriesId, ...(file === undefined ? {} : { path: file }) },
     status: "running",
     progressCurrent: 0,
     progressTotal: 0,
@@ -65,7 +69,9 @@ function makeJob(seriesId: number): Job {
 
 function fakeKavita(
   series: { id: number; libraryId: number; name: string; folderPath: string },
-  folders = [LIBRARY_ROOT]
+  folders = [LIBRARY_ROOT],
+  /** The files Kavita records, read on every request; null once it dropped the series. */
+  recorded: () => string[] | null = () => []
 ) {
   const requests: string[] = [];
   const fetchMock = (async (input: unknown) => {
@@ -81,6 +87,15 @@ function fakeKavita(
         },
       ]);
     }
+    if (url.includes("/api/Search/chapters-by-series")) {
+      const files = recorded();
+      return files
+        ? Response.json(
+            files.map((filePath, i) => ({ id: i + 1, files: [{ filePath }] }))
+          )
+        : new Response(null, { status: 401 });
+    }
+    if (/task/i.test(url)) return Response.json(false);
     if (url.includes(`/api/Series/${series.id}`)) {
       return Response.json(series);
     }
@@ -312,4 +327,274 @@ test("delete-series trusts the library folders Kavita reports at delete time, no
 
   await assert.rejects(runJob(makeJob(12), () => {}));
   assert.ok(fs.existsSync(path.join(dir, "Chapter 1.cbz")));
+});
+
+/** The .cbz files on disk under `dir`, as Kavita records them once it has scanned. */
+const onDisk = (dir: string) => () =>
+  fs.readdirSync(dir).map((name) => path.join(dir, name));
+
+const forwardSlashes = (value: string) => value.replaceAll("\\", "/");
+
+/** What the picker is offered for a series. */
+async function offered(seriesId: number, query = "") {
+  const response = await api.request(
+    `/cbz/series/${seriesId}/deletion${query}`
+  );
+  assert.equal(response.status, 200);
+  return (await response.json()) as {
+    dir: string | null;
+    reason: string | null;
+    files: { path: string; name: string }[];
+    unlisted: number;
+    onlyFile: boolean;
+  };
+}
+
+test("delete-archive removes only the chosen file and rescans the series", async () => {
+  const dir = makeSeriesFolder("One file", 3);
+  const file = path.join(dir, "Chapter 2.cbz");
+  fs.writeFileSync(
+    file,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(
+          "<ComicInfo><Title>One file</Title><Artist>Sample</Artist></ComicInfo>"
+        ),
+      },
+    ])
+  );
+  const { requests, fetchMock } = fakeKavita(
+    { id: 20, libraryId: 7, name: "One file", folderPath: dir },
+    [LIBRARY_ROOT],
+    onDisk(dir)
+  );
+  globalThis.fetch = fetchMock;
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: LIBRARY_ROOT,
+  });
+  const items = [
+    {
+      source: "nhentai",
+      galleryId: "20",
+      title: "One file",
+      artists: ["Sample"],
+    },
+  ];
+  assert.equal(
+    (await lookupLibraryMatches(items)).reports[0].matches[0].path,
+    file
+  );
+
+  assert.deepEqual(await runJob(makeJob(20, file), () => {}), { deleted: 1 });
+  assert.deepEqual(fs.readdirSync(dir).toSorted(), [
+    "Chapter 1.cbz",
+    "Chapter 3.cbz",
+  ]);
+  assert.deepEqual((await lookupLibraryMatches(items)).reports[0].matches, []);
+  assert.ok(requests.some((u) => u.includes("/api/Series/scan")));
+  assert.ok(!requests.some((u) => u.includes("/api/Library/scan")));
+});
+
+test("delete-archive keeps to the series' own files in a folder several series share", async () => {
+  const dir = makeSeriesFolder("Artist", 2);
+  const own = path.join(dir, "Chapter 1.cbz");
+  const other = path.join(dir, "Chapter 2.cbz");
+  const { requests, fetchMock } = fakeKavita(
+    { id: 21, libraryId: 7, name: "Work A", folderPath: dir },
+    [LIBRARY_ROOT],
+    () => [own].filter((file) => fs.existsSync(file))
+  );
+  globalThis.fetch = fetchMock;
+
+  const picker = await offered(21);
+  assert.deepEqual(picker.files, [{ path: own, name: "Chapter 1.cbz" }]);
+  assert.equal(picker.unlisted, 1);
+  assert.equal(picker.onlyFile, true);
+  await assert.rejects(
+    runJob(makeJob(21, other), () => {}),
+    /not listed under this series/
+  );
+  assert.ok(!requests.some((u) => u.includes("/scan")));
+
+  assert.deepEqual(await runJob(makeJob(21, own), () => {}), { deleted: 1 });
+  assert.deepEqual(fs.readdirSync(dir), ["Chapter 2.cbz"]);
+  assert.ok(
+    requests.some((u) => u.includes("/api/Library/scan?libraryId=7")),
+    "the emptied series needs a library scan, whatever else the folder holds"
+  );
+});
+
+test("delete-archive settles when Kavita no longer answers for the emptied series", async () => {
+  const dir = makeSeriesFolder("Last file", 1);
+  const file = path.join(dir, "Chapter 1.cbz");
+  globalThis.fetch = fakeKavita(
+    { id: 22, libraryId: 7, name: "Last file", folderPath: dir },
+    [LIBRARY_ROOT],
+    () => (fs.existsSync(file) ? [file] : null)
+  ).fetchMock;
+
+  assert.deepEqual(await runJob(makeJob(22, file), () => {}), { deleted: 1 });
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("delete-archive waits for Kavita's scan, and says so when Kavita still lists the file", async () => {
+  const dir = makeSeriesFolder("Slow scan", 2);
+  const files = onDisk(dir)();
+  let reads = 0;
+  const series = {
+    id: 23,
+    libraryId: 7,
+    name: "Slow scan",
+    folderPath: dir,
+  };
+  globalThis.fetch = fakeKavita(series, [LIBRARY_ROOT], () =>
+    // Read once before the deletion, then until the scan has caught up.
+    ++reads > 3 ? onDisk(dir)() : files
+  ).fetchMock;
+  // Long enough that only Kavita dropping the file can end the wait.
+  const { graceMs } = kavitaScanTiming;
+  kavitaScanTiming.graceMs = 30_000;
+  try {
+    assert.deepEqual(await runJob(makeJob(23, files[0]), () => {}), {
+      deleted: 1,
+    });
+  } finally {
+    kavitaScanTiming.graceMs = graceMs;
+  }
+  assert.ok(reads > 3);
+
+  globalThis.fetch = fakeKavita(series, [LIBRARY_ROOT], () => files).fetchMock;
+  assert.deepEqual(await runJob(makeJob(23, files[1]), () => {}), {
+    deleted: 1,
+    rescanPending: true,
+  });
+});
+
+test("the only file is claimed only when nothing else Kavita records is left", async () => {
+  const dir = makeSeriesFolder("Partial", 1);
+  const own = path.join(dir, "Chapter 1.cbz");
+  const series = { id: 24, libraryId: 7, name: "Partial", folderPath: dir };
+  const epub = path.join(dir, "Volume 2.epub");
+  fs.writeFileSync(epub, "book");
+  for (const [other, onlyFile] of [
+    [epub, false],
+    // Deleted earlier; Kavita has not scanned since.
+    [path.join(dir, "Chapter 9.cbz"), true],
+    // In a library folder H-Tosho cannot check.
+    [path.join(dataDir, "Not mounted", "Chapter 2.cbz"), false],
+  ] as const) {
+    globalThis.fetch = fakeKavita(series, [LIBRARY_ROOT], () => [
+      own,
+      other,
+    ]).fetchMock;
+    const picker = await offered(24);
+    assert.equal(picker.onlyFile, onlyFile, other);
+    assert.equal(picker.files.length, 1);
+  }
+});
+
+test("the picker names files inside the series folder and offers only what the Task accepts", async () => {
+  const dir = makeSeriesFolder("Nested", 0);
+  const volume = makeSeriesFolder(path.join("Nested", "Vol 1"), 1);
+  const file = path.join(volume, "Chapter 1.cbz");
+  globalThis.fetch = fakeKavita(
+    { id: 25, libraryId: 7, name: "Nested", folderPath: forwardSlashes(dir) },
+    [LIBRARY_ROOT],
+    () => [forwardSlashes(file)]
+  ).fetchMock;
+  assert.deepEqual((await offered(25)).files, [
+    { path: file, name: path.join("Vol 1", "Chapter 1.cbz") },
+  ]);
+  assert.deepEqual((await offered(25, "?files=false")).files, []);
+
+  // A folder the read-only listing would guess in the download directory.
+  const downloads = path.join(dataDir, "Guess", "Manga");
+  makeSeriesFolder("Guessed", 1, downloads);
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+  });
+  const remote = path.join(dataDir, "Elsewhere", "Manga");
+  globalThis.fetch = fakeKavita(
+    {
+      id: 26,
+      libraryId: 7,
+      name: "Guessed",
+      folderPath: path.join(remote, "Guessed"),
+    },
+    [remote]
+  ).fetchMock;
+  const listing = await api.request("/cbz/series/26?chapters=false");
+  assert.equal(((await listing.json()) as { files: string[] }).files.length, 1);
+  const guessed = await offered(26);
+  assert.equal(guessed.dir, null);
+  assert.match(guessed.reason ?? "", /Library Path Mapping/);
+});
+
+test("nothing is deleted from a library root or outside the library's folders", async () => {
+  fs.mkdirSync(LIBRARY_ROOT, { recursive: true });
+  const loose = path.join(LIBRARY_ROOT, "loose.cbz");
+  fs.writeFileSync(
+    loose,
+    buildZip([{ name: "001.jpg", data: Buffer.from("x") }])
+  );
+  const dir = makeSeriesFolder("Outside", 1, SECONDARY_ROOT);
+  const outside = path.join(dir, "Chapter 1.cbz");
+  for (const [folderPath, file] of [
+    [LIBRARY_ROOT, loose],
+    [dir, outside],
+  ]) {
+    globalThis.fetch = fakeKavita(
+      { id: 27, libraryId: 7, name: "Refused", folderPath },
+      [LIBRARY_ROOT],
+      () => [file]
+    ).fetchMock;
+    assert.equal((await offered(27)).dir, null);
+    await assert.rejects(
+      runJob(makeJob(27, file), () => {}),
+      /not strictly inside a known library root/
+    );
+    assert.ok(fs.existsSync(file));
+  }
+});
+
+test("delete-archive refuses files that are not the series' archives", async () => {
+  const dir = makeSeriesFolder("Mine", 1);
+  const other = path.join(makeSeriesFolder("Theirs", 1), "Chapter 1.cbz");
+  const notes = path.join(dir, "notes.txt");
+  fs.writeFileSync(notes, "keep");
+  const { requests, fetchMock } = fakeKavita(
+    { id: 28, libraryId: 7, name: "Mine", folderPath: dir },
+    [LIBRARY_ROOT],
+    onDisk(dir)
+  );
+  globalThis.fetch = fetchMock;
+
+  for (const file of [
+    other,
+    notes,
+    `${dir}/../Theirs/Chapter 1.cbz`,
+    path.join(dir, "Chapter 9.cbz"),
+  ])
+    await assert.rejects(
+      runJob(makeJob(28, file), () => {}),
+      /not one of this series' archives/
+    );
+  assert.ok(fs.existsSync(other));
+  assert.ok(fs.existsSync(notes));
+  assert.ok(fs.existsSync(path.join(dir, "Chapter 1.cbz")));
+  assert.ok(!requests.some((u) => u.includes("/scan")));
+});
+
+test("delete-archive needs a series and a path", () => {
+  assert.throws(
+    () => parseJobCommand("delete-archive", { path: "/library/a.cbz" }),
+    /seriesId required/
+  );
+  assert.throws(
+    () => parseJobCommand("delete-archive", { seriesId: 1 }),
+    /path required/
+  );
 });

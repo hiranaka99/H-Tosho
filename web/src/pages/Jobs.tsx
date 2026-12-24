@@ -16,6 +16,7 @@ import {
   Download,
   Eye,
   FilePen,
+  FileX,
   ListChecks,
   Merge,
   RefreshCw,
@@ -173,6 +174,7 @@ const JOB_GLYPH: Record<string, LucideIcon> = {
   "edit-comicinfo": FilePen,
   "merge-series": Merge,
   "delete-series": Trash2,
+  "delete-archive": FileX,
   "find-better-editions": Search,
 };
 
@@ -422,6 +424,7 @@ const JOB_PURPOSE: Record<string, string> = {
   "merge-series":
     "Move archives into one series folder and update chapter metadata",
   "delete-series": "Delete the series folder and request a Kavita rescan",
+  "delete-archive": "Delete the selected archive and request a Kavita rescan",
   "find-better-editions":
     "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
 };
@@ -530,10 +533,14 @@ function jobOutcome(job: Job): string {
     const summary = readBetterEditionSearchSummary(result);
     if (summary) parts.push(...describeBetterEditionSearch(summary));
   } else if (
-    job.type === "delete-series" &&
+    (job.type === "delete-series" || job.type === "delete-archive") &&
     typeof result.deleted === "number"
   ) {
-    parts.push(`${result.deleted} archives deleted`);
+    parts.push(
+      `${result.deleted} ${result.deleted === 1 ? "archive" : "archives"} deleted`
+    );
+    if (result.rescanPending === true)
+      parts.push("Kavita lists the file until its next scan has run");
   } else if (
     job.type === "edit-comicinfo" &&
     typeof result.processed === "number"
@@ -653,7 +660,10 @@ function jobSummary(job: Job): string | null {
     const summary = readBetterEditionSearchSummary(result);
     return summary ? newFindsLabel(summary.newFinds) : null;
   }
-  if (job.type === "delete-series" && typeof result.deleted === "number")
+  if (
+    (job.type === "delete-series" || job.type === "delete-archive") &&
+    typeof result.deleted === "number"
+  )
     return `${result.deleted} ${result.deleted === 1 ? "archive" : "archives"} deleted`;
   if (job.type === "merge-series" && typeof result.processed === "number") {
     return `${result.processed} ${result.processed === 1 ? "archive" : "archives"} merged${typeof result.failed === "number" && result.failed > 0 ? ` · ${result.failed} failed` : ""}`;

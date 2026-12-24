@@ -1259,6 +1259,12 @@ export async function resolveExistingFileAsync(
   }
 }
 
+/** Permanently delete one archive and tell the indexes that knew it. */
+export async function deleteArchive(file: string): Promise<void> {
+  await fs.promises.unlink(file);
+  archiveChanged(file);
+}
+
 /**
  * Async listCbzFiles: same traversal, depth bound and ordering, with up to
  * four directory reads in flight. `directoryErrors` names which unreadable
