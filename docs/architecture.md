@@ -980,7 +980,10 @@ behaviour is documented in the [README](../README.md) and the
   `unifiedTitle.ts`). Bracketed labels are removed, and the title is split at
   `|` or at a spaced `-`, `–`, `—`, `~` or `:`. The shared part needs at least
   six letters or digits and must name a work, not only a part, a release or the
-  artist. Both titles must hold the same numbers in the same order and name the
+  artist. When each title also has a part of its own, the shared part must be a
+  whole side of a `|`, which stands between two names of one work: "A | B"
+  matches "A | C", but "A - B" and "A - C" may be two stories of a series and
+  stay apart. Both titles must hold the same numbers in the same order and name the
   same parts: a chapter, volume, sequel, extra or arc ("Yuki Hen") on one side
   only keeps them apart. A part that only an alternate title names counts too.
   Labels that say nothing about the part, such as "(C97)", are not compared,

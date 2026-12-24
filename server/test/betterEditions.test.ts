@@ -633,6 +633,7 @@ test("a title in two parts matches a copy named after either part, whichever sep
     "Moth and Flame [Uncensored]",
     "Ga to Honoo - Uncensored",
     "Ga to Honoo | The Flame's Moth (Uncensored)",
+    "Ga to Honoo - Moth and Flame|The Flame's Moth (Uncensored)",
   ].map((title, index) => ({
     ...upload(String(100 + index), title),
     pageCount: 20,
@@ -656,6 +657,38 @@ test("a title in two parts matches a copy named after either part, whichever sep
       ({ matches }) => matches.length === 1 && matches[0].betterEdition
     ),
     "The Discover badge agrees"
+  );
+});
+
+/** Whether a decensored upload is a Better Edition of a copy a page longer. */
+const improves = (found: string, owned: string) =>
+  betterEditionReasons(
+    identity(`${found} (Decensored)`),
+    identity(owned, { galleryId: "1", pageCount: 21 })
+  ).length > 0;
+
+test("two titles that each add a part of their own match only on a side of a pipe", () => {
+  assert.ok(improves(`${minato} | ${harbour}`, `${minato} | The Pier Lamp`));
+  assert.ok(improves(`${minato} - The Pier Lamp`, `${minato} | ${harbour}`));
+  const story = `${minato} - Summer Tide`;
+  assert.ok(improves(`${story} | ${harbour}`, `${story} | The Pier Lamp`));
+  assert.ok(improves(`${story} | ${harbour}`, story));
+  for (const separator of ["-", "–", "—", "~", ":"])
+    assert.equal(
+      improves(
+        `${minato} ${separator} Summer Tide`,
+        `${minato} ${separator} Winter Fog`
+      ),
+      false,
+      `Two stories of one series, set apart by ${separator}`
+    );
+  assert.equal(
+    improves(
+      `${minato} - Summer Tide | ${harbour}`,
+      `${minato} - Winter Fog | The Pier Lamp`
+    ),
+    false,
+    "The shared part is only half of a side"
   );
 });
 

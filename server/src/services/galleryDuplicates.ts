@@ -406,7 +406,11 @@ function indexTitleKeys(identity: GalleryIdentity): ReadonlySet<string> {
   return new Set([
     ...keySets(identity).index,
     ...keySets(unlabelled).index,
-    ...titleParts(unlabelled).flatMap(({ whole, parts }) => [whole, ...parts]),
+    ...titleParts(unlabelled).flatMap(({ whole, parts, names }) => [
+      whole,
+      ...parts,
+      ...names,
+    ]),
   ]);
 }
 

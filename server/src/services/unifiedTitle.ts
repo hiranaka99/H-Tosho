@@ -644,6 +644,8 @@ export interface TitleParts {
   whole: string;
   /** Its parts, compacted; empty when the title has no separator. */
   parts: ReadonlySet<string>;
+  /** The whole sides of a "|": each names the work by itself. */
+  names: ReadonlySet<string>;
   /** The numbers it names, in order, and its part names; "" for none. */
   place: string;
 }
@@ -667,20 +669,23 @@ export function readTitleParts(
   const { name } = readTitle(title, { credits, language, tags: [] });
   const bare = withoutLabels(name);
   const parts = bare.split(PART_SEPARATOR);
-  const names = new Set(credits.map(compact));
+  const credited = new Set(credits.map(compact));
+  const naming = (sides: readonly string[]) =>
+    new Set(
+      sides.length > 1
+        ? sides
+            .filter((side) => !isNameless(side))
+            .map(compact)
+            .filter(
+              (side) => side.length >= MIN_PART_LENGTH && !credited.has(side)
+            )
+        : []
+    );
   const labels = name.match(new RegExp(ANNOTATION, "g")) ?? [];
   return {
     whole: compact(bare),
-    parts: new Set(
-      parts.length > 1
-        ? parts
-            .filter((part) => !isNameless(part))
-            .map(compact)
-            .filter(
-              (part) => part.length >= MIN_PART_LENGTH && !names.has(part)
-            )
-        : []
-    ),
+    parts: naming(parts),
+    names: naming(bare.split("|")),
     place: [
       ...(name.match(/\d+/g) ?? []).map((number) =>
         number.replace(/^0+(?=\d)/, "")
@@ -691,10 +696,16 @@ export function readTitleParts(
   };
 }
 
+/** Whether a side of the first title's "|" is the second title, or a part of it. */
+const namesWork = ({ names }: TitleParts, other: TitleParts): boolean =>
+  [other.whole, ...other.names, ...other.parts].some((name) => names.has(name));
+
 /**
  * Whether two galleries, given each one's titles, share a whole part of a
  * title ("A | B" and "B", or "A - B" and "A | C") and name the same place in a
- * series. A place that only the other titles name counts too: "A | B" with the
+ * series. When each title also has a part of its own, the shared one must be a
+ * side of a "|", which stands between two names of one work: "A - B" and
+ * "A - C" may be two stories of a series. A place that only the other titles name counts too: "A | B" with the
  * alternate title "C 2" is a sequel of "A". For galleries already known to
  * have the same artist, language and length.
  */
@@ -717,7 +728,8 @@ export function shareTitlePart(
         titleA.place === titleB.place &&
         (titleA.parts.has(titleB.whole) ||
           titleB.parts.has(titleA.whole) ||
-          [...titleA.parts].some((part) => titleB.parts.has(part)))
+          namesWork(titleA, titleB) ||
+          namesWork(titleB, titleA))
     )
   );
 }
