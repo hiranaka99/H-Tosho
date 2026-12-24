@@ -351,29 +351,6 @@ test("a gallery's details are asked for only when its pages are needed, and then
   assert.equal(found("901").pageSize, undefined);
 });
 
-test("while nHentai refuses gallery details, title matches are kept and the artist is searched again next time", async () => {
-  await picturedCopy();
-  await listGallery(
-    "901",
-    "The Lantern Keeper [Uncensored]",
-    300,
-    seeds(100, 20)
-  );
-  const answer = details.get("901")!;
-  details.set("901", refused);
-
-  const summary = await runLibrary();
-
-  assert.deepEqual(await evidence(), { "901": ["title"] });
-  assert.equal(summary.galleriesNotCompared, 1);
-  assert.equal(nhentaiSummary(summary)?.failed, undefined);
-  assert.equal(detailsAsked.length, 2, "asked once more and then left alone");
-
-  details.set("901", answer);
-  await runLibrary();
-  assert.deepEqual(await evidence(), { "901": ["pages"] });
-});
-
 test("a gallery whose details are gone, or list no page thumbnails, doesn't make its artist's query repeat", async () => {
   await picturedCopy();
   await listGallery("901", "The Lantern Keeper [Uncensored]", 300, []);
@@ -424,6 +401,78 @@ test("once nHentai refuses an image, none is asked for until a while later, and 
   nhentaiRateLimits.imagePauseMs = 0;
   await runLibrary();
   assert.deepEqual(await evidence(), { "901": ["cover"], "902": ["pages"] });
+});
+
+test("once nHentai refuses gallery details, page checks ask for none until a while later, title matches are kept, and the user's own requests go through", async () => {
+  await picturedCopy();
+  const ids = ["901", "902", "903", "904", "905", "906"];
+  for (const id of ids)
+    await listGallery(
+      id,
+      "The Lantern Keeper [Uncensored]",
+      300,
+      seeds(100, 20)
+    );
+  const answers = new Map(details);
+  for (const id of ids) details.set(id, refused);
+  nhentaiRateLimits.imagePauseMs = 60_000;
+
+  const summary = await runLibrary();
+
+  assert.equal(detailsAsked.length, 1);
+  assert.equal(summary.galleriesNotCompared, ids.length);
+  assert.equal(nhentaiSummary(summary)?.failed, undefined);
+  assert.deepEqual(
+    await evidence(),
+    Object.fromEntries(ids.map((id) => [id, ["title"]]))
+  );
+
+  // The pause outlasts the search, and holds up nobody else.
+  for (const [id, answer] of answers) details.set(id, answer);
+  detailsAsked = [];
+  await runLibrary();
+  assert.deepEqual(detailsAsked, []);
+  assert.equal(
+    (await doujinProviders.nhentai.getGallery("901")).pages.length,
+    20
+  );
+
+  nhentaiRateLimits.imagePauseMs = 0;
+  // The artist wasn't remembered as searched.
+  await runLibrary();
+  assert.deepEqual(
+    await evidence(),
+    Object.fromEntries(ids.map((id) => [id, ["pages"]]))
+  );
+});
+
+test("a gallery the user opens waits for at most one page check", async () => {
+  await picturedCopy();
+  for (const id of ["901", "902", "903", "904", "905"])
+    await listGallery(
+      id,
+      "The Lantern Keeper [Uncensored]",
+      300,
+      seeds(100, 20)
+    );
+  nhentaiRateLimits.intervalMs.gallery = 40;
+  details.set("950", details.get("901")!);
+  let opened: Promise<unknown> | undefined;
+  for (const id of ["901", "902", "903", "904", "905"]) {
+    const answer = details.get(id)!;
+    details.set(id, () => {
+      opened ??= doujinProviders.nhentai.getGallery("950");
+      return answer();
+    });
+  }
+
+  await run();
+  await opened;
+
+  const before = detailsAsked.indexOf("950");
+  // The page check underway when the user asked, and one that was waiting.
+  assert.ok(before >= 1 && before <= 2, detailsAsked.join(", "));
+  assert.equal(detailsAsked.length, 6);
 });
 
 test("nHentai's images are asked for no faster than its limit allows", async () => {

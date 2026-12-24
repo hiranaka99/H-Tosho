@@ -748,7 +748,9 @@ list of finds. What to expect:
   doesn't cause that.
 - nHentai limits how fast images can be requested, so H-Tosho asks for about two
   a second. If nHentai still refuses one, the search goes on by title alone there
-  and compares no nHentai images for 15 minutes. The next search tries the
+  and compares no nHentai images for 15 minutes. If it refuses the details that
+  list a gallery's pages, only covers are compared there for as long. Browsing
+  and downloads go on meanwhile. The next search tries the
   artists this affected again.
 
 E-Hentai/ExHentai has rules of its own:

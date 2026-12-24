@@ -1254,7 +1254,10 @@ behaviour is documented in the [README](../README.md) and the
       the adapter's own throttle (`nhentaiRateLimits.intervalMs.image`, about
       two a second), and after an HTTP 429 (`rate-limited` from `fetchCover()`)
       no image is asked for there for 15 minutes (`imagePauseMs`). Covers and
-      previews a page shows don't wait for it.
+      previews a page shows don't wait for it. nHentai's gallery details are
+      asked for one at a time, so a gallery the user opens waits behind at most
+      one, and after a 429 for the same 15 minutes `getSmallPages()` rejects without
+      asking. Only page checks go by that pause, never browsing or downloads.
     - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
       and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
       by their bytes, whatever they are called, so SVG never reaches the
