@@ -8,9 +8,9 @@ import {
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer } from "../lib/http.js";
+import { fetchBuffer, HttpStatusError, isGone } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
-import { stripTags, toIsoDate } from "./util.js";
+import { keepsTag, stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
 import type {
   DoujinGallery,
@@ -20,10 +20,16 @@ import type {
   DoujinSearchResult,
   DoujinSuggestion,
   DoujinSort,
+  SmallPage,
 } from "./types.js";
-import { descriptorIdentity } from "./types.js";
+import { descriptorIdentity, ImagesGoneError } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
+import {
+  pageSizeOf,
+  typicalPageSize,
+  type PageSize,
+} from "../contracts/pageSize.js";
 
 /**
  * Hitomi.la provider.
@@ -60,6 +66,8 @@ const BASE = "https://hitomi.la";
 /** Hitomi's CDN domain: the API, tag index and every image host live under it. */
 export const HITOMI_CDN = "gold-usergeneratedcontent.net";
 const API_BASE = `https://ltn.${HITOMI_CDN}`;
+/** Hosts of full-size images (`a1.`, `w2.`, `3.`, …), whose paths rotate; thumbnail hosts like `tn.` are not among them. */
+export const HITOMI_IMAGE_HOST = /^[aw]?\d*\.gold-usergeneratedcontent\.net$/i;
 // Tag-autocomplete index. GET {TAG_INDEX}/{field}/{c1}/{c2}...json returns an
 // array of [name, count, namespace] triples for the character-prefix query — this
 // is exactly what powers the live site's search dropdown (see search.js).
@@ -247,13 +255,23 @@ function hitomiImageRef(url: string): HitomiPageRef | null {
   } catch {
     return null;
   }
-  if (!parsed.hostname.endsWith(`.${HITOMI_CDN}`)) return null;
+  if (!HITOMI_IMAGE_HOST.test(parsed.hostname)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
   if (!match) return null;
   return {
     hash: match[1].toLowerCase(),
     ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
   };
+}
+
+/** The small thumbnail (about 100 pixels wide) of a page; its path never rotates. */
+const smallThumbnailUrl = (hash: string) =>
+  `https://tn.${HITOMI_CDN}/webpsmallsmalltn/${hash.slice(-1)}/${hash.slice(-3, -1)}/${hash}.webp`;
+
+/** The small thumbnail of the page a compressed-image URL shows. */
+function smallCoverUrl(url: string): string | null {
+  const hash = hitomiImageRef(url)?.hash;
+  return hash ? smallThumbnailUrl(hash) : null;
 }
 
 /**
@@ -1648,6 +1666,7 @@ interface HitomiSearchDetail {
   tags: string[];
   tagNamespaces: (string | undefined)[];
   pageCount?: number;
+  pageSize?: PageSize;
   uploadedAt?: string;
   url: string;
   cover?: { hash: string; ext: "webp" | "avif" };
@@ -1691,9 +1710,8 @@ function searchDetailFrom(
   const tags: string[] = [];
   const tagNamespaces: (string | undefined)[] = [];
   for (const t of info.tags ?? []) {
-    if (tags.length >= 24) break;
     const name = tagValue(t);
-    if (!name) continue;
+    if (!name || !keepsTag(tags, 24, name)) continue;
     tags.push(name);
     tagNamespaces.push(tagNamespace(t));
   }
@@ -1713,6 +1731,7 @@ function searchDetailFrom(
     tags,
     tagNamespaces,
     pageCount: files.length || undefined,
+    pageSize: typicalPageSize(files),
     uploadedAt: toIsoDate(info.date),
     url: galleryUrlFor(info, id),
     searchText: searchTextFrom(info),
@@ -1770,6 +1789,7 @@ function searchResultFrom(
     ...(detail.groups.length ? { groups: [...detail.groups] } : {}),
     ...(detail.characters.length ? { characters: [...detail.characters] } : {}),
     pageCount: detail.pageCount,
+    ...(detail.pageSize ? { pageSize: { ...detail.pageSize } } : {}),
     url: detail.url,
     uploadedAt: detail.uploadedAt,
   };
@@ -1863,6 +1883,31 @@ async function hydrateSearchIds(
 export const hitomiProvider: DoujinProvider = {
   ...descriptorIdentity(hitomiDescriptor),
   meta: { paging: "offset" },
+  smallCoverUrl,
+
+  async getSmallPages(
+    galleryId: string,
+    signal?: AbortSignal
+  ): Promise<SmallPage[]> {
+    const { files } = await loadGalleryInfo(galleryId, signal).catch(
+      (error: unknown) => {
+        throw error instanceof HttpStatusError && isGone(error.status)
+          ? new ImagesGoneError(`Hitomi has no gallery ${galleryId}.`)
+          : error;
+      }
+    );
+    if (!files?.length)
+      throw new ImagesGoneError(
+        `Could not find any images for Hitomi gallery ${galleryId}.`
+      );
+    return files.map(({ hash, width, height }) => {
+      const pageSize = pageSizeOf(width, height);
+      return {
+        url: smallThumbnailUrl(hash),
+        ...(pageSize ? { pageSize } : {}),
+      };
+    });
+  },
 
   async search(
     query: string,
@@ -2076,9 +2121,8 @@ export const hitomiProvider: DoujinProvider = {
     const tags: string[] = [];
     const tagNamespaces: (string | undefined)[] = [];
     for (const t of info.tags ?? []) {
-      if (tags.length >= 40) break;
       const name = tagValue(t);
-      if (!name) continue;
+      if (!name || !keepsTag(tags, 40, name)) continue;
       tags.push(name);
       tagNamespaces.push(tagNamespace(t));
     }

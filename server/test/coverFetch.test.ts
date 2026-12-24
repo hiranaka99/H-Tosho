@@ -9,7 +9,8 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-cover-fetch-")
 );
 
-const { fetchCover } = await import("../src/downloader/coverFetch.js");
+const { coverCacheSettled, fetchCover } =
+  await import("../src/downloader/coverFetch.js");
 
 const originalFetch = globalThis.fetch;
 
@@ -75,6 +76,25 @@ describe("fetchCover", () => {
     assert.deepEqual(calls, [url]);
   });
 
+  it("leaves an image out of the caches when asked, but serves one that is there", async () => {
+    let fetched = 0;
+    globalThis.fetch = async () => {
+      fetched += 1;
+      return new Response(JPEG, { headers: { "Content-Type": "image/jpeg" } });
+    };
+    const url = "https://t3.nhentai.net/galleries/555/cover.jpg";
+    const load = async (keep: boolean) => {
+      assert.ok((await fetchCover(url, undefined, { keep })).ok);
+      await coverCacheSettled();
+      return fetched;
+    };
+
+    assert.equal(await load(false), 1);
+    assert.equal(await load(false), 2);
+    assert.equal(await load(true), 3);
+    assert.equal(await load(false), 3);
+  });
+
   it("rejects a body over the size cap", async () => {
     globalThis.fetch = async () =>
       new Response(new Uint8Array(20 * 1024 * 1024 + 1), {
@@ -86,7 +106,40 @@ describe("fetchCover", () => {
     );
 
     assert.ok(!result.ok);
+    assert.equal(result.reason, "too-large");
+  });
+
+  it("doesn't take a body that broke off for one over the size cap", async () => {
+    globalThis.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start: (controller) => controller.error(new Error("socket closed")),
+        }),
+        { headers: { "Content-Type": "image/jpeg" } }
+      );
+
+    const result = await fetchCover(
+      "https://t3.nhentai.net/galleries/334/cover.jpg"
+    );
+
+    assert.ok(!result.ok);
     assert.equal(result.reason, "unavailable");
+  });
+
+  it("tells an image that is gone from a host in trouble", async () => {
+    for (const [status, reason] of [
+      [404, "gone"],
+      [410, "gone"],
+      [429, "rate-limited"],
+      [503, "unavailable"],
+    ] as const) {
+      globalThis.fetch = async () => new Response("", { status });
+      const result = await fetchCover(
+        `https://t3.nhentai.net/galleries/${status}/cover.jpg`
+      );
+      assert.ok(!result.ok);
+      assert.equal(result.reason, reason);
+    }
   });
 
   it("rejects a response that is not an image", async () => {

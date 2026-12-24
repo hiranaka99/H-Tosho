@@ -18,15 +18,20 @@ import {
   BETTER_EDITION_RESULT_LIMIT,
   countOf,
   describeArtistsSearched,
+  describeImagesRefused,
+  describeImagesUnavailable,
   describeLaneSkip,
   describeLaneStop,
   describeLimitReached,
-  isOwnedCopyRefs,
+  IMAGES_NOT_COMPARED,
+  isImprovedCopies,
   LANE_SKIP_REASONS,
   LANE_STOP_REASONS,
   type BetterEditionFind,
   type BetterEditionFindPage,
   type BetterEditionFindView,
+  type EditionMatch,
+  type ImprovedCopy,
   type OwnedCopyRef,
   type BetterEditionSearchLaneStop,
   type BetterEditionSearchProviderSummary,
@@ -47,13 +52,17 @@ import {
   galleryKey,
 } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
+import { pageSizeOf, type PageSize } from "../contracts/pageSize.js";
 import { watchNeedsAccount } from "../contracts/watchRules.js";
 import { getDb, schema, type Db } from "../db/index.js";
 import {
   EhentaiUpstreamError,
   type EhentaiFailureKind,
 } from "../downloader/ehentaiClient.js";
-import { completedGalleryKeys } from "../downloader/duplicateTasks.js";
+import {
+  completedGalleryKeys,
+  duplicateTasksByGallery,
+} from "../downloader/duplicateTasks.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type {
   DoujinProvider,
@@ -62,6 +71,7 @@ import type {
 import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
+import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
 import { fileOnDisk, folderHoldsEntries } from "../lib/storageLookups.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
@@ -78,15 +88,31 @@ import {
   ownedGalleryKeys,
   rememberDuplicateLibraryRoots,
   scannedArchivePaths,
+  searchResultIdentity,
   snapshotLibrary,
-  type BetterEditionOf,
+  type BetterEditionVerdicts,
   type GalleryIdentity,
   type LibraryArchives,
   type LibrarySnapshot,
 } from "./galleryDuplicates.js";
+import {
+  matchesByCover,
+  mayMatchByCover,
+  uncensoredCopies,
+} from "./coverMatches.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
+import {
+  isNotCompared,
+  noImageRequests,
+  openImageComparison,
+  type ImageAnswer,
+  type ImageComparison,
+  type ImageRequests,
+  type ImageVerdict,
+} from "./imageComparison.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { listSeriesArchives } from "./seriesFiles.js";
+import { pruneStoredFingerprints } from "./storedFingerprints.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
@@ -298,6 +324,12 @@ interface OwnedCopies {
   missingMetadata: number;
 }
 
+/** Whether a copy is one a Better Edition may improve on: censored, or not marked either way. */
+function isEarlierEdition(copy: GalleryIdentity): boolean {
+  const edition = galleryEdition(copy);
+  return edition === "censored" || edition === "unmarked";
+}
+
 /**
  * The scope's Owned Copies, from the duplicate-library scan. Copies marked
  * uncensored, or with contradictory labels, are left out without comment.
@@ -310,8 +342,7 @@ function ownedCopiesIn(
   const eligible: GalleryIdentity[] = [];
   for (const copy of library.copies) {
     if (!copy.path || !inScope(copy.path)) continue;
-    const edition = galleryEdition(copy);
-    if (edition !== "censored" && edition !== "unmarked") continue;
+    if (!isEarlierEdition(copy)) continue;
     if (!copy.title.trim() || !copy.artists.some(artistKey)) missingMetadata++;
     else eligible.push(copy);
   }
@@ -382,6 +413,15 @@ function planQueries(
 const memoryTable = schema.betterEditionSearched;
 
 /**
+ * The version of the rule that decides what counts as a find. Raise it by one
+ * in every release that lets a search find something it did not find before:
+ * a record made with another version no longer counts, so the next search
+ * covers every copy once more. When to raise it, and when not to, is under
+ * "Memory" in docs/architecture.md.
+ */
+const MATCHING_RULE_VERSION = 2;
+
+/**
  * The copies the memory holds as searched: under `searchedKey()`, the
  * metadata each was searched with.
  */
@@ -398,7 +438,10 @@ const searchedKey = (source: string, archivePath: string, artist: string) =>
 const searchedMetadata = (copy: GalleryIdentity) =>
   JSON.stringify([copy.title, copy.artists, copy.language ?? ""]);
 
-/** What the memory holds for the current Kavita server; an older record no longer counts. */
+/**
+ * What the memory holds for the current Kavita server. A record that is too
+ * old, or was made with another version of the matching rule, does not count.
+ */
 function readMemory(): Memory {
   const oldest = Date.now() - BETTER_EDITION_MEMORY_DAYS * 86_400_000;
   const rows = getDb()
@@ -407,6 +450,7 @@ function readMemory(): Memory {
     .where(
       and(
         eq(memoryTable.connectionKey, connection()),
+        eq(memoryTable.ruleVersion, MATCHING_RULE_VERSION),
         gte(memoryTable.searchedAt, oldest)
       )
     )
@@ -444,15 +488,18 @@ function rememberSearched(
   const searchedAt = Date.now();
   for (const copy of planned.copies) {
     if (copy.path === undefined) continue;
-    const metadataJson = searchedMetadata(copy);
+    const searched = {
+      metadataJson: searchedMetadata(copy),
+      searchedAt,
+      ruleVersion: MATCHING_RULE_VERSION,
+    };
     tx.insert(memoryTable)
       .values({
         connectionKey: connection(),
         source,
         archivePath: copy.path,
         artist,
-        metadataJson,
-        searchedAt,
+        ...searched,
       })
       .onConflictDoUpdate({
         target: [
@@ -461,7 +508,7 @@ function rememberSearched(
           memoryTable.archivePath,
           memoryTable.artist,
         ],
-        set: { metadataJson, searchedAt },
+        set: searched,
       })
       .run();
   }
@@ -528,30 +575,124 @@ function plannedProgress(
       };
 }
 
-/** A search result as the Better Edition check reads it; no gallery page is fetched. */
-function identityOf(result: DoujinSearchResult): GalleryIdentity {
-  return {
-    source: result.source,
-    galleryId: result.galleryId,
-    title: result.title,
-    artists: result.artists ?? [],
-    language: result.language,
-    ...(pageCountOf(result) === null ? {} : { pageCount: result.pageCount }),
-    tags: result.tags ?? [],
-  };
-}
-
-/** A result's page count, or null when the Doujin Provider gave none worth showing. */
-function pageCountOf(result: DoujinSearchResult): number | null {
-  const count = result.pageCount;
-  return typeof count === "number" && Number.isSafeInteger(count) && count > 0
-    ? count
-    : null;
-}
-
 /** The canonical key of a gallery or an Owned Copy: `<source>:<galleryId>`. */
 const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
   galleryKey(source, galleryId);
+
+/** What comparing one result's images said. */
+interface ComparedResult {
+  /** The verdict on each Owned Copy it was compared with, by archive path. */
+  verdicts: ReadonlyMap<string, ImageVerdict>;
+  /** The Owned Copies searched for that it improves on by its images, whatever the titles say. */
+  byCover: CopyInScope[];
+  /** The archives of the uncensored Owned Copies its images show the work of. With any, it is no find at all. */
+  ownedUncensored: string[];
+}
+/** The results compared, by gallery (`keyOf()`). */
+type ComparedResults = ReadonlyMap<string, ComparedResult>;
+
+/** The typical page sizes of Owned Copies, by archive path; those not read are left out. */
+type CopyPageSizes = ReadonlyMap<string, PageSize>;
+
+/** What images say about one query's results and the Owned Copies its finds improve on. */
+interface QueryImages {
+  compared: ComparedResults;
+  copySizes: CopyPageSizes;
+}
+
+/** Whether an answer rests on no image at all, so it says nothing about what an earlier search saw. */
+const sawNothing = (answer: ImageAnswer | undefined) =>
+  answer === "unread" || answer === "not-offered";
+
+/**
+ * What a match rests on after a search. An image that could not be read says
+ * nothing, so what an earlier search saw of it still stands.
+ */
+function matchAfter(
+  verdict: ImageVerdict | undefined,
+  before: EditionMatch = "title"
+): EditionMatch {
+  if (!verdict) return before;
+  if (verdict.cover === "same")
+    return verdict.pages === "same" ? "pages" : "cover";
+  // The pages were only looked at because the cover could not be compared again.
+  if (before === "cover" && sawNothing(verdict.cover)) return before;
+  if (verdict.pages === "same") return "pages";
+  if (verdict.pages === "different") return "pages-different";
+  return before !== "cover" && sawNothing(verdict.pages) ? before : "title";
+}
+
+/**
+ * Whether a copy an earlier search found by its images stays named by a find
+ * that this search didn't find for it: the copy was not compared, or an image
+ * needed for it could not be read, and its metadata still allows the match.
+ */
+function matchStands(
+  gallery: GalleryIdentity,
+  { path: file, match }: ImprovedCopy,
+  verdict: ImageVerdict | undefined,
+  { copyAt }: SharedSearch
+): boolean {
+  if (!file || (match !== "cover" && match !== "pages")) return false;
+  const copy = copyAt.get(file);
+  if (!copy || !isEarlierEdition(copy) || !mayMatchByCover(gallery, copy))
+    return false;
+  if (!verdict || sawNothing(verdict.cover)) return true;
+  return verdict.cover === "same" && sawNothing(verdict.pages);
+}
+
+/** The row of a stored find on the current Kavita server. */
+const rowOfFind = ({ source, galleryId }: DoujinSearchResult) =>
+  and(
+    eq(findsTable.connectionKey, connection()),
+    eq(findsTable.source, source),
+    eq(findsTable.galleryId, galleryId)
+  );
+
+/** Archive paths a find's row holds as a JSON array. */
+function storedPaths(json: string | null): string[] {
+  const paths = json === null ? null : parseJson(json);
+  return isStringArray(paths) ? paths : [];
+}
+
+/**
+ * The uncensored copies that still hide a stored find which this search did
+ * not rule out: those it could not compare with, or not well enough to tell.
+ */
+function stillOwnedUncensored(
+  gallery: GalleryIdentity,
+  before: readonly string[],
+  verdicts: ReadonlyMap<string, ImageVerdict> | undefined,
+  { uncensoredCopies: copiesOf }: SharedSearch
+): string[] {
+  if (!before.length) return [];
+  const candidates = new Set(
+    copiesOf(gallery).map(({ archivePath }) => archivePath)
+  );
+  return before.filter((file) => {
+    const verdict = verdicts?.get(file);
+    return candidates.has(file) && (!verdict || isNotCompared(verdict));
+  });
+}
+
+/**
+ * Keep with a stored find the uncensored copies its images showed the work of,
+ * so that it is no longer listed. The row stays: it holds the dismissal, and
+ * hides the other finds of its copies once the gallery is queued.
+ */
+function markOwnedUncensored(
+  tx: Tx,
+  result: DoujinSearchResult,
+  archives: readonly string[]
+): boolean {
+  return (
+    tx
+      .update(findsTable)
+      .set({ ownedUncensoredJson: JSON.stringify(archives) })
+      .where(rowOfFind(result))
+      .run().changes > 0
+  );
+}
 
 /**
  * Store a find, or update the stored one. Returns whether the gallery is new.
@@ -560,39 +701,81 @@ const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
  * came across: of the copies the gallery improves on, those in this search's
  * scope, those an earlier search stored, and galleries on record with no
  * archive, which lie in no library. A copy in a library left out of every
- * search therefore never appears among the finds.
+ * search therefore never appears among the finds. A copy an earlier search
+ * found by its images stays until this one sees otherwise (`matchStands()`).
+ * Each copy is stored with what its match rests on and its page size. A page
+ * size this search did not learn stays as an earlier one read it.
  */
 function storeFind(
   tx: Tx,
-  result: DoujinSearchResult,
-  improvesOn: readonly OwnedCopyRef[],
-  inScope: InScope
+  { result, improvesOn }: FoundEdition,
+  { compared, copySizes }: QueryImages,
+  search: SharedSearch
 ): boolean {
+  const gallery = searchResultIdentity(result);
+  const verdicts = compared.get(keyOf(result))?.verdicts;
   const stored = tx
-    .select({ id: findsTable.id, ownedCopiesJson: findsTable.ownedCopiesJson })
+    .select({
+      id: findsTable.id,
+      ownedCopiesJson: findsTable.ownedCopiesJson,
+      ownedUncensoredJson: findsTable.ownedUncensoredJson,
+    })
     .from(findsTable)
-    .where(
-      and(
-        eq(findsTable.connectionKey, connection()),
-        eq(findsTable.source, result.source),
-        eq(findsTable.galleryId, result.galleryId)
-      )
-    )
+    .where(rowOfFind(result))
     .get();
   const before = stored ? parseJson(stored.ownedCopiesJson) : [];
-  const named = new Set((isOwnedCopyRefs(before) ? before : []).map(keyOf));
+  const named = new Map(
+    (isImprovedCopies(before) ? before : []).map((copy) => [keyOf(copy), copy])
+  );
+  const found = new Set(improvesOn.map(keyOf));
+  const verdictOn = (copy: OwnedCopyRef) =>
+    copy.path ? verdicts?.get(copy.path) : undefined;
+  const ownedCopies = improvesOn
+    .filter(
+      (copy) =>
+        !copy.path || search.inScope(copy.path) || named.has(keyOf(copy))
+    )
+    .map((copy): ImprovedCopy => {
+      const known = named.get(keyOf(copy));
+      const pageSize =
+        (copy.path && copySizes.get(copy.path)) || known?.pageSize;
+      return {
+        ...copy,
+        match: matchAfter(verdictOn(copy), known?.match),
+        ...(pageSize ? { pageSize } : {}),
+      };
+    })
+    .concat(
+      [...named.values()].filter(
+        (copy) =>
+          !found.has(keyOf(copy)) &&
+          matchStands(gallery, copy, verdictOn(copy), search)
+      )
+    );
+  const ownedUncensored = stillOwnedUncensored(
+    gallery,
+    storedPaths(stored?.ownedUncensoredJson ?? null),
+    verdicts,
+    search
+  );
   const seen = {
     title: result.title,
+    titleAlt: result.titleAlt ?? null,
     artistsJson: JSON.stringify(result.artists ?? []),
     language: result.language ?? null,
-    pageCount: pageCountOf(result),
+    pageCount: gallery.pageCount ?? null,
+    ...(result.pageSize
+      ? {
+          pageWidth: result.pageSize.width,
+          pageHeight: result.pageSize.height,
+        }
+      : {}),
     coverUrl: result.coverUrl ?? null,
     url: result.url ?? null,
-    ownedCopiesJson: JSON.stringify(
-      improvesOn.filter(
-        (copy) => !copy.path || inScope(copy.path) || named.has(keyOf(copy))
-      )
-    ),
+    ownedCopiesJson: JSON.stringify(ownedCopies),
+    ownedUncensoredJson: ownedUncensored.length
+      ? JSON.stringify(ownedUncensored)
+      : null,
   };
   if (stored) {
     tx.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
@@ -612,56 +795,292 @@ function storeFind(
   return true;
 }
 
+/** An Owned Copy's archive in the search's scope. */
+type CopyInScope = OwnedCopyRef & { path: string };
+
+/** A result that is a find: a Better Edition of at least one Owned Copy in scope. */
+interface FoundEdition {
+  result: DoujinSearchResult;
+  /** Every Owned Copy it improves on, by the check or by its images. */
+  improvesOn: OwnedCopyRef[];
+  /** The archives in scope among them. Never empty. */
+  searchedFor: CopyInScope[];
+}
+
 /**
- * Commit one accepted query: put its results through the Better Edition
- * check against the search's library snapshot, then store the finds (Better
- * Editions of at least one Owned Copy in scope) and remember the copies the
- * query covered, in one transaction. A query with no finds is remembered all
- * the same; when any write fails, nothing of the query is kept, so the next
- * search sends it again. Resolves to how many finds were not stored before.
+ * A query's finds: the results the Better Edition check accepts, and those
+ * whose images show an Owned Copy under another title. A result whose work is
+ * already owned uncensored, by its title or by its images, is none.
+ */
+function findsAmong(
+  results: readonly DoujinSearchResult[],
+  { better, held }: BetterEditionVerdicts,
+  compared: ComparedResults,
+  { inScope }: SharedSearch
+): FoundEdition[] {
+  return results.flatMap((result) => {
+    const key = keyOf(result);
+    const images = compared.get(key);
+    if (held.has(key) || images?.ownedUncensored.length) return [];
+    const byTitle = better.get(key)?.ownedCopies ?? [];
+    const byCover = images?.byCover ?? [];
+    const improvesOn = [
+      ...byTitle,
+      ...byCover.filter(
+        ({ path: file }) => !byTitle.some((copy) => copy.path === file)
+      ),
+    ];
+    const searchedFor = improvesOn.flatMap((copy) =>
+      copy.path && inScope(copy.path) ? [{ ...copy, path: copy.path }] : []
+    );
+    return searchedFor.length ? [{ result, improvesOn, searchedFor }] : [];
+  });
+}
+
+/** A result to compare, with the Owned Copies its title matches and the others its cover may. */
+interface ResultToCompare {
+  result: DoujinSearchResult;
+  gallery: GalleryIdentity;
+  byTitle: CopyInScope[];
+  otherwise: CopyInScope[];
+}
+
+/**
+ * The results of a query worth comparing: finds, with the Owned Copies
+ * searched for, and results that may show one of the query's copies under
+ * another title.
+ */
+function resultsToCompare(
+  results: readonly DoujinSearchResult[],
+  planned: ArtistQuery,
+  verdicts: BetterEditionVerdicts,
+  search: SharedSearch
+): ResultToCompare[] {
+  const found = new Map(
+    findsAmong(results, verdicts, new Map(), search).map((find) => [
+      find.result,
+      find.searchedFor,
+    ])
+  );
+  return results.flatMap((result) => {
+    if (verdicts.held.has(keyOf(result))) return [];
+    const gallery = searchResultIdentity(result);
+    const byTitle = found.get(result) ?? [];
+    const matched = new Set(byTitle.map((copy) => copy.path));
+    const otherwise = planned.copies.flatMap((copy) =>
+      copy.path && !matched.has(copy.path) && mayMatchByCover(gallery, copy)
+        ? [
+            {
+              title: copy.title,
+              source: copy.source,
+              galleryId: copy.galleryId,
+              path: copy.path,
+              ...(copy.pageCount ? { pageCount: copy.pageCount } : {}),
+            },
+          ]
+        : []
+    );
+    return byTitle.length || otherwise.length
+      ? [{ result, gallery, byTitle, otherwise }]
+      : [];
+  });
+}
+
+/** Compare one result with the Owned Copies searched for and, should it be a find, with the uncensored ones. */
+async function compareResult(
+  { result, gallery, byTitle, otherwise }: ResultToCompare,
+  images: ImageComparison,
+  search: SharedSearch,
+  requests: ImageRequests
+): Promise<ComparedResult> {
+  const verdicts = await images.compare(
+    result,
+    [
+      ...byTitle.map((copy) => ({ archivePath: copy.path, titlesMatch: true })),
+      ...otherwise.map((copy) => ({
+        archivePath: copy.path,
+        titlesMatch: false,
+      })),
+    ],
+    requests
+  );
+  const byCover = otherwise.filter((copy) =>
+    matchesByCover(verdicts.get(copy.path))
+  );
+  const uncensored =
+    byTitle.length || byCover.length ? search.uncensoredCopies(gallery) : [];
+  if (!uncensored.length) return { verdicts, byCover, ownedUncensored: [] };
+  const owned = await images.compare(
+    result,
+    uncensored.map(({ archivePath, muchLonger }) => ({
+      archivePath,
+      titlesMatch: false,
+      muchLonger,
+    })),
+    requests
+  );
+  return {
+    verdicts: new Map([...verdicts, ...owned]),
+    // Cancelled before it was known: the next search compares it again.
+    byCover: search.signal?.aborted ? [] : byCover,
+    ownedUncensored: [...owned].flatMap(([file, verdict]) =>
+      matchesByCover(verdict) ? [file] : []
+    ),
+  };
+}
+
+/** Compare the images of a query's results with those of Owned Copies, where they can matter, counting the requests. */
+async function compareResults(
+  results: readonly DoujinSearchResult[],
+  planned: ArtistQuery,
+  search: SharedSearch,
+  requests: ImageRequests
+): Promise<ComparedResults> {
+  const { images } = search;
+  if (!images) return new Map();
+  const toCompare = await search.withBetterEditions(
+    results.map(searchResultIdentity),
+    (found) => resultsToCompare(results, planned, found, search)
+  );
+  return new Map(
+    await Promise.all(
+      toCompare.map(
+        async (asked) =>
+          [
+            keyOf(asked.result),
+            await compareResult(asked, images, search, requests),
+          ] as const
+      )
+    )
+  );
+}
+
+/**
+ * Read the page sizes of the Owned Copies a query's finds were searched for.
+ * Only a find whose own page size is known has something to compare them with,
+ * so no archive is opened for any other.
+ */
+async function measureCopies(
+  results: readonly DoujinSearchResult[],
+  compared: ComparedResults,
+  search: SharedSearch
+): Promise<CopyPageSizes> {
+  const { images } = search;
+  const measured = results.filter((result) => result.pageSize);
+  if (!images || !measured.length) return new Map();
+  const archives = await search.withBetterEditions(
+    measured.map(searchResultIdentity),
+    (found) =>
+      new Set(
+        findsAmong(measured, found, compared, search).flatMap(
+          ({ searchedFor }) => searchedFor.map((copy) => copy.path)
+        )
+      )
+  );
+  const sizes = await Promise.all(
+    [...archives].map(async (archive) => {
+      const size = await images.copyPageSize(archive);
+      return size ? ([[archive, size]] as const) : [];
+    })
+  );
+  return new Map(sizes.flat());
+}
+
+/**
+ * Commit one accepted query: compare the images of its results where they can
+ * matter, read the page sizes of the copies its finds improve on, put the
+ * results through the Better Edition check against the search's library
+ * snapshot, then store the finds (Better Editions of at least one Owned Copy in
+ * scope, by that check or by their images) and remember the copies the query
+ * covered, in one transaction. A query with no finds is remembered all the
+ * same; when any write fails, nothing of the query is kept, so the next search
+ * sends it again. It also sends again a query whose images were being compared
+ * or measured when the search was cancelled: its finds are kept, but not
+ * remembered as searched, and this throws once they are stored. Likewise a
+ * query whose image requests all failed, or one with an image the Doujin
+ * Provider refused for having too many requests: its images were unavailable,
+ * which says nothing about the query itself. Resolves to how many finds were
+ * not stored before.
  *
  * The archives the check asks about are looked up on disk first, without
  * blocking; from the check to the commit it is synchronous, so lanes, or
  * queries of one lane, that run side by side never interleave their writes.
  */
-function commitQuery(
+async function commitQuery(
   source: DoujinSource,
   planned: ArtistQuery,
-  results: readonly DoujinSearchResult[],
+  listed: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  return search.withBetterEditions(results.map(identityOf), (better) =>
-    storeQuery(source, planned, results, better, search)
+  const requests = noImageRequests();
+  const compared = await compareResults(listed, planned, search, requests);
+  const results = listed.map((result) => {
+    const pageSize =
+      result.pageSize ?? search.images?.listedPageSize(result, requests);
+    return pageSize ? { ...result, pageSize } : result;
+  });
+  const copySizes = await measureCopies(results, compared, search);
+  const cutShort = compared.size > 0 && search.signal?.aborted === true;
+  const imagesUnavailable =
+    requests.refused || (requests.failed > 0 && requests.answered === 0);
+  const added = await search.withBetterEditions(
+    results.map(searchResultIdentity),
+    (found) =>
+      storeQuery(
+        source,
+        cutShort || imagesUnavailable ? null : planned,
+        results,
+        findsAmong(results, found, compared, search),
+        { compared, copySizes },
+        search
+      )
   );
+  if (cutShort) {
+    search.checkCancelled();
+    search.signal?.throwIfAborted();
+  }
+  for (const [gallery, { verdicts }] of compared)
+    if ([...verdicts.values()].some(isNotCompared))
+      search.notCompared.add(gallery);
+  if (imagesUnavailable)
+    search.log(
+      "info",
+      (requests.refused ? describeImagesRefused : describeImagesUnavailable)(
+        source,
+        planned.artist,
+        planned.language
+      )
+    );
+  return added;
 }
 
-/** Store what one query found and remember what it covered (`commitQuery()`). */
+/**
+ * Store what one query found, with what its images say of the finds stored
+ * earlier, and remember what it covered, unless that is null (`commitQuery()`).
+ */
 function storeQuery(
   source: DoujinSource,
-  planned: ArtistQuery,
+  covered: ArtistQuery | null,
   results: readonly DoujinSearchResult[],
-  better: ReadonlyMap<string, BetterEditionOf>,
+  finds: readonly FoundEdition[],
+  images: QueryImages,
   search: SharedSearch
 ): number {
-  const finds = results.flatMap((result) => {
-    const owned = better.get(keyOf(result));
-    const searchedFor = owned?.ownedCopies.find(
-      (copy) => copy.path && search.inScope(copy.path)
-    );
-    return owned && searchedFor ? [{ result, owned, searchedFor }] : [];
-  });
   const added = getDb().transaction((tx) => {
-    const stored = finds.filter(({ result, owned }) =>
-      storeFind(tx, result, owned.ownedCopies, search.inScope)
-    );
-    rememberSearched(tx, source, planned);
+    const stored = finds.filter((find) => storeFind(tx, find, images, search));
+    for (const result of results) {
+      const owned = images.compared.get(keyOf(result))?.ownedUncensored;
+      if (owned?.length && markOwnedUncensored(tx, result, owned))
+        search.wroteFinds = true;
+    }
+    if (covered) rememberSearched(tx, source, covered);
     return stored;
   });
   if (finds.length) search.wroteFinds = true;
   for (const { result, searchedFor } of added)
     search.log(
       "success",
-      `Better edition found: ${result.title} improves on “${searchedFor.title}”`
+      `Better edition found: ${result.title} improves on “${searchedFor[0].title}”`
     );
   search.newFinds += added.length;
   return added.length;
@@ -672,6 +1091,14 @@ interface SharedSearch {
   inScope: InScope;
   /** Better Edition verdicts against the library as the search found it when it started (`LibrarySnapshot`). */
   withBetterEditions: LibrarySnapshot["withBetterEditions"];
+  /** The library's Owned Copies, by archive path. */
+  copyAt: ReadonlyMap<string, GalleryIdentity>;
+  /** The uncensored Owned Copies whose images may show a gallery's work, whatever their library. */
+  uncensoredCopies: ReturnType<typeof uncensoredCopies>;
+  /** Compares the images of galleries and Owned Copies; null when images cannot be read here. */
+  images: ImageComparison | null;
+  /** The galleries that failed images kept from being compared (`keyOf()`). */
+  notCompared: Set<string>;
   log: LogFn;
   checkCancelled: () => void;
   signal?: AbortSignal;
@@ -952,6 +1379,24 @@ async function runLane(
   };
 }
 
+/** The search's image comparison, or null when it has to run on metadata alone; the log then says why. */
+async function comparisonFor(
+  { signal, log }: BetterEditionSearchOptions,
+  { copies }: LibraryArchives
+): Promise<ImageComparison | null> {
+  const stamps = new Map(copies.map((copy) => [copy.path, copy.stamp]));
+  try {
+    return await openImageComparison((file) => stamps.get(file), signal);
+  } catch (error) {
+    // The decoder's message goes on with installation advice, line after line.
+    const [reason] = String(
+      error instanceof Error ? error.message : error
+    ).split("\n", 1);
+    log("warn", `${IMAGES_NOT_COMPARED}: ${reason}`);
+    return null;
+  }
+}
+
 /**
  * Run a Better Edition Search for a scope and store what it finds. The
  * library is scanned and its duplicate checker built once, when the search
@@ -992,6 +1437,12 @@ export async function runBetterEditionSearch(
   const search: SharedSearch = {
     inScope,
     withBetterEditions: library.withBetterEditions,
+    copyAt: new Map(
+      library.copies.flatMap((copy) => (copy.path ? [[copy.path, copy]] : []))
+    ),
+    uncensoredCopies: uncensoredCopies(library.copies),
+    images: await comparisonFor(options, library),
+    notCompared: new Set(),
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
@@ -1042,6 +1493,10 @@ export async function runBetterEditionSearch(
   return {
     providers,
     ...(skipped.length ? { skipped } : {}),
+    ...(search.images ? {} : { imagesNotCompared: true }),
+    ...(search.notCompared.size
+      ? { galleriesNotCompared: search.notCompared.size }
+      : {}),
     newFinds: search.newFinds,
     missingMetadata,
   };
@@ -1064,14 +1519,54 @@ function acquiredRule(): (find: {
 }
 
 /**
+ * The archives that a find the user acquired or queued improves on, by
+ * `pathKey()`, each with the keys of those finds. It reads every find of the
+ * current Kavita server, whichever view it is in and however its title is
+ * written. A failed or cancelled download is not queued any more.
+ */
+function archivesTaken(): ReadonlyMap<string, ReadonlySet<string>> {
+  const owned = ownedGalleryKeys();
+  const downloads = duplicateTasksByGallery();
+  const taken = new Map<string, Set<string>>();
+  const rows = getDb()
+    .select({
+      source: findsTable.source,
+      galleryId: findsTable.galleryId,
+      ownedCopiesJson: findsTable.ownedCopiesJson,
+    })
+    .from(findsTable)
+    .where(eq(findsTable.connectionKey, connection()))
+    .all();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (!owned.has(key) && !downloads.has(key)) continue;
+    for (const file of archivesNamed(row.ownedCopiesJson)) {
+      const finds = taken.get(file);
+      if (finds) finds.add(key);
+      else taken.set(file, new Set([key]));
+    }
+  }
+  return taken;
+}
+
+/** The archives a stored find improves on, by `pathKey()`. */
+function archivesNamed(ownedCopiesJson: string): string[] {
+  const copies = parseJson(ownedCopiesJson);
+  return (isImprovedCopies(copies) ? copies : []).flatMap((copy) =>
+    copy.path ? [pathKey(copy.path)] : []
+  );
+}
+
+/**
  * A stored find as the Better Edition check reads it. Its tags were not kept;
  * every find was marked uncensored when it was stored.
  */
-function findIdentity(find: BetterEditionFind): GalleryIdentity {
+function findIdentity({ find, titleAlt }: StoredFind): GalleryIdentity {
   return {
     source: find.source,
     galleryId: find.galleryId,
     title: find.title,
+    ...(titleAlt === null ? {} : { titleAlt }),
     artists: find.artists,
     language: find.language,
     ...(find.pageCount === null ? {} : { pageCount: find.pageCount }),
@@ -1082,7 +1577,11 @@ function findIdentity(find: BetterEditionFind): GalleryIdentity {
 /** A stored find's row, with the Owned Copies it names, before the archives are looked up. */
 interface StoredFind {
   find: Omit<BetterEditionFind, "ownedCopies">;
-  ownedCopies: OwnedCopyRef[];
+  /** Only compared, never shown. */
+  titleAlt: string | null;
+  ownedCopies: ImprovedCopy[];
+  /** The archives of the uncensored copies its images showed the work of. */
+  ownedUncensored: string[];
 }
 
 /**
@@ -1090,10 +1589,13 @@ interface StoredFind {
  * Copies it improves on that still exist: those waiting to be reviewed, newest
  * first, or those the user dismissed, latest dismissal first. In either view a
  * find is left out once its gallery is owned or downloaded, once none of the
- * archives it improves on exist any more, and while another copy of its work
- * is held in the same or an uncensored edition (`heldEditionKeys()`): the
- * same work found on a second Doujin Provider is no upgrade once the first
- * one is downloaded.
+ * archives it improves on exist any more, while another copy of its work
+ * is held in the same or an uncensored edition, as its title
+ * (`heldEditionKeys()`) or a search's image comparison says, and
+ * while each of those archives has another find that is owned, downloaded or
+ * queued (`archivesTaken()`), which needs no matching title: the same work
+ * found on a second Doujin Provider is no Better Edition any more
+ * once the first one is downloaded.
  *
  * The rules are applied when the finds are read, so a find stops being listed
  * the moment a rule hides it, without its row being touched. The archives are
@@ -1125,6 +1627,7 @@ export async function listBetterEditionFinds(
     if (!isDoujinSource(row.source) || acquired(row)) continue;
     const artists = parseJson(row.artistsJson);
     const copies = parseJson(row.ownedCopiesJson);
+    const pageSize = pageSizeOf(row.pageWidth, row.pageHeight);
     stored.push({
       find: {
         source: row.source,
@@ -1133,33 +1636,51 @@ export async function listBetterEditionFinds(
         artists: isStringArray(artists) ? artists : [],
         language: row.language,
         pageCount: row.pageCount,
+        ...(pageSize ? { pageSize } : {}),
         coverUrl: row.coverUrl,
         url: row.url,
         foundAt: row.foundAt,
       },
-      ownedCopies: isOwnedCopyRefs(copies) ? copies : [],
+      titleAlt: row.titleAlt,
+      ownedCopies: isImprovedCopies(copies) ? copies : [],
+      ownedUncensored: storedPaths(row.ownedUncensoredJson),
     });
   }
   const disk = asyncDiskLookup();
   await disk.lookUp(
-    stored.flatMap(({ ownedCopies }) =>
-      ownedCopies.flatMap((copy) => (copy.path ? [copy.path] : []))
-    )
+    stored.flatMap(({ ownedCopies, ownedUncensored }) => [
+      ...ownedCopies.flatMap((copy) => (copy.path ? [copy.path] : [])),
+      ...ownedUncensored,
+    ])
   );
-  const finds: BetterEditionFind[] = [];
-  for (const { find, ownedCopies } of stored) {
+  const finds: StoredFind[] = [];
+  for (const candidate of stored) {
+    if (candidate.ownedUncensored.some((file) => disk.known(file))) continue;
     // A find is listed while an archive it improves on is on disk. A copy
     // without an archive (a gallery H-Tosho downloaded and keeps on record)
     // is named beside those archives and never lists a find on its own: no
     // search was asked about it, and it cannot be deleted from a library.
-    const listed = ownedCopies.filter(
+    const ownedCopies = candidate.ownedCopies.filter(
       (copy) => !copy.path || disk.known(copy.path)
     );
-    if (listed.some((copy) => copy.path))
-      finds.push({ ...find, ownedCopies: listed });
+    if (ownedCopies.some((copy) => copy.path))
+      finds.push({ ...candidate, ownedCopies });
   }
+  // Every find is asked about, also those the archives will hide: a queued one
+  // may hold the work of another by its title alone.
   const held = await heldEditionKeys(finds.map(findIdentity), disk);
-  return held.size ? finds.filter((find) => !held.has(keyOf(find))) : finds;
+  const taken = archivesTaken();
+  return finds.flatMap(({ find, ownedCopies }) => {
+    const key = keyOf(find);
+    const hasAnother = ({ path: file }: ImprovedCopy) => {
+      if (!file) return true;
+      const others = taken.get(pathKey(file));
+      return others !== undefined && (others.size > 1 || !others.has(key));
+    };
+    return held.has(key) || ownedCopies.every(hasAnother)
+      ? []
+      : [{ ...find, ownedCopies }];
+  });
 }
 
 /** A view's list, worked out once for Home's count and every page (`betterEditionFindsCache.ts`). */
@@ -1251,16 +1772,6 @@ async function archiveDeleted(
   return storage.holdsEntries(dir);
 }
 
-/** Rows deleted per statement, well under SQLite's limit on bound values. */
-const DELETE_BATCH = 400;
-
-function batches<T>(values: readonly T[]): T[][] {
-  const out: T[][] = [];
-  for (let start = 0; start < values.length; start += DELETE_BATCH)
-    out.push(values.slice(start, start + DELETE_BATCH));
-  return out;
-}
-
 /**
  * The finds each sweep underway has seen a search store again. A find stored
  * again was found for Owned Copies the search had just read, so what the sweep
@@ -1271,40 +1782,61 @@ const sweepsUnderway = new Set<Set<number>>();
 /** Finds a sweep looks at at once; their lookups share the server's limit. */
 const FINDS_AT_ONCE = 16;
 
+/** Every stored find, on any Kavita server, as a sweep reads it. */
+const storedFinds = () =>
+  getDb()
+    .select({
+      id: findsTable.id,
+      connectionKey: findsTable.connectionKey,
+      source: findsTable.source,
+      galleryId: findsTable.galleryId,
+      ownedCopiesJson: findsTable.ownedCopiesJson,
+    })
+    .from(findsTable)
+    .all();
+
 /**
- * Delete the stored finds that can never be listed again, on any Kavita
- * server: those whose gallery is owned or downloaded, and those with no
- * archive left to improve on, each one deleted. Library storage is asked
- * without blocking, so a slow share holds up nothing else.
+ * Delete the stored finds that no list needs any more, on any Kavita server:
+ * those with no archive left to improve on, each one deleted, and those whose
+ * gallery is owned or downloaded. One of the latter is kept while a find that
+ * may still be listed names one of its archives, because it is what hides that
+ * find (`archivesTaken()`). Library storage is asked without blocking, so a
+ * slow share holds up nothing else; what is deleted is then decided from the
+ * finds and downloads as they stand after that wait.
  */
-async function pruneFinds(): Promise<void> {
-  const db = getDb();
-  const acquired = acquiredRule();
-  const storage = storageLookup();
+async function pruneFinds(storage: StorageLookup): Promise<void> {
   const refreshed = new Set<number>();
   sweepsUnderway.add(refreshed);
   try {
-    const rows = db
-      .select({
-        id: findsTable.id,
-        source: findsTable.source,
-        galleryId: findsTable.galleryId,
-        ownedCopiesJson: findsTable.ownedCopiesJson,
-      })
-      .from(findsTable)
-      .all();
-    const doomed = await mapLimit(rows, FINDS_AT_ONCE, async (row) => {
-      if (acquired(row)) return true;
+    const acquiredBefore = acquiredRule();
+    const unread = storedFinds().filter((row) => !acquiredBefore(row));
+    const withoutArchive = new Set<number>();
+    await mapLimit(unread, FINDS_AT_ONCE, async (row) => {
       const stored = parseJson(row.ownedCopiesJson);
-      const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];
+      const ownedCopies = isImprovedCopies(stored) ? stored : [];
       // A copy without an archive never lists a find (`listBetterEditionFinds()`).
       for (const copy of ownedCopies)
-        if (copy.path && !(await archiveDeleted(copy.path, storage)))
-          return false;
-      return true;
+        if (copy.path && !(await archiveDeleted(copy.path, storage))) return;
+      withoutArchive.add(row.id);
     });
+    const acquired = acquiredRule();
+    const rows = storedFinds();
+    const archivesOf = (row: (typeof rows)[number]) =>
+      archivesNamed(row.ownedCopiesJson).map((file) =>
+        JSON.stringify([row.connectionKey, file])
+      );
+    const isGone = ({ id }: { id: number }) =>
+      withoutArchive.has(id) && !refreshed.has(id);
+    const stillNamed = new Set(
+      rows.filter((row) => !acquired(row) && !isGone(row)).flatMap(archivesOf)
+    );
     const gone = rows
-      .filter((row, index) => doomed[index] && !refreshed.has(row.id))
+      .filter((row) =>
+        acquired(row)
+          ? !refreshed.has(row.id) &&
+            !archivesOf(row).some((file) => stillNamed.has(file))
+          : isGone(row)
+      )
       .map((row) => row.id);
     for (const ids of batches(gone))
       getDb().delete(findsTable).where(inArray(findsTable.id, ids)).run();
@@ -1333,10 +1865,13 @@ function forgetDeletedCopies(): void {
 
 /**
  * The module's share of the daily database maintenance, also run once at
- * startup: delete the finds that can never be listed again, and forget the
- * copies that no longer exist. It waits on library storage without blocking.
+ * startup: delete the finds that no list needs any more, and forget the
+ * copies that no longer exist and the images of archives and galleries that no
+ * search will ask about. It waits on library storage without blocking.
  */
 export async function pruneBetterEditionSearch(): Promise<void> {
-  await pruneFinds();
+  const storage = storageLookup();
+  await pruneFinds(storage);
   forgetDeletedCopies();
+  await pruneStoredFingerprints((file) => archiveDeleted(file, storage));
 }

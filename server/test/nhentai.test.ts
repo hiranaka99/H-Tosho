@@ -14,7 +14,8 @@ const { nhentaiProvider, nhentaiRateLimits } =
   await import("../src/downloader/nhentai.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
-const { SuggestionsSkipped } = await import("../src/downloader/types.js");
+const { ImagesGoneError, ImagesRefusedError, SuggestionsSkipped } =
+  await import("../src/downloader/types.js");
 
 type FetchHandler = (
   url: string,
@@ -250,6 +251,64 @@ test("search rows carry tag/artist/series/group/character/language metadata reso
   assert.ok(tagIdsUrls[0].includes("ids=10,20,30,40,50,60,70"));
 });
 
+/** A tag as nHentai's API describes it. */
+const apiTag = (id: number, name: string, type = "tag") => ({
+  id,
+  type,
+  name,
+  slug: name.replaceAll(" ", "-"),
+  url: `/${type}/${id}/`,
+  count: 1,
+});
+
+for (const edition of ["uncensored", "censored"])
+  test(`search rows and gallery details keep the ${edition} tag of a gallery with more than 40 tags`, async () => {
+    // Tags are remembered by id, so each edition has ids of its own.
+    const firstId = edition === "uncensored" ? 8_000 : 8_100;
+    const tags = [
+      ...Array.from({ length: 45 }, (_, index) =>
+        apiTag(firstId + index, `tag ${index + 1}`)
+      ),
+      apiTag(firstId + 45, "censored", "character"),
+      apiTag(firstId + 46, edition),
+      apiTag(firstId + 47, "last tag"),
+    ];
+    handler = (url) => {
+      if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+      if (url.includes("/api/v2/tags/ids")) return jsonResponse(tags);
+      if (url.includes("/api/v2/galleries/123"))
+        return jsonResponse({ ...(galleryDetailPayload() as object), tags });
+      if (url.includes("/api/v2/search"))
+        return jsonResponse({
+          result: [
+            {
+              id: 123,
+              media_id: "m123",
+              english_title: "Some Title",
+              num_pages: 12,
+              tag_ids: tags.map(({ id }) => id),
+            },
+          ],
+          num_pages: 1,
+          per_page: 25,
+          total: 1,
+        });
+      return jsonResponse({}, 404);
+    };
+
+    const [row] = await nhentaiProvider.search("some query");
+    const gallery = await nhentaiProvider.getGallery("123");
+
+    for (const result of [row, gallery]) {
+      assert.deepEqual(result.tags, [
+        ...Array.from({ length: 40 }, (_, index) => `tag ${index + 1}`),
+        edition,
+      ]);
+      assert.deepEqual(result.tagNamespaces, Array(41).fill("tag"));
+      assert.deepEqual(result.characters, ["censored"]);
+    }
+  });
+
 test("search URL uses the documented query/page/sort parameters (no limit param)", async () => {
   handler = (url) => {
     if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
@@ -325,6 +384,125 @@ test("suggest uses the official POST /api/v2/tags/search first when an API key i
   assert.equal(out.length, 1);
   assert.equal(out[0].type, "artist");
   assert.equal(out[0].filter, 'artist:"artist a"');
+});
+
+/** A page as a gallery's details list it. */
+const listedPage = (number: number, size: object = {}) => ({
+  number,
+  path: `galleries/m123/${number}.jpg`,
+  // Not derivable from the path: the address must be used as it is listed.
+  thumbnail: `galleries/m123/${number}t.jpg.webp`,
+  ...size,
+});
+
+test("a gallery's small pages are the thumbnails its details list, in page order and with the page sizes nHentai states", async () => {
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    if (url.endsWith("/api/v2/galleries/123"))
+      return jsonResponse({
+        ...(galleryDetailPayload() as object),
+        num_pages: 3,
+        pages: [
+          listedPage(2, { width: 2560, height: 1810 }),
+          listedPage(1, { width: 1280, height: 1810 }),
+          listedPage(3, { width: 0, height: "1810" }),
+        ],
+      });
+    return jsonResponse({}, 404);
+  };
+
+  assert.deepEqual(await nhentaiProvider.getSmallPages!("123"), [
+    {
+      url: "https://t1.nhentai.net/galleries/m123/1t.jpg.webp",
+      pageSize: { width: 1280, height: 1810 },
+    },
+    {
+      url: "https://t1.nhentai.net/galleries/m123/2t.jpg.webp",
+      pageSize: { width: 2560, height: 1810 },
+    },
+    { url: "https://t1.nhentai.net/galleries/m123/3t.jpg.webp" },
+  ]);
+  assert.equal(
+    requests.filter(({ url }) => url.includes("/galleries/")).length,
+    1
+  );
+});
+
+test("a gallery whose page thumbnails are not all listed gives no small pages, rather than guessed or shifted ones", async () => {
+  let pages: object[] = [];
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    return jsonResponse({
+      ...(galleryDetailPayload() as object),
+      num_pages: 2,
+      pages,
+    });
+  };
+  for (pages of [
+    [],
+    [listedPage(1), { number: 2, path: "galleries/m123/2.jpg" }],
+    [listedPage(1), listedPage(3)],
+    [listedPage(1)],
+  ])
+    await assert.rejects(
+      nhentaiProvider.getSmallPages!("123"),
+      ImagesGoneError
+    );
+});
+
+test("nHentai naming no thumbnail server is a failure, not a gallery whose images are gone", async (t) => {
+  let cdn: object = CDN;
+  handler = (url) =>
+    jsonResponse(url.includes("/api/v2/cdn") ? cdn : galleryDetailPayload());
+  const gallery = await nhentaiProvider.getGallery("123");
+  const reloadServers = () =>
+    gallery.resolvePageUrl!(0, { forceRefresh: true });
+  t.after(async () => {
+    cdn = CDN;
+    await reloadServers();
+  });
+
+  cdn = { image_servers: CDN.image_servers };
+  await reloadServers();
+
+  await assert.rejects(
+    nhentaiProvider.getSmallPages!("123"),
+    (error) => !(error instanceof ImagesGoneError)
+  );
+});
+
+const detailRequests = () =>
+  requests.filter(({ url }) => url.includes("/api/v2/galleries/")).length;
+
+test("after nHentai refuses a page check its details, only page checks stop asking", async (t) => {
+  const pause = nhentaiRateLimits.imagePauseMs;
+  t.after(() => {
+    nhentaiRateLimits.imagePauseMs = pause;
+  });
+  nhentaiRateLimits.imagePauseMs = 60_000;
+  let refusing = true;
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    return refusing
+      ? jsonResponse({}, 429)
+      : jsonResponse(galleryDetailPayload());
+  };
+  const pageCheck = () =>
+    assert.rejects(nhentaiProvider.getSmallPages!("123"), ImagesRefusedError);
+
+  await pageCheck();
+  refusing = false;
+  await pageCheck();
+  assert.equal(detailRequests(), 1);
+
+  await nhentaiProvider.imageLimit!.turn();
+  assert.ok((await nhentaiProvider.getGallery("123")).pages.length > 0);
+  assert.equal(detailRequests(), 2);
+  await pageCheck();
+  assert.equal(detailRequests(), 2);
+  nhentaiRateLimits.imagePauseMs = 0;
+  assert.ok((await nhentaiProvider.getSmallPages!("123")).length > 0);
+  assert.equal(detailRequests(), 3);
 });
 
 test("page URLs use the first image server with same-quality alternates as fallbacks", async () => {

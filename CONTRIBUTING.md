@@ -113,7 +113,8 @@ only supports amd64, keep `docker pull --platform linux/amd64` and add
 
 The script uses local images and disposable volumes. It starts the candidate
 on an empty volume and on one where the previous release created an account.
-Each server must report the expected sign-in status and stop cleanly. The
+Each server must report the expected sign-in status and stop cleanly, and the
+candidate must load `sharp`, its image decoder. The
 containers have only loopback networking and set `DO_NOT_TRACK=1`.
 
 ## Pull requests

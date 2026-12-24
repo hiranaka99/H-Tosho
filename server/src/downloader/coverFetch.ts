@@ -4,10 +4,16 @@ import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
 import { errnoCode } from "../contracts/guards.js";
 import { toUint8Array } from "../lib/httpCompress.js";
-import { mapLimit, readBodyWithCap } from "../lib/http.js";
+import {
+  isGone,
+  mapLimit,
+  readBodyWithCap,
+  SizeCapError,
+} from "../lib/http.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   HITOMI_CDN,
+  HITOMI_IMAGE_HOST,
   refreshHitomiImageUrl,
   routeHitomiImageUrl,
 } from "./hitomi.js";
@@ -237,8 +243,6 @@ function setCached(key: string, file: string, media: Media): void {
   cacheBytes += buf.length;
 }
 
-/** Hitomi image CDN hosts (`a1.`, `w2.`, `3.`, …) — not thumbnail hosts like `tn.`. */
-const HITOMI_IMAGE_HOST = /^[aw]?\d*\.gold-usergeneratedcontent\.net$/i;
 const HITOMI_IMAGE_PATH = /\/([0-9a-f]{64})\.([a-z0-9]{2,5})$/i;
 
 /**
@@ -575,13 +579,19 @@ function hopHeaders(hostname: string): Record<string, string> {
  * allowlist (a redirect from an allowed CDN to an internal host must not be
  * followed). Throws on disallowed targets or when the hop budget is exceeded.
  */
-async function fetchWithValidatedRedirects(start: URL): Promise<Response> {
+async function fetchWithValidatedRedirects(
+  start: URL,
+  signal: AbortSignal
+): Promise<Response> {
   let current = start;
   for (let hop = 0; ; hop++) {
     const res = await fetch(current, {
       headers: hopHeaders(current.hostname),
       redirect: "manual",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      ]),
     });
     if (res.status >= 300 && res.status < 400) {
       discardBody(res);
@@ -613,7 +623,41 @@ function discardBody(res: Response): void {
   void res.body?.cancel().catch(() => undefined);
 }
 
-type MediaResult = ({ ok: true } & Media) | { ok: false; error: string };
+export interface FetchCoverOptions {
+  /** Aborting the signal cancels the fetch, once nobody else waits for the image. */
+  cancelFetch?: boolean;
+  /**
+   * False leaves the image out of the caches unless it is there already: for a
+   * caller that looks at it once, so that it pushes out no cover a page shows.
+   */
+  keep?: boolean;
+}
+
+/**
+ * Why an image can't be had:
+ * `too-large`: it is over the size cap, and will be next time.
+ * `rate-limited`: the host had too many requests; ask less often.
+ * `gone`: the host has no such image.
+ */
+type MediaFailure = "too-large" | "rate-limited" | "gone" | "unavailable";
+
+type MediaResult =
+  ({ ok: true } & Media) | { ok: false; reason: MediaFailure; error: string };
+
+const unavailable = (error: string): MediaResult => ({
+  ok: false,
+  reason: "unavailable",
+  error,
+});
+const failureOf = (status: number): MediaFailure => {
+  if (status === 429) return "rate-limited";
+  return isGone(status) ? "gone" : "unavailable";
+};
+const TOO_LARGE: MediaResult = {
+  ok: false,
+  reason: "too-large",
+  error: "Response too large",
+};
 
 /** Parse and allowlist-check a proxy target; null when it must not be fetched. */
 function validTarget(target: string | null): URL | null {
@@ -652,22 +696,24 @@ function routedSource(parsed: URL): URL {
 
 /**
  * Resolve one proxy target through the memory → disk → upstream layers.
- * Concurrent requests share one load. Only an E-Hentai page can be cancelled:
+ * Concurrent requests share one load. An E-Hentai page can always be cancelled:
  * it waits its turn on the shared request gate, so once nobody waits for it
  * any more it must not hold up the page being looked at. Any other image is
- * fetched to the end and cached.
+ * fetched to the end and cached, unless its caller asks for `cancelFetch`.
  */
 async function loadMedia(
   target: string,
   parsed: URL,
-  requestSignal?: AbortSignal
+  requestSignal?: AbortSignal,
+  { cancelFetch = false, keep = true }: FetchCoverOptions = {}
 ): Promise<MediaResult> {
   const key = mediaCacheKey(target, parsed);
   const cached = getCached(key);
   if (cached) return { ok: true, ...cached };
 
-  const signal = isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
-  if (signal?.aborted) return { ok: false, error: "Request cancelled" };
+  const signal =
+    cancelFetch || isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
+  if (signal?.aborted) return unavailable("Request cancelled");
   let entry = inflight.get(key);
   if (!entry) {
     const controller = new AbortController();
@@ -678,7 +724,8 @@ async function loadMedia(
         key,
         target,
         parsed,
-        controller.signal
+        controller.signal,
+        keep
       ).finally(() => {
         if (inflight.get(key) === started) inflight.delete(key);
       }),
@@ -691,7 +738,7 @@ async function loadMedia(
   try {
     return await awaitWithSignal(shared.promise, signal);
   } catch (error) {
-    if (signal?.aborted) return { ok: false, error: "Request cancelled" };
+    if (signal?.aborted) return unavailable("Request cancelled");
     throw error;
   } finally {
     if (--shared.waiters === 0 && signal?.aborted) {
@@ -706,12 +753,13 @@ async function loadMediaUncached(
   key: string,
   target: string,
   parsed: URL,
-  signal: AbortSignal
+  signal: AbortSignal,
+  keep: boolean
 ): Promise<MediaResult> {
   const file = diskFile(key);
   const onDisk = await getFromDisk(file);
   if (onDisk) {
-    setCached(key, file, onDisk); // promote to L1
+    if (keep) setCached(key, file, onDisk); // promote to L1
     return { ok: true, ...onDisk };
   }
 
@@ -724,17 +772,12 @@ async function loadMediaUncached(
     try {
       out = await ehentaiPreviewBytes(target, signal);
     } catch (error) {
-      return {
-        ok: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "E-Hentai preview unavailable",
-      };
+      return unavailable(
+        error instanceof Error ? error.message : "E-Hentai preview unavailable"
+      );
     }
-    if (out.buf.length > MAX_DOWNLOAD_BYTES)
-      return { ok: false, error: "Response too large" };
-    return storeMedia(key, file, out.type, out.buf);
+    if (out.buf.length > MAX_DOWNLOAD_BYTES) return TOO_LARGE;
+    return storeMedia(key, file, out.type, out.buf, keep);
   }
 
   // Hitomi cover URLs embed a routing prefix from gg.js that rotates every
@@ -744,7 +787,7 @@ async function loadMediaUncached(
   const source = routedSource(parsed);
   let res: Response;
   try {
-    res = await fetchWithValidatedRedirects(source);
+    res = await fetchWithValidatedRedirects(source, signal);
     if (!res.ok && source.hostname.endsWith(`.${HITOMI_CDN}`)) {
       let refreshed: string | null = null;
       try {
@@ -763,18 +806,19 @@ async function loadMediaUncached(
         }
         if (isAllowedHost(next.hostname)) {
           discardBody(res);
-          res = await fetchWithValidatedRedirects(next);
+          res = await fetchWithValidatedRedirects(next, signal);
         }
       }
     }
   } catch {
-    return { ok: false, error: "Upstream fetch failed" };
+    return unavailable("Upstream fetch failed");
   }
 
   if (!res.ok) {
     discardBody(res);
     return {
       ok: false,
+      reason: failureOf(res.status),
       error: `Upstream returned HTTP ${res.status}`,
     };
   }
@@ -782,8 +826,10 @@ async function loadMediaUncached(
   let buf: Buffer;
   try {
     buf = await readBodyWithCap(res, MAX_DOWNLOAD_BYTES);
-  } catch {
-    return { ok: false, error: "Response too large" };
+  } catch (error) {
+    return error instanceof SizeCapError
+      ? TOO_LARGE
+      : unavailable("Upstream fetch failed");
   }
 
   // E-Hentai serves quota/denial HTML with image content types under load:
@@ -792,23 +838,22 @@ async function loadMediaUncached(
   const type = isEhentaiCoverHost(parsed.hostname)
     ? sniffImageType(buf)
     : safeMediaType(res.headers.get("content-type"), buf);
-  if (!type)
-    return {
-      ok: false,
-      error: "Upstream did not return an image",
-    };
-  return storeMedia(key, file, type, buf);
+  if (!type) return unavailable("Upstream did not return an image");
+  return storeMedia(key, file, type, buf, keep);
 }
 
 async function storeMedia(
   key: string,
   file: string,
   type: string,
-  buf: Buffer
+  buf: Buffer,
+  keep: boolean
 ): Promise<MediaResult> {
   const media = await withDigest(type, buf);
-  setCached(key, file, media);
-  inBackground(setDisk(file, media));
+  if (keep) {
+    setCached(key, file, media);
+    inBackground(setDisk(file, media));
+  }
   return { ok: true, ...media };
 }
 
@@ -818,7 +863,7 @@ export type CoverFetchResult =
   | {
       ok: false;
       /** `not-allowed`: the URL is never fetched (bad URL, host or path). */
-      reason: "not-allowed" | "unavailable";
+      reason: "not-allowed" | MediaFailure;
       error: string;
     };
 
@@ -827,18 +872,19 @@ export type CoverFetchResult =
  * Referer, validated redirects, the size cap, the upstream timeout and image
  * sniffing. Served through the same memory and disk caches as `/media`. A
  * success always carries a safe raster content type. Aborting `signal` drops
- * an E-Hentai page still waiting its turn (see `loadMedia`).
+ * an E-Hentai page still waiting its turn, and any other fetch only with
+ * `cancelFetch` (see `loadMedia`).
  */
 export async function fetchCover(
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: FetchCoverOptions
 ): Promise<CoverFetchResult> {
   const parsed = validTarget(url);
   if (!parsed)
     return { ok: false, reason: "not-allowed", error: "Invalid media URL" };
-  const result = await loadMedia(url, parsed, signal);
-  if (!result.ok)
-    return { ok: false, reason: "unavailable", error: result.error };
+  const result = await loadMedia(url, parsed, signal, options);
+  if (!result.ok) return result;
   // Re-checked on every result: disk-cache entries written by older builds
   // may carry an unvalidated upstream type.
   const type = safeMediaType(result.type, result.buf);

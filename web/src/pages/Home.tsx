@@ -509,7 +509,8 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   // The finds waiting in Discover's Better editions tab. Its key sits under
   // queryKeys.betterEditions(), so it is refreshed with the lists: when a
   // Better Edition Search settles, when a find is dismissed or restored, and
-  // when a download completes. Following's own finds are a separate count.
+  // when a download is queued, fails or completes. Following's own finds are a
+  // separate count.
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
     queryFn: betterEditionWaitingCount,

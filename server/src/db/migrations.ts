@@ -495,6 +495,61 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 46: the matching rule each Better Edition Search record was made with.
+      // Earlier records stay NULL, so the next search covers their copies again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_searched",
+        "rule_version",
+        "INTEGER"
+      );
+    },
+    () => {
+      // 47: fingerprints of compared images, kept between Better Edition Searches.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
+    () => {
+      // 48: the typical page size of a stored find. Earlier finds have none
+      // until a search sees them again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "page_width",
+        "INTEGER"
+      );
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "page_height",
+        "INTEGER"
+      );
+      // The same for the archives whose fingerprints are kept.
+      addColumnIfMissing(sqlite, "image_fingerprints", "page_width", "INTEGER");
+      addColumnIfMissing(
+        sqlite,
+        "image_fingerprints",
+        "page_height",
+        "INTEGER"
+      );
+    },
+    () => {
+      // 49: a stored find's alternate title, which may be all it shares with
+      // the copy it improves on. Earlier finds have none until a search sees
+      // them again.
+      addColumnIfMissing(sqlite, "better_edition_finds", "title_alt", "TEXT");
+    },
+    () => {
+      // 50: the uncensored copies whose images showed a stored find's work.
+      // Earlier finds have none until a search sees them again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "owned_uncensored_json",
+        "TEXT"
+      );
+    },
   ];
 }
 

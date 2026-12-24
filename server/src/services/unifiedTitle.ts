@@ -192,6 +192,14 @@ function tagCensorship(tag: string): "uncensored" | "censored" | null {
   return null;
 }
 
+/**
+ * Whether a source tag states a censorship edition. The adapters keep such a
+ * tag past their tag limit: without it the gallery would read as unmarked.
+ */
+export function statesCensorship(tag: string): boolean {
+  return tagCensorship(tag) !== null;
+}
+
 function tagName(tag: string): string {
   return tag
     .normalize("NFKC")
@@ -564,6 +572,167 @@ const withoutLabelPipes = (title: string): string =>
     .replace(new RegExp(ANNOTATION, "g"), (label) =>
       label.replaceAll("|", " ")
     );
+
+/** Where a title parts in two: at a pipe, or at a spaced dash, tilde or colon. */
+const PART_SEPARATOR = /\s*\|\s*|\s+[-–—~:]\s+/;
+/** A shorter part of a title is too likely to be shared by another work. */
+const MIN_PART_LENGTH = 6;
+
+/** Words that number a part or name an arc, by the word they stand for. */
+const PART_NOUNS = new Map(
+  Object.entries({
+    chapter: ["ch", "chap", "chapter", "chapters"],
+    volume: ["vol", "vols", "volume", "volumes"],
+    episode: ["ep", "eps", "episode", "episodes"],
+    part: ["pt", "part", "parts"],
+    arc: ["arc", "hen"],
+  }).flatMap(([noun, spellings]) => spellings.map((word) => [word, noun]))
+);
+const NUMBER_WORD =
+  /^(?:one|two|three|four|five|six|seven|eight|nine|ten|[ivx]+)$/;
+/** Words that name a part wherever they stand; `PART_WORD` has some that don't ("I", "after"). */
+const PART_NAME =
+  /^(?:ii|iii|iv|vi{1,3}|ix|sequel|prequel|prologue|epilogue|extras?|omake|bonus|zenpen|chuuhen|kouhen|kanketsu(?:hen)?|zoku|続|番外|おまけ)$/;
+/** A Japanese part name, which may be written onto the title: "海の歌後編". */
+const JAPANESE_PART =
+  /(?:[前中後続]|番外|総集|完結)編|第[\d一二三四五六七八九十]+[話巻章部回]|[上中下]巻|.+編$/;
+/** Words that say which release or kind of story it is, not which work. */
+const NAMELESS_WORD =
+  /^(?:chapters?|episodes?|stor(?:y|ies)|books?|issues?|seasons?|arc|first|second|third|one|two|three|the|short|special|full|colou?r(?:ed|i[sz]ed)?|ver(?:sion)?|edition|digital|complete|collection|compilation|anthology|omnibus|(?:un|de)?censored)$/;
+
+/** The parts, sequels, extras and arcs one side of a title or one label names. */
+function partNames(text: string): string[] {
+  const list = words(text.toLowerCase().replaceAll("篇", "編"));
+  const found: string[] = [];
+  list.forEach((word, index) => {
+    const noun = PART_NOUNS.get(word.replace(/\d+$/, ""));
+    const next = list.at(index + 1);
+    if (PART_NAME.test(word)) found.push(word.replace(/^extras$/, "extra"));
+    else if (noun) {
+      if (/\d$/.test(word) || /^\d/.test(next ?? "")) found.push(noun);
+      else if (next && NUMBER_WORD.test(next)) found.push(`${noun} ${next}`);
+      // "Maid Hen" and "Last Chapter" are told apart by the word ahead.
+      else if (!next) found.push(`${list[index - 1] ?? ""} ${noun}`);
+      else if (noun !== "part" && noun !== "arc") found.push(noun);
+    } else {
+      const japanese = JAPANESE_PART.exec(word);
+      if (japanese) found.push(japanese[0]);
+    }
+  });
+  // The rest only name a part at the end: "Title After Story", "Title (Jou)".
+  for (const word of list.toReversed()) {
+    if (PART_WORD.test(word)) {
+      if (!/\d/.test(word)) found.push(word.replace(/^extras$/, "extra"));
+    } else if (!PART_FILLER.test(word)) break;
+  }
+  return found;
+}
+
+/** Whether a side of a title names no work: "After Story", "Full Color". */
+const isNameless = (part: string): boolean =>
+  words(part.toLowerCase()).every(
+    (word) =>
+      PART_WORD.test(word) ||
+      PART_FILLER.test(word) ||
+      NAMELESS_WORD.test(word) ||
+      COMMON_LANGUAGE_NAMES.has(word)
+  );
+
+/** A title taken apart at its separators, for comparing it part by part. */
+export interface TitleParts {
+  /** The whole name, compacted. */
+  whole: string;
+  /** Its parts, compacted; empty when the title has no separator. */
+  parts: ReadonlySet<string>;
+  /** The whole sides of a "|": each names the work by itself. */
+  names: ReadonlySet<string>;
+  /** The numbers it names, in order, and its part names; "" for none. */
+  place: string;
+}
+
+/** A name without any bracketed label, nested ones included. */
+function withoutLabels(name: string): string {
+  const label = new RegExp(ANNOTATION, "g");
+  for (let before = ""; before !== name;) {
+    before = name;
+    name = name.replace(label, " ");
+  }
+  return name;
+}
+
+/** Take a title apart into the names that stand between its separators. */
+export function readTitleParts(
+  title: string,
+  credits: readonly string[],
+  language: string
+): TitleParts {
+  const { name } = readTitle(title, { credits, language, tags: [] });
+  const bare = withoutLabels(name);
+  const parts = bare.split(PART_SEPARATOR);
+  const credited = new Set(credits.map(compact));
+  const naming = (sides: readonly string[]) =>
+    new Set(
+      sides.length > 1
+        ? sides
+            .filter((side) => !isNameless(side))
+            .map(compact)
+            .filter(
+              (side) => side.length >= MIN_PART_LENGTH && !credited.has(side)
+            )
+        : []
+    );
+  const labels = name.match(new RegExp(ANNOTATION, "g")) ?? [];
+  return {
+    whole: compact(bare),
+    parts: naming(parts),
+    names: naming(bare.split("|")),
+    place: [
+      ...(name.match(/\d+/g) ?? []).map((number) =>
+        number.replace(/^0+(?=\d)/, "")
+      ),
+      // Both sides of a title may name the same part, so order says nothing.
+      ...new Set([...parts, ...labels].flatMap(partNames).toSorted()),
+    ].join(" "),
+  };
+}
+
+/** Whether a side of the first title's "|" is the second title, or a part of it. */
+const namesWork = ({ names }: TitleParts, other: TitleParts): boolean =>
+  [other.whole, ...other.names, ...other.parts].some((name) => names.has(name));
+
+/**
+ * Whether two galleries, given each one's titles, share a whole part of a
+ * title ("A | B" and "B", or "A - B" and "A | C") and name the same place in a
+ * series. When each title also has a part of its own, the shared one must be a
+ * side of a "|", which stands between two names of one work: "A - B" and
+ * "A - C" may be two stories of a series. A place that only the other titles name counts too: "A | B" with the
+ * alternate title "C 2" is a sequel of "A". For galleries already known to
+ * have the same artist, language and length.
+ */
+export function shareTitlePart(
+  a: readonly TitleParts[],
+  b: readonly TitleParts[]
+): boolean {
+  const places = (titles: readonly TitleParts[]) =>
+    new Set(titles.map(({ place }) => place).filter(Boolean));
+  const placesA = places(a),
+    placesB = places(b);
+  if (
+    (placesA.size > 0 || placesB.size > 0) &&
+    ![...placesA].some((place) => placesB.has(place))
+  )
+    return false;
+  return a.some((titleA) =>
+    b.some(
+      (titleB) =>
+        titleA.place === titleB.place &&
+        (titleA.parts.has(titleB.whole) ||
+          titleB.parts.has(titleA.whole) ||
+          namesWork(titleA, titleB) ||
+          namesWork(titleB, titleA))
+    )
+  );
+}
 
 /** Read the titles of a gallery for grouping it with copies from other sources. */
 export function readWorkTitles(gallery: TitledGallery): WorkTitles {

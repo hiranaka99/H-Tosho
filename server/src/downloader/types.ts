@@ -15,6 +15,7 @@ import type {
   DoujinProviderDescriptor,
   DoujinSort,
 } from "../contracts/doujinProviders/index.js";
+import type { PageSize } from "../contracts/pageSize.js";
 
 /**
  * Optional result ordering for a source search. nHentai mirrors nhentai.net's
@@ -107,6 +108,8 @@ export interface DoujinSearchResult {
   /** Character names when exposed by the provider during search hydration. */
   characters?: string[];
   pageCount?: number;
+  /** The typical size of its pages (`typicalPageSize()`), when the search states page sizes. */
+  pageSize?: PageSize;
   /** Original gallery URL (for user reference). */
   url?: string;
   /** When the gallery was uploaded/published, as an ISO 8601 date string. */
@@ -120,6 +123,27 @@ export interface DoujinSearchResult {
 }
 
 export type DoujinGalleryMetadata = DoujinSearchResult;
+
+/** A Doujin Provider is refusing requests for a gallery's images or details because it had too many. */
+export class ImagesRefusedError extends Error {}
+
+/** A Doujin Provider answered that it has no such images, which asking again won't change. */
+export class ImagesGoneError extends Error {}
+
+/** How a Doujin Provider that limits image requests is kept within that limit. */
+export interface ImageLimit {
+  /** Resolves once an image may be asked for; rejects with `ImagesRefusedError` while the last refusal is recent. */
+  turn(signal?: AbortSignal): Promise<void>;
+  /** Tell that it refused an image. */
+  refused(): void;
+}
+
+/** A small rendition of a gallery's page (`DoujinProvider.getSmallPages`). */
+export interface SmallPage {
+  url: string;
+  /** The size of the page itself, not of the rendition, where the source states it. */
+  pageSize?: PageSize;
+}
 
 /** Full gallery metadata + image list resolved by a provider fetcher. */
 export interface DoujinGallery extends DoujinGalleryMetadata {
@@ -310,6 +334,23 @@ export interface DoujinProvider {
     opts?: DoujinSearchOptions,
     signal?: AbortSignal
   ): Promise<SearchChunk<DoujinSearchResult>>;
+  /**
+   * The address of a small rendition of a cover this Doujin Provider listed,
+   * for comparing covers without fetching full-size ones; null when it has
+   * none. Without it, the listed cover is small already.
+   */
+  smallCoverUrl?(coverUrl: string): string | null;
+  /**
+   * The pages of a gallery as small renditions, in reading order, for comparing
+   * them without fetching full-size ones. One request at most; rejects with
+   * `ImagesRefusedError` when that is refused for asking too often, and with
+   * `ImagesGoneError` when the gallery is gone or lists no pages. Left out by a
+   * Doujin Provider that lists none, or whose pages cost the user something, as
+   * E-Hentai's count against an image quota: it is then asked for no page.
+   */
+  getSmallPages?(galleryId: string, signal?: AbortSignal): Promise<SmallPage[]>;
+  /** Left out by a Doujin Provider whose images can be asked for as fast as they arrive. */
+  imageLimit?: ImageLimit;
   /** Optional full-count paging without hydrating the entire catalog match. */
   searchPage?(
     query: string,
