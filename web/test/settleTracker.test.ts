@@ -562,7 +562,7 @@ test("only a completed download refreshes downloads and its own import state", a
   tracker.observeDownloads([download(1, "downloading")]);
   tracker.observeDownloads([download(1, "failed")]);
   await settled();
-  assert.deepEqual(stale(), []);
+  assert.deepEqual(stale(), ['["better-editions","waiting"]']);
 
   tracker.observeDownloads([download(1, "queued")]);
   tracker.observeDownloads([download(1, "completed")]);
@@ -575,6 +575,30 @@ test("only a completed download refreshes downloads and its own import state", a
     '["better-editions","waiting"]',
   ]);
   assert.equal(qc.getQueryState(otherImport)?.isInvalidated, false);
+});
+
+test("a download that is queued, fails, is retried or is removed refreshes the Better editions lists, and its progress does not", async () => {
+  const { qc, tracker, stale } = await harness([]);
+  const lists = '["better-editions","waiting"]';
+  /** What a report of these downloads makes stale, with every list fresh before it. */
+  const afterReport = async (...tasks: DownloadTask[]) => {
+    qc.setQueryData(queryKeys.betterEditions("waiting"), "cached");
+    tracker.observeDownloads(tasks);
+    await settled();
+    return stale();
+  };
+  const other = download(9, "completed");
+
+  assert.deepEqual(await afterReport(other), []);
+  assert.deepEqual(await afterReport(other, download(1, "queued")), [lists]);
+  for (const phase of ["downloading", "paused", "queued"] as const)
+    assert.deepEqual(await afterReport(other, download(1, phase)), [], phase);
+  assert.deepEqual(await afterReport(other, download(1, "cancelled")), [lists]);
+  assert.deepEqual(await afterReport(other, download(1, "failed")), []);
+  assert.deepEqual(await afterReport(other, download(1, "queued")), [lists]);
+  assert.deepEqual(await afterReport(other), [lists]);
+  // Clearing the history changes nothing about what is owned.
+  assert.deepEqual(await afterReport(), []);
 });
 
 test("undo refreshes reviewed series, their ComicInfo listings and the affected shelf only", async () => {

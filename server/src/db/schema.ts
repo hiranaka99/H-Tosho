@@ -768,6 +768,8 @@ export const betterEditionFinds = sqliteTable(
     source: text("source").notNull(),
     galleryId: text("gallery_id").notNull(),
     title: text("title").notNull(),
+    /** The alternate title the search result gave; NULL when it gave none, or no search has said. */
+    titleAlt: text("title_alt"),
     artistsJson: text("artists_json").notNull().default("[]"),
     language: text("language"),
     pageCount: integer("page_count"),

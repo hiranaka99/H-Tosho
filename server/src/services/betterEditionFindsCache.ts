@@ -7,11 +7,14 @@
  * What H-Tosho itself changes clears the cache at once, through
  * `invalidateBetterEditionFinds()`: a search settling with writes, pruning, dismissing and
  * restoring them, a completed download, a Task that changes archives, the
- * duplicate library's folders or scan, and the Kavita connection. A change
+ * duplicate library's folders or scan, and the Kavita connection. A download
+ * that is queued, fails or is removed hides or returns finds as well; the
+ * download queue has many writers, so its revision is compared instead. A change
  * made behind its back, such as an archive deleted by hand, shows once the
  * cached list lapses.
  */
 import type { BetterEditionFind } from "../contracts/betterEditionSearch.js";
+import { topicRevision } from "../db/revisions.js";
 import { onSettingChange } from "./settings.js";
 
 /** How long a computed list is reused. Tests shorten it. */
@@ -24,6 +27,8 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+/** The revision of the download queue (`duplicateTasks.ts`) the entries were worked out from. */
+let downloadsRevision = 0;
 
 /**
  * Something the lists depend on changed: work every list out again. A list
@@ -44,6 +49,11 @@ export function cachedBetterEditionFinds(
   key: string,
   compute: () => Promise<BetterEditionFind[]>
 ): Promise<BetterEditionFind[]> {
+  const revision = topicRevision("module:duplicate_tasks");
+  if (revision !== downloadsRevision) {
+    invalidateBetterEditionFinds();
+    downloadsRevision = revision;
+  }
   const cached = entries.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.list;
   const entry: Entry = { list: compute(), expiresAt: Infinity };

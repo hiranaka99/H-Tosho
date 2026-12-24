@@ -534,6 +534,12 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "INTEGER"
       );
     },
+    () => {
+      // 49: a stored find's alternate title, which may be all it shares with
+      // the copy it improves on. Earlier finds have none until a search sees
+      // them again.
+      addColumnIfMissing(sqlite, "better_edition_finds", "title_alt", "TEXT");
+    },
   ];
 }
 
