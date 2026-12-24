@@ -70,6 +70,11 @@ export interface DoujinProviderCapabilities {
   /** Its page images can only be fetched with a pause between them, so a
    *  reader asks for the page on screen before any other. */
   readonly pacedPages: boolean;
+  /** A Better Edition Search finds its galleries by their cover, whatever their
+   *  title. Turn it on once the image thresholds were tested there
+   *  (docs/adr/0002-better-edition-search-compares-images.md): without it, a
+   *  find needs a matching title. */
+  readonly foundByCover: boolean;
 }
 
 export interface DoujinProviderDescriptor {

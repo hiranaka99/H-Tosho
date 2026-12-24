@@ -49,6 +49,8 @@ import {
 import type { NotificationSettings } from "../contracts/notifications.js";
 import {
   findBetterEditions,
+  pageCountMetadata,
+  searchResultIdentity,
   type BetterEditionOf,
 } from "./galleryDuplicates.js";
 import {
@@ -78,13 +80,6 @@ import {
  * The first check seeds the seen set silently so saving a watch never spams
  * the channel with the search's existing backlog.
  */
-
-/** Unknown or invalid provider counts stay absent rather than displaying zero pages. */
-function pageCountMetadata(value: unknown): { pageCount?: number } {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
-    ? { pageCount: value }
-    : {};
-}
 
 /** Per-search cap on remembered gallery ids so the table cannot grow unbounded. */
 const SEEN_RETENTION = 2000;
@@ -1427,17 +1422,7 @@ async function recordBetterEditions(
   if (!finds.length) return new Map();
   let better: Map<string, BetterEditionOf>;
   try {
-    better = await findBetterEditions(
-      finds.map((gallery) => ({
-        source: gallery.source,
-        galleryId: gallery.galleryId,
-        title: gallery.title,
-        artists: gallery.artists ?? [],
-        language: gallery.language,
-        ...pageCountMetadata(gallery.pageCount),
-        tags: gallery.tags ?? [],
-      }))
-    );
+    better = await findBetterEditions(finds.map(searchResultIdentity));
   } catch (error) {
     log(
       "warn",

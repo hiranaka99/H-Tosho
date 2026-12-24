@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, mock, test } from "node:test";
+import { afterEach, beforeEach, mock, test, type TestContext } from "node:test";
 
 // Isolate the (lazily created) settings DB from any real data dir before the
 // provider module (and its settings import) is loaded.
@@ -12,10 +12,20 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 );
 
 const { hitomiProvider } = await import("../src/downloader/hitomi.js");
+const { ImagesGoneError } = await import("../src/downloader/types.js");
+const { HttpStatusError } = await import("../src/lib/http.js");
 const { hitomiDescriptor } =
   await import("../src/contracts/doujinProviders/hitomi.js");
-const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
+const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
   await import("../src/services/settings.js");
+const { initDb } = await import("../src/db/index.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
+const { generateComicInfoXml } = await import("../src/downloader/comicinfo.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
+  await import("../src/services/betterEditionSearch.js");
+const { invalidateDuplicateLibrary, lookupLibraryMatches } =
+  await import("../src/services/galleryDuplicates.js");
 
 const API_BASE = "https://ltn.gold-usergeneratedcontent.net";
 const VERSION = "v-test";
@@ -176,6 +186,9 @@ const rootNodeBuffer = btreeNodeBuffer(
   rootEntries.map((e) => [e.offset, e.data.length])
 );
 
+/** What every gallery's details list as its files, when a test sets it. */
+let galleryFiles: Record<string, unknown>[] | null = null;
+
 function galleryInfo(id: number): string {
   const edition = EDITION_GALLERIES[id];
   if (edition)
@@ -195,8 +208,10 @@ function galleryInfo(id: number): string {
     language: id === 301 ? "japanese" : "english",
     type: TYPE_BY_ID[id],
     date: id === 101 ? "2026-08-01" : "2026-08-01 00:00:00",
-    files: [{ name: "page1.jpg", hash: "ab".repeat(32), haswebp: 1 }],
-    tags: [],
+    files: galleryFiles ?? [
+      { name: "page1.jpg", hash: "ab".repeat(32), haswebp: 1 },
+    ],
+    tags: tagOverrides.get(id) ?? [],
     artists: [],
     groups:
       id === 101
@@ -218,6 +233,8 @@ let servedGgJs = ggJs("base/");
 const failingGalleries = new Set<number>();
 /** Gallery titles changed upstream since a gallery was first served. */
 const titleOverrides = new Map<number, string>();
+/** Tags given to a gallery that has none of its own. */
+const tagOverrides = new Map<number, { tag: string; female?: string }[]>();
 /** While set, detail responses for the gallery ids it matches wait for its release. */
 let galleryHold: {
   matches: (id: number) => boolean;
@@ -310,6 +327,8 @@ beforeEach(() => {
   servedGgJs = ggJs("base/");
   failingGalleries.clear();
   titleOverrides.clear();
+  galleryFiles = null;
+  tagOverrides.clear();
   galleryHold = null;
   keywordListFailure = null;
   failingIndexes.clear();
@@ -352,6 +371,82 @@ async function untilDetailRequests(count: number): Promise<number> {
 test("gallery details retain Hitomi group objects for circle display and ComicInfo metadata", async () => {
   const gallery = await hitomiProvider.getGallery("101");
   assert.deepEqual(gallery.groups, ["shirukke no ooi zakuro"]);
+});
+
+/** Where Hitomi serves the small thumbnail of a page whose hash ends in "c". */
+const smallThumbnail = (hash: string) =>
+  `https://tn.gold-usergeneratedcontent.net/webpsmallsmalltn/c/${hash.slice(-3, -1)}/${hash}.webp`;
+
+test("a gallery's small pages come from one details request, with the page sizes Hitomi states", async () => {
+  const hashes = ["1", "2", "3"].map((digit) => `${"0".repeat(61)}${digit}bc`);
+  galleryFiles = [
+    { name: "1.jpg", hash: hashes[0], haswebp: 1, width: 1280, height: 1810 },
+    { name: "2.jpg", hash: hashes[1], hasavif: 1, width: 2560, height: 1810 },
+    { name: "3.jpg", hash: hashes[2] },
+  ];
+  fetchedUrls = [];
+
+  const pages = await hitomiProvider.getSmallPages!("101");
+
+  assert.deepEqual(pages, [
+    { url: smallThumbnail(hashes[0]), pageSize: { width: 1280, height: 1810 } },
+    { url: smallThumbnail(hashes[1]), pageSize: { width: 2560, height: 1810 } },
+    { url: smallThumbnail(hashes[2]) },
+  ]);
+  assert.equal(fetchedUrls.length, 1);
+});
+
+test("a search result states the typical size of its pages from the details it already read", async () => {
+  const hash = "ab".repeat(32);
+  const page = (width?: number, height?: number) => ({
+    name: "page.jpg",
+    hash,
+    haswebp: 1,
+    width,
+    height,
+  });
+  // A small credits page and a spread don't move it, and a page of unknown size doesn't count.
+  galleryFiles = [
+    page(2560, 1810),
+    page(1280, 1810),
+    page(1280, 1811),
+    page(400, 300),
+    page(),
+  ];
+  const { items } = await hitomiProvider.searchPage!("cat", 0, 1);
+  assert.deepEqual(items[0].pageSize, { width: 1280, height: 1810 });
+  // Each gallery's details are read once, as any search does.
+  const details = fetchedUrls.filter((url) => url.includes("/galleries/"));
+  assert.equal(new Set(details).size, details.length);
+});
+
+test("a search result states no page size when Hitomi states none", async () => {
+  galleryFiles = [
+    { name: "1.jpg", hash: "ab".repeat(32), haswebp: 1 },
+    { name: "2.jpg", hash: "ab".repeat(32), haswebp: 1, width: 0, height: 0 },
+  ];
+  const { items } = await hitomiProvider.searchPage!("cat", 0, 1);
+  assert.ok(!("pageSize" in items[0]));
+});
+
+test("a gallery with no pages, one that is gone, and a cancelled request give no small pages", async () => {
+  galleryFiles = [];
+  await assert.rejects(hitomiProvider.getSmallPages!("101"), ImagesGoneError);
+  const answering = globalThis.fetch;
+  for (const [status, expected] of [
+    [404, ImagesGoneError],
+    [503, HttpStatusError],
+  ] as const) {
+    globalThis.fetch = async () => new Response("", { status });
+    await assert.rejects(hitomiProvider.getSmallPages!("101"), expected);
+  }
+  globalThis.fetch = answering;
+  const release = holdGalleryDetails();
+  const controller = new AbortController();
+  const pages = hitomiProvider.getSmallPages!("101", controller.signal);
+  controller.abort(new Error("Cancelled"));
+  await assert.rejects(pages, /Cancelled/);
+  release();
 });
 
 // Every accepted link shape is covered by the descriptor contract suite; these
@@ -1205,6 +1300,166 @@ test("the query for an artist's uncensored-marked galleries finds those marked b
         language: "korean",
       },
     ]
+  );
+});
+
+/** `count` ordinary tags, every other one from the female area. */
+const ordinaryTags = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    tag: `tag ${index + 1}`,
+    ...(index % 2 ? { female: "1" } : {}),
+  }));
+
+for (const edition of ["uncensored", "censored"])
+  test(`a search result keeps the ${edition} tag of a gallery with more than 24 tags`, async () => {
+    tagOverrides.set(104, [
+      ...ordinaryTags(30),
+      { tag: edition },
+      { tag: "last tag" },
+    ]);
+
+    const [result] = await hitomiProvider.search("artist:sample_group cat", 1);
+
+    assert.deepEqual(result.tags, [
+      ...ordinaryTags(24).map(({ tag }) => tag),
+      edition,
+    ]);
+    assert.equal(result.tagNamespaces?.length, 25);
+    assert.deepEqual(result.tagNamespaces?.slice(22), [
+      undefined,
+      "female",
+      undefined,
+    ]);
+  });
+
+for (const edition of ["uncensored", "censored"])
+  test(`gallery details keep the ${edition} tag of a gallery with more than 40 tags`, async () => {
+    tagOverrides.set(104, [
+      ...ordinaryTags(45),
+      { tag: edition },
+      { tag: "last tag" },
+    ]);
+
+    const gallery = await hitomiProvider.getGallery("104");
+
+    assert.deepEqual(gallery.tags, [
+      ...ordinaryTags(40).map(({ tag }) => tag),
+      edition,
+    ]);
+    assert.equal(gallery.tagNamespaces?.length, 41);
+    assert.deepEqual(gallery.tagNamespaces?.slice(38), [
+      undefined,
+      "female",
+      undefined,
+    ]);
+  });
+
+/** Replaces the tags of the artist's gallery 501 for one test. */
+function tagLanternKeeper(t: TestContext, tags: string[]): void {
+  const original = EDITION_GALLERIES[501].tags;
+  EDITION_GALLERIES[501].tags = tags;
+  t.after(() => (EDITION_GALLERIES[501].tags = original));
+}
+
+test("a Better Edition Search stores a gallery whose uncensored tag comes after the 24th", async (t) => {
+  tagLanternKeeper(t, [
+    ...ordinaryTags(30).map(({ tag }) => tag),
+    "uncensored",
+  ]);
+  initDb();
+  const library = mkdtempSync(path.join(tmpdir(), "htosho-hitomi-library-"));
+  const seriesDir = path.join(library, "Sample Series");
+  mkdirSync(seriesDir);
+  writeFileSync(
+    path.join(seriesDir, "lantern.cbz"),
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(
+          "<ComicInfo><Title>The Lantern Keeper</Title><Artist>Lantern Keeper</Artist><LanguageISO>ko</LanguageISO></ComicInfo>"
+        ),
+      },
+      { name: "001.jpg", data: Buffer.from("image") },
+    ])
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: mkdtempSync(path.join(tmpdir(), "htosho-hitomi-dl-")),
+  });
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  invalidateDuplicateLibrary();
+  const hitomiFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = hitomiFetch;
+    setKavitaConnection({ baseUrl: "", apiKey: "" });
+  });
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([
+        { id: 1, name: "Doujinshi", type: 0, folders: [library] },
+      ]);
+    if (url.endsWith("/api/Series/42"))
+      return Response.json({
+        id: 42,
+        libraryId: 1,
+        name: "Sample Series",
+        folderPath: seriesDir,
+      });
+    return hitomiFetch(input, init);
+  };
+  const { nhentai } = doujinProviders;
+  t.after(() => (doujinProviders.nhentai = nhentai));
+  doujinProviders.nhentai = {
+    ...nhentai,
+    searchPage: async () => ({ items: [], total: 0 }),
+  };
+
+  await runBetterEditionSearch({ scope: seriesScope(42), log: () => {} });
+
+  assert.deepEqual(
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
+    ["501"]
+  );
+});
+
+test("an archive downloaded with its uncensored tag after the 40th is an uncensored Owned Copy", async (t) => {
+  tagLanternKeeper(t, [
+    ...ordinaryTags(45).map(({ tag }) => tag),
+    "uncensored",
+  ]);
+  initDb();
+  const downloadDirectory = mkdtempSync(
+    path.join(tmpdir(), "htosho-hitomi-dl-")
+  );
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory });
+  invalidateDuplicateLibrary();
+  const xml = generateComicInfoXml(await hitomiProvider.getGallery("501"));
+  assert.match(xml, /<Tags><!\[CDATA\[tag 1, .*, tag 40, uncensored\]\]>/);
+  writeFileSync(
+    path.join(downloadDirectory, "lantern.cbz"),
+    buildZip([
+      { name: "ComicInfo.xml", data: Buffer.from(xml) },
+      { name: "001.jpg", data: Buffer.from("image") },
+    ])
+  );
+
+  const { reports } = await lookupLibraryMatches([
+    {
+      source: "nhentai",
+      galleryId: "9",
+      title: "The Lantern Keeper [Decensored]",
+      artists: ["Lantern Keeper"],
+      language: "korean",
+      pageCount: 1,
+    },
+  ]);
+
+  assert.equal(reports[0].matches.length, 1);
+  assert.equal(
+    reports[0].matches[0].betterEdition,
+    undefined,
+    "an uncensored copy is not improved on by another uncensored gallery"
   );
 });
 

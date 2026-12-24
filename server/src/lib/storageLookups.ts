@@ -5,24 +5,11 @@
  * the server keeps its share of the I/O threads.
  */
 import fs from "node:fs";
+import { createSlots } from "./slots.js";
 
 /** Library storage lookups in flight at once, across every caller. */
 const STORAGE_LOOKUPS_AT_ONCE = 16;
-let inFlight = 0;
-const waiting: (() => void)[] = [];
-
-async function withLookupSlot<T>(lookUp: () => Promise<T>): Promise<T> {
-  if (inFlight < STORAGE_LOOKUPS_AT_ONCE) inFlight++;
-  else await new Promise<void>((resolve) => waiting.push(resolve));
-  try {
-    return await lookUp();
-  } finally {
-    // The slot passes straight to the next waiting lookup.
-    const next = waiting.shift();
-    if (next) next();
-    else inFlight--;
-  }
-}
+const withLookupSlot = createSlots(STORAGE_LOOKUPS_AT_ONCE);
 
 /** Whether a file or folder is there. */
 export function fileOnDisk(filePath: string): Promise<boolean> {

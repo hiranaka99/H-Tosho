@@ -13,6 +13,7 @@ import type {
   DoujinGallery,
   DoujinGalleryMetadata,
   DoujinProvider,
+  DoujinSearchResult,
 } from "../downloader/types.js";
 import {
   type DoujinSource,
@@ -39,9 +40,12 @@ import {
   coreTitle,
   MIN_CORE_TITLE_LENGTH,
   PART_MARKER,
+  readTitleParts,
+  shareTitlePart,
   titleVariants,
   withoutCensorshipLabels,
   type CensorshipEdition,
+  type TitleParts,
 } from "./unifiedTitle.js";
 import { deleteOldest } from "../lib/collections.js";
 import { similarity } from "../match/normalize.js";
@@ -213,6 +217,35 @@ export interface GalleryIdentity {
   /** Censorship edition stated by tags (title labels are read separately). */
   edition?: "uncensored" | "censored";
 }
+
+/** Unknown or invalid provider counts stay absent rather than reading as zero pages. */
+export function pageCountMetadata(value: unknown): { pageCount?: number } {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? { pageCount: value }
+    : {};
+}
+
+/**
+ * A search result as the checks read it, with everything the Doujin Provider
+ * stated that they compare; no gallery page is fetched. A page count that
+ * can't be one is left out.
+ */
+export function searchResultIdentity(
+  result: DoujinSearchResult
+): GalleryIdentity {
+  return {
+    source: result.source,
+    galleryId: result.galleryId,
+    title: result.title,
+    titleAlt: result.titleAlt,
+    artists: result.artists ?? [],
+    groups: result.groups,
+    language: result.language,
+    ...pageCountMetadata(result.pageCount),
+    tags: result.tags ?? [],
+  };
+}
+
 export interface DuplicateMatch {
   title: string;
   source: string;
@@ -315,6 +348,8 @@ interface TitleKeySets {
   normalizedArtists: Set<string>;
   langKey: string;
   computedEdition: CensorshipEdition;
+  /** Filled in by `titleParts()`. */
+  parts?: TitleParts[];
 }
 const titleKeyMemo = new WeakMap<GalleryIdentity, TitleKeySets>();
 function keySets(identity: GalleryIdentity): TitleKeySets {
@@ -363,9 +398,42 @@ function keySets(identity: GalleryIdentity): TitleKeySets {
   return sets;
 }
 
-/** Every key a candidate may be found by; duplicateReasons decides which ones count. */
-function indexTitleKeys(identity: GalleryIdentity): Set<string> {
-  return keySets(identity).index;
+/**
+ * Every key a gallery is indexed and looked up by: those of its titles as
+ * written and without their Edition Labels. Two galleries that any matching
+ * rule accepts must share one, so a rule that compares new keys adds them
+ * here. Sharing one decides nothing: the rules do (`duplicateReasons()`,
+ * `sameWorkAcrossEditions()`, `isOwnedWork()`).
+ */
+function indexTitleKeys(identity: GalleryIdentity): ReadonlySet<string> {
+  const unlabelled = withoutCensorship(identity);
+  return new Set([
+    ...keySets(identity).index,
+    ...keySets(unlabelled).index,
+    ...titleParts(unlabelled).flatMap(({ whole, parts, names }) => [
+      whole,
+      ...parts,
+      ...names,
+    ]),
+  ]);
+}
+
+/**
+ * The titles of a gallery without Edition Labels, taken apart. Kept beside its
+ * other title keys but never among them: only `sameWorkAcrossEditions()`
+ * matches by a part, so duplicate warnings stay as strict as they are. An
+ * archive's alternate title is mostly its file name, which is left out: its
+ * numbers and dashes ("012 - Artist - Title") say nothing about the work.
+ */
+function titleParts(unlabelled: GalleryIdentity): TitleParts[] {
+  const keys = keySets(unlabelled);
+  const { title, titleAlt, path: file } = unlabelled;
+  const isFileName =
+    file !== undefined &&
+    titleAlt === withoutCensorshipLabels(archiveDisplayName(file));
+  return (keys.parts ??= [title, isFileName ? "" : (titleAlt ?? "")]
+    .filter(Boolean)
+    .map((name) => readTitleParts(name, unlabelled.artists, keys.langKey)));
 }
 
 function intersects(a: Set<string>, b: Set<string>): boolean {
@@ -522,7 +590,10 @@ function tagEdition(
     : undefined;
 }
 
-/** Label-free copies are memoized per identity so their title keys are derived once too. */
+/**
+ * Label-free copies are memoized per identity so their title keys are derived
+ * once too. An identity whose titles stay as they are is its own.
+ */
 const strippedIdentities = new WeakMap<
   GalleryIdentity,
   { title: string; titleAlt: string | undefined; stripped: GalleryIdentity }
@@ -536,14 +607,15 @@ function withoutCensorship(identity: GalleryIdentity): GalleryIdentity {
     hit.stripped.pageCount === identity.pageCount
   )
     return hit.stripped;
-  const stripped = {
-    ...identity,
-    title: withoutCensorshipLabels(identity.title),
-    titleAlt:
-      identity.titleAlt === undefined
-        ? undefined
-        : withoutCensorshipLabels(identity.titleAlt),
-  };
+  const title = withoutCensorshipLabels(identity.title);
+  const titleAlt =
+    identity.titleAlt === undefined
+      ? undefined
+      : withoutCensorshipLabels(identity.titleAlt);
+  const stripped =
+    title === identity.title && titleAlt === identity.titleAlt
+      ? identity
+      : { ...identity, title, titleAlt };
   strippedIdentities.set(identity, {
     title: identity.title,
     titleAlt: identity.titleAlt,
@@ -570,6 +642,24 @@ function pageDifference(
 }
 
 /**
+ * Whether two galleries share an artist and don't state different languages.
+ * Null when not; otherwise whether both state their language.
+ */
+export function sameArtistAndLanguage(
+  a: GalleryIdentity,
+  b: GalleryIdentity
+): { bothStateLanguage: boolean } | null {
+  const keysA = keySets(a),
+    keysB = keySets(b);
+  if (!intersects(keysA.normalizedArtists, keysB.normalizedArtists))
+    return null;
+  const languageA = keysA.langKey,
+    languageB = keysB.langKey;
+  if (languageA && languageB && languageA !== languageB) return null;
+  return { bothStateLanguage: Boolean(languageA && languageB) };
+}
+
+/**
  * Whether two galleries are the same work by the same artist in the same
  * language, whatever edition each is: release labels are ignored for the
  * title, and a decensored release may add or drop a few credit pages. Null
@@ -580,13 +670,8 @@ function sameWorkAcrossEditions(
   incoming: GalleryIdentity,
   owned: GalleryIdentity
 ): { bothStateLanguage: boolean } | null {
-  const incomingBase = keySets(incoming),
-    ownedBase = keySets(owned);
-  if (!intersects(incomingBase.normalizedArtists, ownedBase.normalizedArtists))
-    return null;
-  const languageA = incomingBase.langKey,
-    languageB = ownedBase.langKey;
-  if (languageA && languageB && languageA !== languageB) return null;
+  const same = sameArtistAndLanguage(incoming, owned);
+  if (!same) return null;
   const a = withoutCensorship(incoming),
     b = withoutCensorship(owned);
   const pageGap = pageDifference(a, b);
@@ -595,16 +680,19 @@ function sameWorkAcrossEditions(
     keysB = keySets(b);
   if (
     !intersects(keysA.exact, keysB.exact) &&
-    !(pageGap === 0 && intersects(keysA.core, keysB.core))
+    !(pageGap === 0 && intersects(keysA.core, keysB.core)) &&
+    !shareTitlePart(titleParts(a), titleParts(b))
   )
     return null;
-  return { bothStateLanguage: Boolean(languageA && languageB) };
+  return same;
 }
 
 /**
  * The checked gallery is an uncensored or decensored edition of an owned copy
  * that is censored or not marked either way, and the same work as it
- * (`sameWorkAcrossEditions()`).
+ * (`sameWorkAcrossEditions()`). A change that makes it accept more also raises
+ * `MATCHING_RULE_VERSION` in `betterEditionSearch.ts`, so that recently
+ * searched copies are searched again.
  */
 export function betterEditionReasons(
   incoming: GalleryIdentity,
@@ -1558,30 +1646,41 @@ export async function findBetterEditions(
   await scanLibrary();
   return withDiskChecks((verify) => {
     const inspection = inspectLibrary(items, verify);
-    return () => betterEditionsIn(inspection);
+    return () => betterEditionsIn(inspection).better;
   });
 }
 
-/** The Better Edition verdicts of one check. */
-function betterEditionsIn({
-  reports,
-  ownedUncensored,
-}: LibraryInspection): Map<string, BetterEditionOf> {
-  const out = new Map<string, BetterEditionOf>();
+/** The Better Edition verdicts of one check, by gallery (`<source>:<galleryId>`). */
+export interface BetterEditionVerdicts {
+  better: ReadonlyMap<string, BetterEditionOf>;
+  /**
+   * The galleries that are no Better Edition because H-Tosho already holds
+   * them, or their work in the same or an uncensored edition. A gallery in
+   * neither has a title that matches nothing.
+   */
+  held: ReadonlySet<string>;
+}
+
+function betterEditionsIn({ reports, ownedUncensored }: LibraryInspection): {
+  better: Map<string, BetterEditionOf>;
+  held: Set<string>;
+} {
+  const better = new Map<string, BetterEditionOf>();
+  const held = new Set<string>();
   for (const report of reports) {
+    const key = identityKey(report);
     if (
-      !report.matches.length ||
-      ownedUncensored.has(identityKey(report)) ||
+      ownedUncensored.has(key) ||
       !report.matches.every((match) => match.betterEdition)
-    )
+    ) {
+      held.add(key);
       continue;
+    }
+    if (!report.matches.length) continue;
     const ownedCopies = ownedCopiesOf(report.matches);
-    out.set(`${report.source}:${report.galleryId}`, {
-      ...ownedCopies[0],
-      ownedCopies,
-    });
+    better.set(key, { ...ownedCopies[0], ownedCopies });
   }
-  return out;
+  return { better, held };
 }
 
 /**
@@ -1610,6 +1709,7 @@ function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
       source: owned.source,
       galleryId: owned.galleryId,
       ...(owned.path ? { path: owned.path } : {}),
+      ...(owned.pageCount ? { pageCount: owned.pageCount } : {}),
     }));
 }
 
@@ -1661,7 +1761,7 @@ export async function scanLibraryArchives(): Promise<LibraryArchives> {
  */
 export interface LibrarySnapshot extends LibraryArchives {
   /**
-   * Hand `findBetterEditions()`'s verdicts against the snapshot to `use`, in
+   * Hand the Better Edition verdicts against the snapshot to `use`, in
    * the same turn as the check, so what `use` writes from them never
    * interleaves with another check. No scan runs. The archives the check
    * asks about are looked up asynchronously first, each once per snapshot
@@ -1669,7 +1769,7 @@ export interface LibrarySnapshot extends LibraryArchives {
    */
   withBetterEditions: <T>(
     items: GalleryIdentity[],
-    use: (verdicts: Map<string, BetterEditionOf>) => T
+    use: (verdicts: BetterEditionVerdicts) => T
   ) => Promise<T>;
 }
 
@@ -1687,7 +1787,7 @@ export async function snapshotLibrary(): Promise<LibrarySnapshot> {
   return {
     ...libraryArchives(),
     withBetterEditions: async (items, use) => {
-      if (!items.length) return use(new Map());
+      if (!items.length) return use({ better: new Map(), held: new Set() });
       return withDiskChecks((verify) => {
         const inspection = checker.inspect(items, verify);
         return () => use(betterEditionsIn(inspection));
@@ -2446,12 +2546,8 @@ function ownedWorkKeys(
       if (eligible(candidate)) verify(candidate.path, () => found.add(key));
     }
     if (found.has(key)) continue;
-    const titles = new Set([
-      ...indexTitleKeys(item),
-      ...indexTitleKeys(withoutCensorship(item)),
-    ]);
     const candidates = new Set<GalleryIdentity>();
-    for (const title of titles)
+    for (const title of indexTitleKeys(item))
       for (const bucket of [index.byTitle.get(title), tags.byTitle.get(title)])
         for (const candidate of bucket ?? [])
           if (eligible(candidate)) candidates.add(candidate);

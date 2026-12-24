@@ -768,9 +768,14 @@ export const betterEditionFinds = sqliteTable(
     source: text("source").notNull(),
     galleryId: text("gallery_id").notNull(),
     title: text("title").notNull(),
+    /** The alternate title the search result gave; NULL when it gave none, or no search has said. */
+    titleAlt: text("title_alt"),
     artistsJson: text("artists_json").notNull().default("[]"),
     language: text("language"),
     pageCount: integer("page_count"),
+    /** The typical size of its pages in pixels; NULL when no search has said. */
+    pageWidth: integer("page_width"),
+    pageHeight: integer("page_height"),
     /** Raw cover URL; routes make it public on the way out. */
     coverUrl: text("cover_url"),
     /** The gallery's own link, so an ExHentai find keeps pointing at ExHentai. */
@@ -781,6 +786,12 @@ export const betterEditionFinds = sqliteTable(
     dismissedAt: text("dismissed_at"),
     /** The Owned Copies the gallery improves on, as the Better Edition check reported them (JSON array). */
     ownedCopiesJson: text("owned_copies_json").notNull().default("[]"),
+    /**
+     * The uncensored Owned Copies whose images showed the gallery's work, by
+     * archive path (JSON array): the find is not listed while one of them
+     * exists. NULL when no search saw any.
+     */
+    ownedUncensoredJson: text("owned_uncensored_json"),
   },
   (table) => [
     uniqueIndex("idx_better_edition_finds_unique").on(
@@ -802,7 +813,8 @@ export const betterEditionFinds = sqliteTable(
  * What a Better Edition Search has searched: when a Doujin Provider last
  * completed the query for one artist of one Owned Copy. Scoped to the Kavita
  * server address. A search skips a query while every copy it covers has a row
- * from the last 30 days that still matches the copy's metadata.
+ * from the last 30 days that still matches the copy's metadata and was made
+ * with the current matching rule.
  */
 export const betterEditionSearched = sqliteTable(
   "better_edition_searched",
@@ -819,6 +831,8 @@ export const betterEditionSearched = sqliteTable(
     metadataJson: text("metadata_json").notNull(),
     /** Epoch milliseconds at which the query completed. */
     searchedAt: integer("searched_at").notNull(),
+    /** The version of the matching rule the query's results were checked with; NULL from before versions were kept. */
+    ruleVersion: integer("rule_version"),
   },
   (table) => [
     uniqueIndex("idx_better_edition_searched_unique").on(
@@ -834,6 +848,41 @@ export const betterEditionSearched = sqliteTable(
     ),
     // Forgetting the copies that no longer exist, on any Kavita server.
     index("idx_better_edition_searched_archive").on(table.archivePath),
+  ]
+);
+
+/**
+ * What a Better Edition Search has seen of the images it compared, so that the
+ * next one neither fetches nor reads them again: one row per gallery or
+ * archive, holding hashes and sizes, never an image. Written and read only by
+ * `services/storedFingerprints.ts`.
+ */
+export const imageFingerprints = sqliteTable(
+  "image_fingerprints",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    /** A Doujin Provider, or "library" for an archive. */
+    source: text("source").notNull(),
+    /** The gallery ID, or the archive's path as the duplicate-library scan stores it. */
+    itemId: text("item_id").notNull(),
+    /** The scan's change stamp of the archive that was read; NULL for a gallery. */
+    stamp: text("stamp"),
+    /** The `FINGERPRINT_VERSION` the fingerprints were made with. */
+    version: integer("version").notNull(),
+    /** How many pages it has, once something looked. */
+    pageCount: integer("page_count"),
+    /** The typical size in pixels of a gallery's pages, once a list stated it, or of an archive's sampled ones, once a search asked. */
+    pageWidth: integer("page_width"),
+    pageHeight: integer("page_height"),
+    /** The fingerprints by image: "cover", or a page's position counted from 0 (JSON object). */
+    fingerprintsJson: text("fingerprints_json").notNull(),
+    /** Epoch milliseconds of the last search that used the row, give or take a day. */
+    usedAt: integer("used_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_image_fingerprints_unique").on(table.source, table.itemId),
+    // Forgetting the galleries no search has used for a while.
+    index("idx_image_fingerprints_used").on(table.usedAt),
   ]
 );
 

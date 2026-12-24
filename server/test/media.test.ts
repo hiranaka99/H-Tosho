@@ -589,6 +589,18 @@ describe("stale Hitomi cover routing", () => {
     assert.deepEqual(upstream.calls, [routed("current", hash)]);
   });
 
+  it("fetches a small thumbnail at its own address, whatever the routing", async (t) => {
+    coldRouting(t);
+    const upstream = fakeHitomi("current");
+    const app = mediaRouter();
+    await warmRouting(app, upstream);
+
+    const thumbnail = `https://tn.gold-usergeneratedcontent.net/webpsmallsmalltn/a/bc/${nextHash()}.webp`;
+    await app.request(proxyRequest(thumbnail));
+
+    assert.deepEqual(upstream.calls, [thumbnail]);
+  });
+
   it("reloads gg.js after a 404 only when the cached routing gives the same URL", async (t) => {
     coldRouting(t);
     const upstream = fakeHitomi("current");

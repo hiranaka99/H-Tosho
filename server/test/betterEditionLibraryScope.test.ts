@@ -108,7 +108,6 @@ function gallery(
     language: "english",
     pageCount: 20,
     tags: [],
-    coverUrl: `https://covers.example/${source}/${galleryId}.jpg`,
     url: `https://${source}.example/g/${galleryId}`,
   };
 }
@@ -212,6 +211,8 @@ beforeEach(() => {
   for (const source of ["hitomi", "nhentai", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
+      // No images to compare: these tests are about the queries.
+      getSmallPages: undefined,
       async getGallery() {
         throw new Error("A Better Edition Search fetches no gallery page");
       },

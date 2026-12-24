@@ -13,6 +13,8 @@ import { queryKeys } from "./queryKeys";
 import { seriesShelfKeys } from "./shelfCache";
 import {
   settleOutcome,
+  takesCareOfCopy,
+  type DownloadPhase,
   type SettledPhase,
 } from "../../../server/src/contracts/downloads";
 
@@ -343,6 +345,29 @@ const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
   queryKeys.betterEditions(),
 ];
 
+/**
+ * Whether a download was queued, failed, was retried or left the list since
+ * the previous report, by its Download Phase. Each hides a copy's other Better Edition finds or
+ * brings them back. A completed download that leaves the list is still owned.
+ */
+function findsChanged(
+  previous: ReadonlyMap<number, DownloadPhase>,
+  list: readonly DownloadTask[]
+): boolean {
+  const present = new Set(list.map((task) => task.id));
+  return (
+    list.some(({ id, state }) => {
+      const before = previous.get(id);
+      const hid = before !== undefined && takesCareOfCopy(before);
+      return hid !== takesCareOfCopy(state.type);
+    }) ||
+    [...previous].some(
+      ([id, phase]) =>
+        !present.has(id) && takesCareOfCopy(phase) && phase !== "completed"
+    )
+  );
+}
+
 /** How a download has Settled, or null while it is Unsettled. */
 const downloadOutcome = (task: DownloadTask) => settleOutcome(task.state.type);
 
@@ -358,6 +383,7 @@ export function createSettleTracker(
   let lastJobs: readonly Job[] | undefined;
   /** Null until the first report: downloads settled then are old news. */
   let downloads: Map<number, DownloadOutcome | null> | null = null;
+  let downloadPhases = new Map<number, DownloadPhase>();
   let fresh: number[] = [];
   let settling: ReadonlySet<number> = new Set();
   const listeners = new Set<() => void>();
@@ -393,8 +419,12 @@ export function createSettleTracker(
 
   const observeDownloads = (list: readonly DownloadTask[]) => {
     const previous = downloads;
+    const previousPhases = downloadPhases;
     downloads = new Map(list.map((task) => [task.id, downloadOutcome(task)]));
+    downloadPhases = new Map(list.map((task) => [task.id, task.state.type]));
     if (previous === null) return [];
+    if (findsChanged(previousPhases, list))
+      void refresh([{ queryKey: queryKeys.betterEditions() }]);
     const settles: DownloadSettle[] = [];
     for (const task of list) {
       const outcome = downloads.get(task.id) ?? null;
