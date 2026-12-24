@@ -38,6 +38,7 @@ const {
   setDownloaderSettings,
   setKavitaConnection,
 } = await import("../src/services/settings.js");
+const { hasWarnings } = await import("../src/contracts/jobAttention.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { saveEhentaiAccount, getAccountRevision, removeEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
@@ -1140,6 +1141,183 @@ test("pages that cannot be fetched are tried twice and never make a find look di
   assert.ok(
     summary.providers.every((provider) => provider.failed === undefined)
   );
+});
+
+test("galleries whose images failed are counted once each, and not where the images settled it or the Doujin Provider lists no pages", async () => {
+  const pages = await copyAndGalleries({
+    // Its cover differs and every page fails.
+    "501": seeds(200, 20),
+    // Its cover fails, but its pages match.
+    "502": seeds(100, 20),
+  });
+  // A second copy, so that each gallery is compared twice.
+  archive("second.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  for (const url of pages.get("501")!) images.delete(url);
+  const covers = answers.hitomi!("");
+  answers.hitomi = () => [
+    covers[0],
+    { ...covers[1], coverUrl: hitomiCover().coverUrl },
+  ];
+  const differs = nhentaiCover();
+  images.set(differs, await picture(2, { format: "webp" }));
+  // nHentai lists no pages here: a cover that differs is all there is to compare.
+  answers.nhentai = () => [
+    gallery("nhentai", "601", { coverUrl: differs }),
+    gallery("nhentai", "602", { coverUrl: nhentaiCover() }),
+    gallery("nhentai", "603", { coverUrl: undefined }),
+  ];
+
+  const summary = await run();
+
+  assert.equal(summary.newFinds, 5);
+  // hitomi:501 and nhentai:602.
+  assert.equal(summary.galleriesNotCompared, 2);
+  assert.equal(hasWarnings(summary), false);
+});
+
+test("a gallery is counted when the copy's own images cannot be read, and a search that compared everything counts none", async () => {
+  const { coverUrl, small } = hitomiCover();
+  images.set(small, await picture(1, { format: "webp", width: 100 }));
+  answers.hitomi = () => [gallery("hitomi", "501", { coverUrl })];
+  const file = archive("lantern.cbz", Buffer.from("not an image"));
+  assert.equal((await run()).galleriesNotCompared, 1);
+
+  fs.rmSync(file);
+  archive("readable.cbz", await picture(1));
+  invalidateDuplicateLibrary();
+  assert.equal((await run()).galleriesNotCompared, undefined);
+});
+
+test("a query none of whose images could be fetched keeps its finds and is sent again by the next search", async () => {
+  archive("lantern.cbz", await picture(1));
+  const covers = [nhentaiCover(), nhentaiCover()];
+  answers.nhentai = () =>
+    covers.map((coverUrl, index) =>
+      gallery("nhentai", `60${index}`, { coverUrl })
+    );
+  const scope = libraryScope([1]);
+
+  const summary = await run({ scope });
+
+  assert.deepEqual(await evidence(), {
+    "nhentai:600": ["title"],
+    "nhentai:601": ["title"],
+  });
+  // The query itself didn't fail.
+  assert.ok(summary.providers.every((provider) => !provider.failed));
+  assert.equal(hasWarnings(summary), false);
+
+  // One image that arrives is enough to remember the copies.
+  images.set(covers[0], await picture(1, { format: "webp" }));
+  assert.equal((await run({ scope })).galleriesNotCompared, 1);
+  assert.equal(queries.nhentai, 2);
+  assert.deepEqual(await evidence(), {
+    "nhentai:600": ["cover"],
+    "nhentai:601": ["title"],
+  });
+  // Hitomi found nothing, so no image of its query could fail.
+  assert.equal(queries.hitomi, 1);
+
+  await run({ scope });
+  assert.equal(queries.nhentai, 2);
+});
+
+test("an image that never arrives doesn't make a query repeat once the others are known", async () => {
+  archive("lantern.cbz", await picture(1));
+  const covers = [nhentaiCover(), nhentaiCover()];
+  images.set(covers[0], await picture(1, { format: "webp" }));
+  answers.nhentai = () =>
+    covers.map((coverUrl, index) =>
+      gallery("nhentai", `60${index}`, { coverUrl })
+    );
+  await run({ scope: libraryScope([1]) });
+  const again = await searchAgain();
+  assert.deepEqual(again.images, [covers[1], covers[1]]);
+  queries.nhentai = 0;
+
+  await run({ scope: libraryScope([1]) });
+
+  assert.equal(queries.nhentai, 0);
+});
+
+test("a list of pages that arrives doesn't make up for images that don't", async () => {
+  const pages = await copyAndGalleries({ "501": seeds(100, 20) });
+  const [find] = answers.hitomi!("");
+  answers.hitomi = () => [{ ...find, coverUrl: hitomiCover().coverUrl }];
+  for (const url of pages.get("501")!) images.delete(url);
+  const scope = libraryScope([1]);
+
+  await run({ scope });
+  assert.deepEqual(pagesAsked, ["501"]);
+  // Nor does the page list failing as well.
+  smallPages.clear();
+  await run({ scope });
+  assert.equal(queries.hitomi, 2);
+
+  await listPages("501", seeds(100, 20));
+  await run({ scope });
+  await run({ scope });
+  assert.equal(queries.hitomi, 3);
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+});
+
+test("queries whose images all fail never stop a Doujin Provider", async () => {
+  const artists = ["One", "Two", "Three", "Four"].map(
+    (name) => `Artist ${name}`
+  );
+  for (const artist of artists)
+    archive(`${artist}.cbz`, await picture(1), { artist });
+  answers.nhentai = (query) => {
+    const artist = artists.find((name) => query.includes(name))!;
+    return [
+      gallery("nhentai", `6${artists.indexOf(artist)}`, {
+        artists: [artist],
+        coverUrl: nhentaiCover(),
+      }),
+    ];
+  };
+
+  const summary = await run();
+
+  const lane = summary.providers.find(({ source }) => source === "nhentai");
+  assert.deepEqual(lane, {
+    source: "nhentai",
+    artistsSearched: 4,
+    limitReached: [],
+  });
+  assert.equal(summary.galleriesNotCompared, 4);
+});
+
+test("images too large to compare are counted, but don't make a query repeat", async () => {
+  archive("lantern.cbz", await picture(1));
+  const tooManyPixels = nhentaiCover();
+  const tooManyBytes = nhentaiCover();
+  images.set(
+    tooManyPixels,
+    await (await enlarged(8_000, 8_000)).jpeg({ quality: 50 }).toBuffer()
+  );
+  images.set(
+    tooManyBytes,
+    () =>
+      new Response("large", {
+        headers: {
+          "Content-Type": "image/webp",
+          "Content-Length": String(21 * 1024 * 1024),
+        },
+      })
+  );
+  const scope = libraryScope([1]);
+  for (const [index, coverUrl] of [tooManyPixels, tooManyBytes].entries()) {
+    queries.nhentai = 0;
+    answers.nhentai = () => [gallery("nhentai", `60${index}`, { coverUrl })];
+    const again = { scope, searchEverythingAgain: true };
+    assert.equal((await run(again)).galleriesNotCompared, 1);
+
+    await run({ scope });
+    assert.equal(queries.nhentai, 1);
+  }
 });
 
 test("a later search keeps what the pages said when it cannot read them again, and corrects it when it can", async () => {

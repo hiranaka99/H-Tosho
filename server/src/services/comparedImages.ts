@@ -92,12 +92,25 @@ async function knownOr(
   return fingerprint;
 }
 
-/** The images of galleries. Aborting `signal` cancels the requests underway and sends no other. */
+/**
+ * How the image requests of one query ended, each counted once whether or not
+ * it was repeated. An image known from an earlier search counts as answered, as
+ * it was then: one that never arrives would otherwise look like an outage once
+ * all the others are known.
+ */
+export interface ImageRequests {
+  /** Images the Doujin Provider sent, also when they are of no use, such as one too large to compare. */
+  answered: number;
+  /** Images, or lists of a gallery's pages, that it did not send however often they were asked for. */
+  failed: number;
+}
+
+/** The images of galleries, each request counted in `requests`. Aborting `signal` cancels the requests underway and sends no other. */
 export function openGalleryImages(
   fingerprint: Fingerprinter,
   store: FingerprintStore,
   signal?: AbortSignal
-): (gallery: ComparedGallery) => GalleryImages {
+): (gallery: ComparedGallery, requests: ImageRequests) => GalleryImages {
   const fetchSlot = onceEach((_source: DoujinSource) =>
     createSlots(FETCHES_AT_ONCE)
   );
@@ -111,15 +124,29 @@ export function openGalleryImages(
         return ask();
       })
     );
-  const image = (source: DoujinSource, url: string) =>
-    fetched(source, async () => {
+  const image = async (
+    source: DoujinSource,
+    url: string,
+    requests: ImageRequests
+  ) => {
+    let outcome: keyof ImageRequests | undefined;
+    const print = await fetched(source, async () => {
+      outcome ??= "failed";
       const answer = await fetchCover(url, signal, {
         cancelFetch: true,
         keep: false,
       });
+      // An image too large or damaged was sent all the same: asking again on
+      // another day brings nothing else.
+      if (answer.ok || answer.reason === "too-large") outcome = "answered";
+      // An address that is never fetched asked the Doujin Provider for nothing.
+      else if (answer.reason === "not-allowed") outcome = undefined;
       return answer.ok ? fingerprint(answer.bytes) : null;
     });
-  return ({ source, galleryId, coverUrl }) => {
+    if (outcome) requests[outcome]++;
+    return print;
+  };
+  return ({ source, galleryId, coverUrl }, requests) => {
     const provider = doujinProviders[source];
     const images = once(() => store.gallery(source, galleryId));
     const listed = once(async () => {
@@ -127,21 +154,33 @@ export function openGalleryImages(
         source,
         async () => provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
       );
-      if (pages && pages !== "not-offered")
+      // A list that arrives is no image yet, so only its failure counts.
+      if (!pages) requests.failed++;
+      else if (pages !== "not-offered")
         (await images()).countPages(pages.length);
       return pages;
     });
+    /** One image: known, or else fetched from the address `find` gives. */
+    const see = async (
+      name: ImageName,
+      find: () => Promise<string | null>
+    ): Promise<Fingerprint | null> => {
+      const known = await images();
+      if (known.get(name)) requests.answered++;
+      return knownOr(known, name, async () => {
+        const url = await find();
+        return url === null ? null : image(source, url, requests);
+      });
+    };
     return {
       cover: once(async () => {
-        const known = await images();
-        if (!coverUrl) return known.get("cover") ?? "not-offered";
-        return knownOr(known, "cover", () =>
-          image(source, provider.smallCoverUrl?.(coverUrl) ?? coverUrl)
+        if (!coverUrl && !(await images()).get("cover")) return "not-offered";
+        return see("cover", async () =>
+          coverUrl ? (provider.smallCoverUrl?.(coverUrl) ?? coverUrl) : null
         );
       }),
       pages: once(async () => {
-        const known = await images();
-        let count = known.pageCount;
+        let count = (await images()).pageCount;
         if (count === null) {
           const pages = await listed();
           if (!pages || pages === "not-offered") return pages;
@@ -150,12 +189,11 @@ export function openGalleryImages(
         return {
           count,
           page: onceEach((position) =>
-            knownOr(known, position, async () => {
+            see(position, async () => {
               // Listed only now when every page looked at before was known.
               const pages = await listed();
               if (!pages || pages === "not-offered") return null;
-              const page = pages.at(position);
-              return page ? image(source, page.url) : null;
+              return pages.at(position)?.url ?? null;
             })
           ),
         };

@@ -89,6 +89,28 @@ test("a search that found nothing and left nothing out says so briefly", () => {
   );
 });
 
+test("galleries that could not be compared are stated as information, and a summary from before they were counted says nothing of them", () => {
+  const counted = { ...summary, galleriesNotCompared: 2 };
+  const read = readBetterEditionSearchSummary(counted);
+  assert.ok(read);
+  const line =
+    "2 galleries could not be fully compared, because images could not be fetched or read";
+  assert.ok(describeBetterEditionSearch(read).includes(line));
+  assert.ok(
+    describeBetterEditionSearch({ ...read, galleriesNotCompared: 1 }).includes(
+      "1 gallery could not be fully compared, because images could not be fetched or read"
+    )
+  );
+  assert.equal(hasWarnings(counted), false);
+
+  const earlier = readBetterEditionSearchSummary(summary);
+  assert.ok(earlier);
+  assert.deepEqual(
+    describeBetterEditionSearch(read).filter((entry) => entry !== line),
+    describeBetterEditionSearch(earlier)
+  );
+});
+
 test("a result that is not a Better Edition Search summary is not read as one", () => {
   assert.equal(readBetterEditionSearchSummary(null), null);
   assert.equal(readBetterEditionSearchSummary({ processed: 1 }), null);

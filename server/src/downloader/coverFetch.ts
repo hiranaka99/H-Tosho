@@ -4,7 +4,7 @@ import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
 import { errnoCode } from "../contracts/guards.js";
 import { toUint8Array } from "../lib/httpCompress.js";
-import { mapLimit, readBodyWithCap } from "../lib/http.js";
+import { mapLimit, readBodyWithCap, SizeCapError } from "../lib/http.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   HITOMI_CDN,
@@ -628,7 +628,8 @@ export interface FetchCoverOptions {
   keep?: boolean;
 }
 
-type MediaResult = ({ ok: true } & Media) | { ok: false; error: string };
+type MediaResult =
+  ({ ok: true } & Media) | { ok: false; error: string; tooLarge?: true };
 
 /** Parse and allowlist-check a proxy target; null when it must not be fetched. */
 function validTarget(target: string | null): URL | null {
@@ -752,7 +753,7 @@ async function loadMediaUncached(
       };
     }
     if (out.buf.length > MAX_DOWNLOAD_BYTES)
-      return { ok: false, error: "Response too large" };
+      return { ok: false, error: "Response too large", tooLarge: true };
     return storeMedia(key, file, out.type, out.buf, keep);
   }
 
@@ -801,8 +802,10 @@ async function loadMediaUncached(
   let buf: Buffer;
   try {
     buf = await readBodyWithCap(res, MAX_DOWNLOAD_BYTES);
-  } catch {
-    return { ok: false, error: "Response too large" };
+  } catch (error) {
+    return error instanceof SizeCapError
+      ? { ok: false, error: "Response too large", tooLarge: true }
+      : { ok: false, error: "Upstream fetch failed" };
   }
 
   // E-Hentai serves quota/denial HTML with image content types under load:
@@ -839,8 +842,11 @@ export type CoverFetchResult =
   | { ok: true; type: string; bytes: Buffer; etag: string }
   | {
       ok: false;
-      /** `not-allowed`: the URL is never fetched (bad URL, host or path). */
-      reason: "not-allowed" | "unavailable";
+      /**
+       * `not-allowed`: the URL is never fetched (bad URL, host or path).
+       * `too-large`: the image is over the size cap, and will be next time.
+       */
+      reason: "not-allowed" | "too-large" | "unavailable";
       error: string;
     };
 
@@ -862,7 +868,11 @@ export async function fetchCover(
     return { ok: false, reason: "not-allowed", error: "Invalid media URL" };
   const result = await loadMedia(url, parsed, signal, options);
   if (!result.ok)
-    return { ok: false, reason: "unavailable", error: result.error };
+    return {
+      ok: false,
+      reason: result.tooLarge ? "too-large" : "unavailable",
+      error: result.error,
+    };
   // Re-checked on every result: disk-cache entries written by older builds
   // may carry an unvalidated upstream type.
   const type = safeMediaType(result.type, result.buf);

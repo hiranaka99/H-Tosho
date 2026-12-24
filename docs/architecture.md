@@ -1189,8 +1189,8 @@ behaviour is documented in the [README](../README.md) and the
     (`BETTER_EDITION_MEMORY_DAYS`), and sent otherwise. A completed query
     records every in-scope copy it covered, in one transaction, as soon as its
     finds are stored, also when it reached the 100-result limit; a query that
-    failed or was interrupted records nothing, so the next search sends it
-    again. The artist is part of the row so that a search that stopped between
+    failed, was interrupted or got none of the images it asked for records
+    nothing, so the next search sends it again. The artist is part of the row so that a search that stopped between
     two artists of one copy continues with the second. The memory is read
     once, when the search starts. `searchEverythingAgain` ignores it, and so
     does a scope with `honoursMemory: false` (a series search); both still
@@ -1282,6 +1282,19 @@ behaviour is documented in the [README](../README.md) and the
     and sets `imagesNotCompared` in its summary, which is not a warning.
     Following checks and Discover badges never compare images.
 
+    An image that fails never fails its query, so it neither counts towards
+    stopping a lane nor sets `failed`. `commitQuery()` counts in two ways.
+    `isNotCompared()` says whether a failed image kept a verdict from settling,
+    and the gallery then counts once towards the summary's
+    `galleriesNotCompared`; a page that was `not-offered` is no failure.
+    `ImageRequests` counts the query's requests: `answered` ones brought an
+    image or were spared because an earlier search did, `failed` ones none after the second try. When some failed and none
+    was answered, the query's finds are stored and its copies aren't
+    remembered, and the log says so. An image that is damaged or too large to
+    compare was answered: it would be the same next time, and must not make the
+    query repeat for ever. A page list counts only when it fails, and an
+    address `fetchCover()` never fetches (`not-allowed`) doesn't count.
+
   - Finds: once a query is accepted and its images are compared,
     `commitQuery()` puts its results, with the metadata the search returned,
     through the snapshot's checker
@@ -1321,7 +1334,9 @@ behaviour is documented in the [README](../README.md) and the
     not searched for lack of metadata. A Doujin Provider that was left out
     is not among the providers: it is listed under `skipped` with the reason,
     a key that is not read as a warning. The same module words it for the Tasks
-    page. A lane with failed queries also carries `failed`, their count, and a
+    page. `galleriesNotCompared` counts the galleries that failed images kept
+    from being compared, left out when there are none and absent from earlier
+    Tasks; that is information, not a warning. A lane with failed queries also carries `failed`, their count, and a
     lane that stopped carries `stopped`. `failed` is the only key that counts
     as a warning (`contracts/jobAttention.ts`), so the Task completes with
     warnings, and shows under Needs attention, exactly when a query failed; a
