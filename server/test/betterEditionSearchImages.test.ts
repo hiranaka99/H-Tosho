@@ -411,7 +411,12 @@ test("each Owned Copy a find improves on has its own evidence, and its archive i
     "hitomi:501": ["title", "cover"],
     "nhentai:601": ["title", "cover"],
   });
-  assert.deepEqual(opened.toSorted(), ["a-other.cbz", "b-same.cbz"]);
+  // The third is compared too, in case it is the same work under another title.
+  assert.deepEqual(opened.toSorted(), [
+    "a-other.cbz",
+    "b-same.cbz",
+    "c-unrelated.cbz",
+  ]);
   assert.deepEqual(
     [
       fs.readFileSync(path.join(seriesDir, "a-other.cbz")),
@@ -1342,6 +1347,30 @@ test("a later search keeps what the pages said when it cannot read them again, a
   });
 });
 
+test("a matching cover stands when a later search cannot fetch it, whatever the pages say", async () => {
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  const seen = hitomiCover();
+  images.set(seen.small, await picture(1, { format: "webp", width: 100 }));
+  await listPages("501", seeds(200, 20));
+  answers.hitomi = () => [
+    gallery("hitomi", "501", { coverUrl: seen.coverUrl }),
+  ];
+  await run();
+  assert.deepEqual(await evidence(), { "hitomi:501": ["cover"] });
+
+  // The cover's new address doesn't answer, and the pages are others.
+  raiseFingerprintVersion();
+  answers.hitomi = () => [
+    gallery("hitomi", "501", { coverUrl: hitomiCover().coverUrl }),
+  ];
+  await run();
+
+  assert.deepEqual(pagesAsked, ["501"]);
+  assert.deepEqual(await evidence(), { "hitomi:501": ["cover"] });
+});
+
 test("cancelling while pages are compared stops the requests, and the next search compares them", async () => {
   const pages = await copyAndGalleries({ "501": seeds(100, 20) });
   const urls = pages.get("501")!;
@@ -1385,4 +1414,453 @@ test("cancelling while pages are compared stops the requests, and the next searc
     images.set(url, answersAgain[index]);
   await run({ scope });
   assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+});
+
+/** A result whose title matches none of the copies here; only its images can make it a find. */
+const RETITLED = { title: "Night Signals [Decensored]" };
+
+/**
+ * A copy of 20 pages (pictures 100 to 119) under cover picture 1, and Hitomi
+ * galleries under another title: what each one's cover shows (null: it cannot
+ * be fetched) and its small pages (null: they cannot be listed).
+ */
+async function retitledGalleries(
+  galleries: Record<
+    string,
+    { cover?: number | null; pages: readonly number[] | null; count?: number }
+  >
+): Promise<{ covers: Map<string, string>; pages: Map<string, string[]> }> {
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  const covers = new Map<string, string>();
+  const pages = new Map<string, string[]>();
+  const results: DoujinSearchResult[] = [];
+  for (const [id, { cover = 1, pages: shown, count }] of Object.entries(
+    galleries
+  )) {
+    const { coverUrl, small } = hitomiCover();
+    covers.set(id, small);
+    if (cover !== null)
+      images.set(small, await picture(cover, { format: "webp", width: 100 }));
+    if (shown) pages.set(id, await listPages(id, shown));
+    results.push(
+      gallery("hitomi", id, {
+        ...RETITLED,
+        coverUrl,
+        pageCount: count ?? shown?.length ?? 20,
+      })
+    );
+  }
+  answers.hitomi = () => {
+    // The library scan has read every archive by now.
+    opened = [];
+    archiveReads = [];
+    return results;
+  };
+  return { covers, pages };
+}
+
+test("a gallery under another title is a find when its cover and its pages are the copy's", async () => {
+  const { pages } = await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(200, 20) },
+    // Two of the six sampled pages: neither the same nor different.
+    "503": { pages: [...seeds(100, 8), ...seeds(208, 12)] },
+    "504": { pages: seeds(100, 20) },
+    "505": { pages: null },
+    "506": { cover: 2, pages: seeds(100, 20) },
+    "507": { cover: null, pages: seeds(100, 20) },
+  });
+  // Pages that fail to load are no pages the source doesn't offer.
+  for (const url of pages.get("504")!) images.delete(url);
+
+  const summary = await run();
+  assert.equal(summary.newFinds, 1);
+  // Failed images kept these from being told: two lack pages, one its cover.
+  assert.equal(summary.galleriesNotCompared, 3);
+
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+  // Pages are only looked at once the covers match.
+  assert.deepEqual([...new Set(pagesAsked)].toSorted(), [
+    "501",
+    "502",
+    "503",
+    "504",
+    "505",
+  ]);
+});
+
+test("page counts decide which galleries under another title are compared, and the others cost no image", async () => {
+  const extra = seeds(300, 40);
+  const { covers, pages } = await retitledGalleries({
+    // At most 30% fewer or more pages, counted from the longer of the two.
+    "501": { pages: seeds(100, 14) },
+    "502": { pages: seeds(100, 13) },
+    "503": { pages: [...seeds(100, 20), ...extra.slice(0, 8)] },
+    // Much longer: the copy's pages may be anywhere.
+    "504": { pages: [...extra, ...seeds(100, 20)] },
+    "505": { pages: seeds(300, 60) },
+    "506": { pages: null, count: 60 },
+    "507": { cover: 2, pages: seeds(100, 60) },
+  });
+  const unknown = hitomiCover();
+  answers.hitomi = ((before) => (query: string) => [
+    ...before(query),
+    gallery("hitomi", "508", {
+      ...RETITLED,
+      coverUrl: unknown.coverUrl,
+      pageCount: undefined,
+    }),
+  ])(answers.hitomi!);
+
+  await run();
+
+  assert.deepEqual(await evidence(), {
+    "hitomi:501": ["pages"],
+    "hitomi:503": ["pages"],
+    "hitomi:504": ["pages"],
+  });
+  const asked = new Set(requested.map(({ url }) => url));
+  assert.ok(!asked.has(covers.get("502")!));
+  assert.ok(!asked.has(unknown.small));
+  assert.ok(!pagesAsked.includes("502"));
+  assert.ok(!pages.get("502")!.some((url) => asked.has(url)));
+});
+
+test("in a much longer gallery the copy's pages are looked for among its first 120", async () => {
+  const { pages } = await retitledGalleries({
+    "501": { pages: [...seeds(300, 100), ...seeds(100, 20), ...seeds(400, 5)] },
+    "502": { pages: [...seeds(300, 120), ...seeds(100, 20)] },
+  });
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+  const asked = new Set(requested.map(({ url }) => url));
+  assert.equal(pages.get("502")!.filter((url) => asked.has(url)).length, 120);
+});
+
+/** Have the stand-in network answer a cover's address with this picture. Returns the address. */
+async function listCover(url: string, seed: number): Promise<string> {
+  images.set(url, await picture(seed, { format: "webp", width: 250 }));
+  return url;
+}
+
+test("under another title, E-Hentai galleries are found by cover and page count alone, and nHentai's are not", async () => {
+  saveEhentaiAccount({
+    site: "e-hentai",
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  archive("lantern.cbz", await picture(1));
+  const ehentai = (seed: number) =>
+    listCover(`https://ehgt.org/w/01/${++nextCover}.webp`, seed);
+  const same = await ehentai(1);
+  const shorter = await ehentai(1);
+  const other = await ehentai(2);
+  // Without pages to look at, a much longer gallery can't be confirmed.
+  const longer = await ehentai(1);
+  const results = [
+    gallery("ehentai", "701-abcdef0123", { ...RETITLED, coverUrl: same }),
+    gallery("ehentai", "702-abcdef0123", {
+      ...RETITLED,
+      coverUrl: shorter,
+      pageCount: 14,
+    }),
+    gallery("ehentai", "703-abcdef0123", { ...RETITLED, coverUrl: other }),
+    gallery("ehentai", "704-abcdef0123", {
+      ...RETITLED,
+      coverUrl: longer,
+      pageCount: 29,
+    }),
+  ];
+  answers.ehentai = () => results;
+  const nhentai = await listCover(nhentaiCover(), 1);
+  answers.nhentai = () => [
+    gallery("nhentai", "601", { ...RETITLED, coverUrl: nhentai }),
+  ];
+
+  await run();
+
+  assert.deepEqual(await evidence(), {
+    "ehentai:701-abcdef0123": ["cover"],
+    "ehentai:702-abcdef0123": ["cover"],
+  });
+  assert.deepEqual(
+    requested.map(({ url }) => url).toSorted(),
+    [same, shorter, other].toSorted()
+  );
+});
+
+test("a gallery under another title needs the copy's artist and language, a label that marks it uncensored, and a cover that shows something", async () => {
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  archive("blank.cbz", await nearlyBlank(1), {
+    title: "The Harbour Light",
+    artist: "Artist Two",
+    inside: await pictures(seeds(101, 19)),
+  });
+  const patches: Partial<DoujinSearchResult>[] = [
+    { artists: ["Somebody Else"] },
+    { language: "japanese" },
+    { title: "Night Signals" },
+    { artists: ["Artist Two"] },
+    // The language isn't stated: nothing says it differs.
+    { language: undefined },
+  ];
+  const results: DoujinSearchResult[] = [];
+  for (const [index, patch] of patches.entries()) {
+    const { coverUrl, small } = hitomiCover();
+    const blank = patch.artists?.[0] === "Artist Two";
+    images.set(
+      small,
+      blank
+        ? await nearlyBlank(1)
+        : await picture(1, { format: "webp", width: 100 })
+    );
+    await listPages(`50${index}`, seeds(100, 20));
+    results.push(
+      gallery("hitomi", `50${index}`, { ...RETITLED, coverUrl, ...patch })
+    );
+  }
+  answers.hitomi = () => results;
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:504": ["pages"] });
+  assert.deepEqual(pagesAsked, ["504"]);
+});
+
+test("a work already owned uncensored under another title is no find, whichever library holds it and however the title matches", async () => {
+  await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(100, 20) },
+    // The same title and cover as the uncensored copy's, but other pages.
+    "503": { cover: 2, pages: seeds(500, 20) },
+  });
+  answers.hitomi = (
+    (before) => (query: string) =>
+      before(query).map((result) =>
+        result.galleryId === "501"
+          ? result
+          : { ...result, title: "The Lantern Keeper [Decensored]" }
+      )
+  )(answers.hitomi!);
+  const outside = path.join(otherLibraryRoot, "Other Series");
+  fs.mkdirSync(outside);
+  const inside = await pictures(seeds(101, 19));
+  archive(
+    "owned.cbz",
+    await picture(1),
+    { title: "Evening Broadcast [Uncensored]", inside },
+    outside
+  );
+  archive(
+    "owned-too.cbz",
+    await picture(2),
+    { title: "Morning Broadcast [Uncensored]", inside },
+    outside
+  );
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:503": ["pages-different"] });
+});
+
+test("an uncensored copy whose images can't be compared, or differ, hides no find, and its archive is only opened when there is one", async () => {
+  await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+  });
+  archive("broken.cbz", Buffer.from("not an image"), {
+    title: "Evening Broadcast [Uncensored]",
+  });
+  archive("different.cbz", await picture(3), {
+    title: "Morning Broadcast [Uncensored]",
+  });
+  archive("other-artist.cbz", await picture(1), {
+    title: "Late Broadcast [Uncensored]",
+    artist: "Somebody Else",
+  });
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+  assert.deepEqual([...new Set(opened)].toSorted(), [
+    "broken.cbz",
+    "different.cbz",
+    "lantern.cbz",
+  ]);
+
+  const { coverUrl, small } = hitomiCover();
+  images.set(small, await picture(4, { format: "webp", width: 100 }));
+  answers.hitomi = () => {
+    opened = [];
+    return [gallery("hitomi", "502", { ...RETITLED, coverUrl })];
+  };
+  raiseFingerprintVersion();
+  await run();
+  assert.deepEqual(opened, ["lantern.cbz"]);
+});
+
+test("a gallery whose title says it is owned uncensored, or that is itself owned, is no find by its cover", async () => {
+  const { covers } = await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(100, 20) },
+  });
+  answers.hitomi = (
+    (before) => (query: string) =>
+      before(query).map((result) =>
+        result.galleryId === "501"
+          ? result
+          : { ...result, title: "Quiet Orbit [Decensored]" }
+      )
+  )(answers.hitomi!);
+  archive("signals.cbz", await picture(3), {
+    title: "Night Signals [Uncensored]",
+  });
+  getDb()
+    .insert(schema.ownedGalleries)
+    .values({ source: "hitomi", galleryId: "502" })
+    .run();
+  closeDb();
+  invalidateDuplicateLibrary();
+
+  assert.equal((await run()).newFinds, 0);
+
+  // Nothing had to be compared to tell.
+  assert.ok(!requested.some(({ url }) => [...covers.values()].includes(url)));
+});
+
+test("a find by cover names only copies in the libraries searched, and keeps what earlier searches found", async () => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  const outside = path.join(otherLibraryRoot, "Other Series");
+  fs.mkdirSync(outside);
+  archive(
+    "harbour.cbz",
+    await picture(1),
+    {
+      title: "The Harbour Light",
+      inside: await pictures(seeds(101, 19)),
+    },
+    outside
+  );
+
+  await run({ scope: libraryScope([1]) });
+  assert.deepEqual(await matches(), new Map([[seriesDir, "pages"]]));
+
+  await run({ scope: libraryScope([2]) });
+  const both = new Map([
+    [outside, "pages"],
+    [seriesDir, "pages"],
+  ]);
+  assert.deepEqual(await matches(), both);
+
+  await run({ scope: libraryScope([1]), searchEverythingAgain: true });
+  assert.deepEqual(await matches(), both);
+});
+
+test("a copy found by its cover stays named while a later search can't compare it, and goes once its pages differ", async () => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  const byTitle = path.join(seriesDir, "By title");
+  fs.mkdirSync(byTitle);
+  archive(
+    "signals.cbz",
+    await picture(2),
+    { title: "Night Signals", inside: await pictures(seeds(201, 19)) },
+    byTitle
+  );
+  const found = new Map([
+    [byTitle, "pages-different"],
+    [seriesDir, "pages"],
+  ]);
+  const scope = { scope: libraryScope([1]), searchEverythingAgain: true };
+  await run(scope);
+  assert.deepEqual(await matches(), found);
+
+  // Neither its cover nor, the next time, its pages can be fetched.
+  const [result] = answers.hitomi!("");
+  const gone = hitomiCover();
+  answers.hitomi = () => [{ ...result, coverUrl: gone.coverUrl }];
+  raiseFingerprintVersion();
+  await run(scope);
+  assert.deepEqual(await matches(), found);
+  images.set(gone.small, await picture(1, { format: "webp", width: 100 }));
+  smallPages.clear();
+  raiseFingerprintVersion();
+  await run(scope);
+  assert.deepEqual(await matches(), found);
+
+  await listPages("501", seeds(300, 20));
+  raiseFingerprintVersion();
+  await run(scope);
+  assert.deepEqual(await matches(), new Map([[byTitle, "pages-different"]]));
+});
+
+test("cancelling before a gallery under another title was fully compared stores no find, and the next search finds it", async () => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  // An uncensored copy that isn't the same work still has to be ruled out.
+  archive("broadcast.cbz", await picture(3), {
+    title: "Evening Broadcast [Uncensored]",
+  });
+  const controller = new AbortController();
+  const scope = libraryScope([1]);
+  const instrumented = fs.promises.open;
+  let searching = false;
+  const before = answers.hitomi!;
+  answers.hitomi = (query) => {
+    searching = true;
+    return before(query);
+  };
+  fs.promises.open = ((...args: Parameters<typeof originalOpen>) => {
+    if (searching && String(args[0]).endsWith("broadcast.cbz"))
+      controller.abort();
+    return instrumented(...args);
+  }) as typeof originalOpen;
+
+  await assert.rejects(
+    run({
+      scope,
+      signal: controller.signal,
+      checkCancelled: () => {
+        if (controller.signal.aborted) throw new Error("Cancelled");
+      },
+    }),
+    /^Error: Cancelled$/
+  );
+  assert.deepEqual(await evidence(), {});
+
+  await run({ scope });
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+});
+
+test("a gallery compared with several copies and an uncensored one is fetched once, and not at all by the next search", async () => {
+  const { covers, pages } = await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+  });
+  const inside = await pictures(seeds(101, 19));
+  archive("second.cbz", await picture(1), {
+    title: "The Harbour Light",
+    inside,
+  });
+  archive("broadcast.cbz", await picture(1), {
+    title: "Evening Broadcast [Uncensored]",
+    inside: await pictures(seeds(200, 19)),
+  });
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages", "pages"] });
+  const asked = requested.map(({ url }) => url);
+  assert.equal(new Set(asked).size, asked.length);
+  assert.ok(asked.includes(covers.get("501")!));
+  assert.ok(asked.some((url) => pages.get("501")!.includes(url)));
+  assert.deepEqual(pagesAsked, ["501"]);
+
+  requested = [];
+  await run();
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages", "pages"] });
+  assert.deepEqual(requested, []);
+  assert.deepEqual(opened, []);
 });

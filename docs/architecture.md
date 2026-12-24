@@ -1218,13 +1218,16 @@ behaviour is documented in the [README](../README.md) and the
   - Images: `services/imageComparison.ts` owns comparing images, and the
     search knows nothing of hashes. `openImageComparison(signal)` loads `sharp`
     once the search starts and returns one search's `ImageComparison`, whose
-    `compare(gallery, archivePaths)` gives an `ImageVerdict` per archive: what
-    the covers said and, unless they match, what the inside pages said. Each is
+    `compare(gallery, copies, requests)` gives an `ImageVerdict` per archive: what
+    the covers said and, where they were needed, what the inside pages said.
+    For a copy whose title matches (`titlesMatch`) those are needed when the
+    covers don't match; for any other, only when they do. Each is
     `same`, `different`, `unclear` (read, but it doesn't tell), `unread` (could
     not be fetched or read) or `not-offered` (the Doujin Provider lists none).
     `matchAfter()` turns a verdict into what a find says. `commitQuery()` asks
-    for the verdicts of a query's finds, against the archives in scope that
-    each improves on, before it commits anything. Four modules do the work:
+    for the verdicts of a query's results (`compareResults()`) before it
+    commits anything: of its finds, against the archives in scope that each
+    improves on, and of the results below. Four modules do the work:
     - `services/comparedImages.ts` fetches a gallery's images and reads an
       archive's, each only when asked for and not known from an earlier search,
       and tried twice. A gallery's come through `fetchCover()`, so the media
@@ -1271,14 +1274,31 @@ behaviour is documented in the [README](../README.md) and the
       add up to. Six pages of the Owned Copy, at 10, 25, 40, 55, 70 and 85% of
       its length, are each looked for near the same position in the gallery,
       nearest first, as many pages away as the two lengths differ by and one
-      more. Nearly blank pages are skipped, and so is a page that wasn't found
+      more. A gallery more than 30% longer (`compareLengths()`) is searched
+      whole, up to its first 120 pages. Nearly blank pages are skipped, and so is a page that wasn't found
       while one it could have been failed to load. At least half found is
       `same`, at most one in six is `different`, and anything else, or fewer
       than three usable pages, is `unclear`.
 
     The thresholds, their measurements and why the last resize step isn't
-    sharp's are in ADR 0002. Whatever the images say, the title match stays in
-    place. When `sharp` can't load, the search runs on metadata alone, logs why
+    sharp's are in ADR 0002. Images never overrule a title match, except to
+    show that the work is already owned uncensored.
+
+    `services/coverMatches.ts` holds the rule for finds whose title differs.
+    `mayMatchByCover()` picks the pairs from metadata alone, before any image is
+    asked for: a gallery marked uncensored, an artist in common, no different
+    language, and page counts within 30% of the longer, or a longer gallery
+    where the adapter has `getSmallPages()`. Unknown page counts rule a pair
+    out. `matchesByCover()` then accepts a matching cover with matching pages,
+    or with pages that are `not-offered`; pages that are `unread` don't count.
+    `FOUND_BY_COVER` lists the Doujin Providers this applies to, Hitomi and
+    E-Hentai: adding one there switches the rule on for it. The copies compared
+    are those the query covers. A result that would be a find is then compared
+    with the same artist's uncensored copies in every library
+    (`uncensoredCopies()`), and a match there means the work is already owned,
+    so it is no find. The Better Edition check gives the same answer from
+    titles first: a result it reports as `held` is not compared at all.
+    When `sharp` can't load, the search runs on metadata alone, logs why
     and sets `imagesNotCompared` in its summary, which is not a warning.
     Following checks and Discover badges never compare images.
 
@@ -1304,7 +1324,8 @@ behaviour is documented in the [README](../README.md) and the
     up, so an archive that turns up meanwhile (a download that just
     completed) is looked up before any verdict is drawn from it. From that
     check to the commit of the query's finds and memory nothing else runs,
-    so lanes never interleave their writes. A result is a find when it is a Better Edition and at
+    so lanes never interleave their writes. A result is a find when it is a Better Edition, by that
+    check or by its images, and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
     `better_edition_finds` (migration 25, with a partial index for each
     view in display order), one row per gallery and Kavita
@@ -1323,7 +1344,9 @@ behaviour is documented in the [README](../README.md) and the
     hides a find or blocks its download. Rows from before images were compared have
     none. A search that couldn't compare a copy, or didn't have it in scope,
     keeps what an earlier search saw; without that the match rests on the
-    title. A search cancelled while it compares a query's images stores that
+    title. A copy found by its images stays named the same way, until a search
+    reads images that say otherwise or its metadata rules it out
+    (`matchStands()`). A search cancelled while it compares a query's images stores that
     query's finds without remembering its copies, so the next search compares
     them.
   - Summary: the Task's result is a `BetterEditionSearchSummary`

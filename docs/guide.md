@@ -403,7 +403,7 @@ for better editions of what you already own, see
 [Find better editions](#find-better-editions).
 
 These are metadata matches, not image comparisons; only a Better Edition Search
-compares covers and pages. Known differences in language or page count stay separate;
+compares covers and pages, and finds works under another title by them. Known differences in language or page count stay separate;
 missing metadata, unrelated source title variants, and archives without usable
 ComicInfo may prevent a match. Detection metadata persists independently of
 cleared download history.
@@ -729,9 +729,15 @@ list of finds. What to expect:
   source is only asked about galleries it marks as uncensored. The search then
   compares each find's cover with the cover of your copy. If they don't match,
   it also looks for six pages of your copy among small versions of the
-  gallery's pages, which only Hitomi offers. This happens on your server: your
-  images are sent nowhere. E-Hentai pages count against your image quota, so
-  none are requested. If H-Tosho can't load its image decoder, the search runs
+  gallery's pages, which only Hitomi offers.
+- On Hitomi and E-Hentai, a gallery by the same artist and in the same language
+  is also found when its title is different but its cover is the same as your
+  copy's. On Hitomi its pages must match too, and it can be much longer than
+  your copy, such as an extended release. On E-Hentai the page counts must be
+  within 30% of each other. On nHentai a find needs a matching title. A work you
+  already own uncensored under another title is left out in the same way.
+- Images are compared on your server, and yours are sent nowhere. E-Hentai pages
+  count against your image quota, so none are requested. If H-Tosho can't load its image decoder, the search runs
   without comparing images and the Task says so.
 - When covers or pages can't be fetched or read, the title matches are listed
   all the same, and the Task says how many galleries could not be fully
@@ -766,9 +772,12 @@ it. Each card names the gallery of yours it improves on (**Improves on**) and
 says what the match rests on:
 
 - **Cover matches**: the two covers show the same picture, even if one is
-  resized or compressed more.
-- **Pages match**: the covers differ or could not be compared, but at least half
-  of the inside pages checked are in both.
+  resized or compressed more. The titles match as well, or it is an E-Hentai
+  gallery with a similar page count under another title. Another work can reuse
+  a cover, so check a find whose title differs.
+- **Pages match**: at least half of the inside pages checked are in both. Either
+  the covers differ or could not be compared, or the covers match and the titles
+  don't.
 - **Pages look different**: the covers don't match and almost none of the pages
   checked were found. It may be another work with the same title, or the same
   one redrawn or recoloured. It stays in the list and you can still download
@@ -787,7 +796,8 @@ them again; **Search everything again** does that at once.
 
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the
-gallery is downloaded it leaves the list. The same edition is often found on
+gallery is downloaded it leaves the list. The review compares titles, so for a
+find whose title differs from your copy's the download starts without it. The same edition is often found on
 more than one source: when you queue or download one of them, the others leave
 the list too, because you already hold an uncensored edition of that work. A
 find also leaves the list when the copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
