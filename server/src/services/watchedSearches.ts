@@ -49,6 +49,7 @@ import {
 import type { NotificationSettings } from "../contracts/notifications.js";
 import {
   findBetterEditions,
+  pageCountMetadata,
   searchResultIdentity,
   type BetterEditionOf,
 } from "./galleryDuplicates.js";
@@ -79,13 +80,6 @@ import {
  * The first check seeds the seen set silently so saving a watch never spams
  * the channel with the search's existing backlog.
  */
-
-/** Unknown or invalid provider counts stay absent rather than displaying zero pages. */
-function pageCountMetadata(value: unknown): { pageCount?: number } {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
-    ? { pageCount: value }
-    : {};
-}
 
 /** Per-search cap on remembered gallery ids so the table cannot grow unbounded. */
 const SEEN_RETENTION = 2000;

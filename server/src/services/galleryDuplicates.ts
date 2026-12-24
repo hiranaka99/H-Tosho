@@ -218,6 +218,13 @@ export interface GalleryIdentity {
   edition?: "uncensored" | "censored";
 }
 
+/** Unknown or invalid provider counts stay absent rather than reading as zero pages. */
+export function pageCountMetadata(value: unknown): { pageCount?: number } {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? { pageCount: value }
+    : {};
+}
+
 /**
  * A search result as the checks read it, with everything the Doujin Provider
  * stated that they compare; no gallery page is fetched. A page count that
@@ -226,7 +233,6 @@ export interface GalleryIdentity {
 export function searchResultIdentity(
   result: DoujinSearchResult
 ): GalleryIdentity {
-  const { pageCount } = result;
   return {
     source: result.source,
     galleryId: result.galleryId,
@@ -235,9 +241,7 @@ export function searchResultIdentity(
     artists: result.artists ?? [],
     groups: result.groups,
     language: result.language,
-    ...(pageCount && Number.isSafeInteger(pageCount) && pageCount > 0
-      ? { pageCount }
-      : {}),
+    ...pageCountMetadata(result.pageCount),
     tags: result.tags ?? [],
   };
 }
