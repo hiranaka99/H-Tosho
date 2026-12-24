@@ -790,7 +790,9 @@ behaviour is documented in the [README](../README.md) and the
   Aborting a waiting request removes it at no cost: `/media` passes the
   browser's abort to `fetchCover`, which cancels an E-Hentai page once nobody
   waits for it. Every other image is still fetched to the end and cached,
-  unless its caller passes `cancelFetch` (image comparison does).
+  unless its caller passes `cancelFetch` (image comparison does). With
+  `keep: false` an image that isn't in the caches is fetched without being
+  added to them.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are
@@ -1222,11 +1224,15 @@ behaviour is documented in the [README](../README.md) and the
     not be fetched or read) or `not-offered` (the Doujin Provider lists none).
     `matchAfter()` turns a verdict into what a find says. `commitQuery()` asks
     for the verdicts of a query's finds, against the archives in scope that
-    each improves on, before it commits anything. Three modules do the work:
+    each improves on, before it commits anything. Four modules do the work:
     - `services/comparedImages.ts` fetches a gallery's images and reads an
-      archive's, each only when asked for and tried twice. A gallery's come
-      through `fetchCover()`, so the media proxy's hosts, redirect checks, size
-      cap and caches apply, at most four at once per Doujin Provider. The
+      archive's, each only when asked for and not known from an earlier search,
+      and tried twice. A gallery's come through `fetchCover()`, so the media
+      proxy's hosts, redirect checks and size cap apply, at most four at once
+      per Doujin Provider. An image that is in the cover cache is taken from
+      it, but none is added (`keep: false`): its fingerprint is kept, so it
+      isn't asked for again, and a search's thumbnails would push the covers
+      that pages show out of a cache of 500. The
       cover's address is the listed one, or the smaller one the adapter's
       optional `smallCoverUrl()` gives. The pages' come from the adapter's
       optional `getSmallPages(galleryId, signal)`, one request that also gives
@@ -1236,12 +1242,31 @@ behaviour is documented in the [README](../README.md) and the
       account's image quota. An archive's cover is read with
       `readCoverImage()` and its sampled pages with `withPageImages()`, each
       once per search, two archives at a time, and only once the gallery's side
-      was read.
+      is known.
     - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
       and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
       by their bytes, whatever they are called, so SVG never reaches the
       decoder. One image is decoded at a time, on one thread, and none above
       60 megapixels, or 25 for AVIF, which keeps a decode under about 450 MB.
+      **Raise `FINGERPRINT_VERSION`** by one, with no migration, whenever the
+      same file would give another fingerprint, a new field included.
+    - `services/storedFingerprints.ts` keeps fingerprints between searches in
+      `image_fingerprints` (migration 47), for any Kavita server: one row per
+      gallery, by Doujin Provider and gallery ID, or per archive, by path and
+      the library scan's change stamp (`stamp` of the scanned copy). A row
+      holds the page count and, for the cover and each page looked at, the two
+      hashes and whether it is nearly blank, with the image's width and height
+      where the fingerprint has them; never an image or its address. So a
+      gallery whose cover or pages change under the same ID keeps its old
+      fingerprints, unless a page that isn't known yet is asked for and the
+      gallery then lists another number of pages: all its pages are forgotten.
+      A row with another stamp or `FINGERPRINT_VERSION` isn't used and is
+      replaced. An image that could not be had isn't stored, so the next search
+      tries it again, and only it. Rows asked for in one turn are read
+      together, and what a query's comparisons learnt is written in one
+      transaction when they end, also when the search is cancelled. A row that
+      can't be written is a warning in the server's log and costs the search
+      nothing.
     - `services/pageSampling.ts` holds which pages are looked at and what they
       add up to. Six pages of the Owned Copy, at 10, 25, 40, 55, 70 and 85% of
       its length, are each looked for near the same position in the gallery,
@@ -1360,14 +1385,17 @@ behaviour is documented in the [README](../README.md) and the
     a later search that finds the gallery again stores it as a new, waiting
     find.
   - Maintenance: `pruneBetterEditionSearch()` is the module's share of the
-    daily database maintenance, for the memory (above) and the finds. It
+    daily database maintenance, for the memory (above), the finds and the
+    fingerprints (`pruneStoredFingerprints()`). It
     deletes the finds that can never be listed again, on any Kavita server
     address: those whose gallery is owned or downloaded, and those with no
     archive left to improve on, each one deleted (an Owned Copy without an
     archive does not keep the row). An
     archive counts as deleted only when it is missing and the nearest folder
     that remains is readable and not empty, so the finds of a library on an
-    unmounted share are kept. The sweep is asynchronous: library storage is
+    unmounted share are kept. The fingerprints of an archive are deleted by the
+    same rule, and those of a gallery once no search has used them for 90 days
+    (`used_at`, renewed at most once a day). The sweep is asynchronous: library storage is
     asked through `lib/storageLookups.ts` (within the server's limit of 16
     lookups at a time), each archive and folder once per sweep, and a later
     sweep asks afresh, since a share that was unmounted may be back. A find
@@ -1376,7 +1404,7 @@ behaviour is documented in the [README](../README.md) and the
     sweep just after boot (`setImmediate`, so a slow share delays nothing of
     the startup) and hands it to `startDatabaseMaintenance()`
     (`db/index.ts`), whose one daily timer runs it after the retention sweep;
-    `db/index.ts` knows neither table.
+    `db/index.ts` knows none of these tables.
   - Routes (`routes/api/betterEditions.ts`, with the shared types and guards
     in `contracts/betterEditionSearch.ts`):
     - `GET /doujin/better-editions?view&offset&limit` (`view` is `waiting`,

@@ -505,6 +505,11 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "INTEGER"
       );
     },
+    () => {
+      // 47: fingerprints of compared images, kept between Better Edition Searches.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
 }
 

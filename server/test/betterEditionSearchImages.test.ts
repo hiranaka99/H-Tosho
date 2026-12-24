@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { inflateRawSync } from "node:zlib";
+import { sql } from "drizzle-orm";
 import sharp from "sharp";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
@@ -25,6 +26,7 @@ const {
   dismissBetterEditionFinds,
   libraryScope,
   listBetterEditionFinds,
+  pruneBetterEditionSearch,
   runBetterEditionSearch,
   seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
@@ -200,6 +202,10 @@ const run = (
     ...options,
   });
 
+/** Leave the kept fingerprints as an update that raises their version meets them: made with the version before. */
+const raiseFingerprintVersion = () =>
+  getDb().run(sql.raw("UPDATE image_fingerprints SET version = version - 1"));
+
 /** What each find's match rests on, for each Owned Copy it names. */
 async function evidence(): Promise<Record<string, (string | undefined)[]>> {
   return Object.fromEntries(
@@ -225,6 +231,7 @@ beforeEach(() => {
     schema.keyValueStore,
     schema.betterEditionFinds,
     schema.betterEditionSearched,
+    schema.imageFingerprints,
   ])
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
@@ -506,12 +513,14 @@ test("two covers with next to nothing on them don't count as matching", async ()
       gallery("hitomi", `50${index}`, { coverUrl })
     );
 
+  const uncertain = { "hitomi:500": ["title"], "hitomi:501": ["title"] };
   await run();
+  assert.deepEqual(await evidence(), uncertain);
 
-  assert.deepEqual(await evidence(), {
-    "hitomi:500": ["title"],
-    "hitomi:501": ["title"],
-  });
+  // Nor when the next search reuses what this one saw.
+  getDb().delete(schema.betterEditionFinds).run();
+  assert.deepEqual((await searchAgain()).images, []);
+  assert.deepEqual(await evidence(), uncertain);
 });
 
 test("only raster pictures are read, whatever type or name they come with", async () => {
@@ -715,6 +724,7 @@ test("a later search keeps what an earlier one saw when it cannot compare, and c
   );
 
   // A failed image says nothing; a cover that differs does.
+  raiseFingerprintVersion();
   const gone = nhentaiCover();
   answers.nhentai = () => [gallery("nhentai", "601", { coverUrl: gone })];
   const again = { scope: libraryScope([2]), searchEverythingAgain: true };
@@ -904,6 +914,211 @@ test("only the cover and the sampled pages of an archive are read, once however 
   );
 });
 
+/** Search the library again whatever was searched recently. Returns the images requested, the galleries whose pages were asked for and the archives opened meanwhile. */
+async function searchAgain() {
+  requested = [];
+  pagesAsked = [];
+  await run({ scope: libraryScope([1]), searchEverythingAgain: true });
+  return {
+    images: requested.map(({ url }) => url),
+    pages: pagesAsked,
+    archives: opened,
+  };
+}
+/** Move a file or folder back to where a search looks for it. */
+function putBack(from: string, to: string) {
+  fs.renameSync(from, to);
+  invalidateDuplicateLibrary();
+}
+const NOTHING = { images: [], pages: [], archives: [] };
+
+test("searching everything again reads no unchanged archive, fetches no image again and says the same", async () => {
+  const same = hitomiCover();
+  images.set(same.small, await picture(1, { format: "webp", width: 100 }));
+  await copyAndGalleries({
+    "501": seeds(100, 20),
+    "502": seeds(200, 20),
+    "503": [...seeds(100, 8), ...seeds(208, 12)],
+  });
+  const others = answers.hitomi!;
+  answers.hitomi = (query) => [
+    ...others(query),
+    gallery("hitomi", "504", { coverUrl: same.coverUrl }),
+  ];
+  const first = await searchAgain();
+  assert.ok(first.images.length > 4 && first.archives.length > 0);
+  const evidenceThen = await evidence();
+  assert.deepEqual(evidenceThen, {
+    "hitomi:501": ["pages"],
+    "hitomi:502": ["pages-different"],
+    "hitomi:503": ["title"],
+    "hitomi:504": ["cover"],
+  });
+  // Without the finds, nothing an earlier search saw of them can stand in.
+  getDb().delete(schema.betterEditionFinds).run();
+
+  assert.deepEqual(await searchAgain(), NOTHING);
+
+  assert.deepEqual(await evidence(), evidenceThen);
+});
+
+test("a changed archive is read again, and the gallery's images are not fetched again", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20) });
+  const first = await searchAgain();
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(401, 19)),
+  });
+  invalidateDuplicateLibrary();
+  const again = await searchAgain();
+
+  assert.deepEqual([...new Set(again.archives)], ["lantern.cbz"]);
+  // Its pages are looked for in more places than before, but nowhere twice.
+  assert.ok(!again.images.some((url) => first.images.includes(url)));
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages-different"] });
+  assert.deepEqual(await searchAgain(), NOTHING);
+});
+
+test("only the pages of a known gallery that no search has looked at yet are fetched", async () => {
+  const pages = await copyAndGalleries({ "501": seeds(100, 20) });
+  const first = await searchAgain();
+  // The same work in another archive, one page longer: other pages are sampled from it.
+  archive("lantern-credits.cbz", await picture(1), {
+    inside: await pictures([300, 301, ...seeds(101, 18)]),
+  });
+  invalidateDuplicateLibrary();
+
+  const second = await searchAgain();
+
+  assert.ok(second.images.length > 0);
+  assert.ok(second.images.every((url) => pages.get("501")!.includes(url)));
+  assert.deepEqual(
+    second.images.filter((url) => first.images.includes(url)),
+    []
+  );
+  assert.ok(!second.archives.includes("lantern.cbz"));
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages", "pages"] });
+});
+
+test("an update that changes how fingerprints are made has every image compared afresh", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20) });
+  const first = await searchAgain();
+
+  raiseFingerprintVersion();
+  const second = await searchAgain();
+
+  assert.deepEqual(second.images.toSorted(), first.images.toSorted());
+  assert.deepEqual(second.pages, first.pages);
+  assert.deepEqual(second.archives, first.archives);
+  assert.deepEqual(await searchAgain(), NOTHING);
+});
+
+test("an image that failed is tried again by the next search, and only that one", async () => {
+  const pages = (await copyAndGalleries({ "501": seeds(200, 20) })).get("501")!;
+  const third = images.get(pages[2])!;
+  images.delete(pages[2]);
+  await searchAgain();
+
+  const failing = await searchAgain();
+  // Once more after it failed.
+  assert.deepEqual(failing, {
+    images: [pages[2], pages[2]],
+    pages: ["501"],
+    archives: [],
+  });
+
+  images.set(pages[2], third);
+  assert.deepEqual((await searchAgain()).images, [pages[2]]);
+  assert.deepEqual(await searchAgain(), NOTHING);
+});
+
+test("an archive's cover that cannot be read is tried again by the next search", async () => {
+  archive("lantern.cbz", Buffer.from("not an image"));
+  const { coverUrl, small } = hitomiCover();
+  images.set(small, await picture(1, { format: "webp", width: 100 }));
+  await listPages("501", seeds(100, 20));
+  answers.hitomi = () => {
+    opened = [];
+    return [gallery("hitomi", "501", { coverUrl })];
+  };
+  await searchAgain();
+
+  assert.ok((await searchAgain()).archives.includes("lantern.cbz"));
+});
+
+test("a cancelled search keeps the fingerprints it made", async () => {
+  const pages = (await copyAndGalleries({ "501": seeds(200, 20) })).get("501")!;
+  const last = images.get(pages[17])!;
+  const controller = new AbortController();
+  images.set(pages[17], (signal) => {
+    controller.abort();
+    signal?.throwIfAborted();
+    return new Response("busy", { status: 503 });
+  });
+  await assert.rejects(
+    run({
+      signal: controller.signal,
+      checkCancelled: () => controller.signal.throwIfAborted(),
+    })
+  );
+  images.set(pages[17], last);
+  const before = new Set(requested.map(({ url }) => url));
+
+  const next = await searchAgain();
+
+  assert.ok(next.images.includes(pages[17]));
+  // All but the requests that cancelling cut short.
+  assert.ok(next.images.filter((url) => before.has(url)).length <= 4);
+  assert.deepEqual(next.archives, []);
+});
+
+test("the daily maintenance forgets the images of a deleted archive, and keeps those of an unmounted library", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20) });
+  await searchAgain();
+  const aside = path.join(dataDir, `aside-${path.basename(libraryRoot)}`);
+
+  // The library's folder is empty, as an unmounted share's mount point is.
+  fs.renameSync(seriesDir, aside);
+  await pruneBetterEditionSearch();
+  putBack(aside, seriesDir);
+  assert.deepEqual(await searchAgain(), NOTHING);
+
+  const file = path.join(seriesDir, "lantern.cbz");
+  archive("other.cbz", await picture(5), { title: "The Harbour Light" });
+  fs.renameSync(file, aside);
+  await pruneBetterEditionSearch();
+  putBack(aside, file);
+  const again = await searchAgain();
+  assert.ok(again.archives.includes("lantern.cbz"));
+  // The gallery is still known.
+  assert.deepEqual([again.images, again.pages], [[], []]);
+});
+
+test("the daily maintenance forgets the images of a gallery that no search used for 90 days", async (t) => {
+  await copyAndGalleries({ "501": seeds(100, 20) });
+  const first = await searchAgain();
+  const day = 86_400_000;
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const maintainOnDay = async (days: number) => {
+    t.mock.timers.setTime(start + days * day);
+    await pruneBetterEditionSearch();
+  };
+
+  await maintainOnDay(80);
+  assert.deepEqual(await searchAgain(), NOTHING);
+  // 160 days after the images were fetched, and 80 after they were last used.
+  await maintainOnDay(160);
+  assert.deepEqual(await searchAgain(), NOTHING);
+
+  await maintainOnDay(251);
+  const again = await searchAgain();
+  assert.deepEqual(again.images.toSorted(), first.images.toSorted());
+  // An archive is kept for as long as it exists.
+  assert.deepEqual(again.archives, []);
+});
+
 test("pages that cannot be fetched are tried twice and never make a find look different", async () => {
   const pages = await copyAndGalleries({ "501": seeds(200, 20) });
   for (const url of pages.get("501")!) images.delete(url);
@@ -933,6 +1148,7 @@ test("a later search keeps what the pages said when it cannot read them again, a
   const seen = { "hitomi:501": ["pages"], "hitomi:502": ["pages-different"] };
   assert.deepEqual(await evidence(), seen);
 
+  raiseFingerprintVersion();
   smallPages.clear();
   await run();
   assert.deepEqual(await evidence(), seen);
