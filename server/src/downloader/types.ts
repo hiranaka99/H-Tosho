@@ -247,6 +247,14 @@ export interface DoujinSearchPageOptions {
   deferMetadata?: boolean;
 }
 
+/** How a caller with a deadline asks for upload date estimates. */
+export interface DoujinDateEstimateOptions {
+  signal?: AbortSignal;
+  /** Longest the caller can wait (ms). A Doujin Provider that could not send
+   *  its lookups in time gives no estimate and sends none. */
+  waitBudgetMs?: number;
+}
+
 /**
  * The provider contract each doujin source implements. Analogous to the
  * metadata `MetadataProvider`, but focused on gallery fetch + image list
@@ -309,6 +317,15 @@ export interface DoujinProvider {
     galleryIds: readonly string[],
     signal?: AbortSignal
   ): Promise<DoujinSearchResult[]>;
+  /**
+   * Estimated upload times (ms) of galleries from one run of Newest results
+   * the source gives no date for, by gallery ID; empty when they can't be
+   * estimated. For ordering only: an estimate is never shown as the date.
+   */
+  estimateUploadTimes?(
+    galleryIds: readonly string[],
+    options?: DoujinDateEstimateOptions
+  ): Promise<Map<string, number>>;
   /** Optional tag/artist autocomplete suggestions for a query prefix. */
   suggest?(
     query: string,

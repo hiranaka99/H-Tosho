@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **All sources: Newest now includes every source.** nHentai's search results carry no upload date and used to fill every page ahead of the other sources. H-Tosho now estimates those dates to place nHentai cards among Hitomi.la and E-Hentai/ExHentai ones, with at most two extra nHentai requests for each batch of results. An estimate is never shown as the upload date, and when dates can't be estimated the sources take turns. Without an nHentai API key, the first page can take a few seconds longer.
+- **All sources: one card per work.** Copies of a work now share a card even when a source adds an event, circle, parody, language or translator to the title, lists only one side of a `Japanese | English` title, or credits the circle instead of the artist. Copies by different translators, other editions, and chapters or volumes stay on separate cards.
+
 ## v5.2.0
 
 Clicking **Already have it** on a **For you** recommendation now lets you link the gallery to a local `.cbz` archive in your library so **Discover** search displays it as **In library** as well.

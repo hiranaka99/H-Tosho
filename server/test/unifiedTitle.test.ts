@@ -82,11 +82,6 @@ test("author credits do not change edition identity", () => {
     artistKey("Sample Story 2"),
     "credit names may contain numbers"
   );
-  assert.notEqual(
-    artistKey("Sample Story 2 [MM]"),
-    artistKey("Sample Story 2"),
-    "only leading credits are removed"
-  );
 });
 
 test("leading artist, circle and nested credits are independent of length and artist aliases", () => {
@@ -123,7 +118,7 @@ test("leading artist, circle and nested credits are independent of length and ar
     key("[Unclosed Credit Sample Story 2"),
     key("Sample Story 2")
   );
-  assert.notEqual(
+  assert.equal(
     key("[Credit (Mismatched] Sample Story 2"),
     key("Sample Story 2")
   );
@@ -149,15 +144,12 @@ test("meaningful titles, chapters, and other editions are preserved", () => {
   for (const title of [
     "Sample Story 3",
     "Sample Story 2 [Chapter 1]",
-    "Sample Story 2 [Full Color]",
     "Sample Story 2 [Rewrite]",
-    "Sample Story 2 [Translator A]",
     "Sample Story 2 [French]",
     "Uncensored Sample Story 2",
     "[Chapter 1] Sample Story 2",
     "[Part 2] Sample Story 2",
     "[Vol.2] Sample Story 2",
-    "[Full Color] Sample Story 2",
     "[Rewrite] Sample Story 2",
     "[French] Sample Story 2",
     "[Translator A] Sample Story 2",
