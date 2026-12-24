@@ -1559,6 +1559,8 @@ async function getSmallPages(
   const listed = (detail.pages ?? []).toSorted((a, b) => a.number - b.number);
   const count = detail.num_pages || listed.length;
   const { thumbServers } = await raceAbort(getCdn(), signal);
+  if (!thumbServers.length)
+    throw new Error("nHentai named no thumbnail server.");
   const pages = listed.flatMap(
     ({ number, thumbnail, width, height }, position) => {
       const url = thumbnail && joinServer(thumbServers[0], thumbnail);

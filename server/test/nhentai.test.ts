@@ -450,6 +450,27 @@ test("a gallery whose page thumbnails are not all listed gives no small pages, r
     );
 });
 
+test("nHentai naming no thumbnail server is a failure, not a gallery whose images are gone", async (t) => {
+  let cdn: object = CDN;
+  handler = (url) =>
+    jsonResponse(url.includes("/api/v2/cdn") ? cdn : galleryDetailPayload());
+  const gallery = await nhentaiProvider.getGallery("123");
+  const reloadServers = () =>
+    gallery.resolvePageUrl!(0, { forceRefresh: true });
+  t.after(async () => {
+    cdn = CDN;
+    await reloadServers();
+  });
+
+  cdn = { image_servers: CDN.image_servers };
+  await reloadServers();
+
+  await assert.rejects(
+    nhentaiProvider.getSmallPages!("123"),
+    (error) => !(error instanceof ImagesGoneError)
+  );
+});
+
 const detailRequests = () =>
   requests.filter(({ url }) => url.includes("/api/v2/galleries/")).length;
 

@@ -31,7 +31,7 @@ A test on 2026-12-24 took 299 random uncensored English galleries from Hitomi an
 - Unrelated covers differed by 32 of 64 bits on average, which is what chance gives.
 - The title rule accepted 101 pairs, and 6 of them shared no checked page.
 - Of 75 pairs by one artist whose covers matched but whose titles the rule rejected, 60 were the same work.
-- Accepting a matching cover with page counts within 30% raised the copies with a confirmed Better Edition from 87 to 122, and accepting longer galleries as well raised them to 129.
+- Accepting a matching cover with page counts within 30% raised the copies with a confirmed Better Edition from 87 to 122, and accepting longer galleries as well raised them to 129. These counts took the 30% of the longer of the two, which lets a gallery be a little longer than the rule above does: 28 pages for a copy of 20. Only a source without pages to compare can find fewer because of that.
 - Of 21 pairs whose covers matched but whose uncensored gallery was more than 30% shorter, only 10 were confirmed. They are never accepted.
 
 The hashes were measured with Pillow. sharp resizes and weighs colours differently: with its own greyscale and resize, a hash of a generated picture moved by up to 23 of 64 bits. So sharp only decodes and shrinks to 512 pixels, and H-Tosho does the last step as Pillow does. On 300 generated files (60 pictures, each as JPEG, WebP, AVIF, half-size PNG and a 100-pixel WebP thumbnail):
