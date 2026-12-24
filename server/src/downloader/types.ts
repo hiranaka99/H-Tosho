@@ -121,6 +121,17 @@ export interface DoujinSearchResult {
 
 export type DoujinGalleryMetadata = DoujinSearchResult;
 
+/** A Doujin Provider is refusing requests for a gallery's images or details because it had too many. */
+export class ImagesRefusedError extends Error {}
+
+/** How a Doujin Provider that limits image requests is kept within that limit. */
+export interface ImageLimit {
+  /** Resolves once an image may be asked for; rejects with `ImagesRefusedError` while the last refusal is recent. */
+  turn(signal?: AbortSignal): Promise<void>;
+  /** Tell that it refused an image. */
+  refused(): void;
+}
+
 /** A small rendition of a gallery's page (`DoujinProvider.getSmallPages`). */
 export interface SmallPage {
   url: string;
@@ -320,11 +331,14 @@ export interface DoujinProvider {
   smallCoverUrl?(coverUrl: string): string | null;
   /**
    * The pages of a gallery as small renditions, in reading order, for comparing
-   * them without fetching full-size ones. One request at most. Left out by a
+   * them without fetching full-size ones. One request at most; rejects with
+   * `ImagesRefusedError` when that is refused for asking too often. Left out by a
    * Doujin Provider that lists none, or whose pages cost the user something, as
    * E-Hentai's count against an image quota: it is then asked for no page.
    */
   getSmallPages?(galleryId: string, signal?: AbortSignal): Promise<SmallPage[]>;
+  /** Left out by a Doujin Provider whose images can be asked for as fast as they arrive. */
+  imageLimit?: ImageLimit;
   /** Optional full-count paging without hydrating the entire catalog match. */
   searchPage?(
     query: string,

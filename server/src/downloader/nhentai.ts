@@ -16,6 +16,7 @@ import {
 import {
   descriptorIdentity,
   ensureStartsWithinBudget,
+  ImagesRefusedError,
   type DoujinDateEstimateOptions,
   type DoujinGallery,
   type DoujinProvider,
@@ -24,6 +25,8 @@ import {
   type DoujinSort,
   type DoujinSuggestion,
   type DoujinSuggestOptions,
+  type ImageLimit,
+  type SmallPage,
 } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import {
@@ -88,6 +91,9 @@ export const nhentaiRateLimits = {
     gallery: 2_200,
     tags: 4_200,
     suggest: 2_200,
+    // Its image server states no number. 200 in a few seconds were refused,
+    // 1.8 a second for nine minutes were not (measured 2026-12-24).
+    image: 550,
   } as Record<RateClass, number>,
   /**
    * Anonymous-tier minimum interval (ms): search 10/min, gallery detail
@@ -100,6 +106,7 @@ export const nhentaiRateLimits = {
     gallery: 3_100,
     tags: 0,
     suggest: 0,
+    image: 0,
   } as Record<RateClass, number>,
   /** Base delay for the first 429/5xx retry; doubles per attempt. */
   backoffBaseMs: 800,
@@ -107,9 +114,16 @@ export const nhentaiRateLimits = {
   maxRetries: 3,
   /** Minimum gap between any two requests, regardless of endpoint class. */
   minAnyGapMs: 250,
+  /**
+   * How long no image is compared after the image server refused one. Going on
+   * asking turns the refusal into a temporary ban, which was over after 12
+   * minutes when measured.
+   */
+  imagePauseMs: 15 * 60_000,
 };
 
-type RateClass = "search" | "listing" | "gallery" | "tags" | "suggest";
+type RateClass =
+  "search" | "listing" | "gallery" | "tags" | "suggest" | "image";
 
 // Shared throttle state. Calls are serialized per RateClass so a long
 // search/listing backoff never blocks gallery/tags/suggest lookups; the global
@@ -852,6 +866,9 @@ interface ApiPage {
   number: number;
   path: string;
   thumbnail?: string;
+  /** The size of the page itself, in pixels. */
+  width?: number;
+  height?: number;
 }
 
 interface ApiGalleryDetail {
@@ -971,12 +988,13 @@ function parseImageRef(value: unknown): { path?: string } | string | null {
  */
 function parsePage(value: unknown): ApiPage | null {
   if (!isRecord(value)) return null;
-  const { number, path, thumbnail } = value;
+  const { number, path, thumbnail, width, height } = value;
   return {
     // Page numbers are 1-based, so 0 never matches a page and falls back too.
     number: typeof number === "number" ? number : 0,
     path: typeof path === "string" ? path : "",
     ...(typeof thumbnail === "string" ? { thumbnail } : {}),
+    ...(isPositiveId(width) && isPositiveId(height) ? { width, height } : {}),
   };
 }
 
@@ -1487,9 +1505,67 @@ async function mapSearchRows(
     });
 }
 
+/**
+ * A gallery's page thumbnails, by position. nHentai bans clients that ask for
+ * addresses it doesn't list, so none is ever made up: a gallery that doesn't
+ * list one for each of its pages has none.
+ */
+async function getSmallPages(
+  galleryId: string,
+  signal?: AbortSignal
+): Promise<SmallPage[]> {
+  // Whoever compares images asks a second time itself.
+  const { status, detail } = await fetchGalleryDetail(galleryId, signal, 0);
+  if (status === 429)
+    throw new ImagesRefusedError("nHentai is limiting gallery requests.");
+  if (!detail) throw new Error(`nHentai gallery fetch failed (HTTP ${status})`);
+  const listed = (detail.pages ?? []).toSorted((a, b) => a.number - b.number);
+  const count = detail.num_pages || listed.length;
+  const { thumbServers } = await raceAbort(getCdn(), signal);
+  const pages = listed.flatMap(
+    ({ number, thumbnail, width, height }, position) => {
+      const url = thumbnail && joinServer(thumbServers[0], thumbnail);
+      if (!url || number !== position + 1) return [];
+      return [{ url, ...(width && height ? { width, height } : {}) }];
+    }
+  );
+  if (!count || pages.length !== count)
+    throw new Error(
+      `nHentai did not list the page thumbnails of gallery ${galleryId}.`
+    );
+  return pages;
+}
+
+/** When the image server last refused an image compared here. */
+let imageRefusedAt = -Infinity;
+
+function throwIfImagesPaused(): void {
+  if (Date.now() - imageRefusedAt < nhentaiRateLimits.imagePauseMs)
+    throw new ImagesRefusedError("nHentai is limiting image requests.");
+}
+
+/**
+ * Keeps the images a Better Edition Search compares within what nHentai allows.
+ * The covers and previews a page shows don't wait here: those are the bursts of
+ * normal browsing its limit makes room for.
+ */
+const imageLimit: ImageLimit = {
+  async turn(signal) {
+    throwIfImagesPaused();
+    await acquireSlot("image", signal);
+    // Refused while this one waited.
+    throwIfImagesPaused();
+  },
+  refused() {
+    imageRefusedAt = Date.now();
+  },
+};
+
 export const nhentaiProvider: DoujinProvider = {
   ...descriptorIdentity(nhentaiDescriptor),
   meta: { paging: "offset" },
+  getSmallPages,
+  imageLimit,
 
   async search(
     query: string,

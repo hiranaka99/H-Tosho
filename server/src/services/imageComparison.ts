@@ -50,7 +50,7 @@ export interface ImageVerdict {
   pages?: ImageAnswer;
 }
 
-export type { ImageRequests } from "./comparedImages.js";
+export { noImageRequests, type ImageRequests } from "./comparedImages.js";
 
 /**
  * Whether an image that could not be fetched or read kept a comparison from
@@ -94,6 +94,15 @@ export interface ImageComparison {
     copies: readonly ComparedCopy[],
     requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
+  /**
+   * The typical page size of a gallery, when comparing it for the same
+   * `requests` had its pages listed and the Doujin Provider states their sizes.
+   * Sends no request of its own.
+   */
+  listedPageSize(
+    gallery: ComparedGallery,
+    requests: ImageRequests
+  ): PageSize | undefined;
   /**
    * The typical page size of an Owned Copy, given by archive path; null when
    * none of its sampled pages could be read, or the search is cancelled. Asked
@@ -237,6 +246,8 @@ export async function openImageComparison(
         () => compare(gallery, copies, requests),
         () => new Map()
       ),
+    listedPageSize: (gallery, requests) =>
+      imagesOf(gallery, requests).listedPageSize(),
     copyPageSize: (archivePath) =>
       saved(
         () => copyImages(archivePath).pageSize(),

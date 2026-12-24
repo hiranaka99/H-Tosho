@@ -729,13 +729,13 @@ list of finds. What to expect:
   source is only asked about galleries it marks as uncensored. The search then
   compares each find's cover with the cover of your copy. If they don't match,
   it also looks for six pages of your copy among small versions of the
-  gallery's pages, which only Hitomi offers.
-- On Hitomi and E-Hentai, a gallery by the same artist and in the same language
-  is also found when its title is different but its cover is the same as your
-  copy's. On Hitomi its pages must match too, and it can be much longer than
-  your copy, such as an extended release. On E-Hentai the page counts must be
-  within 30% of each other. On nHentai a find needs a matching title. A work you
-  already own uncensored under another title is left out in the same way.
+  gallery's pages, which Hitomi and nHentai offer.
+- A gallery by the same artist and in the same language is also found when its
+  title is different but its cover is the same as your copy's. On Hitomi and
+  nHentai its pages must match too, and it can be much longer than your copy,
+  such as an extended release. On E-Hentai the page counts must be within 30% of
+  each other. A work you already own uncensored under another title is left out
+  in the same way.
 - Images are compared on your server, and yours are sent nowhere. E-Hentai pages
   count against your image quota, so none are requested. If H-Tosho can't load its image decoder, the search runs
   without comparing images and the Task says so.
@@ -744,6 +744,10 @@ list of finds. What to expect:
   compared. That is not a warning. If none of the images for an artist could be
   fetched, the next search tries that artist's copies again instead of skipping
   them for 30 days.
+- nHentai limits how fast images can be requested, so H-Tosho asks for about two
+  a second. If nHentai still refuses one, the search goes on by title alone there
+  and compares no nHentai images for 15 minutes. The next search tries the
+  artists this affected again.
 
 E-Hentai/ExHentai has rules of its own:
 
@@ -800,8 +804,9 @@ H-Tosho looks at six pages. Two notes tell you when you would lose something:
 - **Fewer pages**: the find is more than two pages shorter.
 
 Neither note hides a find or stops you from downloading it. A value that isn't
-known for both sides is left out. Of the three sources, only Hitomi states page
-sizes in its search results, so finds from the others compare page counts only.
+known for both sides is left out. Hitomi states page sizes for every find,
+nHentai only for finds whose pages were compared, and E-Hentai for none; the
+other finds compare page counts only.
 
 When a find improves on several of your galleries, all of this is about the one
 the card names. Finds from before H-Tosho compared covers or sizes say nothing

@@ -10,7 +10,7 @@ Images also find works whose titles differ. A gallery marked uncensored, by the 
 | At most 30% apart                       | Not offered by the source | **Cover matches** |
 | The gallery is longer by more than that | The same                  | **Pages match**   |
 
-The 30% is of the longer of the two. Anything else is no find, and a page that failed to load is not a page the source doesn't offer. A result that shows a work already owned uncensored by the same rule is no find either, whatever its title. This covers Hitomi and E-Hentai; on nHentai a find still needs a matching title until the thresholds are tested there.
+The 30% is of the longer of the two. Anything else is no find, and a page that failed to load is not a page the source doesn't offer. A result that shows a work already owned uncensored by the same rule is no find either, whatever its title. This covers all three Doujin Providers. A new one needs a matching title until the thresholds are tested there.
 
 Images are compared only in a Better Edition Search. Following checks and Discover badges stay with metadata, because they must answer quickly and run often.
 
@@ -22,7 +22,7 @@ An image with next to nothing on it hashes to noise: two blank covers agree on e
 
 Six pages of the Owned Copy are sampled, at 10, 25, 40, 55, 70 and 85% of its length, and each is looked for in the gallery near the same position, allowing for the difference in length. In a gallery that is more than 30% longer, each is looked for in all pages, up to the first 120. The pages are the **same** when at least half of the sampled ones were found and **different** when at most one in six was. Anything else, or fewer than three usable pages, is **unclear**, and the find then rests on its title. Pages that look different never hide a find, because a redrawn or recoloured release looks different too.
 
-Pages are only compared where a **Doujin Provider** lists small ones at no cost to the user. Today that is Hitomi. E-Hentai's pages count against the account's image quota, so none are requested.
+Pages are only compared where a **Doujin Provider** lists small ones at no cost to the user. Today those are Hitomi and nHentai. E-Hentai's pages count against the account's image quota, so none are requested.
 
 ## Measurements
 
@@ -65,6 +65,7 @@ Two at once took twice as much. So images are decoded one at a time, up to 25 me
 
 - `sharp` is a new native runtime dependency, so the release that adds it can't be installed by an in-app update. Its prebuilt binaries cover both published platforms.
 - The server starts without `sharp` and loads it when a search starts. Where it can't load, the search runs on metadata alone and the **Task** says so. The image check loads it on both platforms, because the server's own start would not show that it is missing.
-- On Hitomi and E-Hentai, a search requests one small cover for each result whose page count allows a match with one of the artist's copies, and on nHentai one per find. It reads the first page of each copy compared, once. In the sample, an artist's query returned 7 uncensored galleries at the median and 39 at the 90th percentile, and nearly all of their covers were requested when the user owned several of the artist's works. Where the titles match but the covers don't on Hitomi, or the covers match but the titles don't, it also requests the gallery's details and usually 6 to 18 thumbnails, more when the lengths differ, and reads six pages of the archive. For any other Hitomi find it still reads those six pages of the copy once, without decoding them, to state its page size. The library's images never leave the user's server.
+- A search requests one cover for each result whose page count allows a match with one of the artist's copies. It reads the first page of each copy compared, once. In the sample, an artist's query returned 7 uncensored galleries at the median and 39 at the 90th percentile, and nearly all of their covers were requested when the user owned several of the artist's works. Where the titles match but the covers don't, or the covers match but the titles don't, it also requests, on Hitomi and nHentai, the gallery's details and usually 6 to 18 thumbnails, more when the lengths differ, and reads six pages of the archive. For any other Hitomi find it still reads those six pages of the copy once, without decoding them, to state its page size. The library's images never leave the user's server.
 - Fingerprints are kept, by gallery ID and by archive path and change stamp, so a repeated search doesn't send those requests or read those archives again. A gallery whose images change under the same ID is therefore judged by the old ones until no search has used them for 90 days. We accept that, because checking would cost the requests this saves, and a Doujin Provider rarely changes a gallery in place.
-- The thresholds were measured on Hitomi in English only. nHentai and E-Hentai covers use them untested.
+- nHentai's image server bans clients that ask too fast, so the images compared there are requested at about two a second, and none for 15 minutes after a refusal. That makes a search of a large library slower on nHentai.
+- The thresholds were measured on Hitomi and tested on nHentai, in English only. The nHentai test is under "Downloads, duplicates and better editions" in [the architecture notes](../architecture.md). E-Hentai covers use them untested.

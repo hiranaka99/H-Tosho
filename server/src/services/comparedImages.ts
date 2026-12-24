@@ -9,7 +9,11 @@ import type { DoujinSource } from "../contracts/doujin.js";
 import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
 import { fetchCover } from "../downloader/coverFetch.js";
 import { doujinProviders } from "../downloader/providers.js";
-import type { DoujinSearchResult, SmallPage } from "../downloader/types.js";
+import {
+  ImagesRefusedError,
+  type DoujinSearchResult,
+  type SmallPage,
+} from "../downloader/types.js";
 import { readCoverImage, withPageImages } from "../lib/cbz.js";
 import { createSlots } from "../lib/slots.js";
 import type {
@@ -41,6 +45,8 @@ export type NotOffered = "not-offered";
 export interface GalleryImages {
   cover(): Promise<Fingerprint | NotOffered | null>;
   pages(): Promise<GalleryPages | NotOffered | null>;
+  /** The typical size of its pages, when `pages()` had them listed and the Doujin Provider states sizes. */
+  listedPageSize(): PageSize | undefined;
 }
 export interface GalleryPages {
   count: number;
@@ -114,7 +120,15 @@ export interface ImageRequests {
   answered: number;
   /** Images, or lists of a gallery's pages, that it did not send however often they were asked for. */
   failed: number;
+  /** Whether some of those failed because the Doujin Provider had too many requests. */
+  refused: boolean;
 }
+
+export const noImageRequests = (): ImageRequests => ({
+  answered: 0,
+  failed: 0,
+  refused: false,
+});
 
 /** The images of galleries, each request counted in `requests`. Aborting `signal` cancels the requests underway and sends no other. */
 export function openGalleryImages(
@@ -125,28 +139,45 @@ export function openGalleryImages(
   const fetchSlot = onceEach((_source: DoujinSource) =>
     createSlots(FETCHES_AT_ONCE)
   );
-  const fetched = <T>(
+  const fetched = async <T>(
     source: DoujinSource,
+    requests: ImageRequests,
     ask: () => Promise<T | null>
-  ): Promise<T | null> =>
-    fetchSlot(source)(() =>
+  ): Promise<T | null> => {
+    let refused = false;
+    const answer = await fetchSlot(source)(() =>
       triedTwice(async () => {
         signal?.throwIfAborted();
-        return ask();
+        refused = false;
+        try {
+          return await ask();
+        } catch (error) {
+          refused = error instanceof ImagesRefusedError;
+          throw error;
+        }
       })
     );
+    if (refused) requests.refused = true;
+    return answer;
+  };
   const image = async (
     source: DoujinSource,
     url: string,
     requests: ImageRequests
   ) => {
-    let outcome: keyof ImageRequests | undefined;
-    const print = await fetched(source, async () => {
+    const limit = doujinProviders[source].imageLimit;
+    let outcome: "answered" | "failed" | undefined;
+    const print = await fetched(source, requests, async () => {
       outcome ??= "failed";
+      await limit?.turn(signal);
       const answer = await fetchCover(url, signal, {
         cancelFetch: true,
         keep: false,
       });
+      if (!answer.ok && answer.reason === "rate-limited") {
+        limit?.refused();
+        throw new ImagesRefusedError(answer.error);
+      }
       // An image too large or damaged was sent all the same: asking again on
       // another day brings nothing else.
       if (answer.ok || answer.reason === "too-large") outcome = "answered";
@@ -160,15 +191,19 @@ export function openGalleryImages(
   return ({ source, galleryId, coverUrl }, requests) => {
     const provider = doujinProviders[source];
     const images = once(() => store.gallery(source, galleryId));
+    let pageSize: PageSize | undefined;
     const listed = once(async () => {
       const pages = await fetched<SmallPage[] | NotOffered>(
         source,
+        requests,
         async () => provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
       );
       // A list that arrives is no image yet, so only its failure counts.
       if (!pages) requests.failed++;
-      else if (pages !== "not-offered")
+      else if (pages !== "not-offered") {
+        pageSize = typicalPageSize(pages);
         (await images()).countPages(pages.length);
+      }
       return pages;
     });
     /** One image: known, or else fetched from the address `find` gives. */
@@ -184,6 +219,7 @@ export function openGalleryImages(
       });
     };
     return {
+      listedPageSize: () => pageSize,
       cover: once(async () => {
         if (!coverUrl && !(await images()).get("cover")) return "not-offered";
         return see("cover", async () =>

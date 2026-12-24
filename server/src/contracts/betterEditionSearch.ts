@@ -427,6 +427,15 @@ export function describeImagesUnavailable(
   return `${name(source)} sent no images for ${artist} (${language}), so the next search tries again`;
 }
 
+/** "nHentai limited image requests for Artist A (english), so the next search tries again". */
+export function describeImagesRefused(
+  source: DoujinSource,
+  artist: string,
+  language: string
+): string {
+  return `${name(source)} limited image requests for ${artist} (${language}), so the next search tries again`;
+}
+
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
