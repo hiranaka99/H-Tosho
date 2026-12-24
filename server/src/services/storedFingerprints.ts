@@ -39,7 +39,7 @@ export type ImageName = "cover" | number;
 export interface KnownImages {
   /** How many pages it has; null when nothing has looked yet. */
   readonly pageCount: number | null;
-  /** The typical size of an archive's pages; null when none was kept. */
+  /** The typical size of its pages; null when none was kept. */
   readonly pageSize: PageSize | null;
   get(image: ImageName): Fingerprint | undefined;
   keep(image: ImageName, fingerprint: Fingerprint): void;

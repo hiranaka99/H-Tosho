@@ -871,7 +871,7 @@ export const imageFingerprints = sqliteTable(
     version: integer("version").notNull(),
     /** How many pages it has, once something looked. */
     pageCount: integer("page_count"),
-    /** The typical size of an archive's sampled pages in pixels, once a search asked for it. */
+    /** The typical size in pixels of a gallery's pages, once a list stated it, or of an archive's sampled ones, once a search asked. */
     pageWidth: integer("page_width"),
     pageHeight: integer("page_height"),
     /** The fingerprints by image: "cover", or a page's position counted from 0 (JSON object). */

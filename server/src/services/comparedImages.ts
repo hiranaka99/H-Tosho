@@ -46,7 +46,10 @@ export type NotOffered = "not-offered";
 export interface GalleryImages {
   cover(): Promise<Fingerprint | NotOffered | null>;
   pages(): Promise<GalleryPages | NotOffered | null>;
-  /** The typical size of its pages, when `pages()` had them listed and the Doujin Provider states sizes. */
+  /**
+   * The typical size of its pages, when `pages()` or an earlier search had them
+   * listed and the Doujin Provider states sizes. Known once an image was asked for.
+   */
   listedPageSize(): PageSize | undefined;
 }
 export interface GalleryPages {
@@ -200,8 +203,10 @@ export function openGalleryImages(
   };
   return ({ source, galleryId, coverUrl }, requests) => {
     const provider = doujinProviders[source];
-    const images = once(() => store.gallery(source, galleryId));
-    let pageSize: PageSize | undefined;
+    let known: KnownImages | undefined;
+    const images = once(
+      async () => (known = await store.gallery(source, galleryId))
+    );
     const listed = once(async () => {
       let gone = false;
       const pages = await fetched<SmallPage[] | NotOffered>(
@@ -222,8 +227,10 @@ export function openGalleryImages(
       // A list that arrives is no image yet, so it doesn't count.
       if (!pages) requests[gone ? "answered" : "failed"]++;
       else if (pages !== "not-offered") {
-        pageSize = typicalPageSize(pages);
-        (await images()).countPages(pages.length);
+        const kept = await images();
+        kept.countPages(pages.length);
+        const pageSize = typicalPageSize(pages);
+        if (pageSize) kept.keepPageSize(pageSize);
       }
       return pages;
     });
@@ -238,7 +245,7 @@ export function openGalleryImages(
       });
     };
     return {
-      listedPageSize: () => pageSize,
+      listedPageSize: () => known?.pageSize ?? undefined,
       cover: once(async () => {
         if (!coverUrl && !(await images()).get("cover")) return "not-offered";
         return see("cover", async () =>

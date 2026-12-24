@@ -95,9 +95,9 @@ export interface ImageComparison {
     requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
   /**
-   * The typical page size of a gallery, when comparing it for the same
-   * `requests` had its pages listed and the Doujin Provider states their sizes.
-   * Sends no request of its own.
+   * The typical page size of a gallery compared for the same `requests`, when
+   * that or an earlier search had its pages listed and the Doujin Provider
+   * states their sizes. Sends no request of its own.
    */
   listedPageSize(
     gallery: ComparedGallery,

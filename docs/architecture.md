@@ -1267,9 +1267,9 @@ behaviour is documented in the [README](../README.md) and the
       gallery, by Doujin Provider and gallery ID, or per archive, by path and
       the library scan's change stamp (`stamp` of the scanned copy). A row
       holds the page count and, for the cover and each page looked at, the two
-      hashes, whether it is nearly blank and the image's size, and for an
-      archive the typical size of its pages once a search asked for it
-      (`page_width` and `page_height`, migration 48); never an image or its
+      hashes, whether it is nearly blank and the image's size, and the typical size
+      of its pages, for a gallery once its page list stated sizes and for an
+      archive once a search asked for it (`page_width` and `page_height`, migration 48); never an image or its
       address. So a
       gallery whose cover or pages change under the same ID keeps its old
       fingerprints, unless a page that isn't known yet is asked for and the
@@ -1403,7 +1403,8 @@ behaviour is documented in the [README](../README.md) and the
     `contracts/pageSize.ts`), so it is always a real page's. Hitomi's search
     results carry it as `pageSize`, from the gallery details the search reads
     anyway. nHentai's don't, but its page list does, so an nHentai find has a
-    size when its pages were compared (`ImageComparison.listedPageSize()`). No
+    size when its pages were compared (`ImageComparison.listedPageSize()`), by
+    this search or by an earlier one whose fingerprints it reuses. No
     find costs a request for its size, and E-Hentai states none. For a copy it is that of the sampled pages. Once a query's
     images are compared, `measureCopies()` asks
     `ImageComparison.copyPageSize()` for the copies in scope of each find whose

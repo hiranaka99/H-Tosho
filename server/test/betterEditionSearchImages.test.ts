@@ -1902,6 +1902,43 @@ test("nHentai galleries are told by their cover and pages as Hitomi's are, wheth
   assert.equal(summary.galleriesNotCompared, 2);
 });
 
+test("an nHentai find keeps both page sizes when a later search reuses its fingerprints, also under another Kavita address or for a replaced archive", async () => {
+  const inside = await pictures(seeds(101, 19));
+  archive("lantern.cbz", await picture(1), { inside });
+  await listPages("601", seeds(100, 20), nhentaiCover);
+  smallPages.set(
+    "601",
+    smallPages
+      .get("601")!
+      .map(({ url }) => ({ url, width: 1280, height: 1810 }))
+  );
+  const coverUrl = await listCover(nhentaiCover(), 1);
+  answers.nhentai = () => {
+    opened = [];
+    return [gallery("nhentai", "601", { ...RETITLED, coverUrl })];
+  };
+  await searchAgain();
+  const seen = { "nhentai:601": ["1280x1810, 20 pages", "360x509, 20 pages"] };
+  assert.deepEqual(await sizes(), seen);
+
+  // Finds are kept by Kavita address, fingerprints are not.
+  setKavitaConnection({ baseUrl: "https://moved.example", apiKey: "secret" });
+  assert.deepEqual(await searchAgain(), NOTHING);
+  assert.deepEqual(await sizes(), seen);
+
+  archive("lantern.cbz", await picture(1), {
+    inside: await Promise.all(
+      seeds(101, 19).map((seed) => pageOf(seed, 300, 424))
+    ),
+  });
+  invalidateDuplicateLibrary();
+  const again = await searchAgain();
+  assert.deepEqual([again.images, again.pages], [[], []]);
+  assert.deepEqual(await sizes(), {
+    "nhentai:601": ["1280x1810, 20 pages", "300x424, 20 pages"],
+  });
+});
+
 test("a gallery under another title needs the copy's artist and language, a label that marks it uncensored, and a cover that shows something", async () => {
   archive("lantern.cbz", await picture(1), {
     inside: await pictures(seeds(101, 19)),
