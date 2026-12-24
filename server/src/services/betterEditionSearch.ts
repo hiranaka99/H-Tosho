@@ -169,9 +169,21 @@ const LANES: readonly DoujinSource[] = DOUJIN_SOURCES;
 /**
  * How many of a lane's queries may wait for an answer at once; one unless
  * named. Hitomi answers from static files it serves quickly, so a few overlap.
- * nHentai and E-Hentai pace every request, so overlapping only queues them.
+ * nHentai limits searches and artist listings apart, and its adapter uses
+ * whichever is free sooner, so a few overlap there too: few, because a search
+ * the user starts waits behind them. E-Hentai paces every request alike, so
+ * overlapping only queues them; its queries ask for several artists instead.
  */
-const QUERIES_AT_ONCE: Partial<Record<DoujinSource, number>> = { hitomi: 3 };
+const QUERIES_AT_ONCE: Partial<Record<DoujinSource, number>> = {
+  hitomi: 3,
+  nhentai: 3,
+};
+
+/**
+ * How many results of a query for several artists are read. Beyond it the
+ * artists are asked about one by one, each up to its own limit.
+ */
+const JOINT_RESULT_LIMIT = 2 * BETTER_EDITION_RESULT_LIMIT;
 
 /**
  * Why a Doujin Provider cannot be searched at all (one of
@@ -369,13 +381,16 @@ interface ArtistQuery {
 /**
  * A lane's queries: one per artist and language, however many copies the
  * artist has. A copy with no known language counts as being in the Doujin
- * Provider's default language.
+ * Provider's default language. They are ordered by artist; where one search can
+ * ask for several artists, by language first, because it has only one.
  */
 function planQueries(
   source: DoujinSource,
   copies: readonly GalleryIdentity[]
 ): ArtistQuery[] {
   const descriptor = doujinProviderDescriptors[source];
+  const byLanguage =
+    doujinProviders[source].uncensoredArtistsQueries !== undefined;
   const spellings = new Map<string, string>();
   const planned = new Map<string, ArtistQuery>();
   for (const copy of copies) {
@@ -383,7 +398,7 @@ function planQueries(
     for (const name of copy.artists) {
       const key = artistKey(name);
       if (!key) continue;
-      const id = `${key} ${language}`;
+      const id = byLanguage ? `${language} ${key}` : `${key} ${language}`;
       const known = planned.get(id);
       if (known) {
         if (!known.copies.includes(copy)) known.copies.push(copy);
@@ -1171,15 +1186,16 @@ type QueryAnswer =
 /** Send one query; however it ends, the answer says how instead of throwing. */
 function sendQuery(
   searchPage: PagedSearch,
-  planned: ArtistQuery,
-  signal: AbortSignal | undefined
+  query: string,
+  signal: AbortSignal | undefined,
+  limit = BETTER_EDITION_RESULT_LIMIT
 ): Promise<QueryAnswer> {
   return new Promise<Awaited<ReturnType<PagedSearch>>>((resolve) =>
     resolve(
       searchPage(
-        planned.query,
+        query,
         0,
-        BETTER_EDITION_RESULT_LIMIT,
+        limit,
         undefined,
         // A result read without its artists can never be a find, so a query
         // that returned one has not covered its copies: it fails instead.
@@ -1194,6 +1210,87 @@ function sendQuery(
   );
 }
 
+/** One search for several artists: the queries it covers, and those it sends. */
+interface JointSearch {
+  planned: ArtistQuery[];
+  queries: string[];
+}
+
+/** The most artists from `from` on that one search can ask for, with its queries; null when it can't ask for even one. */
+function jointSearch(
+  provider: DoujinProvider,
+  queries: readonly ArtistQuery[],
+  from: number,
+  most: number
+): JointSearch | null {
+  const { language } = queries[from];
+  let joint: JointSearch | null = null;
+  for (let count = 1; count <= most; count++) {
+    const planned = queries.slice(from, from + count);
+    if (planned.length < count || planned[count - 1].language !== language)
+      break;
+    const texts = provider.uncensoredArtistsQueries?.(
+      planned.map(({ artist }) => artist),
+      language
+    );
+    if (!texts) break;
+    joint = { planned, queries: texts };
+  }
+  return joint;
+}
+
+/**
+ * Ask for several artists at once and tell their results apart. Resolves to an
+ * answer for each, or to null when they have to be asked about one by one: the
+ * search failed, which says nothing about any one of them, or found more than
+ * is read. A refusal that lasts is every artist's answer.
+ */
+async function sendJointly(
+  searchPage: PagedSearch,
+  { planned, queries }: JointSearch,
+  signal: AbortSignal | undefined
+): Promise<QueryAnswer[] | null> {
+  const alone = planned.length === 1;
+  const limit = alone ? BETTER_EDITION_RESULT_LIMIT : JOINT_RESULT_LIMIT;
+  const results = new Map<string, DoujinSearchResult>();
+  let cutShort = false;
+  for (const query of queries) {
+    const answer = await sendQuery(searchPage, query, signal, limit);
+    if (!answer.ok)
+      return alone ||
+        signal?.aborted ||
+        stopReasonAfter(1, answer.error) !== null
+        ? planned.map(() => answer)
+        : null;
+    for (const result of answer.page.items) results.set(keyOf(result), result);
+    if (answer.page.total > limit) {
+      if (!alone) return null;
+      cutShort = true;
+    }
+  }
+  const items = [...results.values()];
+  if (alone)
+    return [
+      {
+        ok: true,
+        page: {
+          items,
+          total: cutShort ? Math.max(items.length, limit + 1) : items.length,
+        },
+      },
+    ];
+  const asked = new Set(planned.map(({ artist }) => artistKey(artist)));
+  return planned.map(({ artist }) => {
+    const key = artistKey(artist);
+    const own = items.filter(({ artists }) => {
+      const named = artists.map(artistKey);
+      // A result credited to none of them could be any one's.
+      return named.includes(key) || !named.some((name) => asked.has(name));
+    });
+    return { ok: true, page: { items: own, total: own.length } };
+  });
+}
+
 /**
  * One Doujin Provider's lane: its queries sent in planned order, up to
  * `QUERIES_AT_ONCE` waiting for an answer at a time; whichever of them is
@@ -1203,6 +1300,11 @@ function sendQuery(
  * A query answered past the point where the lane stopped is never accepted,
  * so the next search sends it again, and no query is sent past a point the
  * answers already show the lane will stop at.
+ *
+ * Where one search can ask for several artists, it covers as many of the next
+ * queries as fit and counts as one of those waiting. Each of them is then
+ * accepted by itself. Should the search fail or find too much, they are sent
+ * again one by one, before anything else, so failures count as they always do.
  *
  * A failed query is a warning and the lane goes on; a lane that stops early
  * says so in its summary and leaves the other lanes running. The lane throws
@@ -1222,12 +1324,12 @@ async function runLane(
   let failed = 0;
   let failedInARow = 0;
   let stopReason: string | null = null;
-  // An artist's queries follow one another: the artist is done once the next
-  // query is for another artist, however the queries ended.
+  // An artist is done once the last query for them is, however they ended.
+  const lastQueryFor = new Map(
+    queries.map(({ artist }, index) => [artistKey(artist), index])
+  );
   const markQuerySent = (index: number) => {
-    const next = queries.at(index + 1);
-    if (next && artistKey(next.artist) === artistKey(queries[index].artist))
-      return;
+    if (lastQueryFor.get(artistKey(queries[index].artist)) !== index) return;
     progress.artistsDone++;
     search.reportProgress();
   };
@@ -1236,7 +1338,9 @@ async function runLane(
   // planned order, and no more are waiting for an answer at once than the
   // lane allows: whichever of them is answered, the next is sent, however
   // long an earlier one takes.
-  const waiting = new Map<number, Promise<QueryAnswer>>();
+  // A null answer means that the query is sent again by itself.
+  const waiting = new Map<number, Promise<QueryAnswer | null>>();
+  const sendAlone: number[] = [];
   const atOnce = QUERIES_AT_ONCE[source] ?? 1;
   let sent = 0;
   let unanswered = 0;
@@ -1266,8 +1370,8 @@ async function runLane(
   const maySend = () =>
     !ended &&
     !search.stopped &&
-    sent < queries.length &&
-    sent <= lastReachable &&
+    (sendAlone.at(0) ?? sent) < queries.length &&
+    (sendAlone.at(0) ?? sent) <= lastReachable &&
     unanswered < atOnce;
   const sendMore = () => {
     if (!searchPage) return;
@@ -1279,17 +1383,46 @@ async function runLane(
         // accepted what it can.
         return;
       }
-      const index = sent++;
+      const again = sendAlone.shift();
+      const from = again ?? sent;
+      const joint = jointSearch(
+        provider,
+        queries,
+        from,
+        again === undefined ? queries.length : 1
+      );
+      const count = joint?.planned.length ?? 1;
+      if (again === undefined) sent += count;
       unanswered++;
-      const answer = sendQuery(searchPage, queries[index], search.signal);
-      waiting.set(index, answer);
-      void answer.then((outcome) => answered(index, outcome));
+      const answers = joint
+        ? sendJointly(searchPage, joint, search.signal)
+        : sendQuery(searchPage, queries[from].query, search.signal).then(
+            (answer) => [answer]
+          );
+      const noted = answers.then((outcomes) => {
+        answered(from, count, outcomes);
+        return outcomes;
+      });
+      for (let at = 0; at < count; at++)
+        waiting.set(
+          from + at,
+          noted.then((outcomes) => outcomes?.[at] ?? null)
+        );
     }
   };
-  // An answer frees its query's place: the next query is sent at once.
-  const answered = (index: number, outcome: QueryAnswer) => {
+  // An answer frees its search's place: the next one is sent at once.
+  const answered = (
+    from: number,
+    count: number,
+    outcomes: QueryAnswer[] | null
+  ) => {
     unanswered--;
-    noteAnswer(index, outcome);
+    for (let at = 0; at < count; at++)
+      if (outcomes) noteAnswer(from + at, outcomes[at]);
+      else {
+        waiting.delete(from + at);
+        sendAlone.push(from + at);
+      }
     sendMore();
   };
 
@@ -1298,15 +1431,16 @@ async function runLane(
   try {
     for (const [index, planned] of queries.entries()) {
       sendMore();
-      const answer = waiting.get(index);
-      if (!answer) {
+      // Asked for beside others at first, and then perhaps by itself.
+      const outcome =
+        (await waiting.get(index)) ?? (await waiting.get(index)) ?? null;
+      if (!outcome) {
         // Nothing more was sent: the search was cancelled, or another lane's
         // fault ended it.
         search.checkCancelled();
         interrupted = true;
         break;
       }
-      const outcome = await answer;
       waiting.delete(index);
       if (!outcome.ok) {
         // A query interrupted by cancellation fails in the adapter's own way.

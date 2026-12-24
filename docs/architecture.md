@@ -682,10 +682,29 @@ behaviour is documented in the [README](../README.md) and the
     galleries marked only in the title (their metadata holds no censorship
     tag), and `other:uncensored$ -uncensored` returns none. The first page for
     `decensored` held 21 galleries without the word in their title, all tagged
-    `other:uncensored`. `~uncensored ~decensored` is accepted, and the full
+    `other:uncensored`. `~uncensored ~decensored` is accepted (but see the
+    probe of 2026-12-24 below), and the full
     query for one artist returned only that artist's tagged or title-marked
     English galleries. ExHentai needs an account and was not probed; it is
     assumed to search like E-Hentai.
+  - E-Hentai, probed again on 2026-12-24: `~uncensored ~decensored` returns
+    only what `uncensored` does. One artist had 17 galleries under it and 35
+    under `decensored`; the other 18 say so only in their title. `~` before
+    artist terms does ask for any of them, at least ten, and one query has one
+    such group, so the marking can't be a second one. The query is read up to
+    200 characters: at 219 the last artist was dropped without a word. So
+    `uncensoredArtistsQueries()` in `downloader/ehentai.ts` asks for several
+    artists with one query per marking, `uncensored l:"english$" ~a:"one$" ~a:"two$"`
+    and `decensored -o:uncensored$ l:"english$" ~a:"one$" ~a:"two$"`, and counts
+    banned tags towards the 200. For six artists the two found all 47
+    galleries that six single queries did, and 21 more, each marked only
+    "decensored" in its title.
+  - nHentai, probed on 2026-12-24: the listing of an artist
+    (`/galleries/tagged`), filtered by language and by the `uncensored` tag or
+    title word, held exactly what the search returned, for all seven artists
+    compared. A listing can state more pages than it fills: three artists had
+    41, 30 and 90 galleries both in it and in the search, but 4, 3 and 7 pages.
+    So the adapter ends a listing at the first page that isn't full.
 
   On every Doujin Provider, a spelling the Better Edition check accepts but
   the query doesn't ask for, such as "un-censored", is missed, and so is a
@@ -1166,8 +1185,15 @@ behaviour is documented in the [README](../README.md) and the
   - Lanes: every Doujin Provider (`DOUJIN_SOURCES`) has a lane. The lanes
     run side by side and each sends its queries in planned order, at the pace
     its adapter keeps. Hitomi has up to three queries waiting for an answer at
-    once (`QUERIES_AT_ONCE`); nHentai and E-Hentai pace every request, so
-    their lanes send one at a time. Whichever query is answered, the lane
+    once (`QUERIES_AT_ONCE`), and so has nHentai: it limits searches and
+    artist listings apart, so its adapter answers a query from the artist's
+    listing when that is free sooner (`uncensoredArtistRows()`), and sends the
+    search when the listing doesn't settle it: an artist it can't find by name
+    or with more than 200 galleries. Tag lookups that wait for their turn are
+    sent as one. More at once would keep a search the user starts waiting
+    behind them. E-Hentai paces every request alike, so its lane sends one
+    search at a time, which covers as many artists as fit (next point).
+    Whichever query is answered, the lane
     sends its next one, so a slow query holds up no other. Answers may arrive
     in any order, but a lane accepts them in planned order: only an accepted
     query is stored, remembered, reported in the progress and counted toward
@@ -1178,6 +1204,15 @@ behaviour is documented in the [README](../README.md) and the
     query takes to answer. Cancellation is checked before every query, the
     Task's abort signal goes to `searchPage`, and a lane ends only once every
     query it sent has been answered.
+  - Joint searches: where the adapter has `uncensoredArtistsQueries()`, today
+    E-Hentai's, a lane's queries are ordered by language and one search
+    (`jointSearch()`) covers as many of the next ones as fit, for up to 200
+    results per query. The results are told apart by their artists; one
+    credited to none of those asked for goes to each. Every artist's query is
+    then accepted, stored and remembered by itself. When the search fails, or
+    finds more than 200, its artists are asked about one by one before
+    anything else is sent, so a failure still counts for one artist and three
+    in a row still stop the lane. A refusal that lasts stops it at once.
   - E-Hentai: its lane is started only while an E-Hentai account is saved
     (`isAccountConfigured()`, read once when the search starts; which Doujin
     Providers need the account is `watchNeedsAccount()` in
@@ -1285,7 +1320,7 @@ behaviour is documented in the [README](../README.md) and the
     comparison. One rise per release is enough, however many changes it holds.
     Leave it alone for changes to the wording of queries, pacing, progress or
     how finds are listed: a rise makes the next search of every library a full
-    one, at about six seconds per artist on E-Hentai.
+    one, of several minutes for a few hundred artists.
   - Images: `services/imageComparison.ts` owns comparing images, and the
     search knows nothing of hashes. `openImageComparison(stampOf, signal)` loads `sharp`
     once the search starts and returns one search's `ImageComparison`, whose

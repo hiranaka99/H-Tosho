@@ -796,9 +796,9 @@ E-Hentai/ExHentai has rules of its own:
   not a warning.
 - E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search
   shares that limit with downloads, searches and Following, so those are
-  slower while it runs; the tab says so while an account is saved. Expect
-  about six seconds per artist, so a first search of a large library can take
-  a long time. Cancel the search when you need E-Hentai for something else:
+  slower while it runs; the tab says so while an account is saved. One request
+  asks for several artists at once, so their count on the tab moves in steps.
+  A first search of a large library still takes several minutes. Cancel the search when you need E-Hentai for something else:
   it stops at once, and the next search continues where it stopped.
 - If E-Hentai reports an exhausted quota, a temporary ban, too many requests
   or a rejected account, the search stops asking E-Hentai at once. The other

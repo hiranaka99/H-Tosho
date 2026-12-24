@@ -1817,6 +1817,47 @@ test("the query for an artist's uncensored-marked galleries names its own langua
   assert.deepEqual(sentLanguages(), ['language:"japanese$"']);
 });
 
+const queriesFor = (artists: string[], language = "english") =>
+  ehentaiProvider.uncensoredArtistsQueries!(artists, language);
+
+test("a search for several artists' uncensored-marked galleries stays within the length E-Hentai reads, banned tags included", async () => {
+  const artists = Array.from({ length: 30 }, (_, i) => `sample artist ${i}`);
+  const most = () => {
+    let count = 0;
+    while (queriesFor(artists.slice(0, count + 1))) count++;
+    return count;
+  };
+  setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
+  assert.deepEqual(queriesFor(["Lantern Keeper", 'Mo"th$'], "japanese"), [
+    'uncensored l:"japanese$" ~a:"Lantern Keeper$" ~a:"Moth$"',
+    'decensored -o:uncensored$ l:"japanese$" ~a:"Lantern Keeper$" ~a:"Moth$"',
+  ]);
+  const without = most();
+  assert.ok(without >= 5, `${without} artists fit`);
+
+  setDownloaderSettings({
+    ...getDownloaderSettings(),
+    ehentaiBannedTags: ["female:sample banned tag"],
+  });
+  const withBan = most();
+  assert.ok(withBan > 0 && withBan < without, `${withBan} artists fit`);
+  resetRequests();
+  routePagedSearch([[]]);
+  for (const query of queriesFor(artists.slice(0, withBan))!)
+    await searchPage(query, 0, 100);
+  const sent = listRequests().map(({ path: address }) =>
+    new URL(`https://e-hentai.org${address}`).searchParams.get("f_search")!
+  );
+  assert.equal(sent.length, 2);
+  for (const query of sent) {
+    assert.ok(query.length <= 200, `${query.length} characters`);
+    assert.match(query, /-female:"sample banned tag\$"/);
+  }
+
+  assert.equal(queriesFor(["x".repeat(200)]), null);
+  setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
+});
+
 /** Hosts of the list requests that started a walk (no continuation). */
 const firstPages = (): string[] =>
   requests

@@ -31,6 +31,7 @@ import {
   ehentaiDescriptor,
   parseEhentaiGalleryId,
   parseEhentaiGalleryUrl,
+  ehentaiExactTag,
   ehentaiGalleryUrl,
   ehentaiLanguageTerms,
   EHENTAI_DEFAULT_LANGUAGE,
@@ -60,6 +61,8 @@ import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
 
+/** E-Hentai reads this much of a query and drops the terms after it without saying so. */
+const QUERY_MAX_LENGTH = 200;
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
 // f_cats excludes categories: enable only Doujinshi (2), Manga (4), Artist CG (8).
 const SEARCH_CATEGORY_MASK = "1009"; // 1023 & ~(2 | 4 | 8)
@@ -1608,6 +1611,28 @@ export const ehentaiProvider: DoujinProvider = {
       items: walk.rows.slice(offset, end),
       total: walk.nextUrl === null ? walk.rows.length : walk.rows.length + 1,
     };
+  },
+
+  /**
+   * `~` asks for any of the terms it marks, and a query has one such group, so
+   * it holds the artists and each marking gets its own query. The second leaves
+   * out what the first finds by its tag. Probed 2026-12-24: see "What the probe
+   * saw" in docs/architecture.md. The short namespaces leave room for artists.
+   */
+  uncensoredArtistsQueries(artists, language) {
+    const either = artists.length > 1 ? "~" : "";
+    const names = artists.map((name) => `${either}a:${ehentaiExactTag(name)}`);
+    const rest = [`l:${ehentaiExactTag(language)}`, ...names].join(" ");
+    const queries = [`uncensored ${rest}`, `decensored -o:uncensored$ ${rest}`];
+    // Banned tags are added to the query, so they take their share.
+    return queries.every(
+      (query) =>
+        Buffer.byteLength(
+          compileSearch(query, undefined, undefined).queryText
+        ) <= QUERY_MAX_LENGTH
+    )
+      ? queries
+      : null;
   },
 
   async getGalleryMetadata(idOrUrl) {

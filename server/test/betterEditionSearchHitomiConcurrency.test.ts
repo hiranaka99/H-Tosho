@@ -230,7 +230,7 @@ after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test("Hitomi is sent three artist queries at once, never more, and nHentai one at a time", async () => {
+test("Hitomi and nHentai are each sent three artist queries at once, never more", async () => {
   copiesByArtists(5);
 
   const run = search();
@@ -248,7 +248,7 @@ test("Hitomi is sent three artist queries at once, never more, and nHentai one a
 
   assert.deepEqual(lettersSent(), ["A", "B", "C", "D", "E"]);
   assert.equal(mostAtOnce, 3);
-  assert.equal(mostNhentaiAtOnce, 1);
+  assert.equal(mostNhentaiAtOnce, 3);
   assert.deepEqual(await found(), [
     "hitomi:A",
     "hitomi:B",

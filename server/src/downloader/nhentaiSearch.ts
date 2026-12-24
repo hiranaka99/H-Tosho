@@ -78,6 +78,20 @@ export function nhentaiArtistSearch(
     : null;
 }
 
+/**
+ * An artist's galleries marked uncensored in one language, as
+ * `uncensoredArtistQuery()` writes it: the one compound query that the artist
+ * listing can answer too, by the tags and titles of its rows.
+ */
+export function nhentaiUncensoredArtistSearch(
+  query: string
+): { artist: string; language: string } | null {
+  const match = /^artist:"([^"\\]+)" uncensored language:"([^"\\]+)"$/.exec(
+    query.trim()
+  );
+  return match ? { artist: match[1], language: match[2] } : null;
+}
+
 /** `language:all` is H-Tosho's "no language restriction" directive, not
  * nHentai syntax: it suppresses the English default and is never sent. */
 const ALL_LANGUAGES = /^languages?:(?:all|"all")$/i;

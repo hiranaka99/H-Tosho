@@ -647,7 +647,8 @@ test("three failed queries in a row stop that Doujin Provider, and the other one
 
   const { summary, warnings } = await runKeepingWarnings();
 
-  assert.deepEqual(received.nhentai, [
+  // Queries past Artist D may be out already, but their finds don't count.
+  assert.deepEqual(received.nhentai.slice(0, 4), [
     'artist:"Artist A" uncensored language:"english"',
     'artist:"Artist B" uncensored language:"english"',
     'artist:"Artist C" uncensored language:"english"',
@@ -1314,12 +1315,8 @@ test("cancelling stops the Task and keeps what it has found", async () => {
   const task = await settled(taskId);
 
   assert.equal(task.status, "cancelled", task.errorMessage ?? "");
-  assert.equal(
-    received.nhentai.length,
-    1,
-    "the second artist was not searched"
-  );
-  // Hitomi asks about both artists at once; both were waiting when cancelled.
+  // Both are asked about both artists at once.
+  assert.equal(received.nhentai.length, 2);
   assert.equal(received.hitomi.length, 2);
   assert.deepEqual(
     (await listBetterEditionFinds()).map((find) => find.galleryId),
@@ -1360,7 +1357,7 @@ test("a query interrupted by cancelling is not a failed query", async () => {
 });
 
 test("a search that fails keeps the finds it has stored", async () => {
-  copiesByArtists(2);
+  copiesByArtists(4);
   answers.nhentai = failingFor("nhentai");
   // Not a failed query: this stand-in cannot be searched at all.
   doujinProviders.hitomi = {
@@ -1370,7 +1367,9 @@ test("a search that fails keeps the finds it has stored", async () => {
 
   await assert.rejects(run(), /^Error: Hitomi.la has no paged search$/);
 
-  assert.deepEqual(await found(), ["nhentai:A"]);
+  // The three queries that were out; the fourth was never sent.
+  assert.equal(received.nhentai.length, 3);
+  assert.deepEqual(await found(), ["nhentai:A", "nhentai:B", "nhentai:C"]);
 });
 
 test("the Task takes no library ownership", async () => {

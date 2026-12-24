@@ -11,6 +11,7 @@ import {
   nhentaiAutocompleteQuery,
   nhentaiBannedTerm,
   nhentaiSearchQuery,
+  nhentaiUncensoredArtistSearch,
 } from "./nhentaiSearch.js";
 import {
   descriptorIdentity,
@@ -216,17 +217,20 @@ async function acquireSlot(
  * exponential backoff. Each 429 raises the adaptive multiplier (slowing every
  * subsequent call) so a sustained throttle backs off rather than hammering.
  * Non-2xx responses are returned as-is (raw mode) for callers to interpret.
+ * `address` may be a function, asked once the first request may go out.
  */
 async function throttledFetchJson(
   cls: RateClass,
-  url: string,
+  address: string | (() => string),
   init: RequestInit = {},
   timeoutMs = 15_000,
   maxRetries = nhentaiRateLimits.maxRetries
 ): Promise<{ status: number; data: unknown }> {
   const signal = init.signal ?? undefined;
+  let url = typeof address === "string" ? address : null;
   for (let attempt = 0; ; attempt++) {
     await acquireSlot(cls, signal);
+    url ??= typeof address === "string" ? address : address();
     const res = await fetchJson(url, init, timeoutMs, { raw: true });
     if (res.status === 429) {
       last429At = Date.now();
@@ -441,14 +445,38 @@ interface TagBatch {
   status: number;
   listed: ApiTag[] | null;
 }
+const TAG_BATCH_MAX = 100;
 const tagInflight = new Map<number, Inflight<TagBatch>>();
+/** The batch still waiting for its turn, which takes the ids of other lookups along. */
+let waitingTagBatch: { ids: number[]; batch: Inflight<TagBatch> } | null = null;
+
+/** The batch that looks up these ids: the one waiting for its turn when they fit, or a new one. */
+function tagBatchFor(chunk: number[]): Inflight<TagBatch> {
+  const waiting = waitingTagBatch;
+  if (
+    waiting &&
+    !waiting.batch.ac.signal.aborted &&
+    waiting.ids.length + chunk.length <= TAG_BATCH_MAX
+  ) {
+    waiting.ids.push(...chunk);
+    for (const id of chunk) tagInflight.set(id, waiting.batch);
+    return waiting.batch;
+  }
+  return startTagBatch([...chunk]);
+}
 
 /** Share the upstream answer, leaving failure policy to each caller. */
-function startTagBatch(chunk: number[]): Inflight<TagBatch> {
+function startTagBatch(ids: number[]): Inflight<TagBatch> {
   const ac = new AbortController();
+  const noLongerWaiting = () => {
+    if (waitingTagBatch?.batch === batch) waitingTagBatch = null;
+  };
   const promise = throttledFetchJson(
     "tags",
-    `${BASE}/api/v2/tags/ids?ids=${chunk.join(",")}`,
+    () => {
+      noLongerWaiting();
+      return `${BASE}/api/v2/tags/ids?ids=${ids.join(",")}`;
+    },
     { headers: headers(), signal: ac.signal }
   )
     .then(({ status, data }) => {
@@ -458,11 +486,13 @@ function startTagBatch(chunk: number[]): Inflight<TagBatch> {
       return { status, listed };
     })
     .finally(() => {
-      for (const id of chunk)
+      noLongerWaiting();
+      for (const id of ids)
         if (tagInflight.get(id) === batch) tagInflight.delete(id);
     });
-  const batch = { promise, ac, waiters: 0 };
-  for (const id of chunk) tagInflight.set(id, batch);
+  const batch: Inflight<TagBatch> = { promise, ac, waiters: 0 };
+  for (const id of ids) tagInflight.set(id, batch);
+  waitingTagBatch = { ids, batch };
   return batch;
 }
 
@@ -483,7 +513,7 @@ async function resolveTags(
     const batches = new Set<Inflight<TagBatch>>();
     const chunk: number[] = [];
     // Recheck the cache and active reads after each throttled batch.
-    while (next < unique.length && chunk.length < 100) {
+    while (next < unique.length && chunk.length < TAG_BATCH_MAX) {
       const id = unique[next++];
       const cached = tagCache.get(id);
       const pending = tagInflight.get(id);
@@ -491,7 +521,7 @@ async function resolveTags(
       else if (pending && !pending.ac.signal.aborted) batches.add(pending);
       else chunk.push(id);
     }
-    if (chunk.length) batches.add(startTagBatch(chunk));
+    if (chunk.length) batches.add(tagBatchFor(chunk));
     await Promise.all(
       [...batches].map(async (batch) => {
         const { status, listed } = await awaitInflight(batch, signal);
@@ -1183,6 +1213,8 @@ async function fetchSearchPage(
 }
 
 const slugTags = new Map<string, KnownTag>();
+const slugTagInflight = new Map<string, Inflight<KnownTag | null>>();
+/** A tag by its slug; null when nHentai has none. Lookups at the same time share one request. */
 async function tagBySlug(
   type: string,
   slug: string,
@@ -1191,10 +1223,33 @@ async function tagBySlug(
   const key = `${type}/${slug}`;
   const cached = slugTags.get(key);
   if (cached) return cached;
+  signal?.throwIfAborted();
+  let entry = slugTagInflight.get(key);
+  if (!entry || entry.ac.signal.aborted) {
+    const ac = new AbortController();
+    const started: Inflight<KnownTag | null> = {
+      promise: fetchTagBySlug(type, slug, ac.signal).finally(() => {
+        if (slugTagInflight.get(key) === started) slugTagInflight.delete(key);
+      }),
+      ac,
+      waiters: 0,
+    };
+    slugTagInflight.set(key, started);
+    entry = started;
+  }
+  return awaitInflight(entry, signal);
+}
+
+async function fetchTagBySlug(
+  type: string,
+  slug: string,
+  signal: AbortSignal
+): Promise<KnownTag | null> {
+  const key = `${type}/${slug}`;
   const res = await throttledFetchJson(
     "tags",
     `${BASE}/api/v2/tags/${type}/${encodeURIComponent(slug)}`,
-    { headers: headers(), ...(signal ? { signal } : {}) }
+    { headers: headers(), signal }
   );
   if (res.status === 404) return null;
   const tag = res.status === 200 ? parseTag(res.data) : null;
@@ -1239,7 +1294,7 @@ async function fetchArtistListingPage(
     tag_id: String(artist.id),
     sort: order,
     page: String(page),
-    per_page: "100",
+    per_page: String(LISTING_PAGE_SIZE),
   });
   const res = await throttledFetchJson(
     "listing",
@@ -1262,7 +1317,13 @@ async function fetchArtistListingPage(
       entry.seen.add(row.id);
     }
   }
-  const done = page >= listing.num_pages;
+  // An artist whose galleries are partly hidden is listed with pages for all of
+  // them, and those after the last visible gallery are empty: a page that isn't
+  // full ends the listing too (checked 2026-12-24 against search totals).
+  const done =
+    page >= listing.num_pages ||
+    (listing.per_page !== undefined &&
+      listing.result.length < listing.per_page);
   if (!done && !listing.result.length)
     throw new Error("nHentai artist listing was incomplete. Please retry.");
   // Commit only after the whole page validated, so a failure never leaves a
@@ -1397,6 +1458,73 @@ async function exactArtistRows(
     if (listing.done || kept.length >= need)
       return { rows: kept, done: listing.done };
     minRows = listing.rows.length + 1; // filters dropped rows: read one more page
+  }
+}
+
+/** Rows asked for with one page of an artist's listing. */
+const LISTING_PAGE_SIZE = 100;
+/** The longest listing read in place of one search: two pages take about as long as it would have to wait. */
+const LISTING_IN_PLACE_OF_SEARCH = 2 * LISTING_PAGE_SIZE;
+const UNCENSORED_WORD = /(?<![\p{L}\p{N}])uncensored(?![\p{L}\p{N}])/iu;
+
+/**
+ * Whether an artist's listing can be had sooner than a search. nHentai limits
+ * the two apart, so a run of artist queries is done sooner over both.
+ */
+const listingIsSooner = () =>
+  estimatedSlotWaitMs("search") >
+  Math.max(estimatedSlotWaitMs("suggest"), estimatedSlotWaitMs("listing"));
+
+/**
+ * What a search for an artist's galleries marked uncensored finds, read off
+ * the artist's listing: rows with the tag, or the word in a title. Null when
+ * the listing doesn't settle it, so the search has to be sent: the artist
+ * isn't found by that name or has too many galleries, or a request failed.
+ */
+async function uncensoredArtistRows(
+  { artist, language }: { artist: string; language: string },
+  signal?: AbortSignal
+): Promise<ApiGalleryListItem[] | null> {
+  try {
+    const name = normalizeTagName(artist);
+    const found = (
+      await searchTagsCached({ query: name, type: "artist", limit: 10 }, signal)
+    )?.find(
+      (tag) => tag.type === "artist" && normalizeTagName(tag.name) === name
+    );
+    if (
+      !found ||
+      !isPositiveId(found.id) ||
+      (found.count ?? Infinity) > LISTING_IN_PLACE_OF_SEARCH
+    )
+      return null;
+    const [languageTag, uncensored] = await Promise.all([
+      tagBySlug("language", language.toLowerCase(), signal),
+      tagBySlug("tag", "uncensored", signal),
+    ]);
+    if (!languageTag || !uncensored) return null;
+    const { rows, done } = await artistRows(
+      { ...found, id: found.id },
+      undefined,
+      (read) => read.length >= LISTING_IN_PLACE_OF_SEARCH,
+      signal
+    );
+    if (!done) return null;
+    return await filterArtistRows(
+      rows.filter(
+        (row) =>
+          row.tag_ids.includes(uncensored.id) ||
+          [row.english_title, row.japanese_title].some(
+            (title) => !!title && UNCENSORED_WORD.test(title)
+          )
+      ),
+      languageTag,
+      parseBannedExclusions(),
+      signal
+    );
+  } catch {
+    signal?.throwIfAborted();
+    return null;
   }
 }
 
@@ -1731,6 +1859,21 @@ export const nhentaiProvider: DoujinProvider = {
         total,
       };
     }
+    const uncensored =
+      nhentaiSearchOrder(sort) === "date" && listingIsSooner()
+        ? nhentaiUncensoredArtistSearch(q)
+        : null;
+    const listed =
+      uncensored && (await uncensoredArtistRows(uncensored, signal));
+    if (listed)
+      return {
+        items: await mapSearchRows(
+          listed.slice(offset, offset + limit),
+          signal,
+          opts
+        ),
+        total: listed.length,
+      };
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
     if (!searchQuery) return { items: [], total: 0 };
     const fetched = new Map<number, ApiSearchResponse>();
