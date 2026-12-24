@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## v5.3.0
 
+**Better Edition Search** now finds uncensored editions it used to miss and compares covers and pages with your copy, so each find says how sure the match is. **All sources** search reads titles, phrases and tags the same way on every source and merges their results properly, previews and nHentai searches are faster, and you can delete a single file from a series.
+
+- **Better Edition Search compares images.** Each find's cover is compared with your copy's, and when that doesn't settle it, Hitomi and nHentai finds are checked on inside pages too. Images are compared on your server and yours are sent nowhere.
+  - Cards in **Discover → Better editions** say **Cover matches**, **Pages match**, **Pages look different** or **Title match only**.
+  - They also compare page count and, where known, resolution with your copy (`1280×1810 → 2560×3620 · 32 → 31 pages`), and note **Lower resolution** or **Fewer pages** when you would lose something.
+  - Uncensored galleries by the same artist are found even under a different title, including extended releases on Hitomi and nHentai. A find under a different title downloads without the **Download better edition** review, which compares titles only.
+  - Repeat searches are quicker, because H-Tosho keeps short fingerprints of the images it compared, never the images. A search also says how many galleries could not be fully compared.
+- **More better editions recognised.** This applies in Better Edition Search, Discover and Following.
+  - Labels after a dash (`Title - Decensored Version`), a source's alternate title, and either half of `Title A | Title B` or `Title A - Title B` now match your copy. Sequels, chapters, volumes and extras stay apart.
+  - The censorship tag is no longer lost on Hitomi and nHentai galleries with more than 40 tags. Earlier downloads affected by this are checked in the background, so copies that are already uncensored are no longer offered a better edition. Your files aren't changed.
+- **Fewer repeated finds.** Queueing or downloading a better edition hides the other finds for the same copy, and they come back if the download fails or is cancelled. Works you already own uncensored under another title are left out.
+- **Delete one file from a series.** **Delete one file** in a series' **⋮** menu on **Libraries** lets you pick a single `.cbz` to delete permanently and asks Kavita to rescan. When several series share a folder, the other series' files are left out.
 - **Search tags in All sources.** `tag:`, `female:` and `male:` now work in **All sources** search, also as exclusions and combined with other filters, and autocomplete suggests tags from every source. `tag:` finds a tag however a source files it. nHentai doesn't separate male and female tags, so it matches both and says so beside its name.
 - **All sources reads titles and phrases the same everywhere.**
   - Titles with a colon (`Re:Zero`) and quoted phrases now run on Hitomi too, matched against titles, tags, parodies, characters, artists and circles. **Load more** keeps looking when a rare phrase gives a short page. Following such a search watches the other sources but not Hitomi.
@@ -9,6 +21,15 @@
   - Two different `language:` filters now ask you to choose one, instead of E-Hentai silently using the last.
 - **All sources: Newest now includes every source.** nHentai's search results carry no upload date and used to fill every page ahead of the other sources. H-Tosho now estimates those dates to place nHentai cards among Hitomi.la and E-Hentai/ExHentai ones, with at most two extra nHentai requests for each batch of results. An estimate is never shown as the upload date, and when dates can't be estimated the sources take turns. Without an nHentai API key, the first page can take a few seconds longer.
 - **All sources: one card per work.** Copies of a work now share a card even when a source adds an event, circle, parody, language or translator to the title, lists only one side of a `Japanese | English` title, or credits the circle instead of the artist. Copies by different translators, other editions, and chapters or volumes stay on separate cards.
+- **Faster previews and nHentai results.** Flipping quickly through an E-Hentai/ExHentai preview no longer waits for the pages you skipped. nHentai results appear right away, and their artists and tags fill in a moment later.
+- **Confirmation dialogs fit short screens.** Long text scrolls, and the buttons stay visible.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** This release adds a server runtime dependency (`sharp`, which reads images), so **App updates** can't install it in place.
+- The database is updated automatically on the first start (6 migrations, 46 to 51, for Better Edition Search and the editions of earlier downloads) after a copy of the database is saved.
+- **The first Better Edition Search takes longer.** It covers every copy again with the new matching and compares covers. Finds and dismissals are kept, and existing finds show the new details once a search sees them again. nHentai limits how fast images can be requested, so a large library there takes the longest.
+- With doujinshi features on, H-Tosho asks Hitomi and nHentai once for the full tags of earlier downloads that had 40 or more, a few at a time. A large library can take a day or more.
 
 ## v5.2.0
 
