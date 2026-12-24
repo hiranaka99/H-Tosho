@@ -66,6 +66,7 @@ import {
   parseCommonQuery,
   type CompiledLaneQuery,
 } from "./unifiedQuery.js";
+import { type PhraseCheck, phraseMatcher } from "./unifiedPhrases.js";
 import { readWorkTitles, sameParts, type WorkTitles } from "./unifiedTitle.js";
 import { isOneOf } from "../contracts/guards.js";
 
@@ -89,6 +90,10 @@ const DATE_ESTIMATE_BUDGET_MS = 7_000;
 const STREAMED_FIRST_PAGE_HITOMI_LIMIT = 12;
 /** Extra provider chunks per request beyond the first — bounds upstream work. */
 const MAX_EXTRA_CHUNKS_PER_REQUEST = 2;
+/** Word matches one chunk checks for a phrase before it gives the page a turn. */
+const PHRASE_CHUNK_CANDIDATES = 100;
+/** Word matches asked for at a time, so a chunk can stop at a full page. */
+const PHRASE_BATCH = 25;
 const SESSION_IDLE_TTL_MS = 15 * 60_000;
 const MAX_SESSIONS = 50;
 const MAX_ENTRIES_PER_SESSION = 2000;
@@ -168,6 +173,9 @@ interface LaneState {
   /** Skipped only because its Doujin Provider lacks the chosen sort. */
   sortSkipped: boolean;
   retriesUsed: number;
+  /** Its last chunk ran out of time (or failed part-way) and returned what it
+   *  had: the request being served does not ask it for another one. */
+  cutShort: boolean;
 }
 
 /** Why a lane does not run (see `laneSkip`). */
@@ -416,6 +424,7 @@ function makeLane(source: DoujinSource): LaneState {
     lastMergedAt: 0,
     sortSkipped: false,
     retriesUsed: 0,
+    cutShort: false,
   };
 }
 
@@ -721,6 +730,53 @@ function queryLaneSkip(
   return null;
 }
 
+/**
+ * One chunk of an offset-paged lane that checks phrases itself: word matches
+ * are read in batches and kept when they contain the phrases, until the page
+ * is full or the chunk has checked its share. The continuation is the first
+ * candidate not checked yet, so a chunk without matches is not the end of the
+ * lane. Out of time (or failing part-way), it returns what it has. The
+ * Doujin Provider's total counts word matches, so it is not passed on.
+ */
+async function fetchPhraseChunk(
+  session: UnifiedSession,
+  lane: LaneState,
+  phrases: PhraseCheck,
+  limit: number,
+  signal: AbortSignal
+): Promise<SearchChunk<DoujinSearchResult>> {
+  const provider = doujinProviders[lane.source];
+  const matches = phraseMatcher(phrases);
+  const start = lane.continuation.offset ?? 0;
+  const end = start + PHRASE_CHUNK_CANDIDATES;
+  const items: DoujinSearchResult[] = [];
+  let next = start;
+  let exhausted = false;
+  try {
+    await runWithDeadline(LANE_DEADLINE_MS, signal, async (laneSignal) => {
+      while (!exhausted && next < end && items.length < limit) {
+        if (!provider.searchPage)
+          throw new Error(`${lane.source} cannot page its search results`);
+        const page = await provider.searchPage(
+          session.compiled[lane.source].query,
+          next,
+          PHRASE_BATCH,
+          session.context.sort,
+          { exactTotal: false, signal: laneSignal, searchText: true }
+        );
+        laneSignal.throwIfAborted();
+        items.push(...page.items.filter(matches));
+        next += PHRASE_BATCH;
+        exhausted = next >= page.total;
+      }
+    });
+  } catch (error) {
+    if (signal.aborted || next === start) throw error;
+    lane.cutShort = true;
+  }
+  return { items, nextCursor: exhausted ? null : String(next), exhausted };
+}
+
 /** Fetch one bounded chunk into a lane, after the applicability checks. */
 async function fetchLane(
   session: UnifiedSession,
@@ -783,7 +839,9 @@ async function fetchLane(
   };
   try {
     const deadline = Date.now() + LANE_DEADLINE_MS;
-    const chunk = await runWithDeadline(LANE_DEADLINE_MS, signal, fetchChunk);
+    const chunk = compiled.phrases
+      ? await fetchPhraseChunk(session, lane, compiled.phrases, limit, signal)
+      : await runWithDeadline(LANE_DEADLINE_MS, signal, fetchChunk);
     const cands: Candidate[] = [];
     const awaiting = new Map<string, Candidate>();
     for (const item of chunk.items) {
@@ -821,6 +879,7 @@ async function fetchLane(
           ? { cursor: chunk.nextCursor }
           : { offset: Number(chunk.nextCursor) };
     lane.phase = chunk.exhausted ? "exhausted" : "success";
+    lane.message = compiled.note;
     lane.retryable = false;
   } catch (error) {
     const info = laneErrorInfo(error);
@@ -1239,7 +1298,10 @@ async function fetchIdleLanes(
  * keeps its Doujin Provider's order; only the heads are compared. A lane that has
  * run dry but can continue may hold a newer card than every head, so nothing
  * is placed until it has been fetched; once the extra-chunk budget is spent
- * the page ends short rather than risk placing cards out of order.
+ * the page ends short rather than risk placing cards out of order. A lane
+ * checking for a phrase is the exception: it can stay dry for many pages, so
+ * past the budget the other lanes go on without it, and its later matches join
+ * the merge when they are found.
  */
 async function mergeByDate(
   session: UnifiedSession,
@@ -1254,14 +1316,15 @@ async function mergeByDate(
       (l) =>
         l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
     );
-    if (dry.length) {
-      if (extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
+    const fetchable = dry.filter((l) => !l.cutShort);
+    if (fetchable.length && extraChunks < MAX_EXTRA_CHUNKS_PER_REQUEST) {
       extraChunks += 1;
       await Promise.all(
-        dry.map((lane) => fetchLane(session, lane, signal, limit))
+        fetchable.map((lane) => fetchLane(session, lane, signal, limit))
       );
       continue;
     }
+    if (dry.some((l) => !session.compiled[l.source].phrases)) break;
     const heads = merging.filter((l) => laneAvailable(l) > 0);
     const newest = Math.max(...heads.map((l) => laneHeadDate(l) ?? -Infinity));
     let next: LaneState | undefined;
@@ -1291,6 +1354,7 @@ async function producePage(
 ): Promise<UnifiedSearchPage> {
   session.lastUsedAt = Date.now();
   assertSessionLive(session, session.context.principal);
+  for (const lane of session.lanes) lane.cutShort = false;
 
   // Optional scoped retry: one failed/unavailable lane, at most once each.
   // A retry re-fetches only that lane and merges its new results into the
@@ -1362,7 +1426,10 @@ async function producePage(
     if (buffered) continue;
     const needing = session.lanes.filter(
       (l) =>
-        l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
+        l.phase === "success" &&
+        laneAvailable(l) === 0 &&
+        hasContinuation(l) &&
+        !l.cutShort
     );
     if (!needing.length || extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
     extraChunks += 1;
@@ -1393,10 +1460,12 @@ async function producePage(
  * The query a watch made from one lane is saved with, or "" when the lane
  * searched nothing to watch. A lane's language option is passed on, so a
  * Doujin Provider whose watch queries name their language (E-Hentai) writes
- * it back into the query.
+ * it back into the query. A lane that checks phrases itself offers none: a
+ * watch would run its query without the check.
  */
 function laneWatchQuery(session: UnifiedSession, source: DoujinSource): string {
-  const { query, language } = session.compiled[source];
+  const { query, language, phrases } = session.compiled[source];
+  if (phrases) return "";
   return query.trim() || (language && language !== "all")
     ? normalizeWatchQuery(source, query, language)
     : "";

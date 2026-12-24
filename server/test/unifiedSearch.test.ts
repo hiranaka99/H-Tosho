@@ -59,6 +59,8 @@ let hitomiItems: DoujinSearchResult[] = [];
 const hitomiQueries: string[] = [];
 /** How many items each Hitomi lane request asked for, in order. */
 const hitomiLimits: number[] = [];
+/** Where each Hitomi lane request started, in order. */
+const hitomiOffsets: number[] = [];
 /** The sort each Hitomi lane request asked for, in order. */
 const hitomiSorts: string[] = [];
 let nhentaiItems: DoujinSearchResult[] = [];
@@ -78,6 +80,7 @@ hitomi.searchPage = async (
 ) => {
   hitomiQueries.push(query);
   hitomiLimits.push(limit);
+  hitomiOffsets.push(offset);
   hitomiSorts.push(sort);
   return {
     items: hitomiItems.slice(offset, offset + limit),
@@ -1184,17 +1187,525 @@ test("a parody exclusion excludes that series on Hitomi", async () => {
   assert.equal(lane?.watchQuery, "-series:touhou_project sample");
 });
 
-test("a phrase exclusion leaves the Hitomi lane unsupported while other lanes run", async () => {
-  const { page, lane, queries } = await hitomiLane('sample -"full color"');
-  assert.equal(lane?.status, "unsupported-query");
-  assert.match(lane?.message ?? "", /Hitomi can(no|')t exclude exact phrases/);
-  assert.deepEqual(queries, [], "Hitomi was not searched");
-  assert.equal(lane?.watchQuery, undefined, "an unrun lane offers no watch");
-  assert.equal(
-    page.providers.find((p) => p.source === "nhentai")?.status,
-    "exhausted",
-    "the nHentai lane still runs"
+for (const { query, expected } of [
+  { query: "trick or treat", expected: "trick treat" },
+  { query: "Trick OR! treat", expected: "Trick treat" },
+  { query: "love live!", expected: "love live" },
+  { query: "~what, me?~", expected: "what me" },
+  { query: "K-ON!", expected: "K-ON" },
+  { query: "sample -live!", expected: "-live sample" },
+  { query: "sample -!!!", expected: "sample" },
+  { query: "sample -or", expected: "-or sample" },
+  { query: "love live ♥", expected: "love live" },
+  { query: '"trick or treat"', expected: "trick treat" },
+  { query: 'language:japanese "k-on!"', expected: "language:japanese k on" },
+  // Nothing was dropped, so an exclusion on its own still runs.
+  { query: '-"full color"', expected: "language:english" },
+  { query: "Re:Zero", expected: "Re Zero" },
+  { query: '"Ｆｕｌｌ color"', expected: "Full color" },
+  // Alone, a number would open the gallery with that ID.
+  { query: "300!", expected: "300 language:english" },
+  { query: '"2023"', expected: "2023 language:english" },
+  { query: "1984 or", expected: "1984 language:english" },
+]) {
+  test(`Hitomi searches the words of ${query}`, async () => {
+    const { lane, queries } = await hitomiLane(query);
+    assert.deepEqual([...new Set(queries)], [expected]);
+    assert.equal(lane?.status, "exhausted");
+  });
+}
+
+test("the word or and title punctuation stay in the other sources' queries", async () => {
+  nhentaiQueries.length = 0;
+  await hitomiLane("trick or treat!");
+  assert.deepEqual(nhentaiQueries, ["trick or treat!"]);
+});
+
+for (const query of [
+  "or",
+  "!!!",
+  '"?!"',
+  '"or"',
+  "-!!!",
+  "or -loli",
+  "language:japanese or",
+]) {
+  test(`Hitomi says it can't search ${query} instead of listing everything`, async () => {
+    const { page, lane, queries } = await hitomiLane(query);
+    assert.equal(lane?.status, "unsupported-query");
+    assert.match(lane?.message ?? "", /only punctuation or the word “or”/);
+    assert.equal(lane?.watchQuery, undefined);
+    assert.deepEqual(queries, []);
+    assert.equal(
+      page.providers.find((p) => p.source === "nhentai")?.status,
+      "exhausted"
+    );
+  });
+}
+
+// ---------------- phrases on Hitomi ----------------
+
+/** Search `query` over the given Hitomi galleries alone. */
+async function hitomiSearch(
+  query: string,
+  galleries: DoujinSearchResult[],
+  sort: UnifiedSort = "default"
+) {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = galleries;
+  nhentaiItems = [];
+  hitomiQueries.length = 0;
+  hitomiOffsets.length = 0;
+  hitomiLimits.length = 0;
+  const page = await runUnifiedSearch(
+    { query, sort, principal: PRINCIPAL },
+    new AbortController().signal
   );
+  return {
+    page,
+    found: page.items.map((entry) => entry.primary.galleryId),
+    lane: page.providers.find((p) => p.source === "hitomi"),
+    queries: [...hitomiQueries],
+  };
+}
+
+test("a colon title searches Hitomi for its words and keeps the galleries that contain it", async () => {
+  const { found, lane, queries } = await hitomiSearch("Ne:Mura", [
+    item("hitomi", "in-title", { title: "NE:MURA After Story" }),
+    item("hitomi", "in-parody", { parodies: ["ne mura no natsuyasumi"] }),
+    item("hitomi", "apart", { title: "Mura Diary, Ne Edition" }),
+    item("hitomi", "longer-word", { title: "Ne Murasaki" }),
+  ]);
+  assert.deepEqual(queries, ["Ne Mura"]);
+  assert.deepEqual(found, ["in-title", "in-parody"]);
+  assert.equal(lane?.status, "exhausted");
+  assert.equal(lane?.message, undefined);
+});
+
+test("a quoted phrase is looked for in each title, tag and name on its own", async () => {
+  const galleries = [
+    item("hitomi", "title", { title: "Sample ［Full－Color］" }),
+    item("hitomi", "title-alt", { titleAlt: "Full Color" }),
+    item("hitomi", "tag", { tags: ["glasses", "full color"] }),
+    item("hitomi", "parody", { parodies: ["full color"] }),
+    item("hitomi", "character", { characters: ["full color"] }),
+    item("hitomi", "artist", { artists: ["Full Color"] }),
+    item("hitomi", "circle", { groups: ["full color"] }),
+    item("hitomi", "uncut", { searchText: ["full color"] }),
+    item("hitomi", "split-tags", { tags: ["full", "color"] }),
+    item("hitomi", "split-fields", { title: "Full", tags: ["color"] }),
+    item("hitomi", "reversed", { title: "Color, full" }),
+  ];
+  const { found, queries } = await hitomiSearch('"full color"', galleries);
+  assert.deepEqual(queries, ["full color"]);
+  assert.deepEqual(found, [
+    "title",
+    "title-alt",
+    "tag",
+    "parody",
+    "character",
+    "artist",
+    "circle",
+    "uncut",
+  ]);
+});
+
+test("a phrase exclusion leaves out the Hitomi galleries that contain it", async () => {
+  const { found, queries } = await hitomiSearch('sample -"full color"', [
+    item("hitomi", "coloured", { tags: ["full color"] }),
+    item("hitomi", "plain", { tags: ["full", "color"] }),
+  ]);
+  assert.deepEqual(queries, ["sample"]);
+  assert.deepEqual(found, ["plain"]);
+});
+
+test("a quoted exclusion is a phrase even when punctuation joins its words", async () => {
+  const { found, lane, queries } = await hitomiSearch('sample -"full-color"', [
+    item("hitomi", "coloured", { tags: ["full color"] }),
+    item("hitomi", "plain"),
+  ]);
+  assert.deepEqual(queries, ["sample"]);
+  assert.deepEqual(found, ["plain"]);
+  assert.equal(lane?.watchQuery, undefined);
+  assert.equal(nhentaiQueries.at(-1), '-"full-color" sample');
+});
+
+test("every phrase of a query is checked", async () => {
+  const { found } = await hitomiSearch('"red moon" "full color" -"part two"', [
+    item("hitomi", "both", { title: "Red Moon", tags: ["full color"] }),
+    item("hitomi", "one", { title: "Red Moon" }),
+    item("hitomi", "excluded", {
+      title: "Red Moon Part Two",
+      tags: ["full color"],
+    }),
+  ]);
+  assert.deepEqual(found, ["both"]);
+});
+
+for (const query of ['"full color"', 'sample -"full color"', "Re:Zero"]) {
+  test(`Hitomi offers no Follow for ${query}, and nHentai still does`, async () => {
+    const { page, lane } = await hitomiLane(query);
+    assert.equal(lane?.status, "exhausted");
+    assert.equal(lane.watchQuery, undefined);
+    assert.ok(page.providers.find((p) => p.source === "nhentai")?.watchQuery);
+  });
+}
+
+/** `count` Hitomi word matches, of which only those at `matching` have the phrase. */
+const wordMatches = (count: number, matching: number[]) =>
+  Array.from({ length: count }, (_, i) =>
+    item("hitomi", `w${i}`, {
+      artists: [`Artist ${i}`],
+      title: matching.includes(i) ? `Red Moon ${i}` : `Moon, Red ${i}`,
+    })
+  );
+
+const nextPage = (page: UnifiedSearchPage) => {
+  assert.ok(page.nextCursor);
+  return runUnifiedSearch(
+    { cursor: page.nextCursor, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+};
+
+for (const sort of ["default", "popular-week"] as const) {
+  test(`a rare phrase checks at most 100 Hitomi candidates a chunk, and Load more carries on from the last one (${sort})`, async () => {
+    const { page, found, lane } = await hitomiSearch(
+      '"red moon"',
+      wordMatches(460, [30, 130, 299, 300, 459]),
+      sort
+    );
+    assert.deepEqual(found, ["w30", "w130", "w299"]);
+    assert.equal(lane?.status, "success");
+    assert.equal(page.hasMore, true);
+    assert.equal(page.totalUnique, undefined);
+    assert.equal(
+      Math.max(...hitomiOffsets) + hitomiLimits.at(-1)!,
+      300,
+      "a page checks its first chunk and two extra ones"
+    );
+
+    const rest = await nextPage(page);
+    assert.deepEqual(
+      rest.items.map((entry) => entry.primary.galleryId),
+      ["w300", "w459"]
+    );
+    assert.equal(rest.hasMore, false);
+    assert.equal(rest.totalUnique, 5, "the total counts phrase matches");
+  });
+}
+
+test("a page of Hitomi candidates without the phrase is not the end of the search", async () => {
+  const { page, found, lane } = await hitomiSearch(
+    '"red moon"',
+    wordMatches(301, [300])
+  );
+  assert.deepEqual(found, []);
+  assert.equal(lane?.status, "success");
+  assert.equal(page.hasMore, true);
+  const rest = await nextPage(page);
+  assert.deepEqual(
+    rest.items.map((entry) => entry.primary.galleryId),
+    ["w300"]
+  );
+});
+
+for (const sort of ["default", "popular-week"] as const) {
+  test(`a phrase without Hitomi matches does not hold back the other sources (${sort})`, async () => {
+    hitomiItems = wordMatches(1_200, [1_000]).map((gallery) => ({
+      ...gallery,
+      uploadedAt: "2026-05-20T00:00:00.000Z",
+    }));
+    nhentaiItems = Array.from({ length: 60 }, (_, i) =>
+      item("nhentai", `n${i}`, {
+        artists: [`Other ${i}`],
+        uploadedAt: "2026-05-01T00:00:00.000Z",
+      })
+    );
+    let page = await runUnifiedSearch(
+      { query: '"red moon"', sort, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    const sizes = [page.items.length];
+    const seen = page.items.map((entry) => entry.primary.galleryId);
+    while (page.hasMore) {
+      page = await nextPage(page);
+      sizes.push(page.items.length);
+      seen.push(...page.items.map((entry) => entry.primary.galleryId));
+    }
+    assert.deepEqual(sizes.slice(0, 2), [25, 25]);
+    assert.equal(seen.length, 61);
+    assert.equal(new Set(seen).size, 61);
+    assert.ok(seen.includes("w1000"));
+  });
+}
+
+test("a phrase search stops asking Hitomi once it has a full page", async () => {
+  const all = Array.from({ length: 200 }, (_, i) => i);
+  const { page, found } = await hitomiSearch(
+    '"red moon"',
+    wordMatches(200, all)
+  );
+  assert.equal(found.length, 25);
+  assert.deepEqual(hitomiOffsets, [0]);
+  const rest = await nextPage(page);
+  assert.equal(rest.items[0].primary.galleryId, "w25");
+});
+
+/** Hold Hitomi requests from `offset` on until the returned release. */
+function holdHitomiFrom(offset: number): () => void {
+  const answer = hitomi.searchPage!;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  hitomi.searchPage = async (query, from, ...rest) => {
+    if (from >= offset) await released;
+    return answer(query, from, ...rest);
+  };
+  return () => {
+    hitomi.searchPage = answer;
+    release();
+  };
+}
+
+for (const sort of ["default", "popular-week"] as const) {
+  test(`a phrase chunk that runs long ends the page with the matches it has, and Load more carries on (${sort})`, async (t) => {
+    const release = holdHitomiFrom(50);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const work = hitomiSearch('"red moon"', wordMatches(80, [3, 60]), sort);
+      await flush();
+      t.mock.timers.tick(12_000);
+      await flush();
+      assert.deepEqual(hitomiOffsets, [0, 25], "the held request is the last");
+      const { page, found, lane } = await work;
+      assert.deepEqual(found, ["w3"]);
+      assert.equal(lane?.status, "success");
+      assert.equal(lane?.message, undefined);
+      assert.equal(page.hasMore, true);
+      release();
+      const rest = await nextPage(page);
+      assert.deepEqual(
+        rest.items.map((entry) => entry.primary.galleryId),
+        ["w60"]
+      );
+    } finally {
+      release();
+    }
+  });
+}
+
+test("a phrase search Hitomi never answers is reported unavailable", async (t) => {
+  const release = holdHitomiFrom(0);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const work = hitomiSearch('"red moon"', wordMatches(80, [3]));
+    await flush();
+    t.mock.timers.tick(12_000);
+    const { lane } = await work;
+    assert.equal(lane?.status, "unavailable");
+    assert.equal(lane?.retryable, true);
+  } finally {
+    release();
+  }
+});
+
+// ---------------- tag filters ----------------
+
+/** What every source is asked for one query, with an E-Hentai account saved. */
+async function askEverySource(query: string) {
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  const ehentaiQueries: string[] = [];
+  ehentai.searchChunk = async (asked) => {
+    ehentaiQueries.push(asked);
+    return {
+      items: [item("ehentai", "970-abcdef012345", { artists: ["Eh"] })],
+      nextCursor: null,
+      exhausted: true,
+    };
+  };
+  nhentaiQueries.length = 0;
+  try {
+    const { page } = await hitomiLane(query);
+    return {
+      asked: {
+        hitomi: [...new Set(hitomiQueries)],
+        nhentai: [...new Set(nhentaiQueries)],
+        ehentai: ehentaiQueries,
+      },
+      lanes: Object.fromEntries(page.providers.map((p) => [p.source, p])),
+    };
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+}
+
+const MATCHES_BOTH =
+  "nHentai doesn't separate male and female tags, so this matches both.";
+const LEAVES_OUT_BOTH =
+  "nHentai doesn't separate male and female tags, so both are left out.";
+
+for (const {
+  query,
+  hitomi: onHitomi,
+  nhentai: onNhentai,
+  ehentai: onEhentai,
+  note,
+} of [
+  {
+    query: 'tag:"full color"',
+    hitomi: "tag:full_color or female:full_color or male:full_color",
+    nhentai: 'tag:"full color"',
+    ehentai: 'tag:"full color$"',
+  },
+  {
+    query: "sample -tag:glasses",
+    hitomi: "-tag:glasses -female:glasses -male:glasses sample",
+    nhentai: '-tag:"glasses" sample',
+    ehentai: '-tag:"glasses$" sample',
+  },
+  {
+    query: "female:glasses",
+    hitomi: "female:glasses",
+    nhentai: 'tag:"glasses"',
+    ehentai: 'female:"glasses$"',
+    note: MATCHES_BOTH,
+  },
+  {
+    query: "male:glasses",
+    hitomi: "male:glasses",
+    nhentai: 'tag:"glasses"',
+    ehentai: 'male:"glasses$"',
+    note: MATCHES_BOTH,
+  },
+  {
+    query: "sample -female:glasses",
+    hitomi: "-female:glasses sample",
+    nhentai: '-tag:"glasses" sample',
+    ehentai: '-female:"glasses$" sample',
+    note: LEAVES_OUT_BOTH,
+  },
+  {
+    query: 'sample -male:"sole male"',
+    hitomi: "-male:sole_male sample",
+    nhentai: '-tag:"sole male" sample',
+    ehentai: '-male:"sole male$" sample',
+    note: LEAVES_OUT_BOTH,
+  },
+  {
+    query: "tags:glasses tag:maid artist:foo sample",
+    hitomi:
+      "tag:glasses or female:glasses or male:glasses tag:maid or female:maid or male:maid artist:foo sample",
+    nhentai: 'tag:"glasses" tag:"maid" artist:"foo" sample',
+    ehentai: 'tag:"glasses$" tag:"maid$" artist:"foo$" sample',
+  },
+]) {
+  test(`${query} runs on every source`, async () => {
+    const { asked, lanes } = await askEverySource(query);
+    assert.deepEqual(asked, {
+      hitomi: [onHitomi],
+      nhentai: [onNhentai],
+      ehentai: [onEhentai],
+    });
+    for (const lane of Object.values(lanes))
+      assert.equal(lane.status, "exhausted", lane.source);
+    assert.equal(lanes.nhentai.message, note);
+    assert.equal(lanes.nhentai.retryable, false);
+    assert.equal(lanes.hitomi.message, undefined);
+    assert.equal(lanes.ehentai.message, undefined);
+    assert.equal(lanes.hitomi.watchQuery, onHitomi);
+    assert.equal(lanes.nhentai.watchQuery, onNhentai);
+    assert.ok(lanes.ehentai.watchQuery);
+  });
+}
+
+test("a phrase can be followed on nHentai and E-Hentai, not on Hitomi", async () => {
+  const { lanes } = await askEverySource('"full color"');
+  assert.equal(lanes.hitomi.watchQuery, undefined);
+  assert.equal(lanes.nhentai.watchQuery, '"full color"');
+  assert.match(lanes.ehentai.watchQuery ?? "", /^"full color"/);
+});
+
+test("an nHentai note covers both a searched and an excluded gendered tag", async () => {
+  const { lanes } = await askEverySource("female:glasses -male:beard");
+  assert.equal(
+    lanes.nhentai.message,
+    "nHentai doesn't separate male and female tags, so searched tags match both and excluded ones leave out both."
+  );
+});
+
+test("an nHentai lane that fails says why instead of its note", async () => {
+  nhentaiFail = true;
+  try {
+    const { page } = await hitomiLane("female:glasses");
+    const lane = page.providers.find((p) => p.source === "nhentai");
+    assert.equal(lane?.status, "failed");
+    assert.match(lane.message ?? "", /search failed/);
+    nhentaiFail = false;
+    assert.ok(page.nextCursor);
+    const retried = await runUnifiedSearch(
+      { cursor: page.nextCursor, retry: "nhentai", principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    assert.equal(
+      retried.providers.find((p) => p.source === "nhentai")?.message,
+      MATCHES_BOTH
+    );
+  } finally {
+    nhentaiFail = false;
+  }
+});
+
+for (const filter of [
+  "mixed",
+  "other",
+  "category",
+  "type",
+  "pages",
+  "uploaded",
+])
+  test(`${filter}: is still refused as a single-source filter`, async () => {
+    await assert.rejects(
+      fresh(`${filter}:x`),
+      (e: unknown) =>
+        e instanceof UnifiedQueryError &&
+        e.message ===
+          `Filter "${filter}" is not available in unified search. Choose a single source under Search in to use its own filters.`
+    );
+  });
+
+// ---------------- one language per search ----------------
+
+for (const query of [
+  "language:english language:japanese",
+  "languages:japanese sample language:all",
+])
+  test(`${query} asks for one language`, async () => {
+    await assert.rejects(
+      fresh(query),
+      (e: unknown) =>
+        e instanceof UnifiedQueryError && /one language/.test(e.message)
+    );
+  });
+
+test("a repeated language counts once, and several can be excluded", async () => {
+  nhentaiQueries.length = 0;
+  const repeated = await hitomiLane(
+    'sample language:Japanese languages:"japanese"'
+  );
+  assert.deepEqual(repeated.queries, ["language:japanese sample"]);
+  assert.deepEqual(nhentaiQueries, ['language:"japanese" sample']);
+
+  const excluded = await hitomiLane(
+    "sample language:english -language:chinese -language:korean"
+  );
+  assert.deepEqual(excluded.queries, [
+    "language:english -language:chinese -language:korean sample",
+  ]);
 });
 
 test("true zero results report an exact unique total", async () => {

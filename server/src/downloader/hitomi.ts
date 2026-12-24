@@ -324,6 +324,7 @@ interface HitomiFile {
 interface HitomiGalleryInfo {
   type?: string;
   title?: string;
+  japanese_title?: string;
   language?: string | null;
   date?: string | number;
   galleryurl?: string;
@@ -372,6 +373,7 @@ function toTagEntry(value: unknown): HitomiTagEntry | string | null {
     artist: optionalString(value.artist),
     character: optionalString(value.character),
     group: optionalString(value.group),
+    parody: optionalString(value.parody),
     female: flag(value.female),
     male: flag(value.male),
   };
@@ -391,6 +393,7 @@ function toGalleryInfo(value: unknown): HitomiGalleryInfo {
   return {
     type: optionalString(value.type),
     title: optionalString(value.title),
+    japanese_title: optionalString(value.japanese_title),
     language: language === null ? null : optionalString(language),
     date:
       typeof date === "string" || typeof date === "number" ? date : undefined,
@@ -437,6 +440,9 @@ interface HitomiTagEntry {
   artist?: string;
   character?: string;
   group?: string;
+  /** Read only for `searchText`. Results and downloads carry no parody names:
+   *  a download's first one would become its series. */
+  parody?: string;
   /** "1" when the tag belongs to that area, "" or absent otherwise. */
   female?: string | number;
   male?: string | number;
@@ -1675,6 +1681,8 @@ interface HitomiSearchDetail {
   uploadedAt?: string;
   url: string;
   cover?: { hash: string; ext: "webp" | "avif" };
+  /** Every title, tag and name, uncut (see `DoujinSearchPageOptions`). */
+  searchText: string[];
 }
 
 /** Least recently used first (Map insertion order, bumped on every hit). */
@@ -1689,6 +1697,21 @@ function normalizeGalleryType(type: string): string {
 
 const names = (list: (HitomiTagEntry | string)[] | undefined) =>
   tagNames(list).slice(0, 8);
+
+function searchTextFrom(info: HitomiGalleryInfo): string[] {
+  const parodies = (info.parodys ?? info.parody ?? []).map((entry) =>
+    typeof entry === "string" ? entry : (entry.parody ?? tagValue(entry))
+  );
+  return [
+    stripTags(info.title ?? ""),
+    stripTags(info.japanese_title ?? ""),
+    ...tagNames(info.tags),
+    ...parodies,
+    ...tagNames(info.characters),
+    ...tagNames(info.artists),
+    ...tagNames(info.groups),
+  ].filter(Boolean);
+}
 
 function searchDetailFrom(
   id: string,
@@ -1722,6 +1745,7 @@ function searchDetailFrom(
     pageSize: typicalPageSize(files),
     uploadedAt: toIsoDate(info.date),
     url: galleryUrlFor(info, id),
+    searchText: searchTextFrom(info),
     ...(first?.hash && ext ? { cover: { hash: first.hash, ext } } : {}),
   };
 }
@@ -1792,7 +1816,10 @@ async function hydrateSearchIds(
   limit: number,
   opts?: DoujinSearchOptions,
   signal?: AbortSignal,
-  requireMetadata = false
+  {
+    requireMetadata,
+    searchText,
+  }: Pick<DoujinSearchPageOptions, "requireMetadata" | "searchText"> = {}
 ): Promise<DoujinSearchResult[]> {
   const target = Math.max(limit, 1);
   const rawSkip = Math.max(opts?.skip ?? 0, 0);
@@ -1818,7 +1845,9 @@ async function hydrateSearchIds(
     try {
       const detail = await loadSearchDetail(id, signal);
       if (excludedTypes.has(detail.type)) return;
-      out.push(searchResultFrom(id, detail, await ggPromise));
+      const result = searchResultFrom(id, detail, await ggPromise);
+      if (searchText) result.searchText = detail.searchText;
+      out.push(result);
     } catch (error) {
       if (signal?.aborted || requireMetadata) failures.push(error);
       /* Otherwise keep partial results when an individual lookup fails. */
@@ -1961,7 +1990,7 @@ export const hitomiProvider: DoujinProvider = {
       limit,
       undefined,
       opts?.signal,
-      opts?.requireMetadata
+      opts
     );
     if (offset < ids.length && !items.length)
       throw new Error("Could not load this Hitomi results page. Please retry.");

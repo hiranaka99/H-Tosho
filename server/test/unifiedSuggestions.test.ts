@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { DoujinSource } from "../src/contracts/doujin.js";
 import { doujinProviders } from "../src/downloader/providers.js";
 import { SuggestionsSkipped } from "../src/downloader/types.js";
 import { unifiedSuggestions } from "../src/services/unifiedSuggestions.js";
@@ -15,7 +16,7 @@ test("unified completion deduplicates shared filters and survives a failed provi
         name: "sample_artist",
         filter: "artist:sample_artist",
       },
-      { source: "hitomi", type: "tag", name: "unsupported tag" },
+      { source: "hitomi", type: "type", name: "unsupported type" },
     ];
     doujinProviders.nhentai.suggest = async () => [
       { source: "nhentai", type: "artist", name: "Sample Artist", count: 99 },
@@ -44,6 +45,113 @@ test("unified completion deduplicates shared filters and survives a failed provi
       p.suggest = original[index];
     });
   }
+});
+
+/** Run with each source answering from its own list of `[type, name]` tags. */
+async function withTags(
+  tags: Record<DoujinSource, [type: string, name: string][]>,
+  run: (lookups: Record<DoujinSource, string[]>) => Promise<void>
+) {
+  const originals = Object.values(doujinProviders).map((p) => p.suggest);
+  const lookups: Record<DoujinSource, string[]> = {
+    hitomi: [],
+    nhentai: [],
+    ehentai: [],
+  };
+  try {
+    for (const provider of Object.values(doujinProviders))
+      provider.suggest = async (query) => {
+        lookups[provider.id].push(query);
+        const field = /^([a-z]+):/.exec(query)?.[1];
+        return tags[provider.id]
+          .filter(
+            // E-Hentai answers `tag:` from every namespace; the others only
+            // from the one asked for.
+            ([type]) =>
+              !field ||
+              type === field ||
+              (provider.id === "ehentai" && field === "tag")
+          )
+          .map(([type, name]) => ({ source: provider.id, type, name }));
+      };
+    await run(lookups);
+  } finally {
+    Object.values(doujinProviders).forEach((p, index) => {
+      p.suggest = originals[index];
+    });
+  }
+}
+
+const GLASSES = {
+  hitomi: [
+    ["female", "glasses"],
+    ["male", "glasses"],
+    ["tag", "glass_box"],
+    ["type", "glass"],
+  ],
+  nhentai: [
+    ["tag", "glasses"],
+    ["artist", "glass artist"],
+  ],
+  ehentai: [
+    ["female", "glasses"],
+    ["mixed", "glasses group"],
+    ["other", "glass box"],
+    ["cosplayer", "glassy"],
+  ],
+} satisfies Record<DoujinSource, [string, string][]>;
+
+for (const { query, expected } of [
+  {
+    query: "glass",
+    expected: [
+      'female:"glasses"',
+      'tag:"glasses"',
+      'male:"glasses"',
+      'artist:"glass artist"',
+      'tag:"glasses group"',
+      'tag:"glass box"',
+    ],
+  },
+  {
+    query: "tag:glass",
+    expected: ['tag:"glass box"', 'tag:"glasses"', 'tag:"glasses group"'],
+  },
+  {
+    query: "tags:glass",
+    expected: ['tag:"glass box"', 'tag:"glasses"', 'tag:"glasses group"'],
+  },
+  { query: "female:glass", expected: ['female:"glasses"'] },
+  { query: "male:glass", expected: ['male:"glasses"'] },
+  { query: "mixed:glass", expected: [] },
+]) {
+  test(`autocomplete for ${query} offers every source's tags as shared filters`, async () => {
+    await withTags(GLASSES, async () => {
+      const result = await unifiedSuggestions(query);
+      assert.deepEqual(
+        result.map((s) => s.filter),
+        expected
+      );
+      for (const { filter } of result)
+        assert.equal(parseCommonQuery(filter!).error, undefined, filter);
+    });
+  });
+}
+
+test("autocomplete leaves out names the search would refuse", async () => {
+  await withTags(
+    {
+      hitomi: [["language", "english"]],
+      nhentai: [["language", "translated"]],
+      ehentai: [["language", "rewrite"]],
+    },
+    async () => {
+      assert.deepEqual(
+        (await unifiedSuggestions("language:")).map((s) => s.filter),
+        ['language:"english"']
+      );
+    }
+  );
 });
 
 test("a stalled provider cannot indefinitely hold up unified suggestions", async () => {
