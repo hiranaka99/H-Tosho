@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
+import { statesCensorship } from "../services/unifiedTitle.js";
 import { fetchJson, sleep } from "../lib/http.js";
 import { toIsoDate } from "./util.js";
 import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
@@ -514,9 +515,13 @@ function splitTags(apiTags: ApiTag[]): SplitTags {
   for (const t of apiTags) {
     if (!t?.name) continue;
     const category = mapTagType(t.type);
-    // Cap the flat tag list (the ComicInfo Tags field stays bounded); category
-    // lists stay uncapped — they are naturally small.
-    if (out.tags.length < 40) {
+    // Cap the flat tag list (the ComicInfo Tags field stays bounded), except
+    // for a censorship tag; category lists stay uncapped — they are naturally
+    // small.
+    if (
+      out.tags.length < 40 ||
+      (category === "tag" && statesCensorship(t.name))
+    ) {
       out.tags.push(t.name);
       out.tagNamespaces.push(category);
     }
