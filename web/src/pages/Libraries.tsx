@@ -26,7 +26,8 @@ import {
   ListChecks,
   Sparkles,
 } from "lucide-react";
-import { seriesDeletion } from "../lib/api/cbz";
+import { deletableArchives, seriesDeletion } from "../lib/api/cbz";
+import { countOf, notListedReason } from "../../../server/src/contracts/counts";
 import {
   isLibraryContentType,
   type LibraryContentType,
@@ -180,8 +181,20 @@ const BULK_UNMATCH_CONCURRENCY = 4;
 /** Chips shown in the selection bar before the rest fold behind "+N more". */
 const SELECTION_CHIP_LIMIT = 12;
 
-const fileCount = (count: number) =>
-  count === 1 ? "1 file" : `${count} files`;
+const deletionRefused = (reason: string) =>
+  toast({
+    tone: "danger",
+    title: "Cannot delete this series' files",
+    description: reason,
+  });
+
+/** The files "Delete files" is about to delete, as its dialog counts them. */
+const deletedFiles = ({ own, sideFiles }: { own: number; sideFiles: number }) =>
+  `${countOf(own, "file", "files")}${
+    sideFiles
+      ? ` and ${countOf(sideFiles, "cover, metadata or system file", "cover, metadata and system files")}`
+      : ""
+  }`;
 
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
 // fetched once the shelf is idle; the first open is then as quick as before.
@@ -1271,7 +1284,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     id: number;
     name: string;
     dir: string;
-    count: number;
+    own: number;
+    sideFiles: number;
     unlisted: number;
     wholeFolder: boolean;
   } | null>(null);
@@ -1854,37 +1868,26 @@ export function Libraries({ review = false }: { review?: boolean }) {
     onSettled: () => setUnmatchProgress(null),
   });
 
-  // "Delete files" and "Delete one file": first resolve the series' on-disk
-  // folder and archives (for the confirmation dialog; the server lists only
-  // what the Task will accept), then queue the deletion as a background job — the
-  // server re-resolves and validates the path itself.
+  // "Delete files" and "Delete one file": first ask the server what its Task
+  // will accept, for the confirmation dialog, then queue the deletion as a
+  // background job — the server re-resolves and validates the path itself.
   const prepareDelete = useMutation({
-    mutationFn: ({ row, oneFile }: { row: SeriesRow; oneFile: boolean }) =>
-      seriesDeletion(row.id, oneFile),
-    onSuccess: (res, { row, oneFile }) => {
-      if (!res.dir)
-        toast({
-          tone: "danger",
-          title: "Cannot delete this series' files",
-          description: res.reason ?? undefined,
-        });
-      else if (!oneFile)
-        setDeleteTarget({
-          id: row.id,
-          name: row.name,
-          dir: res.dir,
-          count: res.count,
-          unlisted: res.unlisted,
-          wholeFolder: res.wholeFolder,
-        });
-      else if (res.files.length)
-        setDeleteArchiveTarget({
-          id: row.id,
-          name: row.name,
-          files: res.files,
-          unlisted: res.unlisted,
-          onlyFile: res.onlyFile,
-        });
+    mutationFn: async ({
+      row: { id, name },
+      oneFile,
+    }: {
+      row: SeriesRow;
+      oneFile: boolean;
+    }) => {
+      if (!oneFile) {
+        const res = await seriesDeletion(id);
+        if (res.dir === null) deletionRefused(res.reason);
+        else setDeleteTarget({ id, name, ...res });
+        return;
+      }
+      const res = await deletableArchives(id);
+      if (res.dir === null) deletionRefused(res.reason);
+      else if (res.files.length) setDeleteArchiveTarget({ id, name, ...res });
       else
         toast({
           title: "No .cbz files to delete",
@@ -2765,8 +2768,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
               description={
                 deleteTarget
                   ? deleteTarget.wholeFolder
-                    ? `This permanently deletes the folder containing “${deleteTarget.name}”, with its ${fileCount(deleteTarget.count)}:`
-                    : `This permanently deletes ${fileCount(deleteTarget.count)} of “${deleteTarget.name}” from this folder:`
+                    ? `This permanently deletes the folder containing “${deleteTarget.name}”, with its ${deletedFiles(deleteTarget)}:`
+                    : `This permanently deletes ${deletedFiles(deleteTarget)} of “${deleteTarget.name}” from this folder:`
                   : ""
               }
               details={
@@ -2777,12 +2780,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     </code>
                     {deleteTarget.unlisted > 0 && (
                       <p>
-                        {deleteTarget.unlisted === 1
-                          ? "1 other file in this folder stays"
-                          : `${deleteTarget.unlisted} other files in this folder stay`}{" "}
-                        because Kavita does not list{" "}
-                        {deleteTarget.unlisted === 1 ? "it" : "them"} under this
-                        series.
+                        {countOf(
+                          deleteTarget.unlisted,
+                          "other file in this folder stays",
+                          "other files in this folder stay"
+                        )}{" "}
+                        {notListedReason(deleteTarget.unlisted)}.
                       </p>
                     )}
                     <p>

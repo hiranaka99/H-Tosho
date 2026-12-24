@@ -17,6 +17,7 @@ import {
   type JobExecutionState,
   type JobType,
 } from "../contracts/jobs.js";
+import { countOf, notListedReason } from "../contracts/counts.js";
 import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
@@ -48,6 +49,7 @@ import {
   planSeriesFilesDeletion,
   resolveSeriesDeletion,
 } from "../services/seriesDeletion.js";
+import { seriesOwnsFile } from "../services/seriesFiles.js";
 import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
 import {
   DOUJIN_FEATURES_OFF,
@@ -337,10 +339,8 @@ async function matchAndApply(
       meta
     );
     for (const warning of result.warnings) log?.("warn", warning);
-    const kept = describeKeptProtected(result.keptProtected);
-    if (kept) log?.("info", `${series.name}: ${kept}`);
-    const keptFiles = describeKeptTitleFiles(result.titleFilesKept);
-    if (keptFiles) log?.("info", `${series.name}: ${keptFiles}`);
+    for (const kept of describeKept(result))
+      log?.("info", `${series.name}: ${kept}`);
     base.errors = result.errors;
     base.keptProtected = result.keptProtected;
     base.coverUrl = meta.coverUrl ?? best.coverUrl;
@@ -396,12 +396,20 @@ async function matchAndApply(
   return base;
 }
 
-/** Task log line for the archives a title change left alone, or null for none. */
-function describeKeptTitleFiles(count: number): string | null {
-  if (!count) return null;
-  return count === 1
-    ? "1 other .cbz file in the folder kept its title because Kavita does not list it under this series"
-    : `${count} other .cbz files in the folder kept their titles because Kavita does not list them under this series`;
+/** Task log lines for what an apply left as it was. */
+function describeKept({
+  keptProtected,
+  titleFilesKept,
+}: ApplySeriesResult): string[] {
+  const fields = describeKeptProtected(keptProtected);
+  return [
+    ...(fields ? [fields] : []),
+    ...(titleFilesKept
+      ? [
+          `${countOf(titleFilesKept, "other .cbz file in the folder kept its title", "other .cbz files in the folder kept their titles")} ${notListedReason(titleFilesKept)}`,
+        ]
+      : []),
+  ];
 }
 
 function connectedClientOrNull(): KavitaClient | null {
@@ -463,10 +471,7 @@ async function runApplySeries(
   }
   const ok = result.errors.length === 0;
   for (const warning of result.warnings) log("warn", warning);
-  const kept = describeKeptProtected(result.keptProtected);
-  if (kept) log("info", kept);
-  const keptFiles = describeKeptTitleFiles(result.titleFilesKept);
-  if (keptFiles) log("info", keptFiles);
+  for (const kept of describeKept(result)) log("info", kept);
   log(
     ok && result.warnings.length === 0 ? "success" : "warn",
     `${result.name} -> ${p.providerId}${ok ? "" : ` — ${result.errors.join("; ")}`}`
@@ -584,6 +589,7 @@ async function executeTypedJob(
       return runBetterEditionSearchJob(typed, log, signal);
     case "edit-comicinfo": {
       const client = connectedClientOrNull();
+      if (client) await requireOwnArchive(client, typed);
       return typed.payload.seriesId && client
         ? withMetadataHistory(
             client,
@@ -935,6 +941,25 @@ async function runBetterEditionSearchJob(
   return { ...summary };
 }
 
+/**
+ * An edit made for a series also renames that series in Kavita, so its archive
+ * must be one Kavita records for it: the folder can hold other series' files.
+ */
+async function requireOwnArchive(
+  client: KavitaClient,
+  { payload: { seriesId, path: file } }: JobFor<"edit-comicinfo">
+): Promise<void> {
+  if (!seriesId || !file) return;
+  const [series, libraries] = await Promise.all([
+    client.getSeriesById(seriesId),
+    client.getLibraries(),
+  ]);
+  if (!(await seriesOwnsFile(client, libraries, series, file)))
+    throw new Error(
+      `Kavita does not list ${file} under "${series.name}", so nothing was changed. Scan the library in Kavita, then open the file from its own series.`
+    );
+}
+
 async function runEditComicInfoJob(
   job: JobFor<"edit-comicinfo">,
   log: LogFn,
@@ -1035,26 +1060,27 @@ async function runDeleteSeriesJob(
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
-  const {
-    client,
-    series,
-    lib,
-    folder: { dir },
-  } = await resolveDeletion(job);
+  const { client, series, lib, folder } = await resolveDeletion(job);
+  const { dir } = folder;
   const deleted = await archiveMutations.run(
     [await archiveResourceAsync(dir)],
     async () => {
       // Read once the folder is held: it can have changed since the dialog
       // opened, and while this waited for a download into it.
-      const plan = await planSeriesFilesDeletion(client, series.id, dir);
+      const plan = await planSeriesFilesDeletion(client, series.id, folder);
       throwIfJobCancelled(job.id);
       if (plan.reason !== null) throw new Error(plan.reason);
-      const { own, unlisted, wholeFolder } = plan;
+      const { own, sideFiles, unlisted, wholeFolder } = plan;
+      const what = `${countOf(own, "file", "files")} of this series${
+        sideFiles
+          ? ` and ${countOf(sideFiles, "cover, metadata or system file", "cover, metadata and system files")}`
+          : ""
+      }`;
       log(
         "info",
         wholeFolder
-          ? `Deleting ${dir} (${own} file(s) of this series)`
-          : `Deleting ${own} file(s) of this series from ${dir}. ${unlisted === 1 ? "1 other file there stays" : `${unlisted} other files there stay`} because Kavita does not list ${unlisted === 1 ? "it" : "them"} under this series`
+          ? `Deleting ${dir} (${what})`
+          : `Deleting ${what} from ${dir}. ${countOf(unlisted, "other file there stays", "other files there stay")} ${notListedReason(unlisted)}`
       );
       let folderGone: boolean;
       try {
@@ -1065,11 +1091,9 @@ async function runDeleteSeriesJob(
       }
       log(
         "success",
-        folderGone
-          ? `Deleted ${dir}`
-          : `Deleted ${own} file(s) of this series from ${dir}`
+        folderGone ? `Deleted ${dir}` : `Deleted ${what} from ${dir}`
       );
-      return own;
+      return plan.files.length;
     },
     signal
   );
@@ -1124,7 +1148,7 @@ async function runDeleteArchiveJob(
       series,
       emptied: onlyFile,
       isDropped: async () =>
-        !(await kavitaRecordsFile(client, series.id, file)),
+        !(await kavitaRecordsFile(client, series.id, file, folder.paths)),
     },
     log,
     job.id

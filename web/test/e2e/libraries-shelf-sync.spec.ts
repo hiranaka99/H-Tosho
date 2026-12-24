@@ -151,21 +151,17 @@ test("Delete files shows which folder it is resolving, then queues deletion from
   const tasks = await mockTasks(page);
   const folder = "C:/Library/Manga/Delete me";
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
-  let files: string | null = null;
   await page.route(
     (url) => url.pathname === "/api/cbz/series/21/deletion",
     async (route) => {
-      files = new URL(route.request().url()).searchParams.get("files");
       await held;
       await route.fulfill({
         json: {
-          seriesId: 21,
           dir: folder,
           reason: null,
-          files: [],
-          count: 3,
+          own: 3,
+          sideFiles: 2,
           unlisted: 0,
-          onlyFile: false,
           wholeFolder: true,
         },
       });
@@ -206,11 +202,10 @@ test("Delete files shows which folder it is resolving, then queues deletion from
   }
   await expect(dialog).toContainText(folder);
   await expect(dialog).toContainText(
-    "deletes the folder containing “Delete me”, with its 3 files"
+    "deletes the folder containing “Delete me”, with its 3 files and 2 cover, metadata and system files:"
   );
   await expect(dialog).not.toContainText("other file");
   await expect(pending).toBeHidden();
-  expect(files).toBe("false");
 
   const readsBefore = tasks.reads;
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
@@ -232,13 +227,11 @@ test("Delete files says which files stay in a folder several series share", asyn
     (route) =>
       route.fulfill({
         json: {
-          seriesId: 21,
           dir: "C:/Library/Manga/Artist",
           reason: null,
-          files: [],
-          count: 1,
+          own: 1,
+          sideFiles: 0,
           unlisted: 4,
-          onlyFile: false,
           wholeFolder: false,
         },
       })
@@ -262,21 +255,18 @@ test("Delete one file queues only the file picked in the dialog", async ({
   await mockTasks(page);
   const folder = "C:/Library/Manga/Trim me";
   await page.route(
-    (url) => url.pathname === "/api/cbz/series/21/deletion",
+    (url) => url.pathname === "/api/cbz/series/21/deletable-archives",
     (route) =>
       route.fulfill({
         json: {
-          seriesId: 21,
           dir: folder,
           reason: null,
           files: Array.from({ length: 30 }, (_, i) => ({
             path: `${folder}/Chapter ${30 - i}.cbz`,
             name: `Chapter ${30 - i}.cbz`,
           })),
-          count: 30,
           unlisted: 2,
           onlyFile: false,
-          wholeFolder: false,
         },
       })
   );
@@ -316,16 +306,7 @@ for (const { failure, response, title, detail } of [
   {
     failure: "the folder is unavailable",
     response: {
-      json: {
-        seriesId: 21,
-        dir: null,
-        reason: "The mapped folder is unavailable",
-        files: [],
-        count: 0,
-        unlisted: 0,
-        onlyFile: false,
-        wholeFolder: false,
-      },
+      json: { dir: null, reason: "The mapped folder is unavailable" },
     },
     title: "Cannot delete this series' files",
     detail: "The mapped folder is unavailable",

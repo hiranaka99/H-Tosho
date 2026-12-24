@@ -1,4 +1,5 @@
 import * as React from "react";
+import { countOf } from "../../../server/src/contracts/counts";
 import { needsDoujinFeatures } from "../../../server/src/contracts/jobs";
 import { useAuth } from "../lib/AuthContext";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -536,9 +537,7 @@ function jobOutcome(job: Job): string {
     (job.type === "delete-series" || job.type === "delete-archive") &&
     typeof result.deleted === "number"
   ) {
-    parts.push(
-      `${result.deleted} ${result.deleted === 1 ? "file" : "files"} deleted`
-    );
+    parts.push(`${countOf(result.deleted, "file", "files")} deleted`);
     if (result.rescanPending === true)
       parts.push("Kavita lists the file until its next scan has run");
   } else if (
@@ -664,7 +663,7 @@ function jobSummary(job: Job): string | null {
     (job.type === "delete-series" || job.type === "delete-archive") &&
     typeof result.deleted === "number"
   )
-    return `${result.deleted} ${result.deleted === 1 ? "file" : "files"} deleted`;
+    return `${countOf(result.deleted, "file", "files")} deleted`;
   if (job.type === "merge-series" && typeof result.processed === "number") {
     return `${result.processed} ${result.processed === 1 ? "archive" : "archives"} merged${typeof result.failed === "number" && result.failed > 0 ? ` · ${result.failed} failed` : ""}`;
   }

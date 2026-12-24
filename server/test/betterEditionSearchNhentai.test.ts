@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { scannedChapters } from "./helpers/kavita.js";
 import { picture } from "./helpers/pictures.js";
 
 const dataDir = fs.mkdtempSync(
@@ -227,6 +228,8 @@ beforeEach(() => {
         return json([
           { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
         ]);
+      if (url.pathname === "/api/Search/chapters-by-series")
+        return json(scannedChapters(seriesDir));
       if (url.pathname === `/api/Series/${SERIES_ID}`)
         return json({
           id: SERIES_ID,

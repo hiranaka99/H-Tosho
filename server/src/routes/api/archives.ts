@@ -1,9 +1,9 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDownloaderSettings } from "../../services/settings.js";
-import { listSeriesArchives } from "../../services/seriesFiles.js";
+import { listOwnSeriesArchives } from "../../services/seriesFiles.js";
 import {
   deletableArchives,
   planSeriesFilesDeletion,
@@ -222,14 +222,8 @@ async function openRequestedCbz(
   return null;
 }
 
-/**
- * What the delete Tasks would accept for a series: its folder, or the reason
- * nothing may be deleted, with how many files are its own (`count`) and how
- * many others the folder holds (`unlisted`). "Delete one file" gets the own
- * archives to pick from; `files=false`, for "Delete files", counts files in
- * every format and says whether the whole folder goes.
- */
-api.get("/cbz/series/:id/deletion", async (c) => {
+/** The folder a delete Task would accept for the requested series, or the reply that says why not. */
+async function requestedDeletion(c: Context) {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid series id" }, 400);
   const client = connectedClient();
@@ -244,42 +238,43 @@ api.get("/cbz/series/:id/deletion", async (c) => {
     await client.getLibraries({ fresh: true }),
     series
   );
-  const nothing = {
-    seriesId: id,
-    files: [],
-    count: 0,
-    unlisted: 0,
-    onlyFile: false,
-    wholeFolder: false,
-  };
-  if (folder.dir === null) return c.json({ ...nothing, ...folder });
-  const { dir } = folder;
-  if (c.req.query("files") === "false") {
-    const plan = await planSeriesFilesDeletion(client, id, dir);
-    return c.json(
-      plan.reason === null
-        ? {
-            ...nothing,
-            dir,
-            reason: null,
-            count: plan.own,
-            unlisted: plan.unlisted,
-            wholeFolder: plan.wholeFolder,
-          }
-        : { ...nothing, dir: null, reason: plan.reason }
-    );
-  }
-  const archives = await deletableArchives(client, id, folder);
+  return folder.dir === null ? c.json(folder) : { id, client, folder };
+}
+
+/** What "Delete files" would delete of a series, or why nothing may be deleted. */
+api.get("/cbz/series/:id/deletion", async (c) => {
+  const request = await requestedDeletion(c);
+  if (request instanceof Response) return request;
+  const { id, client, folder } = request;
+  const plan = await planSeriesFilesDeletion(client, id, folder);
+  if (plan.reason !== null) return c.json({ dir: null, reason: plan.reason });
+  const { own, sideFiles, unlisted, wholeFolder } = plan;
   return c.json({
-    ...nothing,
-    dir,
+    dir: folder.dir,
     reason: null,
-    ...archives,
-    count: archives.files.length,
+    own,
+    sideFiles,
+    unlisted,
+    wholeFolder,
   });
 });
 
-/** List the .cbz archives on disk for a Kavita series (host-side path resolution). */
+/** The archives "Delete one file" offers for a series, or why nothing may be deleted. */
+api.get("/cbz/series/:id/deletable-archives", async (c) => {
+  const request = await requestedDeletion(c);
+  if (request instanceof Response) return request;
+  const { id, client, folder } = request;
+  return c.json({
+    dir: folder.dir,
+    reason: null,
+    ...(await deletableArchives(client, id, folder)),
+  });
+});
+
+/**
+ * List a Kavita series' own .cbz archives on disk (host-side path resolution).
+ * `unlisted` are the others in its folder, which Kavita does not record for it.
+ */
 api.get("/cbz/series/:id", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid series id" }, 400);
@@ -295,7 +290,8 @@ api.get("/cbz/series/:id", async (c) => {
   if (!seriesResult.ok)
     return c.json({ error: errMsg(seriesResult.error) }, 404);
   const { series } = seriesResult;
-  const { dir, reason, files } = await listSeriesArchives(
+  const { dir, reason, files, unlisted } = await listOwnSeriesArchives(
+    client,
     prefetchedLibs ?? (await client.getLibraries()),
     series,
     "root"
@@ -304,7 +300,7 @@ api.get("/cbz/series/:id", async (c) => {
   // Bounded: a large series must not open every archive at once.
   const chapterNumbers: Record<string, string> = {};
   if (c.req.query("chapters") !== "false") {
-    await mapLimit(files, 8, async (f) => {
+    await mapLimit([...files, ...unlisted], 8, async (f) => {
       try {
         const xml = await readComicInfo(f);
         if (xml) {
@@ -329,6 +325,7 @@ api.get("/cbz/series/:id", async (c) => {
     dir,
     reason,
     files,
+    unlisted,
     chapterNumbers,
     ...(includeFirstImages ? { firstImages } : {}),
   });

@@ -14,6 +14,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import type { BetterEditionSearchProgress } from "../src/contracts/betterEditionSearchProgress.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { BetterEditionSearchScope } from "../src/services/betterEditionSearch.js";
+import { scannedChapters } from "./helpers/kavita.js";
 import { until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
@@ -166,6 +167,8 @@ beforeEach(() => {
       return Response.json([
         { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(scannedChapters(seriesDir));
     if (url.endsWith(`/api/Series/${SERIES_ID}`))
       return Response.json({
         id: SERIES_ID,

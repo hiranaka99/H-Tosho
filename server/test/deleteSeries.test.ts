@@ -340,22 +340,24 @@ const onDisk = (dir: string) => () =>
 
 const forwardSlashes = (value: string) => value.replaceAll("\\", "/");
 
-/** What the picker is offered for a series. */
-async function offered(seriesId: number, query = "") {
-  const response = await api.request(
-    `/cbz/series/${seriesId}/deletion${query}`
-  );
+async function reply(route: string): Promise<unknown> {
+  const response = await api.request(route);
   assert.equal(response.status, 200);
-  return (await response.json()) as {
+  return response.json();
+}
+
+/** What the "Delete files" dialog is told about a series. */
+const planned = (seriesId: number) => reply(`/cbz/series/${seriesId}/deletion`);
+
+/** What the "Delete one file" picker is offered for a series. */
+const offered = async (seriesId: number) =>
+  (await reply(`/cbz/series/${seriesId}/deletable-archives`)) as {
     dir: string | null;
     reason: string | null;
     files: { path: string; name: string }[];
-    count: number;
     unlisted: number;
     onlyFile: boolean;
-    wholeFolder: boolean;
   };
-}
 
 const makeArchive = (file: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -394,6 +396,9 @@ test("delete-series leaves the other series' files in a folder several series sh
   fs.writeFileSync(path.join(dir, "Work D", "001.jpg"), "page");
   makeArchive(path.join(dir, "1", "2", "3", "4", "Work E.cbz"));
   fs.mkdirSync(path.join(dir, "Empty"));
+  // A cover goes with the only series in its folder, and stays where several are.
+  for (const name of ["cover.jpg", "Work A/cover.jpg", "Work B/cover.jpg"])
+    fs.writeFileSync(path.join(dir, name), "x");
   const { requests, fetchMock } = fakeKavita(
     { id: 40, libraryId: 7, name: "Work A", folderPath: dir },
     [LIBRARY_ROOT],
@@ -401,27 +406,32 @@ test("delete-series leaves the other series' files in a folder several series sh
   );
   globalThis.fetch = fetchMock;
 
-  const dialog = await offered(40, "?files=false");
-  assert.equal(dialog.dir, dir);
-  assert.equal(dialog.count, 4);
-  assert.equal(dialog.unlisted, 5);
-  assert.equal(dialog.wholeFolder, false);
+  assert.deepEqual(await planned(40), {
+    dir,
+    reason: null,
+    own: 4,
+    sideFiles: 1,
+    unlisted: 7,
+    wholeFolder: false,
+  });
 
   const logs: string[] = [];
   assert.deepEqual(
     await runJob(makeJob(40), (_level, message) => logs.push(message)),
-    { deleted: 4 }
+    { deleted: 5 }
   );
   assert.deepEqual(filesIn(dir), [
     "1/2/3/4/Work E.cbz",
     "Collected/Work B.cbz",
     "Work B/Chapter 1.cbz",
+    "Work B/cover.jpg",
     "Work C.epub",
     "Work D/001.jpg",
+    "cover.jpg",
   ]);
   assert.ok(!fs.existsSync(path.join(dir, "Work A")), "emptied folders go");
   assert.ok(fs.existsSync(path.join(dir, "Empty")), "others stay");
-  assert.ok(logs.some((message) => /5 other files .* stay/.test(message)));
+  assert.ok(logs.some((message) => /7 other files .* stay/.test(message)));
   assert.ok(requests.some((u) => u.includes("/api/Library/scan?libraryId=7")));
 });
 
@@ -451,11 +461,15 @@ test("delete-series removes a folder of its own with its covers, metadata and sy
     () => own
   ).fetchMock;
 
-  const dialog = await offered(41, "?files=false");
-  assert.equal(dialog.count, 2);
-  assert.equal(dialog.unlisted, 0);
-  assert.equal(dialog.wholeFolder, true);
-  assert.deepEqual(await runJob(makeJob(41), () => {}), { deleted: 2 });
+  assert.deepEqual(await planned(41), {
+    dir,
+    reason: null,
+    own: 2,
+    sideFiles: 8,
+    unlisted: 0,
+    wholeFolder: true,
+  });
+  assert.deepEqual(await runJob(makeJob(41), () => {}), { deleted: 10 });
   assert.equal(fs.existsSync(dir), false);
 });
 
@@ -480,15 +494,15 @@ test("delete-series refuses when Kavita's files cannot be told apart from the re
       () => recorded
     );
     globalThis.fetch = fetchMock;
-    const dialog = await offered(42, "?files=false");
-    assert.equal(dialog.dir, null);
-    assert.match(dialog.reason ?? "", /does not list any file .* this series/);
+    let reason = "";
     await assert.rejects(
       runJob(makeJob(42), () => {}),
-      {
-        message: dialog.reason!,
+      (error: Error) => {
+        reason = error.message;
+        return /does not list any file .* this series/.test(reason);
       }
     );
+    assert.deepEqual(await planned(42), { dir: null, reason });
     assert.deepEqual(filesIn(dir), ["Chapter 1.cbz", "Chapter 2.cbz"]);
     assert.ok(!requests.some((u) => u.includes("/scan")));
   }
@@ -496,6 +510,23 @@ test("delete-series refuses when Kavita's files cannot be told apart from the re
   globalThis.fetch = fakeKavita(series, [LIBRARY_ROOT], () => null).fetchMock;
   await assert.rejects(runJob(makeJob(42), () => {}));
   assert.deepEqual(filesIn(dir), ["Chapter 1.cbz", "Chapter 2.cbz"]);
+});
+
+test("delete-series refuses when only covers and metadata are left and none is Kavita's", async () => {
+  const dir = path.join(LIBRARY_ROOT, "Only a cover");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "cover.jpg"), "x");
+  globalThis.fetch = fakeKavita({
+    id: 46,
+    libraryId: 7,
+    name: "Only a cover",
+    folderPath: dir,
+  }).fetchMock;
+  await assert.rejects(
+    runJob(makeJob(46), () => {}),
+    /does not list any file/
+  );
+  assert.deepEqual(filesIn(dir), ["cover.jpg"]);
 });
 
 test("delete-series keeps a file that arrived after the dialog opened", async () => {
@@ -506,7 +537,14 @@ test("delete-series keeps a file that arrived after the dialog opened", async ()
     [LIBRARY_ROOT],
     () => recorded
   ).fetchMock;
-  assert.equal((await offered(43, "?files=false")).wholeFolder, true);
+  assert.deepEqual(await planned(43), {
+    dir,
+    reason: null,
+    own: 2,
+    sideFiles: 0,
+    unlisted: 0,
+    wholeFolder: true,
+  });
 
   makeArchive(path.join(dir, "Not scanned yet.cbz"));
   assert.deepEqual(await runJob(makeJob(43), () => {}), { deleted: 2 });
@@ -553,6 +591,36 @@ test("delete-series tells the series' files apart through a Library Path Mapping
   });
   assert.deepEqual(await runJob(makeJob(44), () => {}), { deleted: 1 });
   assert.deepEqual(filesIn(dir), ["Work B/Chapter 1.cbz"]);
+});
+
+const mapOnce = (localPath: string) =>
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    libraryPathMappings: [{ kavitaPath: "/kavita/once", localPath }],
+  });
+
+test("delete-series reads the Library Path Mappings once", async () => {
+  const localRoot = path.join(dataDir, "Mapped once");
+  const dir = path.join(localRoot, "Artist");
+  makeArchive(path.join(dir, "Work A.cbz"));
+  makeArchive(path.join(dir, "Work B.cbz"));
+  mapOnce(localRoot);
+  globalThis.fetch = fakeKavita(
+    {
+      id: 47,
+      libraryId: 7,
+      name: "Work A",
+      folderPath: "/kavita/once/Artist",
+    },
+    ["/kavita/once"],
+    () => {
+      // Saved while the deletion is already on its way.
+      mapOnce(path.join(dataDir, "Other mount"));
+      return ["/kavita/once/Artist/Work A.cbz"];
+    }
+  ).fetchMock;
+  assert.deepEqual(await runJob(makeJob(47), () => {}), { deleted: 1 });
+  assert.deepEqual(filesIn(dir), ["Work B.cbz"]);
 });
 
 test("delete-series removes a linked series folder without deleting what it links to", async () => {
@@ -726,7 +794,6 @@ test("the picker names files inside the series folder and offers only what the T
   assert.deepEqual((await offered(25)).files, [
     { path: file, name: path.join("Vol 1", "Chapter 1.cbz") },
   ]);
-  assert.deepEqual((await offered(25, "?files=false")).files, []);
 
   // A folder the read-only listing would guess in the download directory.
   const downloads = path.join(dataDir, "Guess", "Manga");
@@ -743,7 +810,8 @@ test("the picker names files inside the series folder and offers only what the T
       name: "Guessed",
       folderPath: path.join(remote, "Guessed"),
     },
-    [remote]
+    [remote],
+    () => [path.join(remote, "Guessed", "Chapter 1.cbz")]
   ).fetchMock;
   const listing = await api.request("/cbz/series/26?chapters=false");
   assert.equal(((await listing.json()) as { files: string[] }).files.length, 1);

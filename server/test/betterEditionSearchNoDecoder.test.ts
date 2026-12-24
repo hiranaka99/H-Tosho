@@ -8,6 +8,7 @@ import { registerHooks } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { scannedChapters } from "./helpers/kavita.js";
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -65,6 +66,8 @@ test("without an image decoder the search finds titles, fetches no image and say
           folders: [path.dirname(seriesDir)],
         },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(scannedChapters(seriesDir));
     if (url.endsWith("/api/Series/42"))
       return Response.json({
         id: 42,

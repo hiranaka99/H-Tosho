@@ -9,6 +9,7 @@ import type {
   DoujinGallery,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
+import { scannedChapters } from "./helpers/kavita.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
@@ -55,6 +56,8 @@ let seriesDir = "";
 let otherSeriesDir = "";
 let kavitaFolders: string[];
 let kavitaFolderPath: string;
+/** Where this machine has the folder Kavita reports. */
+let localFolder: string;
 /** The queries each stand-in Doujin Provider received, in order. */
 let received: Record<DoujinSource, string[]>;
 /** What each stand-in answers a query with: its results, and the total when there are more. */
@@ -173,7 +176,7 @@ beforeEach(() => {
   seriesDir = path.join(libraryRoot, "Sample Series");
   otherSeriesDir = path.join(libraryRoot, "Other Series");
   kavitaFolders = [libraryRoot];
-  kavitaFolderPath = seriesDir;
+  kavitaFolderPath = localFolder = seriesDir;
   fs.mkdirSync(seriesDir);
   fs.mkdirSync(otherSeriesDir);
   setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
@@ -189,6 +192,8 @@ beforeEach(() => {
       return Response.json([
         { id: 1, name: "Doujinshi", type: 0, folders: kavitaFolders },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(scannedChapters(localFolder, kavitaFolderPath));
     if (url.endsWith(`/api/Series/${SERIES_ID}`))
       return Response.json({
         id: SERIES_ID,
@@ -1078,6 +1083,7 @@ test("a series search discovers Owned Copies for a secondary root in the shared 
   for (const dir of [target, namesake]) fs.mkdirSync(dir, { recursive: true });
   kavitaFolders = [primary, secondary];
   kavitaFolderPath = path.join(secondary, relative);
+  localFolder = target;
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: libraryRoot,
@@ -1140,6 +1146,7 @@ test("a series search uses the Owned Copy at the mapped location", async () => {
   fs.mkdirSync(mappedSeries);
   kavitaFolders = [remoteRoot];
   kavitaFolderPath = path.join(remoteRoot, "Sample Series");
+  localFolder = mappedSeries;
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: libraryRoot,
@@ -1169,6 +1176,32 @@ test("a series search uses the Owned Copy at the mapped location", async () => {
     ),
     [[copy]]
   );
+});
+
+test("a series search leaves out the archives of other series in a shared folder", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive(
+    "harbour.cbz",
+    { title: "Harbour Lights", artist: "Other Artist" },
+    otherSeriesDir
+  );
+  // Kavita reports the folder above both for each of them.
+  kavitaFolders = [path.dirname(libraryRoot)];
+  kavitaFolderPath = libraryRoot;
+  const kavitaFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) =>
+    String(input).includes("/api/Search/chapters-by-series")
+      ? Response.json(scannedChapters(seriesDir))
+      : kavitaFetch(input, init);
+
+  await run();
+
+  assert.deepEqual(received.hitomi, [
+    "artist:sample_artist uncensored or decensored language:english",
+  ]);
 });
 
 for (const state of ["missing", "unreadable"]) {

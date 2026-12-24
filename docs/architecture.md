@@ -138,9 +138,10 @@ behaviour is documented in the [README](../README.md) and the
   that later mapping (translation never used it) instead of resetting the
   downloader settings. The series-folder resolver and ownership matcher
   entries in the same file still take the mappings as a parameter, and
-  `services/seriesFiles.ts` reads them for itself; `services/seriesDeletion.ts`
-  keeps its translator and that read in one synchronous step, so the folder and its
-  trusted roots come from one version.
+  `services/seriesFiles.ts` reads them for itself, once per lookup. It returns
+  the translator of that read with the folder (`paths`), and callers such as
+  `services/seriesDeletion.ts` use it for every later step, so the folder, its
+  trusted roots and the series' files come from one version.
 - `kavita/scans.ts` distinguishes completed, unavailable and timed-out waits;
   callers retain operation-specific verification in `libraryOperations.ts`.
   Inside the grace window (15 s by default) polling ramps up from 0.5 s, 1 s,
@@ -242,12 +243,10 @@ behaviour is documented in the [README](../README.md) and the
   following global provider order. An explicit array stays local.
 - `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
   Callers declare intent and the module picks the lookup. Writes (deletion,
-  ComicInfo title rewrites, first-page cover uploads) use
-  `resolveSeriesArchives()`, which requires the exact Kavita folder or an
-  explicit Library Path Mapping. Read-only listings (the archive-listing route,
-  series-scoped Better Edition Search) use `listSeriesArchives()`, which may
-  also discover the folder under the library root or the shared download
-  directory when no mapping applies. Both take the Kavita libraries the caller
+  ComicInfo title rewrites, first-page cover uploads) require the exact Kavita
+  folder or an explicit Library Path Mapping. Read-only listings may also
+  discover the folder under the library root or the shared download directory
+  when no mapping applies. Every lookup takes the Kavita libraries the caller
   holds (`client.getLibraries()`, cached for 30 seconds per Kavita connection,
   for a caller holding only a client) and an explicit depth. The scan reads up to 3
   levels of subfolders either way; depth decides which unreadable folders make
@@ -256,25 +255,35 @@ behaviour is documented in the [README](../README.md) and the
   unavailable the module writes the whole message (the Kavita folder, then the
   mount or mapping advice) and every caller reports it as given. Kavita reports
   the first folder below the library root, so several series can share one.
-  Title rewrites and first-page covers therefore use
-  `resolveOwnSeriesArchives()`, which keeps only the files Kavita records for
-  the series (`chapters-by-series`, mapped to host paths) and makes a folder
-  with none of them unavailable.
+  Callers therefore get only the files Kavita records for the series
+  (`chapters-by-series`, mapped to host paths), with the others in `unlisted`;
+  a folder that holds archives but none of the series' own is unavailable. Title
+  rewrites and first-page covers use `resolveOwnSeriesArchives()`; the
+  archive-listing route (ComicInfo editor, merges, previews) and series-scoped
+  Better Edition Search use `listOwnSeriesArchives()`, the one that may discover
+  the folder. `seriesOwnsFile()` tells the `edit-comicinfo` Task whether an
+  archive is the series' own before an edit that would also rename the series.
+  Only deletion reads the unfiltered `resolveSeriesArchives()`, because it
+  reports on every file.
 - `services/seriesDeletion.ts` decides what may be deleted of a series. The
-  delete Tasks and `GET /cbz/series/:id/deletion`, which the Libraries dialogs
-  read, both ask it, so a dialog never offers what its Task refuses. The folder
-  comes from `resolveSeriesArchives()` and must lie strictly inside a trusted
-  root by canonical path (`canonicalPath()`), so a folder Kavita reports in other
-  letter case still passes on Windows. Several series can share a folder, so a
-  single archive must also be a file Kavita records for the series
-  (`chapters-by-series`). `planSeriesFilesDeletion()` applies the same test to
-  the whole folder, in every format and at any depth: only when nothing but
-  covers, metadata and system files is left over does the folder go too,
-  otherwise just the recorded files, and with none recorded nothing. The Task
-  plans again once it holds the folder, and deletes file by file, so a file
-  that arrives meanwhile survives. After deleting one, the Task waits up to two minutes
-  for Kavita to drop the file, so its Settle refreshes from current data;
-  otherwise its result carries `rescanPending`.
+  delete Tasks and the routes the Libraries dialogs read
+  (`GET /cbz/series/:id/deletion` for "Delete files",
+  `GET /cbz/series/:id/deletable-archives` for "Delete one file") both ask it, so
+  a dialog never offers what its Task refuses. The folder comes from
+  `resolveSeriesArchives()` and must lie strictly inside a trusted root by
+  canonical path (`canonicalPath()`), so a folder Kavita reports in other letter
+  case still passes on Windows. Several series can share a folder, so a file must
+  also be one Kavita records for the series (`chapters-by-series`).
+  - "Delete files": `planSeriesFilesDeletion()` applies that test to the whole
+    folder, in every format and at any depth. A folder or subfolder that holds the
+    series' files and otherwise only side files (covers, metadata and system
+    files) goes with them; everything else stays. When the folder holds files but
+    none is the series' own, the deletion is refused. The Task plans again once it
+    holds the folder, and deletes file by file, so a file that arrives meanwhile
+    survives.
+  - "Delete one file": the Task waits up to two minutes for Kavita to drop the
+    file, so its Settle refreshes from current data; otherwise its result carries
+    `rescanPending`.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted
@@ -1136,8 +1145,8 @@ behaviour is documented in the [README](../README.md) and the
     the memory (`honoursMemory`). Both scopes read from Kavita themselves,
     fail with a plain reason when Kavita does not answer, and hand the library
     folders to `rememberDuplicateLibraryRoots()` so the scan covers them.
-    - `seriesScope(seriesId)`: the series' archives, from
-      `listSeriesArchives()`. It ignores the memory.
+    - `seriesScope(seriesId)`: the series' own archives, from
+      `listOwnSeriesArchives()`. It ignores the memory.
     - `libraryScope(libraryIds)`: every archive that belongs to one of the
       named libraries. It honours the memory. The folders are the ones Kavita
       reports when the search starts, translated by the library path mappings.

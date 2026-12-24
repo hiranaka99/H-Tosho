@@ -41,6 +41,7 @@ async function previewFixture(
     dir: folder,
     reason: null,
     files,
+    unlisted: [],
     chapterNumbers: {},
     firstImages,
   };

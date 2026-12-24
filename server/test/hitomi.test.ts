@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, mock, test, type TestContext } from "node:test";
+import { scannedChapters } from "./helpers/kavita.js";
 
 // Isolate the (lazily created) settings DB from any real data dir before the
 // provider module (and its settings import) is loaded.
@@ -1501,6 +1502,8 @@ test("a Better Edition Search stores a gallery whose uncensored tag comes after 
       return Response.json([
         { id: 1, name: "Doujinshi", type: 0, folders: [library] },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(scannedChapters(seriesDir));
     if (url.endsWith("/api/Series/42"))
       return Response.json({
         id: 42,

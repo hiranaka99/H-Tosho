@@ -5,6 +5,7 @@
  * Pure module.
  */
 
+import { countOf } from "./counts.js";
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import { doujinProviderDescriptors } from "./doujinProviders/index.js";
 import {
@@ -357,10 +358,6 @@ export function readBetterEditionSearchSummary(
 ): BetterEditionSearchSummary | null {
   return isSummary(result) ? result : null;
 }
-
-/** A count with its noun: "1 artist", "3 artists". */
-export const countOf = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 /** "1 new find", "3 new finds" or "No new finds". */
 export function newFindsLabel(newFinds: number): string {

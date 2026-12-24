@@ -604,6 +604,7 @@ app.delete("/api/__test/find-links/:project", (c) => {
 const { invalidateDuplicateLibrary } =
   await import("../../server/src/services/galleryDuplicates.js");
 const { buildZip } = await import("../../server/src/downloader/zip.js");
+const { scannedChapters } = await import("../../server/test/helpers/kavita.js");
 const { setTickedLibraries } =
   await import("../../server/src/services/betterEditionLibraries.js");
 const BETTER_EDITIONS_LIBRARY = 91;
@@ -660,6 +661,10 @@ app.get("/__fixture/kavita/api/Series/:id", (c) => {
     name: series.name,
     folderPath: seriesFolder(series.name),
   });
+});
+app.get("/__fixture/kavita/api/Search/chapters-by-series", (c) => {
+  const series = betterEditionSeries.get(Number(c.req.query("seriesId")));
+  return c.json(series ? scannedChapters(seriesFolder(series.name)) : []);
 });
 const clearBetterEditions = (project: "desktop" | "mobile") => {
   const fixture = betterEditionsFixture(project);

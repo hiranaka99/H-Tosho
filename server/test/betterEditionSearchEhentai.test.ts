@@ -15,6 +15,7 @@ import type {
   DoujinProvider,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
+import { scannedChapters } from "./helpers/kavita.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
@@ -201,6 +202,8 @@ beforeEach(() => {
       return Response.json([
         { id: LIBRARY_ID, name: "Doujinshi", type: 0, folders: [libraryRoot] },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(scannedChapters(seriesDir));
     if (url.endsWith(`/api/Series/${SERIES_ID}`))
       return Response.json({
         id: SERIES_ID,

@@ -1,4 +1,5 @@
 import {
+  anyOf,
   arrayOf,
   isBoolean,
   isNumber,
@@ -30,19 +31,34 @@ export const isCbzSeriesFilesReply = objectOf({
   dir: nullable(isString),
   reason: nullable(isString),
   files: isStringArray,
+  unlisted: isStringArray,
   chapterNumbers: isStringRecord,
   firstImages: optional(nullable(isStringArray)),
 });
-export const isSeriesDeletionReply = objectOf({
-  seriesId: isNumber,
-  dir: nullable(isString),
-  reason: nullable(isString),
-  files: arrayOf(objectOf({ path: isString, name: isString })),
-  count: isNumber,
-  unlisted: isNumber,
-  onlyFile: isBoolean,
-  wholeFolder: isBoolean,
-});
+const isNull = (value: unknown): value is null => value === null;
+/** Nothing may be deleted, and why. */
+const isDeletionRefusal = objectOf({ dir: isNull, reason: isString });
+export const isSeriesDeletionReply = anyOf(
+  isDeletionRefusal,
+  objectOf({
+    dir: isString,
+    reason: isNull,
+    own: isNumber,
+    sideFiles: isNumber,
+    unlisted: isNumber,
+    wholeFolder: isBoolean,
+  })
+);
+export const isDeletableArchivesReply = anyOf(
+  isDeletionRefusal,
+  objectOf({
+    dir: isString,
+    reason: isNull,
+    files: arrayOf(objectOf({ path: isString, name: isString })),
+    unlisted: isNumber,
+    onlyFile: isBoolean,
+  })
+);
 export const isCbzImagesReply = objectOf({
   path: isString,
   images: isStringArray,

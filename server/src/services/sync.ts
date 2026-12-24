@@ -636,9 +636,10 @@ async function prepareTitleArchives(
   series: KavitaSeries,
   journal: MetadataJournal,
   opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
-): Promise<{ files: string[]; unlisted: number } | { reason: string }> {
+): Promise<{ files: string[]; unlisted: string[] } | { reason: string }> {
   const { dir, files, unlisted, reason } = await resolveOwnSeriesArchives(
     client,
+    await client.getLibraries(),
     series,
     "recursive"
   );
@@ -730,7 +731,7 @@ async function applyResolvedSeriesMatchRecorded(
       );
       titleFilesUpdated = rewrite.changed;
       titleFilesVerified = rewrite.verified;
-      titleFilesKept = preflight.unlisted;
+      titleFilesKept = preflight.unlisted.length;
     }
   }
   // Per-dialog overrides: deselected fields are skipped, and unchecking Cover

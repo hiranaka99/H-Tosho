@@ -228,6 +228,7 @@ async function firstPage(
 ): Promise<FirstPage> {
   const { dir, files, reason } = await resolveOwnSeriesArchives(
     client,
+    await client.getLibraries(),
     series,
     "root"
   );

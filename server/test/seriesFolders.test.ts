@@ -12,10 +12,48 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 initDb();
 const { buildZip } = await import("../src/downloader/zip.js");
-const { listSeriesArchives, resolveSeriesArchives } =
+const { listOwnSeriesArchives, resolveSeriesArchives } =
   await import("../src/services/seriesFiles.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
+
+/** What Kavita records in each series folder below, as paths inside it. */
+const RECORDED = [
+  "1.cbz",
+  "Genre/Series B/1.cbz",
+  "Series A/1.cbz",
+  "Series B/1.cbz",
+  "Series C/1.cbz",
+  "Solo/1.cbz",
+  "Chapter 1.cbz",
+  "Chapter.cbz",
+  "Volume A/Part 1/Disc 1/a.cbz",
+  "Volume B/Part 2/b.CBZ",
+];
+
+/** List a series Kavita records every archive of, in Kavita's own paths. */
+async function listSeriesArchives(
+  ...[libraries, series, depth]: Parameters<typeof resolveSeriesArchives>
+) {
+  const client = {
+    getChaptersBySeries: async () => [
+      {
+        id: 1,
+        files: RECORDED.map((name) => ({
+          filePath: `${series.folderPath}/${name}`,
+        })),
+      },
+    ],
+  };
+  const { unlisted, ...archives } = await listOwnSeriesArchives(
+    client,
+    libraries,
+    { id: 1, ...series },
+    depth
+  );
+  assert.deepEqual(unlisted, []);
+  return archives;
+}
 
 /** The one unavailability message every caller reports. */
 const unreachable = (folderPath: string | null) =>

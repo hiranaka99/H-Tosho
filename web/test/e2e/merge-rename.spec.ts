@@ -55,6 +55,7 @@ test.beforeEach(async ({ page }) => {
         dir: `/library/${id}`,
         reason: null,
         files: [`/library/${id}/Chapter 01.cbz`],
+        unlisted: [],
         chapterNumbers: { [`/library/${id}/Chapter 01.cbz`]: "1" },
       },
     });
@@ -210,6 +211,39 @@ test("queueing a merge starts loading duplicate review during the check and hono
     { downloads: [{ galleryId: "sample-02", allowDuplicate: true }] },
   ]);
   expect(chunkRequests).toBe(1);
+});
+
+test("a merge target's folder shows other series' files without letting them be renumbered", async ({
+  page,
+}) => {
+  await page.route("**/api/cbz/series/51", (route) =>
+    route.fulfill({
+      json: {
+        seriesId: 51,
+        name: "Seasonal Stories",
+        dir: "/library/Artist",
+        reason: null,
+        files: ["/library/Artist/Seasonal 01.cbz"],
+        unlisted: ["/library/Artist/Neighbour 07.cbz"],
+        chapterNumbers: {
+          "/library/Artist/Seasonal 01.cbz": "1",
+          "/library/Artist/Neighbour 07.cbz": "7",
+        },
+      },
+    })
+  );
+  const merge = page.getByRole("dialog", { name: "Merge into series" });
+  await merge
+    .getByRole("button", { name: "Select Seasonal Stories as merge target" })
+    .click();
+  const chapter = (file: string) =>
+    merge.getByLabel(`Chapter number for ${file}`, { exact: true });
+  await expect(chapter("Seasonal 01.cbz")).toBeEnabled();
+  await expect(chapter("Neighbour 07.cbz")).toHaveValue("7");
+  await expect(chapter("Neighbour 07.cbz")).toBeDisabled();
+  await expect(merge).toContainText(
+    "1 other file in the folder cannot be changed here because Kavita does not list it under this series."
+  );
 });
 
 test("queueing a merge with no duplicates proceeds while the review bundle is pending", async ({
@@ -704,6 +738,7 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
         dir: "/library/50",
         reason: null,
         files: [file],
+        unlisted: [],
         chapterNumbers: { [file]: "1" },
       },
     });

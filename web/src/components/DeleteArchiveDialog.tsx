@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { countOf, notListedReason } from "../../../server/src/contracts/counts";
 import { enqueue } from "../lib/api/jobs";
 import { queryKeys } from "../lib/queryKeys";
 import { toast } from "../lib/toast";
@@ -70,11 +71,12 @@ export function DeleteArchiveDialog({
           </p>
           {target.unlisted > 0 && (
             <p>
-              {target.unlisted === 1
-                ? "1 other .cbz file in this folder is"
-                : `${target.unlisted} other .cbz files in this folder are`}{" "}
-              left out because Kavita does not list{" "}
-              {target.unlisted === 1 ? "it" : "them"} under this series.
+              {countOf(
+                target.unlisted,
+                "other .cbz file in this folder is",
+                "other .cbz files in this folder are"
+              )}{" "}
+              left out {notListedReason(target.unlisted)}.
             </p>
           )}
           <div

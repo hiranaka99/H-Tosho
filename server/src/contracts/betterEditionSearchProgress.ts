@@ -5,7 +5,7 @@
  * and a settled search's count of new finds. Pure module.
  */
 
-import { countOf } from "./betterEditionSearch.js";
+import { countOf } from "./counts.js";
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import {
   arrayOf,

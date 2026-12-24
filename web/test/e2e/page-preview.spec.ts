@@ -43,6 +43,7 @@ async function openSeriesPreview(page: Page) {
         dir: "/library/Garden Stories",
         reason: null,
         files: [archive],
+        unlisted: [],
         chapterNumbers: {},
         firstImages: imageNames,
       },

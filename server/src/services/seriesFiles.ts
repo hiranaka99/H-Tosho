@@ -8,7 +8,10 @@ import {
   createPathTranslator,
   discoverSeriesHostDirectory,
   exactSeriesHostDirectory,
+  kavitaRelativePath,
   libraryRootFor,
+  type LibraryPathMapping,
+  type PathTranslator,
 } from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
@@ -21,7 +24,13 @@ export type SeriesLibraries = readonly Pick<
 type SeriesFolder = { folderPath?: string | null };
 type UnavailableSeriesDirectory = { dir: null; reason: string };
 type SeriesDirectory =
-  | { dir: string; reason: null; mappedPath?: string }
+  | {
+      dir: string;
+      reason: null;
+      mappedPath?: string;
+      /** Translates by the mappings that located `dir`: use it for the whole operation. */
+      paths: PathTranslator;
+    }
   | UnavailableSeriesDirectory;
 
 export type SeriesArchives = SeriesDirectory & {
@@ -75,20 +84,6 @@ export function resolveSeriesArchives(
   return seriesArchives(libraries, series, depth, { discover: false });
 }
 
-/**
- * The folder H-Tosho lists for a Kavita series, with its CBZ files. Like
- * {@link resolveSeriesArchives}, but when no Library Path Mapping applies and
- * Kavita's folder is not on this machine, it discovers the series under the
- * library root or the shared download directory. For read-only callers.
- */
-export function listSeriesArchives(
-  libraries: SeriesLibraries,
-  series: SeriesToLocate,
-  depth: SeriesArchiveDepth
-): Promise<SeriesArchives> {
-  return seriesArchives(libraries, series, depth, { discover: true });
-}
-
 /** One spelling per file: Kavita's separators and, on Windows, letter case vary. */
 export function fileKey(file: string): string {
   const resolved = path.resolve(file);
@@ -98,9 +93,9 @@ export function fileKey(file: string): string {
 /** The host files Kavita records for a series, as `fileKey()` spells them. */
 export async function recordedFiles(
   client: Pick<KavitaClient, "getChaptersBySeries">,
-  seriesId: number
+  seriesId: number,
+  paths: PathTranslator
 ): Promise<Set<string>> {
-  const paths = createPathTranslator();
   const chapters = await client.getChaptersBySeries(seriesId);
   return new Set(
     chapters.flatMap((chapter) =>
@@ -115,46 +110,117 @@ export async function recordedFiles(
 export const noRecordedFiles = (dir: string) =>
   `Kavita does not list any file in "${dir}" under this series. Scan the library in Kavita, check the Library Path Mapping in Settings → Kavita → Kavita library folders, then try again.`;
 
+/** A series' own archives; `unlisted` are the others in its folder. */
+export type OwnSeriesArchives = SeriesArchives & { unlisted: string[] };
+
+type IdentifiedSeries = SeriesToLocate & { id: number };
+type ChapterSource = Pick<KavitaClient, "getChaptersBySeries">;
+
 /**
- * {@link resolveSeriesArchives} without the archives Kavita does not record
- * for the series, which `unlisted` counts: Kavita reports the first folder
- * below the library root, so several series, such as an artist's, can share
- * one. A folder with archives of which none can be told to be the series' own
- * is unavailable, with the reason.
+ * {@link resolveSeriesArchives}, keeping only the archives Kavita records for
+ * the series: Kavita reports the first folder below the library root, so
+ * several series, such as an artist's, can share one. A folder with archives
+ * of which none can be told to be the series' own is unavailable, with the
+ * reason.
  */
 export async function resolveOwnSeriesArchives(
-  client: Pick<KavitaClient, "getLibraries" | "getChaptersBySeries">,
-  series: SeriesToLocate & { id: number },
+  client: ChapterSource,
+  libraries: SeriesLibraries,
+  series: IdentifiedSeries,
   depth: SeriesArchiveDepth
-): Promise<SeriesArchives & { unlisted: number }> {
-  const found = await resolveSeriesArchives(
-    await client.getLibraries(),
+): Promise<OwnSeriesArchives> {
+  return ownArchives(
+    client,
     series,
-    depth
+    await resolveSeriesArchives(libraries, series, depth)
   );
+}
+
+/**
+ * The series' own archives H-Tosho lists. Like {@link resolveOwnSeriesArchives},
+ * but when no Library Path Mapping applies and Kavita's folder is not on this
+ * machine, it discovers the series under the library root or the shared
+ * download directory. For read-only callers.
+ */
+export async function listOwnSeriesArchives(
+  client: ChapterSource,
+  libraries: SeriesLibraries,
+  series: IdentifiedSeries,
+  depth: SeriesArchiveDepth
+): Promise<OwnSeriesArchives> {
+  return ownArchives(
+    client,
+    series,
+    await seriesArchives(libraries, series, depth, { discover: true })
+  );
+}
+
+async function ownArchives(
+  client: ChapterSource,
+  series: IdentifiedSeries,
+  found: SeriesArchives
+): Promise<OwnSeriesArchives> {
   if (found.dir === null || !found.files.length)
-    return { ...found, unlisted: 0 };
-  const unavailable = (reason: string) => ({
+    return { ...found, unlisted: [] };
+  const unavailable = (reason: string): OwnSeriesArchives => ({
     dir: null,
     reason,
     files: [],
-    unlisted: found.files.length,
+    unlisted: found.files,
   });
   let recorded: Set<string>;
   try {
-    recorded = await recordedFiles(client, series.id);
+    recorded = await recordedFiles(client, series.id, found.paths);
   } catch (error) {
     return unavailable(
       `Kavita did not say which files in "${found.dir}" belong to this series: ${errMsg(error)}`
     );
   }
-  const files = found.files.filter((file) => recorded.has(fileKey(file)));
+  const files: string[] = [];
+  const unlisted: string[] = [];
+  for (const file of found.files)
+    (recorded.has(fileKey(file)) ? files : unlisted).push(file);
   return files.length
-    ? { ...found, files, unlisted: found.files.length - files.length }
+    ? { ...found, files, unlisted }
     : unavailable(noRecordedFiles(found.dir));
 }
 
-type FoundFolder = { dir: string | null; mappedPath?: string };
+/**
+ * Whether Kavita records `file`, a path on this machine, for the series, also
+ * when its folder was discovered instead of mapped.
+ */
+export async function seriesOwnsFile(
+  client: ChapterSource,
+  libraries: SeriesLibraries,
+  series: IdentifiedSeries,
+  file: string
+): Promise<boolean> {
+  const { libraryPathMappings, downloadDirectory } = getDownloaderSettings();
+  const paths = createPathTranslator(() => libraryPathMappings);
+  const found = await seriesFolder(libraries, series, {
+    discover: true,
+    mappings: libraryPathMappings,
+    downloadDirectory,
+    paths,
+  });
+  return (await recordedFiles(client, series.id, found.paths)).has(
+    fileKey(file)
+  );
+}
+
+type FoundFolder = {
+  dir: string | null;
+  mappedPath?: string;
+  paths: PathTranslator;
+};
+
+/** How to look a folder up, from one read of the settings. */
+interface FolderLookup {
+  discover: boolean;
+  mappings: LibraryPathMapping[] | undefined;
+  downloadDirectory: string | undefined;
+  paths: PathTranslator;
+}
 
 /**
  * The one lookup policy: Kavita's own folder or a mapped one, final whenever
@@ -164,50 +230,59 @@ type FoundFolder = { dir: string | null; mappedPath?: string };
  */
 async function seriesFolder(
   libraries: SeriesLibraries,
-  series: SeriesToLocate,
-  { discover }: { discover: boolean }
+  { folderPath, libraryId }: SeriesToLocate,
+  { discover, mappings, downloadDirectory, paths }: FolderLookup
 ): Promise<FoundFolder> {
-  const dl = getDownloaderSettings();
-  const exact = await exactSeriesHostDirectory(
-    series.folderPath,
-    dl.libraryPathMappings
-  );
+  const exact = await exactSeriesHostDirectory(folderPath, mappings);
   switch (exact.kind) {
     case "mapped":
-      return { dir: exact.dir, mappedPath: exact.dir };
+      return { dir: exact.dir, mappedPath: exact.dir, paths };
     case "mapped-unavailable":
-      return { dir: null, mappedPath: exact.mappedPath };
+      return { dir: null, mappedPath: exact.mappedPath, paths };
     case "kavita-path":
-      return { dir: exact.dir };
+      return { dir: exact.dir, paths };
     case "refused":
-      return { dir: null };
+      return { dir: null, paths };
     case "not-applicable":
       break;
   }
-  const library = libraries.find((entry) => entry.id === series.libraryId);
-  const libraryPath = libraryRootFor(library, series.folderPath);
-  if (!discover || !libraryPath || !series.folderPath) return { dir: null };
-  return {
-    dir: await discoverSeriesHostDirectory(
-      libraryPath,
-      series.folderPath,
-      dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []
-    ),
+  const library = libraries.find((entry) => entry.id === libraryId);
+  const libraryPath = libraryRootFor(library, folderPath);
+  if (!discover || !libraryPath || !folderPath) return { dir: null, paths };
+  const dir = await discoverSeriesHostDirectory(
+    libraryPath,
+    folderPath,
+    downloadDirectory ? [path.resolve(downloadDirectory)] : []
+  );
+  if (dir === null) return { dir, paths };
+  // No mapping leads here, so the series' files are found relative to its folder.
+  const toHost = (kavitaPath: string) => {
+    const relative = kavitaRelativePath(folderPath, kavitaPath);
+    return relative === null
+      ? paths.toHost(kavitaPath)
+      : path.join(dir, ...relative.split("/"));
   };
+  return { dir, paths: { ...paths, toHost } };
 }
 
 async function seriesArchives(
   libraries: SeriesLibraries,
   series: SeriesToLocate,
   depth: SeriesArchiveDepth,
-  options: { discover: boolean }
+  { discover }: { discover: boolean }
 ): Promise<SeriesArchives> {
-  const { dir, mappedPath } = await seriesFolder(libraries, series, options);
+  const { libraryPathMappings, downloadDirectory } = getDownloaderSettings();
+  const { dir, mappedPath, paths } = await seriesFolder(libraries, series, {
+    discover,
+    mappings: libraryPathMappings,
+    downloadDirectory,
+    paths: createPathTranslator(() => libraryPathMappings),
+  });
   if (dir === null)
     return { ...unavailableDirectory(series, mappedPath), files: [] };
   try {
     const files = await listCbzFilesAsync(dir, undefined, depth);
-    return { dir, reason: null, mappedPath, files };
+    return { dir, reason: null, mappedPath, paths, files };
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;
     return { ...unavailableDirectory(series, mappedPath), files: [] };

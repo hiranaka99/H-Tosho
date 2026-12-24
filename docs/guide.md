@@ -151,6 +151,7 @@ into empty values. Retained cover images use the separately reviewed API workflo
 Title restoration updates **ComicInfo.Series in every indexed CBZ** before the
 Kavita title. It requires complete agreement between Kavita's file index and the
 readable series folder, configured library mappings, and supported native locks.
+In a folder that several series share, the other series' files are left alone.
 It preserves current sort/localized names and their locks. Missing files,
 unsupported formats, changed file fingerprints, or incomplete indexing block
 the restore and require a fresh review.
@@ -428,7 +429,9 @@ Open a series card's **⋮** menu and choose **Edit ComicInfo.xml** to edit its
 CBZ metadata through grouped fields. Saving preserves nested metadata and
 attributes. Language name and language code are separate metadata fields.
 
-Use **Change archive** to switch files without losing their unsaved drafts.
+Use **Change archive** to switch files without losing their unsaved drafts. It
+lists the files Kavita records for this series, not those of other series in the
+same folder. To edit a file Kavita hasn't scanned yet, browse to it.
 If you close the editor, go Back (including a phone's back gesture) or follow an
 in-app link, **Keep editing** preserves your drafts in every open archive.
 **Discard changes** drops those drafts and continues where you were going.
@@ -444,19 +447,22 @@ library in Kavita first if a new file is missing from it. When several series
 share the folder, the other series' files are left out.
 
 **Delete files** deletes all of a series' files. When the folder holds nothing
-else, the folder goes too, with its covers and metadata files. When it holds
-other files, such as another series' or ones Kavita hasn't scanned yet, only the
-files Kavita records for this series are deleted, along with subfolders that end
-up empty. The confirmation says how many files are deleted and how many stay. If
-Kavita lists none of the folder's files under this series, nothing is deleted:
-scan the library in Kavita and check your library path mappings first.
+else, the folder goes too, with its cover, metadata and system files. When it
+holds other files, such as another series' or ones Kavita hasn't scanned yet,
+those stay: H-Tosho deletes only the files Kavita records for this series, and
+the subfolders that hold nothing else. The confirmation says how many files are
+deleted and how many stay. If Kavita lists none of the folder's files under this
+series, nothing is deleted: scan the library in Kavita and check your library
+path mappings first.
 
 Both are permanent, run as Tasks and ask Kavita to rescan. Neither works on a
 series whose folder is the library folder itself.
 
 To combine related series, choose **Select to merge**, select the ones to combine,
 and use the merge action. On phones, sorting and selection are under
-**Sort & merge**. H-Tosho needs writable access to their files.
+**Sort & merge**. H-Tosho needs writable access to their files. Only the files
+Kavita records for the selected series are merged; other files in the same
+folder stay where they are.
 
 <details>
 <summary>See the mobile interface</summary>

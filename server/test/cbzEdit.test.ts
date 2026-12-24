@@ -51,6 +51,10 @@ test("editing ComicInfo.Series updates Kavita and refreshes only the edited arch
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
     requests.push({ url, init });
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json([{ id: 1, files: [{ filePath: file }] }]);
     if (url.endsWith("/api/Series/42")) {
       return Response.json({
         id: 42,
@@ -281,6 +285,10 @@ test("a raw XML edit renames the Kavita series to the decoded ComicInfo.Series",
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
     requests.push({ url, init });
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json([{ id: 1, files: [{ filePath: file }] }]);
     if (url.endsWith("/api/Series/42")) {
       return Response.json({
         id: 42,
@@ -317,4 +325,43 @@ test("a raw XML edit renames the Kavita series to the decoded ComicInfo.Series",
     request.url.endsWith("/api/Series/update")
   );
   assert.equal(JSON.parse(String(update?.init?.body)).name, "Tom & Jerry");
+});
+
+test("an edit of another series' archive in a shared folder changes nothing", async () => {
+  const xml = "<ComicInfo><Series>Work B</Series></ComicInfo>";
+  const file = archive("Work B.cbz", xml);
+  const requests: string[] = [];
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json([
+        { id: 1, files: [{ filePath: path.join(dataDir, "Work A.cbz") }] },
+      ]);
+    if (url.endsWith("/api/Series/42"))
+      return Response.json({ id: 42, libraryId: 7, name: "Work A" });
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  const job: Job = {
+    id: 3,
+    type: "edit-comicinfo",
+    payload: { path: file, fields: { Series: "Renamed" }, seriesId: 42 },
+    status: "running",
+    progressCurrent: 0,
+    progressTotal: 0,
+    result: null,
+    errorMessage: null,
+    createdAt: "",
+    startedAt: "",
+    finishedAt: null,
+    dismissedAt: null,
+  };
+  await assert.rejects(
+    runJob(job, () => {}),
+    /does not list .*Work B\.cbz under "Work A", so nothing was changed/
+  );
+  assert.equal(await readComicInfo(file), xml);
+  assert.ok(!requests.some((url) => /update|scan/i.test(url)));
 });

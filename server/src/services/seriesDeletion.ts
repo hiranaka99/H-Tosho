@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { errnoCode } from "../contracts/guards.js";
 import type { KavitaClient } from "../kavita/client.js";
-import { createPathTranslator } from "../kavita/libraryPaths.js";
+import type { PathTranslator } from "../kavita/libraryPaths.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   canonicalPathAsync,
@@ -26,8 +26,12 @@ export type SeriesDeletionFolder =
       reason: null;
       /** Every .cbz under the folder, whichever series it belongs to. */
       files: string[];
+      /** The mappings `dir` was found by, for every later step of the deletion. */
+      paths: PathTranslator;
     }
   | { dir: null; reason: string };
+
+type DeletionFolder = Extract<SeriesDeletionFolder, { reason: null }>;
 
 /**
  * The folder a series' files may be deleted from, or why nothing may be. It is
@@ -43,17 +47,10 @@ export async function resolveSeriesDeletion(
   series: SeriesInLibrary
 ): Promise<SeriesDeletionFolder> {
   const lib = libraries.find((entry) => entry.id === series.libraryId);
-  // The folder and its trusted roots must come from one version of the
-  // mappings. The resolver reads the settings itself, before its first await,
-  // so no await may separate this read from the call below.
-  const dl = getDownloaderSettings();
-  const paths = createPathTranslator(() => dl.libraryPathMappings);
-  const { dir, reason, files } = await resolveSeriesArchives(
-    libraries,
-    series,
-    "root"
-  );
-  if (dir === null) return { dir, reason };
+  const { downloadDirectory } = getDownloaderSettings();
+  const found = await resolveSeriesArchives(libraries, series, "root");
+  if (found.dir === null) return { dir: null, reason: found.reason };
+  const { dir, files, paths } = found;
   // Compared as the filesystem spells them, so a folder Kavita reports in
   // other letter case is still found inside its root on Windows.
   const [realDir, ...trustedRoots] = await Promise.all(
@@ -61,7 +58,7 @@ export async function resolveSeriesDeletion(
       dir,
       ...(lib?.paths ?? (lib?.path ? [lib.path] : [])).map(paths.toHost),
       ...paths.hostRoots(),
-      ...(dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []),
+      ...(downloadDirectory ? [path.resolve(downloadDirectory)] : []),
     ].map((value) => canonicalPathAsync(value))
   );
   if (
@@ -72,16 +69,17 @@ export async function resolveSeriesDeletion(
       dir: null,
       reason: `Refusing to delete ${dir}: it is not strictly inside a known library root`,
     };
-  return { dir, reason: null, files };
+  return { dir, reason: null, files, paths };
 }
 
 /** Whether Kavita still records `file` for the series. */
 export async function kavitaRecordsFile(
   client: Pick<KavitaClient, "getChaptersBySeries">,
   seriesId: number,
-  file: string
+  file: string,
+  paths: PathTranslator
 ): Promise<boolean> {
-  return (await recordedFiles(client, seriesId)).has(fileKey(file));
+  return (await recordedFiles(client, seriesId, paths)).has(fileKey(file));
 }
 
 /** Only a clear "no such file" counts: an unreadable folder may still hold it. */
@@ -111,9 +109,9 @@ export interface DeletableArchives {
 export async function deletableArchives(
   client: Pick<KavitaClient, "getChaptersBySeries">,
   seriesId: number,
-  folder: { dir: string; files: readonly string[] }
+  folder: DeletionFolder
 ): Promise<DeletableArchives> {
-  const recorded = await recordedFiles(client, seriesId);
+  const recorded = await recordedFiles(client, seriesId, folder.paths);
   const own = folder.files.filter((file) => recorded.has(fileKey(file)));
   let onlyFile = own.length === 1;
   if (onlyFile) {
@@ -181,60 +179,88 @@ async function walkFolder(
   return { files, folders };
 }
 
+/** Every folder above `file`, up to and including `root`. */
+function foldersAbove(root: string, file: string): string[] {
+  const folders: string[] = [];
+  let folder = file;
+  do folders.push((folder = path.dirname(folder)));
+  while (folder !== root);
+  return folders;
+}
+
 export type SeriesFilesDeletion =
   | {
       reason: null;
-      /** How many files Kavita records for the series, in any format. */
+      /** How many files to delete Kavita records for the series, in any format. */
       own: number;
-      /** Files that stay: Kavita does not record them for this series. */
+      /** How many covers, metadata and system files go with them. */
+      sideFiles: number;
+      /** How many files stay, of every kind. */
       unlisted: number;
-      /** Nothing else is in the folder, so the folder goes too. */
+      /** Nothing stays, so the folder itself goes too. */
       wholeFolder: boolean;
-      /** The files to delete, then the folders to remove once empty. */
+      /** The files to delete, then the folders to remove, parents first. */
       files: string[];
       folders: string[];
     }
   | { reason: string };
 
 /**
- * What "Delete files" deletes from `dir`, a folder `resolveSeriesDeletion()`
- * accepted: all of it when nothing in it can belong to another series,
- * otherwise only the files Kavita records for this one. The dialog and the
- * delete Task both ask here, the Task again right before it deletes.
+ * What "Delete files" deletes from a folder `resolveSeriesDeletion()` accepted:
+ * the files Kavita records for the series, and each folder, the series folder
+ * included, that holds nothing else but side files. The dialog and the delete
+ * Task both ask here, the Task again right before it deletes.
  */
 export async function planSeriesFilesDeletion(
   client: Pick<KavitaClient, "getChaptersBySeries">,
   seriesId: number,
-  dir: string
+  { dir, paths }: DeletionFolder
 ): Promise<SeriesFilesDeletion> {
-  const recorded = await recordedFiles(client, seriesId);
+  const recorded = await recordedFiles(client, seriesId, paths);
+  const root = path.resolve(dir);
   let found: Awaited<ReturnType<typeof walkFolder>>;
   try {
-    found = await walkFolder(path.resolve(dir));
+    found = await walkFolder(root);
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;
     return {
       reason: `H-Tosho cannot read everything in "${dir}", so it cannot tell which files belong to this series. Check the folder's permissions, then try again.`,
     };
   }
-  const own = found.files.filter((file) => recorded.has(fileKey(file)));
-  const unlisted = found.files.filter(
-    (file) =>
-      !recorded.has(fileKey(file)) && !isSideFile(path.relative(dir, file))
-  ).length;
-  if (unlisted && !own.length) return { reason: noRecordedFiles(dir) };
-  const wholeFolder = unlisted === 0;
+  const own = new Set(
+    found.files.filter((file) => recorded.has(fileKey(file)))
+  );
+  if (found.files.length && !own.size) return { reason: noRecordedFiles(dir) };
+  const holdsOwn = new Set<string>();
+  const holdsOthers = new Set<string>();
+  for (const file of found.files) {
+    const holds = own.has(file)
+      ? holdsOwn
+      : isSideFile(path.relative(root, file))
+        ? null
+        : holdsOthers;
+    if (holds) for (const folder of foldersAbove(root, file)) holds.add(folder);
+  }
+  // Parents come first, so what is in a folder that goes, goes with it.
+  const going = new Set<string>();
+  for (const folder of found.folders)
+    if (
+      !found.files.length ||
+      going.has(path.dirname(folder)) ||
+      (holdsOwn.has(folder) && !holdsOthers.has(folder))
+    )
+      going.add(folder);
+  const files = found.files.filter(
+    (file) => own.has(file) || going.has(path.dirname(file))
+  );
   return {
     reason: null,
-    own: own.length,
-    unlisted,
-    wholeFolder,
-    files: wholeFolder ? found.files : own,
-    folders: wholeFolder
-      ? found.folders
-      : found.folders
-          .slice(1)
-          .filter((folder) => own.some((file) => pathContains(folder, file))),
+    own: own.size,
+    sideFiles: files.length - own.size,
+    unlisted: found.files.length - files.length,
+    wholeFolder: going.has(root),
+    files,
+    folders: [...going],
   };
 }
 
