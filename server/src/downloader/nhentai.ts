@@ -2,9 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
-import { statesCensorship } from "../services/unifiedTitle.js";
 import { fetchJson, isGone, sleep } from "../lib/http.js";
-import { toIsoDate } from "./util.js";
+import { keepsTag, toIsoDate } from "./util.js";
 import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
 import { offeredSort } from "../contracts/doujinProviders/index.js";
 import {
@@ -537,10 +536,7 @@ function splitTags(apiTags: ApiTag[]): SplitTags {
     // Cap the flat tag list (the ComicInfo Tags field stays bounded), except
     // for a censorship tag; category lists stay uncapped — they are naturally
     // small.
-    if (
-      out.tags.length < 40 ||
-      (category === "tag" && statesCensorship(t.name))
-    ) {
+    if (keepsTag(out.tags, 40, category === "tag" ? t.name : null)) {
       out.tags.push(t.name);
       out.tagNamespaces.push(category);
     }

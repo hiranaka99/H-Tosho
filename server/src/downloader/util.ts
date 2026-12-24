@@ -1,12 +1,24 @@
 import { pathExists } from "../lib/paths.js";
 import path from "node:path";
 import { isXmlCharCode } from "../lib/xmlChar.js";
+import { statesCensorship } from "../services/unifiedTitle.js";
 
 /**
  * Shared helpers for the doujinshi downloader: filename sanitization,
  * JSON extraction from JS payloads, HTML decoding/tag stripping, and URL
  * helpers used by the scraper modules and the queue writer.
  */
+
+/**
+ * Whether a gallery's next tag is kept in a list capped at `limit`: one that
+ * states the gallery's censorship always is, because the Better Edition check
+ * reads it. A `name` of null can't state it.
+ */
+export const keepsTag = (
+  kept: readonly string[],
+  limit: number,
+  name: string | null
+): boolean => kept.length < limit || (name !== null && statesCensorship(name));
 
 /**
  * Longest name one path component may have. ext4, btrfs, XFS and APFS count

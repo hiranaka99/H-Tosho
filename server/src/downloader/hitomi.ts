@@ -10,8 +10,7 @@ import {
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { fetchBuffer, HttpStatusError, isGone } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
-import { statesCensorship } from "../services/unifiedTitle.js";
-import { stripTags, toIsoDate } from "./util.js";
+import { keepsTag, stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
 import type {
   DoujinGallery,
@@ -1689,7 +1688,7 @@ function searchDetailFrom(
   const tagNamespaces: (string | undefined)[] = [];
   for (const t of info.tags ?? []) {
     const name = tagValue(t);
-    if (!name || (tags.length >= 24 && !statesCensorship(name))) continue;
+    if (!name || !keepsTag(tags, 24, name)) continue;
     tags.push(name);
     tagNamespaces.push(tagNamespace(t));
   }
@@ -2094,7 +2093,7 @@ export const hitomiProvider: DoujinProvider = {
     const tagNamespaces: (string | undefined)[] = [];
     for (const t of info.tags ?? []) {
       const name = tagValue(t);
-      if (!name || (tags.length >= 40 && !statesCensorship(name))) continue;
+      if (!name || !keepsTag(tags, 40, name)) continue;
       tags.push(name);
       tagNamespaces.push(tagNamespace(t));
     }
