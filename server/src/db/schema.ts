@@ -771,6 +771,9 @@ export const betterEditionFinds = sqliteTable(
     artistsJson: text("artists_json").notNull().default("[]"),
     language: text("language"),
     pageCount: integer("page_count"),
+    /** The typical size of its pages in pixels; NULL when no search has said. */
+    pageWidth: integer("page_width"),
+    pageHeight: integer("page_height"),
     /** Raw cover URL; routes make it public on the way out. */
     coverUrl: text("cover_url"),
     /** The gallery's own link, so an ExHentai find keeps pointing at ExHentai. */
@@ -860,6 +863,9 @@ export const imageFingerprints = sqliteTable(
     version: integer("version").notNull(),
     /** How many pages it has, once something looked. */
     pageCount: integer("page_count"),
+    /** The typical size of an archive's sampled pages in pixels, once a search asked for it. */
+    pageWidth: integer("page_width"),
+    pageHeight: integer("page_height"),
     /** The fingerprints by image: "cover", or a page's position counted from 0 (JSON object). */
     fingerprintsJson: text("fingerprints_json").notNull(),
     /** Epoch milliseconds of the last search that used the row, give or take a day. */

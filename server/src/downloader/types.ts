@@ -15,6 +15,7 @@ import type {
   DoujinProviderDescriptor,
   DoujinSort,
 } from "../contracts/doujinProviders/index.js";
+import type { PageSize } from "../contracts/pageSize.js";
 
 /**
  * Optional result ordering for a source search. nHentai mirrors nhentai.net's
@@ -107,6 +108,8 @@ export interface DoujinSearchResult {
   /** Character names when exposed by the provider during search hydration. */
   characters?: string[];
   pageCount?: number;
+  /** The typical size of its pages (`typicalPageSize()`), when the search states page sizes. */
+  pageSize?: PageSize;
   /** Original gallery URL (for user reference). */
   url?: string;
   /** When the gallery was uploaded/published, as an ISO 8601 date string. */

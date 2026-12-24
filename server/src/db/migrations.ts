@@ -510,6 +510,30 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 48: the typical page size of a stored find. Earlier finds have none
+      // until a search sees them again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "page_width",
+        "INTEGER"
+      );
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "page_height",
+        "INTEGER"
+      );
+      // The same for the archives whose fingerprints are kept.
+      addColumnIfMissing(sqlite, "image_fingerprints", "page_width", "INTEGER");
+      addColumnIfMissing(
+        sqlite,
+        "image_fingerprints",
+        "page_height",
+        "INTEGER"
+      );
+    },
   ];
 }
 

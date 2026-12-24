@@ -394,6 +394,39 @@ test("a gallery's small pages come from one details request, with the page sizes
   assert.equal(fetchedUrls.length, 1);
 });
 
+test("a search result states the typical size of its pages from the details it already read", async () => {
+  const hash = "ab".repeat(32);
+  const page = (width?: number, height?: number) => ({
+    name: "page.jpg",
+    hash,
+    haswebp: 1,
+    width,
+    height,
+  });
+  // A small credits page and a spread don't move it, and a page of unknown size doesn't count.
+  galleryFiles = [
+    page(2560, 1810),
+    page(1280, 1810),
+    page(1280, 1811),
+    page(400, 300),
+    page(),
+  ];
+  const { items } = await hitomiProvider.searchPage!("cat", 0, 1);
+  assert.deepEqual(items[0].pageSize, { width: 1280, height: 1810 });
+  // Each gallery's details are read once, as any search does.
+  const details = fetchedUrls.filter((url) => url.includes("/galleries/"));
+  assert.equal(new Set(details).size, details.length);
+});
+
+test("a search result states no page size when Hitomi states none", async () => {
+  galleryFiles = [
+    { name: "1.jpg", hash: "ab".repeat(32), haswebp: 1 },
+    { name: "2.jpg", hash: "ab".repeat(32), haswebp: 1, width: 0, height: 0 },
+  ];
+  const { items } = await hitomiProvider.searchPage!("cat", 0, 1);
+  assert.ok(!("pageSize" in items[0]));
+});
+
 test("a gallery with no pages, and a cancelled request, give no small pages", async () => {
   galleryFiles = [];
   await assert.rejects(

@@ -938,6 +938,160 @@ test("a find's card states what its match with the first Owned Copy rests on", a
   );
 });
 
+const size = (width: number, height: number) => ({ width, height });
+
+test("a find's card compares page sizes and page counts with the first Owned Copy, and notes a lower resolution and missing pages", async ({
+  page,
+}) => {
+  await signIn(page);
+  const sized = (
+    title: string,
+    pageCount?: number,
+    pageSize?: ReturnType<typeof size>
+  ) => ({
+    ...copy(title, "cover"),
+    ...(pageCount ? { pageCount } : {}),
+    ...(pageSize ? { pageSize } : {}),
+  });
+  const large = size(1000, 1400);
+  /** Each find's own page count and page size, the copies it names, and what its card says after the evidence. */
+  const finds: Record<
+    string,
+    {
+      pageCount: number | null;
+      pageSize?: ReturnType<typeof size>;
+      copies: ReturnType<typeof copy>[];
+      facts?: string;
+      notes?: string[];
+    }
+  > = {
+    Sharper: {
+      pageCount: 31,
+      pageSize: size(2560, 3620),
+      copies: [sized("Lantern Keeper", 32, size(1280, 1810))],
+      facts: "1280×1810 → 2560×3620 · 32 → 31 pages",
+    },
+    // 70% of the pixels and two pages fewer are the last to pass without a note.
+    "Just enough": {
+      pageCount: 30,
+      pageSize: size(700, 1400),
+      copies: [sized("Harbour Light", 32, large)],
+      facts: "1000×1400 → 700×1400 · 32 → 30 pages",
+    },
+    "Blurry and short": {
+      pageCount: 29,
+      pageSize: size(699, 1400),
+      copies: [sized("Winter Garden", 32, large)],
+      facts: "1000×1400 → 699×1400 · 32 → 29 pages",
+      notes: ["Lower resolution", "Fewer pages"],
+    },
+    "No find size": {
+      pageCount: 12,
+      copies: [sized("Glass Orchard", 32, large)],
+      facts: "32 → 12 pages",
+      notes: ["Fewer pages"],
+    },
+    "No page counts": {
+      pageCount: null,
+      pageSize: size(500, 700),
+      copies: [sized("Quiet Meadow", undefined, large)],
+      facts: "1000×1400 → 500×700",
+      notes: ["Lower resolution"],
+    },
+    // The second copy is sharper and longer, and says nothing here.
+    "Several copies": {
+      pageCount: 20,
+      pageSize: large,
+      copies: [
+        sized("Paper Boats", 20, large),
+        sized("Paper Boats, scanned", 40, size(3000, 4200)),
+      ],
+      facts: "1000×1400 → 1000×1400 · 20 → 20 pages",
+    },
+    "Earlier find": { pageCount: 20, copies: [sized("Snow Country")] },
+  };
+  await page.route(
+    (url) => url.pathname === "/api/doujin/better-editions",
+    (route) =>
+      route.fulfill({
+        json: {
+          items: Object.entries(finds).map(
+            ([title, { pageCount, pageSize, copies }]) => ({
+              source: "hitomi",
+              galleryId: title,
+              title,
+              artists: ["Stand-in Artist"],
+              language: "english",
+              pageCount,
+              ...(pageSize ? { pageSize } : {}),
+              coverUrl: null,
+              url: null,
+              foundAt: "2026-12-01T08:00:00Z",
+              ownedCopies: copies,
+            })
+          ),
+          total: Object.keys(finds).length,
+        },
+      })
+  );
+
+  await page.goto("/downloader?tab=better-editions");
+
+  for (const [title, { facts, notes = [] }] of Object.entries(finds)) {
+    const card = findCard(page, title);
+    await expect(
+      card.getByText("Cover matches", { exact: true })
+    ).toBeVisible();
+    const comparison = card.locator("[data-copy-comparison]");
+    await expect(comparison).toHaveCount(facts ? 1 : 0);
+    if (facts)
+      await expect(comparison.locator("[aria-hidden]").first()).toHaveText(
+        facts
+      );
+    for (const note of ["Lower resolution", "Fewer pages"])
+      await expect(card.getByText(note, { exact: true })).toHaveCount(
+        notes.includes(note) ? 1 : 0
+      );
+    // The notes inform: every find can still be downloaded.
+    await expect(card.getByRole("button", { name: /^Download/ })).toBeEnabled();
+  }
+
+  // A screen reader hears which side is which, and the notes.
+  await expect(findCard(page, "Blurry and short").locator("[data-improves-on]"))
+    .toMatchAriaSnapshot(`
+    - paragraph: "Improves on Winter Garden Cover matches Page size: 1000 by 1400 in your copy, 699 by 1400 in this gallery. Pages: 32 in your copy, 29 in this gallery. Lower resolution Fewer pages"
+  `);
+  await expect(
+    findCard(page, "Several copies").getByText("and 1 more copy")
+  ).toBeVisible();
+  // Page counts that don't fit beside the page sizes go on their own line, and no separator is left hanging.
+  const layout = () =>
+    findCard(page, "Sharper")
+      .locator("[data-separator]")
+      .evaluate((separator) => {
+        const value = separator.parentElement!;
+        const line = value.parentElement!;
+        const box = line.parentElement!.getBoundingClientRect();
+        return {
+          wrapped:
+            value.offsetTop > (line.children[0] as HTMLElement).offsetTop,
+          separatorShown: separator.getBoundingClientRect().right > box.left,
+        };
+      });
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(layout).toEqual({ wrapped: true, separatorShown: false });
+  await page.setViewportSize({ width: 412, height: 900 });
+  await expect.poll(layout).toEqual({ wrapped: false, separatorShown: true });
+  await page.setViewportSize(viewport);
+  // The comparison fits its card at every width.
+  expect(
+    await page
+      .locator("[data-improves-on]")
+      .evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth))
+  ).toBe(true);
+});
+
 test("switching Discover tabs and back keeps the Better editions view and page", async ({
   page,
 }) => {

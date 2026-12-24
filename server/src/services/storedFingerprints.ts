@@ -9,12 +9,11 @@ import { and, eq, inArray, lt, ne } from "drizzle-orm";
 import type { DoujinSource } from "../contracts/doujin.js";
 import {
   isBoolean,
-  isNumber,
   objectOf,
-  optional,
   parseJsonRecord,
   type Guard,
 } from "../contracts/guards.js";
+import { isPageSize, type PageSize } from "../contracts/pageSize.js";
 import { getDb, schema } from "../db/index.js";
 import { mapLimit } from "../lib/http.js";
 import { FINGERPRINT_VERSION, type Fingerprint } from "./imageFingerprint.js";
@@ -40,9 +39,12 @@ export type ImageName = "cover" | number;
 export interface KnownImages {
   /** How many pages it has; null when nothing has looked yet. */
   readonly pageCount: number | null;
+  /** The typical size of an archive's pages; null when none was kept. */
+  readonly pageSize: PageSize | null;
   get(image: ImageName): Fingerprint | undefined;
   keep(image: ImageName, fingerprint: Fingerprint): void;
-  /** Note how many pages it turned out to have. Another number than before means other pages, so those are forgotten. */
+  keepPageSize(size: PageSize): void;
+  /** Note how many pages it turned out to have. Another number than before means other pages, so those and their size are forgotten. */
   countPages(count: number): void;
 }
 
@@ -63,6 +65,7 @@ interface Item {
 interface ItemRecord {
   item: Item;
   pageCount: number | null;
+  pageSize: PageSize | null;
   images: Map<string, Fingerprint>;
 }
 type Row = typeof table.$inferSelect;
@@ -72,13 +75,12 @@ const idOf = ({ source, itemId }: Pick<Item, "source" | "itemId">) =>
 
 const isHex: Guard<string> = (value): value is string =>
   typeof value === "string" && /^[0-9a-f]+$/.test(value);
-/** A fingerprint as stored. The size is that of the image itself, where known. */
+/** A fingerprint as stored. One without a size is not used: the image is looked at again. */
 const isStoredFingerprint = objectOf({
   coarse: isHex,
   fine: isHex,
   nearlyBlank: isBoolean,
-  width: optional(isNumber),
-  height: optional(isNumber),
+  size: isPageSize,
 });
 
 const encoded = (images: ReadonlyMap<string, Fingerprint>): string =>
@@ -137,11 +139,13 @@ function readRows(items: readonly Item[]): Map<string, Row> {
 function writeRows(records: Iterable<ItemRecord>): void {
   const usedAt = Date.now();
   getDb().transaction((tx) => {
-    for (const { item, pageCount, images } of records) {
+    for (const { item, pageCount, pageSize, images } of records) {
       const learnt = {
         stamp: item.stamp,
         version: FINGERPRINT_VERSION,
         pageCount,
+        pageWidth: pageSize?.width ?? null,
+        pageHeight: pageSize?.height ?? null,
         fingerprintsJson: encoded(images),
         usedAt,
       };
@@ -162,9 +166,13 @@ function recordFrom(item: Item, row: Row | undefined): ItemRecord {
     ? {
         item,
         pageCount: row.pageCount,
+        pageSize:
+          row.pageWidth && row.pageHeight
+            ? { width: row.pageWidth, height: row.pageHeight }
+            : null,
         images: decoded(row.fingerprintsJson),
       }
-    : { item, pageCount: null, images: new Map() };
+    : { item, pageCount: null, pageSize: null, images: new Map() };
 }
 
 /** A record as `comparedImages.ts` uses it; `changed` is called after every change to it. */
@@ -173,14 +181,22 @@ function knownImages(record: ItemRecord, changed: () => void): KnownImages {
     get pageCount() {
       return record.pageCount;
     },
+    get pageSize() {
+      return record.pageSize;
+    },
     get: (image) => record.images.get(String(image)),
     keep(image, fingerprint) {
       record.images.set(String(image), fingerprint);
       changed();
     },
+    keepPageSize(size) {
+      record.pageSize = size;
+      changed();
+    },
     countPages(count) {
       if (record.pageCount === count) return;
       record.pageCount = count;
+      record.pageSize = null;
       for (const image of record.images.keys())
         if (image !== "cover") record.images.delete(image);
       changed();
@@ -244,6 +260,7 @@ export function openFingerprintStore(): FingerprintStore {
             {
               item: { source: LIBRARY, itemId: path, stamp: null },
               pageCount: null,
+              pageSize: null,
               images: new Map(),
             },
             () => {}

@@ -6,12 +6,17 @@
  * still could not be had.
  */
 import type { DoujinSource } from "../contracts/doujin.js";
+import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
 import { fetchCover } from "../downloader/coverFetch.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult, SmallPage } from "../downloader/types.js";
 import { readCoverImage, withPageImages } from "../lib/cbz.js";
 import { createSlots } from "../lib/slots.js";
-import type { Fingerprint, Fingerprinter } from "./imageFingerprint.js";
+import type {
+  Fingerprint,
+  Fingerprinter,
+  PageMeasurer,
+} from "./imageFingerprint.js";
 import { sampledPositions } from "./pageSampling.js";
 import type {
   FingerprintStore,
@@ -48,6 +53,12 @@ export interface CopyImages {
   cover(): Promise<Fingerprint | null>;
   /** Its sampled pages (`sampledPositions()`), and how many it has in all. */
   sampledPages(): Promise<CopyPages | null>;
+  /**
+   * The typical size of its sampled pages: known once those were compared or an
+   * earlier search measured them, and read from their headers otherwise. Null
+   * when none of them could be read.
+   */
+  pageSize(): Promise<PageSize | null>;
 }
 export interface CopyPages {
   count: number;
@@ -221,6 +232,7 @@ function knownSample(known: KnownImages): CopyPages | null {
  */
 export function openCopyImages(
   fingerprint: Fingerprinter,
+  measure: PageMeasurer,
   store: FingerprintStore,
   stampOf: (archivePath: string) => string | undefined,
   signal?: AbortSignal
@@ -235,6 +247,55 @@ export function openCopyImages(
     );
   return onceEach((archivePath) => {
     const images = once(() => store.archive(archivePath, stampOf(archivePath)));
+    /** What `see` makes of each sampled page; null for one that cannot be read. */
+    const sample = <T>(
+      known: KnownImages,
+      see: (position: number, read: () => Promise<Buffer>) => Promise<T | null>
+    ) =>
+      reading(() =>
+        withPageImages(archivePath, async ({ count, read }) => {
+          known.countPages(count);
+          const sampled: { position: number; seen: T | null }[] = [];
+          // One after another, so one page is held in memory at a time.
+          for (const position of sampledPositions(count)) {
+            signal?.throwIfAborted();
+            sampled.push({
+              position,
+              seen: await see(position, () => read(position)),
+            });
+          }
+          return { count, sampled };
+        })
+      );
+    let compared: Promise<CopyPages | null> | undefined;
+    const comparePages = async (): Promise<CopyPages | null> => {
+      const known = await images();
+      const before = knownSample(known);
+      if (before) return before;
+      const pages = await sample(known, (position, read) =>
+        knownOr(known, position, () =>
+          triedTwice(async () => fingerprint(await read()))
+        )
+      );
+      return (
+        pages && {
+          count: pages.count,
+          sampled: pages.sampled.map(({ position, seen }) => ({
+            position,
+            fingerprint: seen,
+          })),
+        }
+      );
+    };
+    /** The sizes of the sampled pages: of those compared, or else from their headers. */
+    const pageSizes = async (known: KnownImages) => {
+      const pages = compared ? await compared : knownSample(known);
+      if (pages) return pages.sampled.map((page) => page.fingerprint?.size);
+      const measured = await sample(known, (_position, read) =>
+        triedTwice(async () => measure(await read()))
+      );
+      return measured?.sampled.map((page) => page.seen) ?? [];
+    };
     return {
       cover: once(async () =>
         knownOr(await images(), "cover", () =>
@@ -244,28 +305,14 @@ export function openCopyImages(
           })
         )
       ),
-      sampledPages: once(async () => {
+      sampledPages: () => (compared ??= comparePages()),
+      pageSize: once(async () => {
         const known = await images();
-        return (
-          knownSample(known) ??
-          reading(() =>
-            withPageImages(archivePath, async ({ count, read }) => {
-              known.countPages(count);
-              const sampled: CopyPages["sampled"] = [];
-              // One after another, so one page is held in memory at a time.
-              for (const position of sampledPositions(count)) {
-                signal?.throwIfAborted();
-                sampled.push({
-                  position,
-                  fingerprint: await knownOr(known, position, () =>
-                    triedTwice(async () => fingerprint(await read(position)))
-                  ),
-                });
-              }
-              return { count, sampled };
-            })
-          )
-        );
+        if (known.pageSize) return known.pageSize;
+        const sizes = await pageSizes(known);
+        const size = typicalPageSize(sizes.map((page) => page ?? {}));
+        if (size) known.keepPageSize(size);
+        return size ?? null;
       }),
     };
   });
