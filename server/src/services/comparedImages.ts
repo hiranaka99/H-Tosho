@@ -1,8 +1,9 @@
 /**
  * The images an image comparison looks at, as fingerprints: those of galleries,
  * fetched from their Doujin Provider, and those of Owned Copies, read from
- * their archives. Each is fetched or read only when asked for, tried twice, and
- * null when it still could not be had.
+ * their archives. Each is fetched or read only when asked for and not known from
+ * an earlier search (`storedFingerprints.ts`), tried twice, and null when it
+ * still could not be had.
  */
 import type { DoujinSource } from "../contracts/doujin.js";
 import { fetchCover } from "../downloader/coverFetch.js";
@@ -12,6 +13,11 @@ import { readCoverImage, withPageImages } from "../lib/cbz.js";
 import { createSlots } from "../lib/slots.js";
 import type { Fingerprint, Fingerprinter } from "./imageFingerprint.js";
 import { sampledPositions } from "./pageSampling.js";
+import type {
+  FingerprintStore,
+  ImageName,
+  KnownImages,
+} from "./storedFingerprints.js";
 
 /** Images fetched at once from one Doujin Provider. */
 const FETCHES_AT_ONCE = 4;
@@ -73,7 +79,25 @@ function onceEach<K, V>(make: (key: K) => V): (key: K) => V {
   };
 }
 
-/** How the image requests of one query ended, each counted once whether or not it was repeated. */
+/** The fingerprint `known` holds of an image, or else the one `ask` gives, kept from then on. */
+async function knownOr(
+  known: KnownImages,
+  image: ImageName,
+  ask: () => Promise<Fingerprint | null>
+): Promise<Fingerprint | null> {
+  const before = known.get(image);
+  if (before) return before;
+  const fingerprint = await ask();
+  if (fingerprint) known.keep(image, fingerprint);
+  return fingerprint;
+}
+
+/**
+ * How the image requests of one query ended, each counted once whether or not
+ * it was repeated. An image known from an earlier search counts as answered, as
+ * it was then: one that never arrives would otherwise look like an outage once
+ * all the others are known.
+ */
 export interface ImageRequests {
   /** Images the Doujin Provider sent, also when they are of no use, such as one too large to compare. */
   answered: number;
@@ -84,6 +108,7 @@ export interface ImageRequests {
 /** The images of galleries, each request counted in `requests`. Aborting `signal` cancels the requests underway and sends no other. */
 export function openGalleryImages(
   fingerprint: Fingerprinter,
+  store: FingerprintStore,
   signal?: AbortSignal
 ): (gallery: ComparedGallery, requests: ImageRequests) => GalleryImages {
   const fetchSlot = onceEach((_source: DoujinSource) =>
@@ -107,7 +132,10 @@ export function openGalleryImages(
     let outcome: keyof ImageRequests | undefined;
     const print = await fetched(source, async () => {
       outcome ??= "failed";
-      const answer = await fetchCover(url, signal, { cancelFetch: true });
+      const answer = await fetchCover(url, signal, {
+        cancelFetch: true,
+        keep: false,
+      });
       // An image too large or damaged was sent all the same: asking again on
       // another day brings nothing else.
       if (answer.ok || answer.reason === "too-large") outcome = "answered";
@@ -120,29 +148,53 @@ export function openGalleryImages(
   };
   return ({ source, galleryId, coverUrl }, requests) => {
     const provider = doujinProviders[source];
+    const images = once(() => store.gallery(source, galleryId));
+    const listed = once(async () => {
+      const pages = await fetched<SmallPage[] | NotOffered>(
+        source,
+        async () => provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
+      );
+      // A list that arrives is no image yet, so only its failure counts.
+      if (!pages) requests.failed++;
+      else if (pages !== "not-offered")
+        (await images()).countPages(pages.length);
+      return pages;
+    });
+    /** One image: known, or else fetched from the address `find` gives. */
+    const see = async (
+      name: ImageName,
+      find: () => Promise<string | null>
+    ): Promise<Fingerprint | null> => {
+      const known = await images();
+      if (known.get(name)) requests.answered++;
+      return knownOr(known, name, async () => {
+        const url = await find();
+        return url === null ? null : image(source, url, requests);
+      });
+    };
     return {
-      cover: once(async () =>
-        coverUrl
-          ? image(
-              source,
-              provider.smallCoverUrl?.(coverUrl) ?? coverUrl,
-              requests
-            )
-          : "not-offered"
-      ),
-      pages: once(async () => {
-        const pages = await fetched<SmallPage[] | NotOffered>(
-          source,
-          async () =>
-            provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
+      cover: once(async () => {
+        if (!coverUrl && !(await images()).get("cover")) return "not-offered";
+        return see("cover", async () =>
+          coverUrl ? (provider.smallCoverUrl?.(coverUrl) ?? coverUrl) : null
         );
-        // A list that arrives is no image yet, so only its failure counts.
-        if (!pages) requests.failed++;
-        if (!pages || pages === "not-offered") return pages;
+      }),
+      pages: once(async () => {
+        let count = (await images()).pageCount;
+        if (count === null) {
+          const pages = await listed();
+          if (!pages || pages === "not-offered") return pages;
+          count = pages.length;
+        }
         return {
-          count: pages.length,
+          count,
           page: onceEach((position) =>
-            image(source, pages[position].url, requests)
+            see(position, async () => {
+              // Listed only now when every page looked at before was known.
+              const pages = await listed();
+              if (!pages || pages === "not-offered") return null;
+              return pages.at(position)?.url ?? null;
+            })
           ),
         };
       }),
@@ -150,12 +202,27 @@ export function openGalleryImages(
   };
 }
 
+/** The sampled pages of an archive when all of them are known, so it need not be opened. */
+function knownSample(known: KnownImages): CopyPages | null {
+  if (known.pageCount === null) return null;
+  const sampled: CopyPages["sampled"] = [];
+  for (const position of sampledPositions(known.pageCount)) {
+    const fingerprint = known.get(position);
+    if (!fingerprint) return null;
+    sampled.push({ position, fingerprint });
+  }
+  return { count: known.pageCount, sampled };
+}
+
 /**
  * The images of Owned Copies, by archive path; each is read at most once per
- * search. Aborting `signal` reads no other.
+ * search, and not at all when an earlier one read it and the archive's change
+ * stamp (`stampOf`) is still the same. Aborting `signal` reads no other.
  */
 export function openCopyImages(
   fingerprint: Fingerprinter,
+  store: FingerprintStore,
+  stampOf: (archivePath: string) => string | undefined,
   signal?: AbortSignal
 ): (archivePath: string) => CopyImages {
   const archiveSlot = createSlots(ARCHIVES_AT_ONCE);
@@ -166,30 +233,40 @@ export function openCopyImages(
         return read();
       })
     );
-  return onceEach((archivePath) => ({
-    cover: once(() =>
-      reading(async () => {
-        const page = await readCoverImage(archivePath);
-        return page && fingerprint(page.data);
-      })
-    ),
-    sampledPages: once(() =>
-      reading(() =>
-        withPageImages(archivePath, async ({ count, read }) => {
-          const sampled: CopyPages["sampled"] = [];
-          // One after another, so one page is held in memory at a time.
-          for (const position of sampledPositions(count)) {
-            signal?.throwIfAborted();
-            sampled.push({
-              position,
-              fingerprint: await triedTwice(async () =>
-                fingerprint(await read(position))
-              ),
-            });
-          }
-          return { count, sampled };
-        })
-      )
-    ),
-  }));
+  return onceEach((archivePath) => {
+    const images = once(() => store.archive(archivePath, stampOf(archivePath)));
+    return {
+      cover: once(async () =>
+        knownOr(await images(), "cover", () =>
+          reading(async () => {
+            const page = await readCoverImage(archivePath);
+            return page && fingerprint(page.data);
+          })
+        )
+      ),
+      sampledPages: once(async () => {
+        const known = await images();
+        return (
+          knownSample(known) ??
+          reading(() =>
+            withPageImages(archivePath, async ({ count, read }) => {
+              known.countPages(count);
+              const sampled: CopyPages["sampled"] = [];
+              // One after another, so one page is held in memory at a time.
+              for (const position of sampledPositions(count)) {
+                signal?.throwIfAborted();
+                sampled.push({
+                  position,
+                  fingerprint: await knownOr(known, position, () =>
+                    triedTwice(async () => fingerprint(await read(position)))
+                  ),
+                });
+              }
+              return { count, sampled };
+            })
+          )
+        );
+      }),
+    };
+  });
 }
