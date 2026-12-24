@@ -731,6 +731,11 @@ list of finds. What to expect:
   images are sent nowhere. E-Hentai pages count against your image quota, so
   none are requested. If H-Tosho can't load its image decoder, the search runs
   without comparing images and the Task says so.
+- When covers or pages can't be fetched or read, the title matches are listed
+  all the same, and the Task says how many galleries could not be fully
+  compared. That is not a warning. If none of the images for an artist could be
+  fetched, the next search tries that artist's copies again instead of skipping
+  them for 30 days.
 
 E-Hentai/ExHentai has rules of its own:
 

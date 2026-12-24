@@ -86,6 +86,23 @@ describe("fetchCover", () => {
     );
 
     assert.ok(!result.ok);
+    assert.equal(result.reason, "too-large");
+  });
+
+  it("doesn't take a body that broke off for one over the size cap", async () => {
+    globalThis.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start: (controller) => controller.error(new Error("socket closed")),
+        }),
+        { headers: { "Content-Type": "image/jpeg" } }
+      );
+
+    const result = await fetchCover(
+      "https://t3.nhentai.net/galleries/334/cover.jpg"
+    );
+
+    assert.ok(!result.ok);
     assert.equal(result.reason, "unavailable");
   });
 
