@@ -63,11 +63,11 @@ One gallery the user already has: a single archive in the library or output fold
 _Avoid_: Owned gallery, owned series, library entry
 
 **Better Edition**:
-A gallery on a **Doujin Provider** that is marked uncensored or decensored and is the same work, by the same artist, in the same language, as an **Owned Copy** that is censored or not marked either way. It is judged from titles, tags and page counts, never from the images, and it never replaces the Owned Copy on its own.
+A gallery on a **Doujin Provider** that is marked uncensored or decensored and is the same work, by the same artist, in the same language, as an **Owned Copy** that is censored or not marked either way. It is judged from titles, tags and page counts; a **Better Edition Search** also compares covers and says whether they match. It never replaces the Owned Copy on its own.
 _Avoid_: Uncensored version, upgrade, duplicate (a Better Edition is not a duplicate)
 
 **Better Edition Search**:
-A search H-Tosho runs on the **Doujin Providers**, starting from the **Owned Copies** in a chosen series or library, to list their **Better Editions**. It only lists what it finds; the user decides what to download. It runs as a **Task**.
+A search H-Tosho runs on the **Doujin Providers**, starting from the **Owned Copies** in a chosen series or library, to list their **Better Editions**, each with what its match rests on: **Cover matches** or **Title match only**. It only lists what it finds; the user decides what to download. It runs as a **Task**.
 _Avoid_: Uncensored search, edition sweep, upgrade scan
 
 **Field Policy**:

@@ -301,6 +301,12 @@ export interface DoujinProvider {
     opts?: DoujinSearchOptions,
     signal?: AbortSignal
   ): Promise<SearchChunk<DoujinSearchResult>>;
+  /**
+   * The address of a small rendition of a cover this Doujin Provider listed,
+   * for comparing covers without fetching full-size ones; null when it has
+   * none. Without it, the listed cover is small already.
+   */
+  smallCoverUrl?(coverUrl: string): string | null;
   /** Optional full-count paging without hydrating the entire catalog match. */
   searchPage?(
     query: string,

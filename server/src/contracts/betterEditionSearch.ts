@@ -9,8 +9,10 @@ import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import { doujinProviderDescriptors } from "./doujinProviders/index.js";
 import {
   arrayOf,
+  isBoolean,
   isNonNegativeInteger,
   isNumber,
+  isOneOf,
   isPositiveId,
   isRecord,
   isString,
@@ -22,14 +24,36 @@ import {
 } from "./guards.js";
 
 /**
- * An Owned Copy a gallery improves on, as the Better Edition check reports it
- * and a find stores it; `path` is its archive, when it has one.
+ * An Owned Copy a gallery improves on, as the Better Edition check reports it;
+ * `path` is its archive, when it has one.
  */
 export interface OwnedCopyRef {
   title: string;
   path?: string;
   source: string;
   galleryId: string;
+}
+
+/**
+ * What a find's match with an Owned Copy rests on besides its artist and
+ * language: their covers match, or only the titles do.
+ */
+export const EDITION_MATCHES = ["cover", "title"] as const;
+export type EditionMatch = (typeof EDITION_MATCHES)[number];
+
+/** How a find's card states what its match rests on. */
+export const EDITION_MATCH_LABELS: Record<EditionMatch, string> = {
+  cover: "Cover matches",
+  title: "Title match only",
+};
+
+/**
+ * An Owned Copy a stored find improves on, with the evidence for it. Evidence
+ * is optional: a find stored before images were compared has none until a
+ * search sees it again.
+ */
+export interface ImprovedCopy extends OwnedCopyRef {
+  match?: EditionMatch;
 }
 
 /** A stored find: a gallery that is a Better Edition of Owned Copies. */
@@ -46,8 +70,8 @@ export interface BetterEditionFind {
   url: string | null;
   /** ISO 8601 time of the search that first found the gallery. */
   foundAt: string;
-  /** The Owned Copies the gallery improves on, as the Better Edition check reported them. */
-  ownedCopies: OwnedCopyRef[];
+  /** The Owned Copies the gallery improves on, in the order the Better Edition check reported them. */
+  ownedCopies: ImprovedCopy[];
 }
 
 /**
@@ -70,12 +94,16 @@ export interface BetterEditionFindPage {
   total: number;
 }
 
-export const isOwnedCopyRefs: Guard<OwnedCopyRef[]> = arrayOf(
+const isEditionMatch: Guard<EditionMatch> = (value): value is EditionMatch =>
+  isOneOf(EDITION_MATCHES, value);
+
+export const isImprovedCopies: Guard<ImprovedCopy[]> = arrayOf(
   objectOf({
     title: isString,
     source: isString,
     galleryId: isString,
     path: optional(isString),
+    match: optional(isEditionMatch),
   })
 );
 
@@ -91,7 +119,7 @@ export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
       coverUrl: nullable(isString),
       url: nullable(isString),
       foundAt: isString,
-      ownedCopies: isOwnedCopyRefs,
+      ownedCopies: isImprovedCopies,
     })
   ),
   total: isNonNegativeInteger,
@@ -219,6 +247,11 @@ export interface BetterEditionSearchSummary {
    * one the Tasks page does not read as Needs attention.
    */
   skipped?: BetterEditionSearchSkip[];
+  /**
+   * Set when the image decoder could not be loaded, so every match rests on
+   * metadata alone. Not a key the Tasks page reads as Needs attention.
+   */
+  imagesNotCompared?: boolean;
   /** Galleries stored as finds for the first time by this search. */
   newFinds: number;
   /** Owned Copies in scope that were not searched for lack of title or artist metadata. */
@@ -241,6 +274,7 @@ const isSummary: Guard<BetterEditionSearchSummary> = objectOf({
   skipped: optional(
     arrayOf(objectOf({ source: isDoujinSource, reason: isString }))
   ),
+  imagesNotCompared: optional(isBoolean),
   newFinds: isNonNegativeInteger,
   missingMetadata: isNonNegativeInteger,
 });
@@ -308,12 +342,17 @@ export function describeLimitReached(
   return `${name(source)} has more than ${BETTER_EDITION_RESULT_LIMIT} results for ${artists.join(", ")}; only the first ${BETTER_EDITION_RESULT_LIMIT} were read`;
 }
 
+/** How a search says that it could not compare images. */
+export const IMAGES_NOT_COMPARED =
+  "Covers were not compared, because H-Tosho could not load its image decoder";
+
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
 ): string[] {
   const lines = summary.providers.map(describeArtistsSearched);
   lines.push(...(summary.skipped ?? []).map(describeLaneSkip));
+  if (summary.imagesNotCompared) lines.push(IMAGES_NOT_COMPARED);
   lines.push(newFindsLabel(summary.newFinds));
   if (summary.missingMetadata > 0)
     lines.push(

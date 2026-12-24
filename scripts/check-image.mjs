@@ -8,7 +8,9 @@
  * The image runs once on an empty data volume and once on one that the
  * previous release's image created and added an account to. Each run must answer
  * the sign-in status request and then stop cleanly; otherwise its server log is
- * printed. Uses only Node.js built-ins and the docker command.
+ * printed. The first run must also load the image decoder and read every format
+ * covers come in, because the server itself starts without it. Uses only
+ * Node.js built-ins and the docker command.
  */
 
 import { execFile } from "node:child_process";
@@ -72,6 +74,33 @@ async function checkSignInStatus(container, hasAccount) {
     throw new Error(
       `expected setupRequired=${!hasAccount}, got ${JSON.stringify(status)}`
     );
+}
+
+/**
+ * Load `sharp` as the server does, from its folder, and read back a generated
+ * picture in each format.
+ */
+const DECODER_CHECK = `
+  import sharp from "sharp";
+  const create = { width: 64, height: 48, channels: 3, background: "teal" };
+  for (const format of ["jpeg", "png", "webp", "avif", "gif"]) {
+    const encoded = await sharp({ create }).toFormat(format).toBuffer();
+    const { info } = await sharp(encoded).raw().toBuffer({ resolveWithObject: true });
+    if (info.width !== 64 || info.height !== 48)
+      throw new Error("sharp misread a " + format + " picture");
+  }
+  console.log("sharp " + sharp.versions.sharp + ", libvips " + sharp.versions.vips);
+`;
+async function checkImageDecoder(container) {
+  const versions = await docker(
+    "exec",
+    container,
+    "node",
+    "--input-type=module",
+    "--eval",
+    DECODER_CHECK
+  );
+  console.log(`[check-image] image decoder: ${versions}`);
 }
 
 /** Start an image on a data volume, use it, and check that it stops cleanly. */
@@ -145,7 +174,10 @@ const checkNewInstall = ({ image, platform }) =>
       image,
       platform,
       volume,
-      use: (container) => checkSignInStatus(container, false),
+      use: async (container) => {
+        await checkSignInStatus(container, false);
+        await checkImageDecoder(container);
+      },
     })
   );
 

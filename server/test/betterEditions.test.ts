@@ -310,6 +310,34 @@ test("a decensored upload on the same source improves on an owned download", asy
   assert.equal(plain.matches[0].betterEdition, undefined);
 });
 
+test("Following checks and Discover badges compare no images", async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    requests.push(input instanceof Request ? input.url : String(input));
+    return new Response("missing", { status: 404 });
+  });
+  archive("Lantern.cbz", "The Lantern Keeper [English]");
+  addWatchedSearch("nhentai", 'artist:"sample artist"');
+  await checkWatchedSearches(() => {});
+  const found = {
+    source: "nhentai" as const,
+    galleryId: "50",
+    title: "The Lantern Keeper [English] [Decensored]",
+    artists: ["Sample Artist"],
+    language: "English",
+    pageCount: 2,
+    tags: ["uncensored"],
+    coverUrl: "https://t1.nhentai.net/galleries/50/thumb.webp",
+  };
+  results = [found];
+
+  assert.equal((await checkWatchedSearches(() => {})).betterEditions, 1);
+  const [report] = (await lookupLibraryMatches([found])).reports;
+
+  assert.equal(report.matches[0].betterEdition, true);
+  assert.deepEqual(requests, []);
+});
+
 test("Following records better-edition finds for Home and the feed", async () => {
   archive("Lantern.cbz", "The Lantern Keeper [English]");
   addWatchedSearch("nhentai", 'artist:"sample artist"');

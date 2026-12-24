@@ -402,10 +402,11 @@ editions are counted on Home and called out in Discord notifications. To look
 for better editions of what you already own, see
 [Find better editions](#find-better-editions).
 
-These are metadata matches, not image comparisons. Known differences in language
-or page count stay separate; missing metadata, unrelated source title variants,
-and archives without usable ComicInfo may prevent a match. Detection metadata
-persists independently of cleared download history.
+These are metadata matches, not image comparisons; only a Better Edition Search
+compares covers. Known differences in language or page count stay separate;
+missing metadata, unrelated source title variants, and archives without usable
+ComicInfo may prevent a match. Detection metadata persists independently of
+cleared download history.
 
 ### Edit metadata or merge series
 
@@ -722,8 +723,11 @@ list of finds. What to expect:
   running, or while Kavita cannot be reached, the buttons are disabled and
   say why. Better editions already found stay listed and can still be
   downloaded, dismissed and restored.
-- These are metadata matches, not image comparisons, and a source is only
-  asked about galleries it marks as uncensored.
+- A gallery is found by its title, artist, language and page count, and a
+  source is only asked about galleries it marks as uncensored. The search then
+  compares each find's cover with the cover of your copy, on your server: your
+  images are sent nowhere. If H-Tosho can't load its image decoder, the search
+  runs without comparing covers and the Task says so.
 
 E-Hentai/ExHentai has rules of its own:
 
@@ -748,7 +752,19 @@ E-Hentai/ExHentai has rules of its own:
   sites choose **Search everything again**.
 
 What a search finds is listed in the **Better editions** tab until you act on
-it. Each card names the gallery of yours it improves on (**Improves on**).
+it. Each card names the gallery of yours it improves on (**Improves on**) and
+says what the match rests on:
+
+- **Cover matches**: the two covers show the same picture, even if one is
+  resized or compressed more.
+- **Title match only**: the covers differ, or one of them could not be read.
+  It can still be the same work with a new cover, so check it before you
+  download.
+
+When a find improves on several of your galleries, this is about the one the
+card names. Finds from before H-Tosho compared covers say neither until a
+search finds them again; **Search everything again** does that at once.
+
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the
 gallery is downloaded it leaves the list. The same edition is often found on

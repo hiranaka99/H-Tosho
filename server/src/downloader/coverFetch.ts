@@ -8,6 +8,7 @@ import { mapLimit, readBodyWithCap } from "../lib/http.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   HITOMI_CDN,
+  HITOMI_IMAGE_HOST,
   refreshHitomiImageUrl,
   routeHitomiImageUrl,
 } from "./hitomi.js";
@@ -237,8 +238,6 @@ function setCached(key: string, file: string, media: Media): void {
   cacheBytes += buf.length;
 }
 
-/** Hitomi image CDN hosts (`a1.`, `w2.`, `3.`, …) — not thumbnail hosts like `tn.`. */
-const HITOMI_IMAGE_HOST = /^[aw]?\d*\.gold-usergeneratedcontent\.net$/i;
 const HITOMI_IMAGE_PATH = /\/([0-9a-f]{64})\.([a-z0-9]{2,5})$/i;
 
 /**
@@ -575,13 +574,19 @@ function hopHeaders(hostname: string): Record<string, string> {
  * allowlist (a redirect from an allowed CDN to an internal host must not be
  * followed). Throws on disallowed targets or when the hop budget is exceeded.
  */
-async function fetchWithValidatedRedirects(start: URL): Promise<Response> {
+async function fetchWithValidatedRedirects(
+  start: URL,
+  signal: AbortSignal
+): Promise<Response> {
   let current = start;
   for (let hop = 0; ; hop++) {
     const res = await fetch(current, {
       headers: hopHeaders(current.hostname),
       redirect: "manual",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      ]),
     });
     if (res.status >= 300 && res.status < 400) {
       discardBody(res);
@@ -611,6 +616,11 @@ async function fetchWithValidatedRedirects(start: URL): Promise<Response> {
 /** Release an unread response body so undici can reuse the connection. */
 function discardBody(res: Response): void {
   void res.body?.cancel().catch(() => undefined);
+}
+
+export interface FetchCoverOptions {
+  /** Aborting the signal cancels the fetch, once nobody else waits for the image. */
+  cancelFetch?: boolean;
 }
 
 type MediaResult = ({ ok: true } & Media) | { ok: false; error: string };
@@ -652,21 +662,23 @@ function routedSource(parsed: URL): URL {
 
 /**
  * Resolve one proxy target through the memory → disk → upstream layers.
- * Concurrent requests share one load. Only an E-Hentai page can be cancelled:
+ * Concurrent requests share one load. An E-Hentai page can always be cancelled:
  * it waits its turn on the shared request gate, so once nobody waits for it
  * any more it must not hold up the page being looked at. Any other image is
- * fetched to the end and cached.
+ * fetched to the end and cached, unless its caller asks for `cancelFetch`.
  */
 async function loadMedia(
   target: string,
   parsed: URL,
-  requestSignal?: AbortSignal
+  requestSignal?: AbortSignal,
+  { cancelFetch = false }: FetchCoverOptions = {}
 ): Promise<MediaResult> {
   const key = mediaCacheKey(target, parsed);
   const cached = getCached(key);
   if (cached) return { ok: true, ...cached };
 
-  const signal = isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
+  const signal =
+    cancelFetch || isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
   if (signal?.aborted) return { ok: false, error: "Request cancelled" };
   let entry = inflight.get(key);
   if (!entry) {
@@ -744,7 +756,7 @@ async function loadMediaUncached(
   const source = routedSource(parsed);
   let res: Response;
   try {
-    res = await fetchWithValidatedRedirects(source);
+    res = await fetchWithValidatedRedirects(source, signal);
     if (!res.ok && source.hostname.endsWith(`.${HITOMI_CDN}`)) {
       let refreshed: string | null = null;
       try {
@@ -763,7 +775,7 @@ async function loadMediaUncached(
         }
         if (isAllowedHost(next.hostname)) {
           discardBody(res);
-          res = await fetchWithValidatedRedirects(next);
+          res = await fetchWithValidatedRedirects(next, signal);
         }
       }
     }
@@ -827,16 +839,18 @@ export type CoverFetchResult =
  * Referer, validated redirects, the size cap, the upstream timeout and image
  * sniffing. Served through the same memory and disk caches as `/media`. A
  * success always carries a safe raster content type. Aborting `signal` drops
- * an E-Hentai page still waiting its turn (see `loadMedia`).
+ * an E-Hentai page still waiting its turn, and any other fetch only with
+ * `cancelFetch` (see `loadMedia`).
  */
 export async function fetchCover(
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: FetchCoverOptions
 ): Promise<CoverFetchResult> {
   const parsed = validTarget(url);
   if (!parsed)
     return { ok: false, reason: "not-allowed", error: "Invalid media URL" };
-  const result = await loadMedia(url, parsed, signal);
+  const result = await loadMedia(url, parsed, signal, options);
   if (!result.ok)
     return { ok: false, reason: "unavailable", error: result.error };
   // Re-checked on every result: disk-cache entries written by older builds

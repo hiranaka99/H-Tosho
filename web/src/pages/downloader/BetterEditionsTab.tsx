@@ -2,7 +2,10 @@ import * as React from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { EyeOff, Sparkles } from "lucide-react";
-import type { BetterEditionFindView } from "../../../../server/src/contracts/betterEditionSearch";
+import {
+  EDITION_MATCH_LABELS,
+  type BetterEditionFindView,
+} from "../../../../server/src/contracts/betterEditionSearch";
 import {
   betterEditionFinds,
   betterEditionSearchStatus,
@@ -129,22 +132,26 @@ export function BetterEditionsTab({
     setPage(pageCount);
   const cards = React.useMemo(
     () =>
-      (finds.data?.items ?? []).map((find) => ({
-        key: `${find.source}:${find.galleryId}`,
-        item: {
-          source: find.source,
-          galleryId: find.galleryId,
-          title: find.title,
-          coverUrl: find.coverUrl,
-          tags: [],
-          artists: find.artists,
-          language: find.language,
-          pageCount: find.pageCount,
-          // The gallery's own link is what gets downloaded.
-          ...(find.url ? { url: find.url } : {}),
-        } satisfies DoujinSearchResult,
-        improvesOn: find.ownedCopies.map((copy) => copy.title),
-      })),
+      (finds.data?.items ?? []).map((find) => {
+        const match = find.ownedCopies.at(0)?.match;
+        return {
+          key: `${find.source}:${find.galleryId}`,
+          item: {
+            source: find.source,
+            galleryId: find.galleryId,
+            title: find.title,
+            coverUrl: find.coverUrl,
+            tags: [],
+            artists: find.artists,
+            language: find.language,
+            pageCount: find.pageCount,
+            // The gallery's own link is what gets downloaded.
+            ...(find.url ? { url: find.url } : {}),
+          } satisfies DoujinSearchResult,
+          improvesOn: find.ownedCopies.map((copy) => copy.title),
+          matchEvidence: match && EDITION_MATCH_LABELS[match],
+        };
+      }),
     [finds.data]
   );
   const initial = search.data ?? null;
@@ -186,7 +193,7 @@ export function BetterEditionsTab({
               : `${total} better ${total === 1 ? "edition" : "editions"} waiting`}
           </h2>
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {cards.map(({ key, item, improvesOn }, index) => (
+            {cards.map(({ key, item, improvesOn, matchEvidence }, index) => (
               <div
                 key={key}
                 data-better-edition-find
@@ -202,6 +209,7 @@ export function BetterEditionsTab({
                   ownership={BETTER_EDITION}
                   display="discovery"
                   improvesOn={improvesOn}
+                  matchEvidence={matchEvidence}
                   review={{
                     state: changing.has(key)
                       ? "pending"
