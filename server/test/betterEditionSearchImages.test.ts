@@ -1233,6 +1233,8 @@ test("an image that never arrives doesn't make a query repeat once the others ar
       gallery("nhentai", `60${index}`, { coverUrl })
     );
   await run({ scope: libraryScope([1]) });
+  // The memory of that search has lapsed, so the next one asks again.
+  getDb().delete(schema.betterEditionSearched).run();
   const again = await searchAgain();
   assert.deepEqual(again.images, [covers[1], covers[1]]);
   queries.nhentai = 0;
