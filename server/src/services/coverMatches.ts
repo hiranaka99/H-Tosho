@@ -17,11 +17,13 @@ import type { ImageVerdict } from "./imageComparison.js";
 import { compareLengths } from "./pageSampling.js";
 
 /**
- * The Doujin Providers whose galleries are found by their cover. On the others
- * a find still needs a matching title: the thresholds were not tested there.
+ * The Doujin Providers whose galleries are found by their cover. Test the
+ * thresholds on a new one before adding it (the ADR says how): without it, a
+ * find there needs a matching title.
  */
 const FOUND_BY_COVER: ReadonlySet<DoujinSource> = new Set([
   "hitomi",
+  "nhentai",
   "ehentai",
 ]);
 

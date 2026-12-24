@@ -629,7 +629,8 @@ export interface FetchCoverOptions {
 }
 
 type MediaResult =
-  ({ ok: true } & Media) | { ok: false; error: string; tooLarge?: true };
+  | ({ ok: true } & Media)
+  | { ok: false; error: string; tooLarge?: true; rateLimited?: boolean };
 
 /** Parse and allowlist-check a proxy target; null when it must not be fetched. */
 function validTarget(target: string | null): URL | null {
@@ -796,6 +797,7 @@ async function loadMediaUncached(
     return {
       ok: false,
       error: `Upstream returned HTTP ${res.status}`,
+      rateLimited: res.status === 429,
     };
   }
 
@@ -845,8 +847,9 @@ export type CoverFetchResult =
       /**
        * `not-allowed`: the URL is never fetched (bad URL, host or path).
        * `too-large`: the image is over the size cap, and will be next time.
+       * `rate-limited`: the host had too many requests; ask less often.
        */
-      reason: "not-allowed" | "too-large" | "unavailable";
+      reason: "not-allowed" | "too-large" | "rate-limited" | "unavailable";
       error: string;
     };
 
@@ -870,7 +873,11 @@ export async function fetchCover(
   if (!result.ok)
     return {
       ok: false,
-      reason: result.tooLarge ? "too-large" : "unavailable",
+      reason: result.tooLarge
+        ? "too-large"
+        : result.rateLimited
+          ? "rate-limited"
+          : "unavailable",
       error: result.error,
     };
   // Re-checked on every result: disk-cache entries written by older builds

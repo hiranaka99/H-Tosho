@@ -43,8 +43,11 @@ const { doujinProviders } = await import("../src/downloader/providers.js");
 const { saveEhentaiAccount, getAccountRevision, removeEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
 const { coverCacheSettled } = await import("../src/downloader/coverFetch.js");
+const { nhentaiRateLimits } = await import("../src/downloader/nhentai.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
+nhentaiRateLimits.intervalMs.image = 0;
+nhentaiRateLimits.minAnyGapMs = 0;
 
 const SERIES_ID = 42;
 const originalProviders = { ...doujinProviders };
@@ -66,7 +69,7 @@ let images: Map<
 >;
 /** Every image request, in order, with the Referer it carried. */
 let requested: { url: string; referer: string | null }[];
-/** The small pages stand-in Hitomi lists, by gallery ID; it fails for any other gallery. */
+/** The small pages stand-in Hitomi and nHentai list, by gallery ID; they fail for any other gallery. */
 let smallPages: Map<string, SmallPage[]>;
 /** The galleries whose pages were asked for, in order. */
 let pagesAsked: string[];
@@ -169,10 +172,11 @@ function timesRead(pages: readonly Buffer[]): number[] {
 const seeds = (from: number, count: number) =>
   Array.from({ length: count }, (_, index) => from + index);
 
-/** Have Hitomi list small pages for a gallery, showing the pictures of these seeds. Returns their addresses. */
+/** Have the Doujin Provider list small pages for a gallery, showing the pictures of these seeds. Returns their addresses. */
 async function listPages(
   galleryId: string,
-  shown: readonly number[]
+  shown: readonly number[],
+  address = () => hitomiCover().small
 ): Promise<string[]> {
   const files = await pictures(shown, smallPictures, {
     format: "webp",
@@ -180,7 +184,7 @@ async function listPages(
     width: 100,
   });
   const urls = files.map((bytes) => {
-    const url = hitomiCover().small;
+    const url = address();
     images.set(url, bytes);
     return url;
   });
@@ -193,6 +197,7 @@ async function listPages(
 
 const nhentaiCover = () =>
   `https://t1.nhentai.net/galleries/${++nextCover}/thumb.webp`;
+const ehentaiCover = () => `https://ehgt.org/w/01/${++nextCover}.webp`;
 
 const run = (
   options: Partial<Parameters<typeof runBetterEditionSearch>[0]> = {}
@@ -305,12 +310,13 @@ beforeEach(() => {
         return { items, total: items.length };
       },
     };
-  doujinProviders.hitomi.getSmallPages = async (galleryId) => {
-    pagesAsked.push(galleryId);
-    const pages = smallPages.get(galleryId);
-    if (!pages) throw new Error("Hitomi did not answer");
-    return pages;
-  };
+  for (const source of ["hitomi", "nhentai"] as const)
+    doujinProviders[source].getSmallPages = async (galleryId) => {
+      pagesAsked.push(galleryId);
+      const pages = smallPages.get(galleryId);
+      if (!pages) throw new Error(`${source} did not answer`);
+      return pages;
+    };
   invalidateDuplicateLibrary();
 });
 afterEach(async () => {
@@ -428,7 +434,10 @@ test("each Owned Copy a find improves on has its own evidence, and its archive i
 
 test("a cover that fails once is fetched again, and one that keeps failing leaves the title match without opening an archive", async () => {
   archive("lantern.cbz", await picture(1));
-  archive("harbour.cbz", await picture(2), { title: "The Harbour Light" });
+  archive("harbour.cbz", await picture(2), {
+    title: "The Harbour Light",
+    artist: "Artist Two",
+  });
   const flaky = nhentaiCover();
   const missing = nhentaiCover();
   const bytes = new Uint8Array(await picture(1, { format: "webp" }));
@@ -439,16 +448,21 @@ test("a cover that fails once is fetched again, and one that keeps failing leave
     failed = true;
     return new Response("busy", { status: 503 });
   });
-  answers.nhentai = () => {
-    opened = [];
-    return [
-      gallery("nhentai", "601", { coverUrl: flaky }),
-      gallery("nhentai", "602", {
-        title: "The Harbour Light [Uncensored]",
-        coverUrl: missing,
-      }),
-      gallery("nhentai", "603", { coverUrl: undefined }),
-    ];
+  answers.nhentai = (query) => {
+    // The library scan has read every archive by now.
+    if (queries.nhentai === 1) opened = [];
+    return query.includes("Artist Two")
+      ? [
+          gallery("nhentai", "602", {
+            title: "The Harbour Light [Uncensored]",
+            artists: ["Artist Two"],
+            coverUrl: missing,
+          }),
+        ]
+      : [
+          gallery("nhentai", "601", { coverUrl: flaky }),
+          gallery("nhentai", "603", { coverUrl: undefined }),
+        ];
   };
 
   const summary = await run();
@@ -1167,19 +1181,24 @@ test("galleries whose images failed are counted once each, and not where the ima
     covers[0],
     { ...covers[1], coverUrl: hitomiCover().coverUrl },
   ];
-  const differs = nhentaiCover();
+  saveEhentaiAccount({
+    site: "e-hentai",
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  const differs = ehentaiCover();
   images.set(differs, await picture(2, { format: "webp" }));
-  // nHentai lists no pages here: a cover that differs is all there is to compare.
-  answers.nhentai = () => [
-    gallery("nhentai", "601", { coverUrl: differs }),
-    gallery("nhentai", "602", { coverUrl: nhentaiCover() }),
-    gallery("nhentai", "603", { coverUrl: undefined }),
+  // E-Hentai lists no pages: a cover that differs is all there is to compare.
+  answers.ehentai = () => [
+    gallery("ehentai", "701-abcdef0123", { coverUrl: differs }),
+    gallery("ehentai", "702-abcdef0123", { coverUrl: ehentaiCover() }),
+    gallery("ehentai", "703-abcdef0123", { coverUrl: undefined }),
   ];
 
   const summary = await run();
 
   assert.equal(summary.newFinds, 5);
-  // hitomi:501 and nhentai:602.
+  // hitomi:501 and ehentai:702.
   assert.equal(summary.galleriesNotCompared, 2);
   assert.equal(hasWarnings(summary), false);
 });
@@ -1731,20 +1750,18 @@ async function listCover(url: string, seed: number): Promise<string> {
   return url;
 }
 
-test("under another title, E-Hentai galleries are found by cover and page count alone, and nHentai's are not", async () => {
+test("under another title, E-Hentai galleries are found by cover and page count alone", async () => {
   saveEhentaiAccount({
     site: "e-hentai",
     session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
     expectedRevision: getAccountRevision(),
   });
   archive("lantern.cbz", await picture(1));
-  const ehentai = (seed: number) =>
-    listCover(`https://ehgt.org/w/01/${++nextCover}.webp`, seed);
-  const same = await ehentai(1);
-  const shorter = await ehentai(1);
-  const other = await ehentai(2);
+  const same = await listCover(ehentaiCover(), 1);
+  const shorter = await listCover(ehentaiCover(), 1);
+  const other = await listCover(ehentaiCover(), 2);
   // Without pages to look at, a much longer gallery can't be confirmed.
-  const longer = await ehentai(1);
+  const longer = await listCover(ehentaiCover(), 1);
   const results = [
     gallery("ehentai", "701-abcdef0123", { ...RETITLED, coverUrl: same }),
     gallery("ehentai", "702-abcdef0123", {
@@ -1760,10 +1777,6 @@ test("under another title, E-Hentai galleries are found by cover and page count 
     }),
   ];
   answers.ehentai = () => results;
-  const nhentai = await listCover(nhentaiCover(), 1);
-  answers.nhentai = () => [
-    gallery("nhentai", "601", { ...RETITLED, coverUrl: nhentai }),
-  ];
 
   await run();
 
@@ -1780,6 +1793,64 @@ test("under another title, E-Hentai galleries are found by cover and page count 
     requested.map(({ url }) => url).toSorted(),
     [same, shorter, other].toSorted()
   );
+});
+
+test("nHentai galleries are told by their cover and pages as Hitomi's are, whether or not the title matches", async () => {
+  archive("lantern.cbz", await picture(1), {
+    inside: await pictures(seeds(101, 19)),
+  });
+  const same = seeds(100, 20);
+  const other = seeds(200, 20);
+  const galleries: Record<
+    string,
+    { cover: number; pages: number[] | null; retitled?: true }
+  > = {
+    "601": { cover: 1, pages: null },
+    "602": { cover: 2, pages: same },
+    "603": { cover: 2, pages: other },
+    "604": { cover: 2, pages: null },
+    "605": { cover: 1, pages: same, retitled: true },
+    "606": { cover: 1, pages: other, retitled: true },
+    "607": { cover: 1, pages: null, retitled: true },
+    "608": { cover: 2, pages: same, retitled: true },
+    // Much longer, with the copy's pages at its end.
+    "609": { cover: 1, pages: [...seeds(300, 40), ...same], retitled: true },
+  };
+  const results: DoujinSearchResult[] = [];
+  for (const [id, { cover, pages, retitled }] of Object.entries(galleries)) {
+    if (pages) await listPages(id, pages, nhentaiCover);
+    results.push(
+      gallery("nhentai", id, {
+        ...(retitled ? RETITLED : {}),
+        coverUrl: await listCover(nhentaiCover(), cover),
+        pageCount: pages?.length ?? 20,
+      })
+    );
+  }
+  answers.nhentai = () => results;
+
+  const summary = await run();
+
+  assert.deepEqual(await evidence(), {
+    "nhentai:601": ["cover"],
+    "nhentai:602": ["pages"],
+    "nhentai:603": ["pages-different"],
+    "nhentai:604": ["title"],
+    "nhentai:605": ["pages"],
+    "nhentai:609": ["pages"],
+  });
+  // Details cost a request each: none where the cover alone settles it.
+  assert.deepEqual([...new Set(pagesAsked)].toSorted(), [
+    "602",
+    "603",
+    "604",
+    "605",
+    "606",
+    "607",
+    "609",
+  ]);
+  // Pages that could not be listed, which is not the same as none offered.
+  assert.equal(summary.galleriesNotCompared, 2);
 });
 
 test("a gallery under another title needs the copy's artist and language, a label that marks it uncensored, and a cover that shows something", async () => {

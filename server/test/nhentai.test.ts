@@ -385,6 +385,72 @@ test("suggest uses the official POST /api/v2/tags/search first when an API key i
   assert.equal(out[0].filter, 'artist:"artist a"');
 });
 
+/** A page as a gallery's details list it. */
+const listedPage = (number: number, size: object = {}) => ({
+  number,
+  path: `galleries/m123/${number}.jpg`,
+  // Not derivable from the path: the address must be used as it is listed.
+  thumbnail: `galleries/m123/${number}t.jpg.webp`,
+  ...size,
+});
+
+test("a gallery's small pages are the thumbnails its details list, in page order and with the page sizes nHentai states", async () => {
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    if (url.endsWith("/api/v2/galleries/123"))
+      return jsonResponse({
+        ...(galleryDetailPayload() as object),
+        num_pages: 3,
+        pages: [
+          listedPage(2, { width: 2560, height: 1810 }),
+          listedPage(1, { width: 1280, height: 1810 }),
+          listedPage(3, { width: 0, height: "1810" }),
+        ],
+      });
+    return jsonResponse({}, 404);
+  };
+
+  assert.deepEqual(await nhentaiProvider.getSmallPages!("123"), [
+    {
+      url: "https://t1.nhentai.net/galleries/m123/1t.jpg.webp",
+      width: 1280,
+      height: 1810,
+    },
+    {
+      url: "https://t1.nhentai.net/galleries/m123/2t.jpg.webp",
+      width: 2560,
+      height: 1810,
+    },
+    { url: "https://t1.nhentai.net/galleries/m123/3t.jpg.webp" },
+  ]);
+  assert.equal(
+    requests.filter(({ url }) => url.includes("/galleries/")).length,
+    1
+  );
+});
+
+test("a gallery whose page thumbnails are not all listed gives no small pages, rather than guessed or shifted ones", async () => {
+  let pages: object[] = [];
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    return jsonResponse({
+      ...(galleryDetailPayload() as object),
+      num_pages: 2,
+      pages,
+    });
+  };
+  for (pages of [
+    [],
+    [listedPage(1), { number: 2, path: "galleries/m123/2.jpg" }],
+    [listedPage(1), listedPage(3)],
+    [listedPage(1)],
+  ])
+    await assert.rejects(
+      nhentaiProvider.getSmallPages!("123"),
+      /page thumbnails/
+    );
+});
+
 test("page URLs use the first image server with same-quality alternates as fallbacks", async () => {
   handler = (url) => {
     if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);

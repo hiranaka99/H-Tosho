@@ -1239,13 +1239,22 @@ behaviour is documented in the [README](../README.md) and the
       cover's address is the listed one, or the smaller one the adapter's
       optional `smallCoverUrl()` gives. The pages' come from the adapter's
       optional `getSmallPages(galleryId, signal)`, one request that also gives
-      page sizes where the source states them. Hitomi alone has both
-      (`webpsmallsmalltn` thumbnails). A Doujin Provider without
+      page sizes where the source states them. Hitomi has both
+      (`webpsmallsmalltn` thumbnails). nHentai has only the latter: a gallery's
+      details list a thumbnail and a size for every page, and cost a request in
+      its throttle, so they are asked for only once a page check needs them.
+      Their addresses are used exactly as listed, because nHentai bans clients
+      that guess them. A Doujin Provider without
       `getSmallPages()` is asked for no page: E-Hentai's count against the
       account's image quota. An archive's cover is read with
       `readCoverImage()` and its sampled pages with `withPageImages()`, each
       once per search, two archives at a time, and only once the gallery's side
-      is known.
+      is known. An adapter whose image server refuses too many requests gives an
+      `imageLimit`, which each image compared waits for. nHentai's is a class of
+      the adapter's own throttle (`nhentaiRateLimits.intervalMs.image`, about
+      two a second), and after an HTTP 429 (`rate-limited` from `fetchCover()`)
+      no image is asked for there for 15 minutes (`imagePauseMs`). Covers and
+      previews a page shows don't wait for it.
     - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
       and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
       by their bytes, whatever they are called, so SVG never reaches the
@@ -1286,6 +1295,33 @@ behaviour is documented in the [README](../README.md) and the
     sharp's are in ADR 0002. Images never overrule a title match, except to
     show that the work is already owned uncensored.
 
+    They were measured on Hitomi, and tested unchanged on nHentai on 2026-12-24,
+    before it was compared by pages or found by cover: covers match within 8 of
+    64 bits, pages within 10 of 64 and 70 of 256. The sample was 7 random pages
+    of nHentai's uncensored English results (175 galleries) and the newest 100
+    English galleries, or all there were, of each of 30 of their artists (1,257
+    in all), without galleries tagged as depicting minors. Every uncensored
+    gallery was compared with the artist's other ones, which stood in for Owned
+    Copies, by the search's own code and on the images it would use. The pages
+    decided whether a match was right; nobody checked by eye.
+    - Titles: the rule accepted 101 pairs, and the pages of 87 were compared. 84
+      were confirmed, 1 looked different and 2 were unclear. The other 14 were not
+      reached.
+    - Covers: 27 pairs with other titles, from 13 artists, had a matching cover
+      and page counts the search accepts. The pages confirmed 19, 4 looked different
+      and 4 unclear, so the cover alone isn't enough and only the 19 would be
+      finds. Each of them shared at least three pages. They raised the copies
+      with a confirmed Better Edition from 63 to 80.
+    - Unrelated images: none of 942,985 random pairs of covers by different
+      artists matched, and none of 902,237 pairs of pages.
+    - Full size against small: 26 covers and 26 inside pages, as an archive holds
+      them, all matched nHentai's small versions, by at most 2 of 64 and 7 of
+      256 bits.
+    - Limits: about 200 thumbnails in a few seconds were refused with HTTP 429,
+      and connections after that too, for less than 13 minutes. 964 in a row at
+      1.8 a second were not.
+      To test another Doujin Provider, repeat this within its request limits.
+
     `services/coverMatches.ts` holds the rule for finds whose title differs.
     `mayMatchByCover()` picks the pairs from metadata alone, before any image is
     asked for: a gallery marked uncensored, an artist in common, no different
@@ -1293,8 +1329,9 @@ behaviour is documented in the [README](../README.md) and the
     where the adapter has `getSmallPages()`. Unknown page counts rule a pair
     out. `matchesByCover()` then accepts a matching cover with matching pages,
     or with pages that are `not-offered`; pages that are `unread` don't count.
-    `FOUND_BY_COVER` lists the Doujin Providers this applies to, Hitomi and
-    E-Hentai: adding one there switches the rule on for it. The copies compared
+    `FOUND_BY_COVER` lists the Doujin Providers this applies to, today all
+    three: adding one there switches the rule on for it, once the thresholds
+    were tested on it. The copies compared
     are those the query covers. A result that would be a find is then compared
     with the same artist's uncensored copies in every library
     (`uncensoredCopies()`), and a match there means the work is already owned,
@@ -1316,6 +1353,9 @@ behaviour is documented in the [README](../README.md) and the
     compare was answered: it would be the same next time, and must not make the
     query repeat for ever. A page list counts only when it fails, and an
     address `fetchCover()` never fetches (`not-allowed`) doesn't count.
+    `refused` is set when an image or page list was lost to a rate limit. The
+    query's copies aren't remembered then either, whatever else was answered,
+    so the finds its images would have given aren't missed for 30 days.
 
   - Finds: once a query is accepted and its images are compared,
     `commitQuery()` puts its results, with the metadata the search returned,
@@ -1356,8 +1396,9 @@ behaviour is documented in the [README](../README.md) and the
     page with the median number of pixels (`typicalPageSize()` in
     `contracts/pageSize.ts`), so it is always a real page's. Hitomi's search
     results carry it as `pageSize`, from the gallery details the search reads
-    anyway, so no find costs a request for it. The other Doujin Providers state
-    none in a search. For a copy it is that of the sampled pages. Once a query's
+    anyway. nHentai's don't, but its page list does, so an nHentai find has a
+    size when its pages were compared (`ImageComparison.listedPageSize()`). No
+    find costs a request for its size, and E-Hentai states none. For a copy it is that of the sampled pages. Once a query's
     images are compared, `measureCopies()` asks
     `ImageComparison.copyPageSize()` for the copies in scope of each find whose
     own size is known: from the fingerprints when the pages were compared, and

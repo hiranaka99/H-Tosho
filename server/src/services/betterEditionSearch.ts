@@ -18,6 +18,7 @@ import {
   BETTER_EDITION_RESULT_LIMIT,
   countOf,
   describeArtistsSearched,
+  describeImagesRefused,
   describeImagesUnavailable,
   describeLaneSkip,
   describeLaneStop,
@@ -98,6 +99,7 @@ import {
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import {
   isNotCompared,
+  noImageRequests,
   openImageComparison,
   type ImageAnswer,
   type ImageComparison,
@@ -921,9 +923,10 @@ async function measureCopies(
  * sends it again. It also sends again a query whose images were being compared
  * or measured when the search was cancelled: its finds are kept, but not
  * remembered as searched, and this throws once they are stored. Likewise a
- * query whose image requests all failed: the Doujin Provider's images were
- * unavailable, which says nothing about the query itself. Resolves to how many
- * finds were not stored before.
+ * query whose image requests all failed, or one with an image the Doujin
+ * Provider refused for having too many requests: its images were unavailable,
+ * which says nothing about the query itself. Resolves to how many finds were
+ * not stored before.
  *
  * The archives the check asks about are looked up on disk first, without
  * blocking; from the check to the commit it is synchronous, so lanes, or
@@ -932,14 +935,20 @@ async function measureCopies(
 async function commitQuery(
   source: DoujinSource,
   planned: ArtistQuery,
-  results: readonly DoujinSearchResult[],
+  listed: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  const requests: ImageRequests = { answered: 0, failed: 0 };
-  const compared = await compareResults(results, planned, search, requests);
+  const requests = noImageRequests();
+  const compared = await compareResults(listed, planned, search, requests);
+  const results = listed.map((result) => {
+    const pageSize =
+      result.pageSize ?? search.images?.listedPageSize(result, requests);
+    return pageSize ? { ...result, pageSize } : result;
+  });
   const copySizes = await measureCopies(results, compared, search);
   const cutShort = compared.size > 0 && search.signal?.aborted === true;
-  const imagesUnavailable = requests.failed > 0 && requests.answered === 0;
+  const imagesUnavailable =
+    requests.refused || (requests.failed > 0 && requests.answered === 0);
   const added = await search.withBetterEditions(
     results.map(searchResultIdentity),
     (found) =>
@@ -962,7 +971,11 @@ async function commitQuery(
   if (imagesUnavailable)
     search.log(
       "info",
-      describeImagesUnavailable(source, planned.artist, planned.language)
+      (requests.refused ? describeImagesRefused : describeImagesUnavailable)(
+        source,
+        planned.artist,
+        planned.language
+      )
     );
   return added;
 }
