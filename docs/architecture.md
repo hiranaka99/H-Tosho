@@ -973,7 +973,21 @@ behaviour is documented in the [README](../README.md) and the
   warnings still compare the titles as written. Better Edition Search and
   Following turn a search result into what the check reads with
   `searchResultIdentity()`, which keeps its alternate title and circles, as the
-  Discover badge does. `findBetterEditions()` calls a gallery a Better Edition
+  Discover badge does.
+- Better Edition verdicts, including the one that a work is already owned
+  uncensored, also accept two titles that share a whole part, since one source
+  may write "A | B" where another has only "A" or "B" (`shareTitlePart()` in
+  `unifiedTitle.ts`). Bracketed labels are removed, and the title is split at
+  `|` or at a spaced `-`, `–`, `—`, `~` or `:`. The shared part needs at least
+  six letters or digits and must name a work, not only a part, a release or the
+  artist. Both titles must hold the same numbers in the same order and name the
+  same parts: a chapter, volume, sequel, extra or arc ("Yuki Hen") on one side
+  only keeps them apart. A part that only an alternate title names counts too.
+  Labels that say nothing about the part, such as "(C97)", are not compared,
+  and an archive's file name is not read as a title here. The parts are lookup
+  keys as well, but `duplicateReasons()` and `isOwnedWork()` never compare
+  them, so duplicate warnings and recommendations keep their own rules.
+- `findBetterEditions()` calls a gallery a Better Edition
   only when every library match is an earlier edition and no owned copy is already an
   uncensored edition of the work. The second condition uses the Better
   Edition's wider page tolerance even if the gap is too large for duplicate

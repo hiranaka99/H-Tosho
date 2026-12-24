@@ -431,6 +431,81 @@ test("a work already owned uncensored under a suffix label, or credited to its c
   assert.equal(summary.newFinds, 0);
 });
 
+test("a two-part title finds a copy named after either part, and a sequel or another part does not", async () => {
+  const harbour = archive("harbour.cbz", {
+    title: "The Harbour Light",
+    artist: "Sample Artist",
+    pages: 21,
+  });
+  const moth = archive("moth.cbz", {
+    title: "Ga to Honoo | Moth and Flame",
+    artist: "Sample Artist",
+    pages: 21,
+  });
+  answers.nhentai = () => [
+    gallery(
+      "nhentai",
+      "701",
+      "Minato no Akari | The Harbour Light (Uncensored)"
+    ),
+    gallery(
+      "nhentai",
+      "702",
+      "The Harbour Light - Minato no Akari (Uncensored)"
+    ),
+    gallery("nhentai", "703", "Moth and Flame [Uncensored]"),
+    gallery(
+      "nhentai",
+      "704",
+      "Minato no Akari 2 | The Harbour Light [Uncensored]"
+    ),
+    gallery("nhentai", "705", "The Harbour Light - Extra [Uncensored]"),
+    gallery("nhentai", "706", "Moth and Flame ~ Sequel [Uncensored]"),
+  ];
+
+  const summary = await run();
+
+  assert.equal(summary.newFinds, 3);
+  const finds = await listBetterEditionFinds();
+  assert.deepEqual(
+    finds
+      .toSorted((a, b) => a.galleryId.localeCompare(b.galleryId))
+      .map(({ galleryId, ownedCopies }) => [
+        galleryId,
+        ownedCopies.map((copy) => copy.path),
+      ]),
+    [
+      ["701", [harbour]],
+      ["702", [harbour]],
+      ["703", [moth]],
+    ]
+  );
+});
+
+test("a work already owned uncensored under one part of its title produces no find", async () => {
+  archive("harbour.cbz", {
+    title: "The Harbour Light",
+    artist: "Sample Artist",
+  });
+  archive(
+    "minato.cbz",
+    {
+      title: "Minato no Akari | The Harbour Light [Uncensored]",
+      artist: "Sample Artist",
+      pages: 21,
+    },
+    otherSeriesDir
+  );
+  answers.nhentai = () => [
+    gallery("nhentai", "701", "The Harbour Light [Uncensored]"),
+  ];
+
+  const summary = await run();
+
+  assert.deepEqual(await listBetterEditionFinds(), []);
+  assert.equal(summary.newFinds, 0);
+});
+
 test("a Better Edition of a copy outside the series is not a find", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
