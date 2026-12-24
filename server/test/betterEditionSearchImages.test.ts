@@ -607,12 +607,13 @@ test("at most four covers are fetched at once from one Doujin Provider", async (
   const bytes = new Uint8Array(await picture(1, { format: "webp" }));
   let underway = 0;
   let most = 0;
+  const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
   answers.nhentai = () =>
     Array.from({ length: 12 }, (_, index) => {
       const coverUrl = nhentaiCover();
       images.set(coverUrl, async () => {
         most = Math.max(most, ++underway);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await answered;
         underway--;
         return new Response(bytes, {
           headers: { "Content-Type": "image/webp" },
@@ -621,7 +622,16 @@ test("at most four covers are fetched at once from one Doujin Provider", async (
       return gallery("nhentai", `6${index}`, { coverUrl });
     });
 
-  await run();
+  const search = run();
+  try {
+    // No cover is answered before four are waiting, however slow the machine.
+    await until(() => underway >= 4, "four covers to be requested");
+    // Time for a fifth request, which must not come.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    answer();
+    await search;
+  }
 
   assert.equal(requested.length, 12);
   assert.equal(most, 4);

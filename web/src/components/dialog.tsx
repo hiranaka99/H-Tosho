@@ -87,6 +87,7 @@ export function ConfirmDialog({
   description,
   details,
   confirmLabel,
+  confirmDisabled = false,
   danger = false,
   pending = false,
   onConfirm,
@@ -97,6 +98,7 @@ export function ConfirmDialog({
   description: string;
   details?: React.ReactNode;
   confirmLabel: string;
+  confirmDisabled?: boolean;
   danger?: boolean;
   pending?: boolean;
   onConfirm: () => void;
@@ -104,8 +106,9 @@ export function ConfirmDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <div className="flex flex-col gap-4 p-4 pr-12 sm:p-5 sm:pr-12">
+      <DialogContent className="flex max-w-md flex-col">
+        {/* The text scrolls when it does not fit; the buttons always show. */}
+        <div className="min-h-0 overflow-y-auto p-4 pb-0 pr-12 sm:p-5 sm:pb-0 sm:pr-12">
           <div className="flex items-start gap-3">
             <div
               className={cn(
@@ -133,22 +136,22 @@ export function ConfirmDialog({
               ) : null}
             </div>
           </div>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={pending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant={danger ? "danger" : "default"}
-              onClick={onConfirm}
-              disabled={pending}
-            >
-              {pending && <Spinner />} {confirmLabel}
-            </Button>
-          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 p-4 pr-12 sm:pb-5 sm:pr-12">
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={pending}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant={danger ? "danger" : "default"}
+            onClick={onConfirm}
+            disabled={pending || confirmDisabled}
+          >
+            {pending && <Spinner />} {confirmLabel}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

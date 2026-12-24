@@ -31,6 +31,7 @@ export const JOB_TYPES = [
   "edit-comicinfo",
   "merge-series",
   "delete-series",
+  "delete-archive",
   "find-better-editions",
 ] as const;
 
@@ -166,6 +167,8 @@ export interface JobPayloads {
   "edit-comicinfo": EditComicInfoCommand;
   "merge-series": MergeSeriesCommand;
   "delete-series": { seriesId: number };
+  /** `path` is one of the .cbz files H-Tosho lists for the series. */
+  "delete-archive": { seriesId: number; path: string };
   /**
    * A Better Edition Search for the Owned Copies of one series, or of the
    * Kavita libraries named. `searchEverythingAgain` ignores the memory of what
@@ -219,6 +222,7 @@ const fieldsByType: Record<JobType, readonly string[]> = {
     "seriesName",
   ],
   "delete-series": ["seriesId"],
+  "delete-archive": ["seriesId", "path"],
   "find-better-editions": ["seriesId", "libraryIds", "searchEverythingAgain"],
 };
 const id = isPositiveId;
@@ -390,7 +394,9 @@ function assertJobCommand(
   if (type === "match-library" && !id(payload.libraryId))
     throw new Error("libraryId required");
   if (
-    (type === "apply-series" || type === "delete-series") &&
+    (type === "apply-series" ||
+      type === "delete-series" ||
+      type === "delete-archive") &&
     !id(payload.seriesId)
   )
     throw new Error("seriesId required");
@@ -455,7 +461,7 @@ function assertJobCommand(
     !(Array.isArray(payload.seriesIds) && payload.seriesIds.length)
   )
     throw new Error("seriesIds or libraryId required");
-  if (type === "edit-comicinfo" && !payload.path)
+  if ((type === "edit-comicinfo" || type === "delete-archive") && !payload.path)
     throw new Error("path required");
   if (type === "scan-downloaded") {
     if (

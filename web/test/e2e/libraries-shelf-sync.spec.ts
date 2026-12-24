@@ -151,20 +151,20 @@ test("Delete files shows which folder it is resolving, then queues deletion from
   const tasks = await mockTasks(page);
   const folder = "C:/Library/Manga/Delete me";
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
-  let chapters: string | null = null;
+  let files: string | null = null;
   await page.route(
-    (url) => url.pathname === "/api/cbz/series/21",
+    (url) => url.pathname === "/api/cbz/series/21/deletion",
     async (route) => {
-      chapters = new URL(route.request().url()).searchParams.get("chapters");
+      files = new URL(route.request().url()).searchParams.get("files");
       await held;
       await route.fulfill({
         json: {
           seriesId: 21,
-          name: "Delete me",
           dir: folder,
           reason: null,
           files: [],
-          chapterNumbers: {},
+          unlisted: 0,
+          onlyFile: false,
         },
       });
     }
@@ -204,7 +204,7 @@ test("Delete files shows which folder it is resolving, then queues deletion from
   }
   await expect(dialog).toContainText(folder);
   await expect(pending).toBeHidden();
-  expect(chapters).toBe("false");
+  expect(files).toBe("false");
 
   const readsBefore = tasks.reads;
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
@@ -216,20 +216,75 @@ test("Delete files shows which folder it is resolving, then queues deletion from
   });
 });
 
+test("Delete one file queues only the file picked in the dialog", async ({
+  page,
+}) => {
+  await mockShelves(page, { [MANGA]: [series(21, "Trim me")] });
+  await mockTasks(page);
+  const folder = "C:/Library/Manga/Trim me";
+  await page.route(
+    (url) => url.pathname === "/api/cbz/series/21/deletion",
+    (route) =>
+      route.fulfill({
+        json: {
+          seriesId: 21,
+          dir: folder,
+          reason: null,
+          files: Array.from({ length: 30 }, (_, i) => ({
+            path: `${folder}/Chapter ${30 - i}.cbz`,
+            name: `Chapter ${30 - i}.cbz`,
+          })),
+          unlisted: 2,
+          onlyFile: false,
+        },
+      })
+  );
+  let posted: unknown = null;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posted = route.request().postDataJSON();
+    return route.fulfill({ json: { id: 502 } });
+  });
+  await signIn(page);
+  await page.goto(`/libraries/${MANGA}`);
+  await cardMenu(page, "Trim me", "Delete one file");
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio")).toHaveCount(30);
+  await expect(dialog.getByRole("radio").nth(1)).toHaveAccessibleName(
+    "Chapter 2.cbz"
+  );
+  await expect(dialog).toContainText("2 other .cbz files in this folder");
+  const confirm = dialog.getByRole("button", { name: "Delete file" });
+  await expect(confirm).toBeDisabled();
+  // A phone on its side: the list scrolls and the buttons stay in reach.
+  await page.setViewportSize({ width: 740, height: 360 });
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole("radio", { name: "Chapter 10.cbz" }).check();
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  expect(posted).toEqual({
+    type: "delete-archive",
+    seriesId: 21,
+    path: `${folder}/Chapter 10.cbz`,
+  });
+});
+
 for (const { failure, response, title, detail } of [
   {
     failure: "the folder is unavailable",
     response: {
       json: {
         seriesId: 21,
-        name: "Delete me",
         dir: null,
         reason: "The mapped folder is unavailable",
         files: [],
-        chapterNumbers: {},
+        unlisted: 0,
+        onlyFile: false,
       },
     },
-    title: "Cannot locate this series on this machine",
+    title: "Cannot delete this series' files",
     detail: "The mapped folder is unavailable",
   },
   {
@@ -245,7 +300,7 @@ for (const { failure, response, title, detail } of [
     await mockShelves(page, { [MANGA]: [series(21, "Delete me")] });
     const { promise: held, resolve: release } = Promise.withResolvers<void>();
     await page.route(
-      (url) => url.pathname === "/api/cbz/series/21",
+      (url) => url.pathname === "/api/cbz/series/21/deletion",
       async (route) => {
         await held;
         await route.fulfill(response);

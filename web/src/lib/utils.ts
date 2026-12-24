@@ -93,6 +93,7 @@ export const JOB_LABELS: Record<string, string> = {
   "edit-comicinfo": "Edit ComicInfo",
   "merge-series": "Merge series",
   "delete-series": "Delete series",
+  "delete-archive": "Delete file",
   "find-better-editions": "Find better editions",
 };
 

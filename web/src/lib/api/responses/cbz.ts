@@ -1,4 +1,5 @@
 import {
+  arrayOf,
   isBoolean,
   isNumber,
   isString,
@@ -31,6 +32,14 @@ export const isCbzSeriesFilesReply = objectOf({
   files: isStringArray,
   chapterNumbers: isStringRecord,
   firstImages: optional(nullable(isStringArray)),
+});
+export const isSeriesDeletionReply = objectOf({
+  seriesId: isNumber,
+  dir: nullable(isString),
+  reason: nullable(isString),
+  files: arrayOf(objectOf({ path: isString, name: isString })),
+  unlisted: isNumber,
+  onlyFile: isBoolean,
 });
 export const isCbzImagesReply = objectOf({
   path: isString,

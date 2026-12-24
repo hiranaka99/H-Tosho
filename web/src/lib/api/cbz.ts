@@ -9,6 +9,7 @@ import {
   isCbzComicInfoReply,
   isCbzSeriesFilesReply,
   isCbzImagesReply,
+  isSeriesDeletionReply,
 } from "./responses/cbz";
 
 /** Browse roots for the file picker (download dir + Kavita library paths). */
@@ -53,6 +54,13 @@ export const cbzSeriesFiles = (
     options
   );
 };
+
+/** What may be deleted of a series: its folder and, with `files`, its archives. */
+export const seriesDeletion = (seriesId: number, files: boolean) =>
+  requestGet(
+    isSeriesDeletionReply,
+    `/cbz/series/${seriesId}/deletion${files ? "" : "?files=false"}`
+  );
 
 /** Image entries (pages) of a .cbz, in reading order. */
 export const cbzImages = (file: string, options?: RequestSignalOption) =>

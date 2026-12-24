@@ -433,6 +433,14 @@ Saves already queued in Tasks still run.
 **Queue save** submits a background write. Follow the displayed job reference to
 check completion. The archive name and save action remain visible while scrolling.
 
+To delete a single chapter or volume, choose **Delete one file** in the same
+menu, pick the `.cbz` file and confirm with **Delete file**. The series' other
+files stay. The list holds the files Kavita records for this series, so scan the
+library in Kavita first if a new file is missing from it. When several series
+share the folder, the other series' files are left out. **Delete files** removes
+the whole series folder instead. Both are permanent, run as Tasks and ask Kavita
+to rescan. Neither works on a series whose folder is the library folder itself.
+
 To combine related series, choose **Select to merge**, select the ones to combine,
 and use the merge action. On phones, sorting and selection are under
 **Sort & merge**. H-Tosho needs writable access to their files.

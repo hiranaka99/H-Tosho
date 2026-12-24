@@ -142,6 +142,7 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "edit-comicinfo": { ...seriesScoped, comicInfo: true },
   "merge-series": { keys: LIBRARY_CHANGE, series: "named" },
   "delete-series": seriesScoped,
+  "delete-archive": { ...seriesScoped, comicInfo: true },
   // Writes only match suggestions.
   "scan-matchable": { keys: [queryKeys.homeMatches()], series: "none" },
   // Writes only the latest provider state per matched series.
