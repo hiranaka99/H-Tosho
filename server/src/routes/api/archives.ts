@@ -5,6 +5,10 @@ import path from "node:path";
 import { getDownloaderSettings } from "../../services/settings.js";
 import { listSeriesArchives } from "../../services/seriesFiles.js";
 import {
+  deletableArchives,
+  resolveSeriesDeletion,
+} from "../../services/seriesDeletion.js";
+import {
   imageMime,
   listCbzImages,
   readComicInfo,
@@ -216,6 +220,33 @@ async function openRequestedCbz(
   await handle.close();
   return null;
 }
+
+/**
+ * What the delete Tasks would accept for a series: its folder, or the reason
+ * nothing may be deleted, and its own archives unless `files=false`.
+ */
+api.get("/cbz/series/:id/deletion", async (c) => {
+  const id = intParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid series id" }, 400);
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  let series;
+  try {
+    series = await client.getSeriesById(id);
+  } catch (error) {
+    return c.json({ error: errMsg(error) }, 404);
+  }
+  const folder = await resolveSeriesDeletion(
+    await client.getLibraries({ fresh: true }),
+    series
+  );
+  const { dir, reason } = folder;
+  const archives =
+    folder.dir === null || c.req.query("files") === "false"
+      ? { files: [], unlisted: 0, onlyFile: false }
+      : await deletableArchives(client, id, folder);
+  return c.json({ seriesId: id, dir, reason, ...archives });
+});
 
 /** List the .cbz archives on disk for a Kavita series (host-side path resolution). */
 api.get("/cbz/series/:id", async (c) => {

@@ -371,6 +371,63 @@ export async function rescanAndVerifyChapter(
   }
 }
 
+/** How long a deletion waits for Kavita to drop the file before it settles. */
+const DELETION_RESCAN_WAIT_MS = 2 * 60_000;
+
+/**
+ * Rescan after an archive was deleted and wait, briefly, until Kavita no longer
+ * records it: what the Task's Settle refreshes is read from Kavita. Returns
+ * whether it does. The file is gone either way, so nothing here fails the Task;
+ * Kavita can defer a series scan by 10 minutes, which is not waited out.
+ */
+export async function rescanAfterArchiveDeletion(
+  client: KavitaClient,
+  target: {
+    library: { id: number; name: string };
+    series: { id: number; name: string };
+    /** Kavita drops a series left without files when it scans the library. */
+    emptied: boolean;
+    /** Rejects when Kavita no longer answers for the series. */
+    isDropped: () => Promise<boolean>;
+  },
+  log: LogFn,
+  jobId: number
+): Promise<boolean> {
+  const { library, series, emptied, isDropped } = target;
+  try {
+    if (emptied) await client.scanLibrary(library.id);
+    else await client.scanSeries(library.id, series.id);
+  } catch (e) {
+    log(
+      "warn",
+      `Kavita rescan failed: ${e instanceof Error ? e.message : String(e)}`
+    );
+    return false;
+  }
+  const name = emptied ? library.name : series.name;
+  log("info", `Requested Kavita rescan of "${name}"`);
+  const outcome = await waitForKavitaTasksToDrain(
+    client,
+    log,
+    `"${name}"`,
+    Date.now() + DELETION_RESCAN_WAIT_MS,
+    jobId,
+    isDropped
+  );
+  // A dropped series has no chapters to ask for, so a refusal once the scan
+  // has completed is the expected answer for an emptied one.
+  const dropped = await isDropped().catch(
+    () => emptied && outcome === "completed"
+  );
+  if (dropped) log("success", "Kavita no longer lists the file");
+  else
+    log(
+      "warn",
+      "Kavita still lists the file; it disappears once Kavita's scan has run"
+    );
+  return dropped;
+}
+
 /**
  * Trigger a Kavita library scan and wait for it to finish so newly ingested
  * folders become series before the matching pass runs. The scan covers every

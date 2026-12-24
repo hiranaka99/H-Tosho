@@ -33,23 +33,25 @@ import {
 } from "./context.js";
 import {
   rescanLibraryContainingDir,
+  rescanAfterArchiveDeletion,
   rescanAndVerifyChapter,
   runKavitaLibraryScan,
 } from "../kavita/libraryOperations.js";
-import { canonicalPathAsync } from "../lib/paths.js";
 import { eq, inArray } from "drizzle-orm";
 import path from "node:path";
 import fs from "node:fs";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
-import { createPathTranslator } from "../kavita/libraryPaths.js";
-import { resolveSeriesArchives } from "../services/seriesFiles.js";
+import {
+  deletableArchives,
+  kavitaRecordsFile,
+  resolveSeriesDeletion,
+} from "../services/seriesDeletion.js";
 import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
 import {
   DOUJIN_FEATURES_OFF,
   doujinFeaturesOn,
   getCredentialMap,
-  getDownloaderSettings,
   getKavitaConnection,
   clearLibraryOverrides,
   getLibraryOverride,
@@ -96,7 +98,7 @@ import {
 } from "../notify/dispatcher.js";
 import { jobQueue, JobCancelled, type Job, type LogFn } from "./queue.js";
 import {
-  pathContains,
+  deleteArchive,
   editComicInfo,
   resolveExistingFileAsync,
 } from "../lib/cbz.js";
@@ -493,13 +495,14 @@ export function runJob(
     return executeJob(job, log, signal);
   if (job.type === "merge-series")
     return protectedMerge.executeMergeJob(job, log, signal);
-  // Broad scans, merges, deletes and path-only edits conflict with every series.
+  // Broad scans, merges, series deletes and path-only edits conflict with every series.
   const scoped = [
     "apply-series",
     "restore-metadata",
     "sync-series",
     "match-series",
     "edit-comicinfo",
+    "delete-archive",
   ].includes(job.type);
   const ids = [
     ...(job.payload.seriesId === undefined ? [] : [job.payload.seriesId]),
@@ -585,6 +588,8 @@ async function executeTypedJob(
       throw new Error("merge-series must not run inside series ownership");
     case "delete-series":
       return runDeleteSeriesJob(typed, log, signal);
+    case "delete-archive":
+      return runDeleteArchiveJob(typed, log, signal);
     case "undo-task": {
       const client = connectedClientOrNull();
       if (!client) throw new Error("Kavita is not configured");
@@ -988,61 +993,40 @@ async function runEditComicInfoJob(
   return { processed: 1, matched: 0, failed: 0 };
 }
 
+/** The series a delete Task names, with the folder it may delete from. */
+async function resolveDeletion(
+  job: JobFor<"delete-series"> | JobFor<"delete-archive">
+) {
+  const seriesId = job.payload.seriesId;
+  if (seriesId == null) throw new Error("seriesId required");
+  const client = connectedClientOrNull();
+  if (!client) throw new Error("Kavita is not configured");
+  let series: KavitaSeries;
+  try {
+    series = await client.getSeriesById(seriesId);
+  } catch {
+    throw new Error(`Kavita series ${seriesId} not found`);
+  }
+  rememberTargets(job, [series]);
+  const libraries = await client.getLibraries({ fresh: true });
+  const lib = libraries.find((l) => l.id === series.libraryId);
+  rememberLibraries(job, libraries);
+  if (!lib) throw new Error(`Kavita library ${series.libraryId} not found`);
+  const folder = await resolveSeriesDeletion(libraries, series);
+  if (folder.dir === null) throw new Error(folder.reason);
+  return { client, series, lib, folder };
+}
+
 async function runDeleteSeriesJob(
   job: JobFor<"delete-series">,
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
-  const seriesId = job.payload.seriesId;
-  if (seriesId == null) throw new Error("seriesId required");
-  const client = connectedClientOrNull();
-  if (!client) throw new Error("Kavita is not configured");
-  let s: { id: number; name: string; libraryId: number; folderPath?: string };
-  try {
-    s = await client.getSeriesById(seriesId);
-  } catch {
-    throw new Error(`Kavita series ${seriesId} not found`);
-  }
-  rememberTargets(job, [s]);
-  // The delete needs the library itself, not only its folder: its roots are
-  // the trusted roots below, and its id and name drive the rescan. Trusted
-  // roots come from Kavita now, never from a list cached before a library
-  // lost a folder.
-  const libraries = await client.getLibraries({ fresh: true });
-  const lib = libraries.find((l) => l.id === s.libraryId);
-  rememberLibraries(job, libraries);
-  if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
-  // The folder and its trusted roots must come from one version of the
-  // mappings. The resolver reads the settings itself, before its first await,
-  // so no await may separate this read from the call below.
-  const dl = getDownloaderSettings();
-  const paths = createPathTranslator(() => dl.libraryPathMappings);
-  const { dir, reason, files } = await resolveSeriesArchives(
-    libraries,
-    s,
-    "root"
-  );
-  if (dir === null) throw new Error(reason);
-  // Never delete a root itself: a series whose folder is the library (or
-  // download) root would wipe the whole tree, not just its own files. Both
-  // sides are compared as the filesystem spells them, so a folder Kavita
-  // reports in other letter case is still found inside its root on Windows.
-  const [realDir, ...trustedRoots] = await Promise.all(
-    [
-      dir,
-      ...(lib.paths ?? (lib.path ? [lib.path] : [])).map(paths.toHost),
-      ...paths.hostRoots(),
-      ...(dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []),
-    ].map((value) => canonicalPathAsync(value))
-  );
-  if (
-    trustedRoots.includes(realDir) ||
-    !trustedRoots.some((r) => pathContains(r, realDir))
-  ) {
-    throw new Error(
-      `Refusing to delete ${dir}: it is not strictly inside a known library root`
-    );
-  }
+  const {
+    client,
+    lib,
+    folder: { dir, files },
+  } = await resolveDeletion(job);
   const archives = await archiveMutations.run(
     [await archiveResourceAsync(dir)],
     async () => {
@@ -1074,4 +1058,48 @@ async function runDeleteSeriesJob(
     );
   }
   return { deleted: archives };
+}
+
+/** Delete one archive of a series; its other files and its folder stay. */
+async function runDeleteArchiveJob(
+  job: JobFor<"delete-archive">,
+  log: LogFn,
+  signal?: AbortSignal
+): Promise<JobResult> {
+  const { client, series, lib, folder } = await resolveDeletion(job);
+  // Only an archive of this series right now, never a path taken on trust.
+  const { files, onlyFile } = await deletableArchives(
+    client,
+    series.id,
+    folder
+  );
+  const file = files.find((entry) => entry.path === job.payload.path)?.path;
+  if (!file)
+    throw new Error(
+      folder.files.includes(job.payload.path)
+        ? "That file is not listed under this series. Scan the library, then choose the file again."
+        : "That file is not one of this series' archives. It may already have been moved or deleted."
+    );
+  await archiveMutations.run(
+    [await archiveResourceAsync(file)],
+    async () => {
+      throwIfJobCancelled(job.id);
+      await deleteArchive(file);
+      log("success", `Deleted ${file}`);
+    },
+    signal
+  );
+  const dropped = await rescanAfterArchiveDeletion(
+    client,
+    {
+      library: lib,
+      series,
+      emptied: onlyFile,
+      isDropped: async () =>
+        !(await kavitaRecordsFile(client, series.id, file)),
+    },
+    log,
+    job.id
+  );
+  return { deleted: 1, ...(dropped ? {} : { rescanPending: true }) };
 }

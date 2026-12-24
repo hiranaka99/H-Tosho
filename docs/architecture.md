@@ -107,8 +107,9 @@ behaviour is documented in the [README](../README.md) and the
 ## Library mutations and archives
 
 - `lib/mutations.ts` coordinates overlapping series work. Broad scans, merges,
-  deletion and path-only edits require exclusive library ownership;
-  independent explicit series can run concurrently.
+  series deletion and path-only edits require exclusive library ownership;
+  independent explicit series, including deleting one archive of a series, can
+  run concurrently.
 - `lib/cbz.ts` coordinates complete archive edits and publishes through unique
   staging files. Downloads reserve their output paths; folder merges and
   deletion use the same coordinator with ancestor/descendant conflicts.
@@ -137,8 +138,8 @@ behaviour is documented in the [README](../README.md) and the
   that later mapping (translation never used it) instead of resetting the
   downloader settings. The series-folder resolver and ownership matcher
   entries in the same file still take the mappings as a parameter, and
-  `services/seriesFiles.ts` reads them for itself; the series delete job keeps
-  its translator and that read in one synchronous step, so the folder and its
+  `services/seriesFiles.ts` reads them for itself; `services/seriesDeletion.ts`
+  keeps its translator and that read in one synchronous step, so the folder and its
   trusted roots come from one version.
 - `kavita/scans.ts` distinguishes completed, unavailable and timed-out waits;
   callers retain operation-specific verification in `libraryOperations.ts`.
@@ -253,10 +254,18 @@ behaviour is documented in the [README](../README.md) and the
   the series unavailable: `root` only the series folder, skipping unreadable
   subfolders, `recursive` (series sync) any of them. When a folder is
   unavailable the module writes the whole message (the Kavita folder, then the
-  mount or mapping advice) and every caller reports it as given. Deletion
-  counts the archives it reports from the resolved list and checks the folder
-  against its trusted roots by canonical path (`canonicalPath()`), so a folder
-  Kavita reports in other letter case still passes on Windows.
+  mount or mapping advice) and every caller reports it as given. Series
+  deletion counts the archives it reports from the resolved list.
+- `services/seriesDeletion.ts` decides what may be deleted of a series. The
+  delete Tasks and `GET /cbz/series/:id/deletion`, which the Libraries dialogs
+  read, both ask it, so a dialog never offers what its Task refuses. The folder
+  comes from `resolveSeriesArchives()` and must lie strictly inside a trusted
+  root by canonical path (`canonicalPath()`), so a folder Kavita reports in other
+  letter case still passes on Windows. Several series can share a folder, so a
+  single archive must also be a file Kavita records for the series
+  (`chapters-by-series`). After deleting one, the Task waits up to two minutes
+  for Kavita to drop the file, so its Settle refreshes from current data;
+  otherwise its result carries `rescanPending`.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted

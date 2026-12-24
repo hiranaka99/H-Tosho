@@ -14,6 +14,7 @@ import {
   BookOpen,
   Unlink,
   FileText,
+  FileX,
   Combine,
   Check,
   CheckSquare,
@@ -25,7 +26,7 @@ import {
   ListChecks,
   Sparkles,
 } from "lucide-react";
-import { cbzSeriesFiles } from "../lib/api/cbz";
+import { seriesDeletion } from "../lib/api/cbz";
 import {
   isLibraryContentType,
   type LibraryContentType,
@@ -101,6 +102,7 @@ import {
   type TitleLanguage,
 } from "../../../server/src/contracts/titleLanguage";
 import { lazyDialog } from "../lib/lazyPart";
+import type { DeleteArchiveTarget } from "../components/DeleteArchiveDialog";
 const ConfirmDialog = lazyDialog(
   () =>
     import("../components/dialog").then((m) => ({ default: m.ConfirmDialog })),
@@ -184,6 +186,8 @@ const loadIdentifyModal = () => import("../components/IdentifyModal");
 const loadComicInfoModal = () => import("../components/ComicInfoModal");
 const loadSeriesPreviewModal = () => import("../components/SeriesPreviewModal");
 const loadMergeSeriesModal = () => import("../components/MergeSeriesModal");
+const loadDeleteArchiveDialog = () =>
+  import("../components/DeleteArchiveDialog");
 // Memoized, with stable props from the page: an open dialog re-renders only
 // when what it shows changes, never on the page's unrelated updates.
 const IdentifyModal = lazyDialog(
@@ -212,6 +216,13 @@ const MergeSeriesModal = lazyDialog(
     })),
   (props) => props.onClose
 );
+const DeleteArchiveDialog = lazyDialog(
+  () =>
+    loadDeleteArchiveDialog().then((m) => ({
+      default: React.memo(m.DeleteArchiveDialog),
+    })),
+  (props) => props.onClose
+);
 const DIALOG_PREFETCH_DELAY_MS = 1500;
 function prefetchLibraryDialogs() {
   for (const load of [
@@ -219,6 +230,7 @@ function prefetchLibraryDialogs() {
     loadComicInfoModal,
     loadSeriesPreviewModal,
     loadMergeSeriesModal,
+    loadDeleteArchiveDialog,
   ])
     void load().catch(() => undefined);
 }
@@ -377,6 +389,7 @@ function CardActionMenu({
   onPreview,
   onEdit,
   onUnmatch,
+  onDeleteArchive,
   onDelete,
   onFindBetterEditions,
   onSearchArtist,
@@ -386,6 +399,7 @@ function CardActionMenu({
   onPreview: () => void;
   onEdit: () => void;
   onUnmatch: () => void;
+  onDeleteArchive: () => void;
   onDelete: () => void;
   onFindBetterEditions: () => void;
   onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
@@ -614,6 +628,21 @@ function CardActionMenu({
               if (deleteDisabled) return;
               setOpen(false);
               trigger.current?.focus();
+              onDeleteArchive();
+            }}
+            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          >
+            <FileX className="h-4 w-4" /> Delete one file
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            aria-disabled={deleteDisabled || undefined}
+            onClick={() => {
+              if (deleteDisabled) return;
+              setOpen(false);
+              trigger.current?.focus();
               onDelete();
             }}
             className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
@@ -740,6 +769,7 @@ interface SeriesCardProps {
   onPreview: (row: SeriesRow) => void;
   onEdit: (row: SeriesRow) => void;
   onUnmatch: (row: SeriesRow) => void;
+  onDeleteArchive: (row: SeriesRow) => void;
   onDelete: (row: SeriesRow) => void;
   onFindBetterEditions: (row: SeriesRow) => void;
   onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
@@ -778,6 +808,7 @@ const SeriesCard = React.memo(function SeriesCard({
   onPreview,
   onEdit,
   onUnmatch,
+  onDeleteArchive,
   onDelete,
   onFindBetterEditions,
   onSearchArtist,
@@ -948,6 +979,7 @@ const SeriesCard = React.memo(function SeriesCard({
           onPreview={() => onPreview(r)}
           onEdit={() => onEdit(r)}
           onUnmatch={() => onUnmatch(r)}
+          onDeleteArchive={() => onDeleteArchive(r)}
           onDelete={() => onDelete(r)}
           onFindBetterEditions={() => onFindBetterEditions(r)}
           onSearchArtist={onSearchArtist}
@@ -1237,6 +1269,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     name: string;
     dir: string;
   } | null>(null);
+  const [deleteArchiveTarget, setDeleteArchiveTarget] =
+    React.useState<DeleteArchiveTarget | null>(null);
   const [recoveryFile, setRecoveryFile] = React.useState<string | null>(null);
   const [lastQueuedJob, setLastQueuedJob] =
     React.useState<QueuedLibraryJob | null>(null);
@@ -1504,6 +1538,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     () => void currentMeta.refetch()
   );
   const closeComicInfo = React.useCallback(() => setComicInfo(null), []);
+  const closeDeleteArchive = React.useCallback(
+    () => setDeleteArchiveTarget(null),
+    []
+  );
   const closePreview = React.useCallback(() => setPreview(null), []);
   const closeRecovery = React.useCallback(() => setRecoveryFile(null), []);
   const closeMerge = React.useCallback(() => setMergeOpen(false), []);
@@ -1810,19 +1848,37 @@ export function Libraries({ review = false }: { review?: boolean }) {
     onSettled: () => setUnmatchProgress(null),
   });
 
-  // "Delete files": first resolve the series' on-disk folder (for the
-  // confirmation dialog), then queue the deletion as a background job — the
+  // "Delete files" and "Delete one file": first resolve the series' on-disk
+  // folder and archives (for the confirmation dialog; the server lists only
+  // what the Task will accept), then queue the deletion as a background job — the
   // server re-resolves and validates the path itself.
   const prepareDelete = useMutation({
-    mutationFn: (row: SeriesRow) => cbzSeriesFiles(row.id, { chapters: false }),
-    onSuccess: (res, row) => {
+    mutationFn: ({ row, oneFile }: { row: SeriesRow; oneFile: boolean }) =>
+      seriesDeletion(row.id, oneFile),
+    onSuccess: (res, { row, oneFile }) => {
       if (!res.dir)
         toast({
           tone: "danger",
-          title: "Cannot locate this series on this machine",
+          title: "Cannot delete this series' files",
           description: res.reason ?? undefined,
         });
-      else setDeleteTarget({ id: row.id, name: row.name, dir: res.dir });
+      else if (!oneFile)
+        setDeleteTarget({ id: row.id, name: row.name, dir: res.dir });
+      else if (res.files.length)
+        setDeleteArchiveTarget({
+          id: row.id,
+          name: row.name,
+          files: res.files,
+          unlisted: res.unlisted,
+          onlyFile: res.onlyFile,
+        });
+      else
+        toast({
+          title: "No .cbz files to delete",
+          description: res.unlisted
+            ? `Kavita does not list any .cbz file in ${res.dir} under this series. Scan the library in Kavita, then try again.`
+            : `H-Tosho found no .cbz files in ${res.dir}.`,
+        });
     },
     onError: (e) =>
       toast({
@@ -1832,7 +1888,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       }),
   });
   const preparingDeleteId = prepareDelete.isPending
-    ? prepareDelete.variables.id
+    ? prepareDelete.variables.row.id
     : null;
   const deleteSeries = useMutation({
     mutationFn: (target: { id: number; name: string }) =>
@@ -1867,7 +1923,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     [setComicInfo]
   );
   const deleteCard = useStableCallback((row: SeriesRow) =>
-    prepareDelete.mutate(row)
+    prepareDelete.mutate({ row, oneFile: false })
+  );
+  const deleteArchiveCard = useStableCallback((row: SeriesRow) =>
+    prepareDelete.mutate({ row, oneFile: true })
   );
   // A Better Edition Search for one series. It only lists what it finds, in
   // Discover; a second search is refused while one is queued or running, and
@@ -2607,6 +2666,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     onPreview={previewCard}
                     onEdit={editCard}
                     onUnmatch={setUnmatchTarget}
+                    onDeleteArchive={deleteArchiveCard}
                     onDelete={deleteCard}
                     onFindBetterEditions={findBetterEditionsCard}
                     onSearchArtist={searchArtistCard}
@@ -2766,6 +2826,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <ComicInfoModal initialPath={recoveryFile} onClose={closeRecovery} />
         )}
 
+        {deleteArchiveTarget && (
+          <DeleteArchiveDialog
+            target={deleteArchiveTarget}
+            onClose={closeDeleteArchive}
+          />
+        )}
         {mergeOpen && (
           <MergeSeriesModal selected={selectedRows} onClose={closeMerge} />
         )}

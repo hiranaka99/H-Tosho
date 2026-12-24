@@ -224,6 +224,14 @@ const tasks: [string, () => void][] = [
       }),
   ],
   ["delete-series", () => jobQueue.enqueue("delete-series", { seriesId: 905 })],
+  [
+    "delete-archive",
+    () =>
+      jobQueue.enqueue("delete-archive", {
+        seriesId: 905,
+        path: path.join(root, "source.cbz"),
+      }),
+  ],
 ];
 for (const [type, enqueue] of tasks) {
   test(`a settled ${type} Task drops every cached listing`, async () => {

@@ -256,6 +256,7 @@ const SERIES_SCOPED = [
   "edit-comicinfo",
   "restore-metadata",
   "delete-series",
+  "delete-archive",
 ];
 
 test("a series Task that knows its library refreshes only that shelf and the Review Queue", async () => {
