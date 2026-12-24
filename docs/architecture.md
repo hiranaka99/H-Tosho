@@ -693,6 +693,11 @@ behaviour is documented in the [README](../README.md) and the
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.
+- Tag limits: Hitomi search results keep a gallery's first 24 tags, and Hitomi
+  gallery details and nHentai results the first 40. A later tag that states a
+  censorship edition (`statesCensorship()` in `services/unifiedTitle.ts`) is
+  kept as well, after the others, so a gallery with many tags isn't read as
+  unmarked, in a search or once it is downloaded.
 - Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
   search result needs per gallery id (title, artists, groups, series,
   characters, tags with namespaces, gallery type, language, page count, upload

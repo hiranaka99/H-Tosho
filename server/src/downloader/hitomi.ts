@@ -10,6 +10,7 @@ import {
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { fetchBuffer } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
+import { statesCensorship } from "../services/unifiedTitle.js";
 import { stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
 import type {
@@ -1668,9 +1669,8 @@ function searchDetailFrom(
   const tags: string[] = [];
   const tagNamespaces: (string | undefined)[] = [];
   for (const t of info.tags ?? []) {
-    if (tags.length >= 24) break;
     const name = tagValue(t);
-    if (!name) continue;
+    if (!name || (tags.length >= 24 && !statesCensorship(name))) continue;
     tags.push(name);
     tagNamespaces.push(tagNamespace(t));
   }
@@ -2047,9 +2047,8 @@ export const hitomiProvider: DoujinProvider = {
     const tags: string[] = [];
     const tagNamespaces: (string | undefined)[] = [];
     for (const t of info.tags ?? []) {
-      if (tags.length >= 40) break;
       const name = tagValue(t);
-      if (!name) continue;
+      if (!name || (tags.length >= 40 && !statesCensorship(name))) continue;
       tags.push(name);
       tagNamespaces.push(tagNamespace(t));
     }
