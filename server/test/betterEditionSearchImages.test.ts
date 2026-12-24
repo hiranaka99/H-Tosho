@@ -13,6 +13,7 @@ import { inflateRawSync } from "node:zlib";
 import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import { downloadState, takesCareOfCopy } from "../src/contracts/downloads.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
 import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
 import { until } from "./helpers/waiting.js";
@@ -2228,7 +2229,7 @@ test("a find by cover names only copies in the libraries searched, and keeps wha
   assert.deepEqual(await matches(), both);
 });
 
-test("queueing a find made by its cover hides the one made by its title, until the download fails", async () => {
+test("a find made by its cover hides the one made by its title in every Download Phase but those that may end without it", async () => {
   await retitledGalleries({ "501": { pages: seeds(100, 20) } });
   answers.nhentai = () => [gallery("nhentai", "901")];
   await run();
@@ -2239,10 +2240,26 @@ test("queueing a find made by its cover hides the one made by its title, until t
     .insert(schema.downloadQueue)
     .values({ source: "hitomi", galleryId: "501", status: "queued" })
     .run();
-  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
-
-  getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
-  assert.deepEqual(await evidence(), both);
+  const none = { errorCode: null, retryAt: null, progressTotal: 1 };
+  for (const stored of [
+    { ...none, status: "queued" },
+    { ...none, status: "downloading" },
+    { ...none, status: "paused" },
+    { ...none, status: "failed" },
+    { ...none, status: "failed", errorCode: "cancelled" },
+    { ...none, status: "failed", retryAt: "2026-12-02T00:05:00.000Z" },
+    { ...none, status: "completed" },
+  ] as const) {
+    getDb().update(schema.downloadQueue).set(stored).run();
+    const phase = downloadState({ ...stored, retryCount: 0 }).type;
+    const listed = Object.keys(await evidence());
+    // The web refreshes the lists by the same rule.
+    assert.equal(
+      !listed.includes("nhentai:901"),
+      takesCareOfCopy(phase),
+      phase
+    );
+  }
 });
 
 test("a copy found by its cover stays named while a later search can't compare it, and goes once its pages differ", async () => {
