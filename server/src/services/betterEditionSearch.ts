@@ -101,6 +101,7 @@ import {
 } from "./imageComparison.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { listSeriesArchives } from "./seriesFiles.js";
+import { pruneStoredFingerprints } from "./storedFingerprints.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
@@ -1134,12 +1135,13 @@ async function runLane(
 }
 
 /** The search's image comparison, or null when it has to run on metadata alone; the log then says why. */
-async function comparisonFor({
-  signal,
-  log,
-}: BetterEditionSearchOptions): Promise<ImageComparison | null> {
+async function comparisonFor(
+  { signal, log }: BetterEditionSearchOptions,
+  { copies }: LibraryArchives
+): Promise<ImageComparison | null> {
+  const stamps = new Map(copies.map((copy) => [copy.path, copy.stamp]));
   try {
-    return await openImageComparison(signal);
+    return await openImageComparison((file) => stamps.get(file), signal);
   } catch (error) {
     // The decoder's message goes on with installation advice, line after line.
     const [reason] = String(
@@ -1190,7 +1192,7 @@ export async function runBetterEditionSearch(
   const search: SharedSearch = {
     inScope,
     withBetterEditions: library.withBetterEditions,
-    images: await comparisonFor(options),
+    images: await comparisonFor(options, library),
     notCompared: new Set(),
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
@@ -1484,10 +1486,9 @@ const FINDS_AT_ONCE = 16;
  * archive left to improve on, each one deleted. Library storage is asked
  * without blocking, so a slow share holds up nothing else.
  */
-async function pruneFinds(): Promise<void> {
+async function pruneFinds(storage: StorageLookup): Promise<void> {
   const db = getDb();
   const acquired = acquiredRule();
-  const storage = storageLookup();
   const refreshed = new Set<number>();
   sweepsUnderway.add(refreshed);
   try {
@@ -1541,9 +1542,12 @@ function forgetDeletedCopies(): void {
 /**
  * The module's share of the daily database maintenance, also run once at
  * startup: delete the finds that can never be listed again, and forget the
- * copies that no longer exist. It waits on library storage without blocking.
+ * copies that no longer exist and the images of archives and galleries that no
+ * search will ask about. It waits on library storage without blocking.
  */
 export async function pruneBetterEditionSearch(): Promise<void> {
-  await pruneFinds();
+  const storage = storageLookup();
+  await pruneFinds(storage);
   forgetDeletedCopies();
+  await pruneStoredFingerprints((file) => archiveDeleted(file, storage));
 }

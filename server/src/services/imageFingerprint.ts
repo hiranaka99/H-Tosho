@@ -28,6 +28,14 @@ export interface Fingerprint {
   size: PageSize;
 }
 
+/**
+ * The version of how an image becomes a `Fingerprint`. Raise it by one with
+ * every change to what `fingerprintOf()` gives for the same file, a new field
+ * included: fingerprints kept from another version are then not used. The
+ * thresholds below are applied afterwards and don't count.
+ */
+export const FINGERPRINT_VERSION = 1;
+
 /** How many bits of the 64-bit hashes may differ between two matching covers. */
 const COVER_MAX_DISTANCE = 8;
 /** How many bits of either hash may differ between two matching inside pages. */

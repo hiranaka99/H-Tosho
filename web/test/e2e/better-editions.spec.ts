@@ -1064,6 +1064,26 @@ test("a find's card compares page sizes and page counts with the first Owned Cop
   await expect(
     findCard(page, "Several copies").getByText("and 1 more copy")
   ).toBeVisible();
+  // Page counts that don't fit beside the page sizes go on their own line, and no separator is left hanging.
+  const layout = () =>
+    findCard(page, "Sharper")
+      .locator("[data-separator]")
+      .evaluate((separator) => {
+        const value = separator.parentElement!;
+        const line = value.parentElement!;
+        const box = line.parentElement!.getBoundingClientRect();
+        return {
+          wrapped:
+            value.offsetTop > (line.children[0] as HTMLElement).offsetTop,
+          separatorShown: separator.getBoundingClientRect().right > box.left,
+        };
+      });
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(layout).toEqual({ wrapped: true, separatorShown: false });
+  await page.setViewportSize({ width: 412, height: 900 });
+  await expect.poll(layout).toEqual({ wrapped: false, separatorShown: true });
+  await page.setViewportSize(viewport);
   // The comparison fits its card at every width.
   expect(
     await page

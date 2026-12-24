@@ -713,7 +713,9 @@ list of finds. What to expect:
   searched again. After an update that improves how better editions are
   recognised, the next search covers every copy once more, so it takes longer.
   Choose **Search everything again** to ignore what was searched and send
-  every query. A search for one series always searches everything.
+  every query. A search for one series always searches everything. Covers and
+  pages compared before are not fetched or read again, unless your copy's file
+  has changed: H-Tosho keeps a short fingerprint of each, never the image.
 - While a search runs, the tab shows how many artists each source has
   searched out of how many it has to search. A source with nothing to search
   says it was skipped and why. When the search ends, the tab says how it ended

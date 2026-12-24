@@ -844,6 +844,41 @@ export const betterEditionSearched = sqliteTable(
 );
 
 /**
+ * What a Better Edition Search has seen of the images it compared, so that the
+ * next one neither fetches nor reads them again: one row per gallery or
+ * archive, holding hashes and sizes, never an image. Written and read only by
+ * `services/storedFingerprints.ts`.
+ */
+export const imageFingerprints = sqliteTable(
+  "image_fingerprints",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    /** A Doujin Provider, or "library" for an archive. */
+    source: text("source").notNull(),
+    /** The gallery ID, or the archive's path as the duplicate-library scan stores it. */
+    itemId: text("item_id").notNull(),
+    /** The scan's change stamp of the archive that was read; NULL for a gallery. */
+    stamp: text("stamp"),
+    /** The `FINGERPRINT_VERSION` the fingerprints were made with. */
+    version: integer("version").notNull(),
+    /** How many pages it has, once something looked. */
+    pageCount: integer("page_count"),
+    /** The typical size of an archive's sampled pages in pixels, once a search asked for it. */
+    pageWidth: integer("page_width"),
+    pageHeight: integer("page_height"),
+    /** The fingerprints by image: "cover", or a page's position counted from 0 (JSON object). */
+    fingerprintsJson: text("fingerprints_json").notNull(),
+    /** Epoch milliseconds of the last search that used the row, give or take a day. */
+    usedAt: integer("used_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_image_fingerprints_unique").on(table.source, table.itemId),
+    // Forgetting the galleries no search has used for a while.
+    index("idx_image_fingerprints_used").on(table.usedAt),
+  ]
+);
+
+/**
  * Tag/artist profile data for downloaded galleries, powering the daily
  * recommendations. Written when a download resolves its gallery metadata and
  * lazily backfilled for pre-existing downloads, so the recommendation engine

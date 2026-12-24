@@ -621,6 +621,11 @@ function discardBody(res: Response): void {
 export interface FetchCoverOptions {
   /** Aborting the signal cancels the fetch, once nobody else waits for the image. */
   cancelFetch?: boolean;
+  /**
+   * False leaves the image out of the caches unless it is there already: for a
+   * caller that looks at it once, so that it pushes out no cover a page shows.
+   */
+  keep?: boolean;
 }
 
 type MediaResult =
@@ -672,7 +677,7 @@ async function loadMedia(
   target: string,
   parsed: URL,
   requestSignal?: AbortSignal,
-  { cancelFetch = false }: FetchCoverOptions = {}
+  { cancelFetch = false, keep = true }: FetchCoverOptions = {}
 ): Promise<MediaResult> {
   const key = mediaCacheKey(target, parsed);
   const cached = getCached(key);
@@ -691,7 +696,8 @@ async function loadMedia(
         key,
         target,
         parsed,
-        controller.signal
+        controller.signal,
+        keep
       ).finally(() => {
         if (inflight.get(key) === started) inflight.delete(key);
       }),
@@ -719,12 +725,13 @@ async function loadMediaUncached(
   key: string,
   target: string,
   parsed: URL,
-  signal: AbortSignal
+  signal: AbortSignal,
+  keep: boolean
 ): Promise<MediaResult> {
   const file = diskFile(key);
   const onDisk = await getFromDisk(file);
   if (onDisk) {
-    setCached(key, file, onDisk); // promote to L1
+    if (keep) setCached(key, file, onDisk); // promote to L1
     return { ok: true, ...onDisk };
   }
 
@@ -747,7 +754,7 @@ async function loadMediaUncached(
     }
     if (out.buf.length > MAX_DOWNLOAD_BYTES)
       return { ok: false, error: "Response too large", tooLarge: true };
-    return storeMedia(key, file, out.type, out.buf);
+    return storeMedia(key, file, out.type, out.buf, keep);
   }
 
   // Hitomi cover URLs embed a routing prefix from gg.js that rotates every
@@ -812,18 +819,21 @@ async function loadMediaUncached(
       ok: false,
       error: "Upstream did not return an image",
     };
-  return storeMedia(key, file, type, buf);
+  return storeMedia(key, file, type, buf, keep);
 }
 
 async function storeMedia(
   key: string,
   file: string,
   type: string,
-  buf: Buffer
+  buf: Buffer,
+  keep: boolean
 ): Promise<MediaResult> {
   const media = await withDigest(type, buf);
-  setCached(key, file, media);
-  inBackground(setDisk(file, media));
+  if (keep) {
+    setCached(key, file, media);
+    inBackground(setDisk(file, media));
+  }
   return { ok: true, ...media };
 }
 

@@ -331,17 +331,24 @@ function CopyComparisonLines({ comparison }: { comparison: CopyComparison }) {
   const { facts, spoken, notes } = comparison;
   return (
     <span data-copy-comparison className="block">
-      <span aria-hidden="true" className="block tabular-nums">
-        {/* A narrow card breaks between the values, not inside one. */}
-        {facts.map((fact, index) => (
-          <React.Fragment key={fact}>
-            {index > 0 && " "}
-            <span className="inline-block">
-              {fact}
-              {index < facts.length - 1 && " ·"}
-            </span>
-          </React.Fragment>
-        ))}
+      <span aria-hidden="true" className="block overflow-hidden tabular-nums">
+        {/* Each value keeps its separator in the space before it, which is cut
+            off at the start of a line: a value that wraps leaves none behind. */}
+        <span className="-ml-3 flex flex-wrap">
+          {facts.map((fact, index) => (
+            <React.Fragment key={fact}>
+              {index > 0 && " "}
+              <span className="relative pl-3">
+                {index > 0 && (
+                  <span data-separator className="absolute left-1">
+                    {"· "}
+                  </span>
+                )}
+                {fact}
+              </span>
+            </React.Fragment>
+          ))}
+        </span>
       </span>
       <span className="sr-only">{spoken}</span>
       {notes.length > 0 && (
