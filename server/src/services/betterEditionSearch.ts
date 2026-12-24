@@ -383,6 +383,15 @@ function planQueries(
 const memoryTable = schema.betterEditionSearched;
 
 /**
+ * The version of the rule that decides what counts as a find. Raise it by one
+ * in every release that lets a search find something it did not find before:
+ * a record made with another version no longer counts, so the next search
+ * covers every copy once more. When to raise it, and when not to, is under
+ * "Memory" in docs/architecture.md.
+ */
+const MATCHING_RULE_VERSION = 1;
+
+/**
  * The copies the memory holds as searched: under `searchedKey()`, the
  * metadata each was searched with.
  */
@@ -399,7 +408,10 @@ const searchedKey = (source: string, archivePath: string, artist: string) =>
 const searchedMetadata = (copy: GalleryIdentity) =>
   JSON.stringify([copy.title, copy.artists, copy.language ?? ""]);
 
-/** What the memory holds for the current Kavita server; an older record no longer counts. */
+/**
+ * What the memory holds for the current Kavita server. A record that is too
+ * old, or was made with another version of the matching rule, does not count.
+ */
 function readMemory(): Memory {
   const oldest = Date.now() - BETTER_EDITION_MEMORY_DAYS * 86_400_000;
   const rows = getDb()
@@ -408,6 +420,7 @@ function readMemory(): Memory {
     .where(
       and(
         eq(memoryTable.connectionKey, connection()),
+        eq(memoryTable.ruleVersion, MATCHING_RULE_VERSION),
         gte(memoryTable.searchedAt, oldest)
       )
     )
@@ -445,15 +458,18 @@ function rememberSearched(
   const searchedAt = Date.now();
   for (const copy of planned.copies) {
     if (copy.path === undefined) continue;
-    const metadataJson = searchedMetadata(copy);
+    const searched = {
+      metadataJson: searchedMetadata(copy),
+      searchedAt,
+      ruleVersion: MATCHING_RULE_VERSION,
+    };
     tx.insert(memoryTable)
       .values({
         connectionKey: connection(),
         source,
         archivePath: copy.path,
         artist,
-        metadataJson,
-        searchedAt,
+        ...searched,
       })
       .onConflictDoUpdate({
         target: [
@@ -462,7 +478,7 @@ function rememberSearched(
           memoryTable.archivePath,
           memoryTable.artist,
         ],
-        set: { metadataJson, searchedAt },
+        set: searched,
       })
       .run();
   }

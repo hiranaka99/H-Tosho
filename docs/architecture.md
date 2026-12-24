@@ -1172,7 +1172,8 @@ behaviour is documented in the [README](../README.md) and the
     was still `searching` did not finish. A search that fails before its lanes
     are planned has no progress.
   - Memory: `better_edition_searched` (migration 26; migration 29 indexes it
-    by server address and time, and by archive path) holds one row per Owned
+    by server address and time, and by archive path; migration 46 adds
+    `rule_version`) holds one row per Owned
     Copy, Doujin Provider and artist, scoped to the Kavita server address
     (`connection_key`): when a completed query last covered the copy
     (`searched_at`, epoch milliseconds) and the metadata the copy had then.
@@ -1193,6 +1194,22 @@ behaviour is documented in the [README](../README.md) and the
     longer exist: archives the duplicate-library scan no longer holds
     (`scannedArchivePaths()` in `services/galleryDuplicates.ts`; the scan
     drops an archive once it is gone from every folder it could list).
+    Each row also carries the version of the matching rule its query was
+    checked with (`rule_version`). A row from another version, or from before
+    versions were kept (NULL), doesn't count, so the first library search after
+    an update that improves matching covers every copy once more, without
+    **Search everything again**. The finds and their dismissals don't depend on
+    the version. **Raise `MATCHING_RULE_VERSION`** in
+    `services/betterEditionSearch.ts` by one, with no migration, whenever a
+    release changes what counts as a find, so that a search could list
+    something it left out before. That covers the Better Edition check
+    (`betterEditionReasons()`, the title, part, artist, language and edition
+    helpers it compares with, the page tolerance), what the check is given
+    (`searchResultIdentity()`, the metadata an adapter returns) and image
+    comparison. One rise per release is enough, however many changes it holds.
+    Leave it alone for changes to the wording of queries, pacing, progress or
+    how finds are listed: a rise makes the next search of every library a full
+    one, at about six seconds per artist on E-Hentai.
   - Finds: once a query is accepted, `commitQuery()` puts its results,
     with the metadata the search returned, through the snapshot's checker
     (`LibrarySnapshot.withBetterEditions()`, the same verdicts as

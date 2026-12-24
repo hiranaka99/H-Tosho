@@ -673,7 +673,9 @@ function sameWorkAcrossEditions(
 /**
  * The checked gallery is an uncensored or decensored edition of an owned copy
  * that is censored or not marked either way, and the same work as it
- * (`sameWorkAcrossEditions()`).
+ * (`sameWorkAcrossEditions()`). A change that makes it accept more also raises
+ * `MATCHING_RULE_VERSION` in `betterEditionSearch.ts`, so that recently
+ * searched copies are searched again.
  */
 export function betterEditionReasons(
   incoming: GalleryIdentity,

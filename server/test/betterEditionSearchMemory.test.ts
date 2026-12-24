@@ -15,6 +15,7 @@ const dataDir = fs.mkdtempSync(
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
+  dismissBetterEditionFinds,
   listBetterEditionFinds,
   pruneBetterEditionSearch,
   runBetterEditionSearch,
@@ -134,6 +135,28 @@ function failWrites(table: WrittenTable, when = "1") {
   getDb().run(
     sql.raw(
       `CREATE TRIGGER fail_${table} BEFORE INSERT ON ${table} WHEN ${when} BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`
+    )
+  );
+}
+
+/**
+ * Take the database back to before searches recorded the version of their
+ * matching rule (schema version 45), then start H-Tosho on it again.
+ */
+function updateFromBeforeRuleVersions() {
+  getDb().run(
+    sql.raw("ALTER TABLE better_edition_searched DROP COLUMN rule_version")
+  );
+  getDb().run(sql.raw("DELETE FROM schema_migrations WHERE version >= 46"));
+  closeDb();
+  initDb();
+}
+
+/** Leave the memory as an update that raises the rule's version meets it: made with the version before. */
+function raiseRuleVersion() {
+  getDb().run(
+    sql.raw(
+      "UPDATE better_edition_searched SET rule_version = rule_version - 1"
     )
   );
 }
@@ -334,6 +357,119 @@ test("a record older than 30 days no longer causes a skip", async (t) => {
   t.mock.timers.setTime(searchedAt + 31 * day);
   await search();
   assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
+});
+
+test("the first search after updating from a version without rule versions covers recently searched copies once more", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  await search();
+  sent();
+
+  updateFromBeforeRuleVersions();
+  const summary = await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one")],
+    nhentai: [nhentai("Artist One")],
+    ehentai: [],
+  });
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 1, limitReached: [] },
+    { source: "nhentai", artistsSearched: 1, limitReached: [] },
+  ]);
+
+  await search();
+  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+});
+
+test("each later rise of the rule's version covers recently searched copies once more", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  await search();
+  sent();
+
+  for (const rise of ["first", "second"]) {
+    raiseRuleVersion();
+    await search();
+    assert.deepEqual(
+      sent(),
+      {
+        hitomi: [hitomi("artist_one")],
+        nhentai: [nhentai("Artist One")],
+        ehentai: [],
+      },
+      `the search after the ${rise} rise`
+    );
+
+    await search();
+    assert.deepEqual(
+      sent(),
+      { hitomi: [], nhentai: [], ehentai: [] },
+      `the search after that, on the ${rise} rise`
+    );
+  }
+});
+
+test("a search cancelled after the rule's version rose continues where it stopped", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  await search();
+  sent();
+  raiseRuleVersion();
+
+  // Cancelled once each Doujin Provider has completed its first query.
+  const cancelled = new Error("Cancelled");
+  await assert.rejects(
+    search({
+      checkCancelled: () => {
+        if (received.hitomi.length && received.nhentai.length) throw cancelled;
+      },
+    }),
+    cancelled
+  );
+  // Hitomi asks about both artists at once, and both queries complete.
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one"), hitomi("artist_two")],
+    nhentai: [nhentai("Artist One")],
+    ehentai: [],
+  });
+
+  await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [],
+    nhentai: [nhentai("Artist Two")],
+    ehentai: [],
+  });
+});
+
+test("waiting and dismissed finds survive the update, and stay as they were when they are found again", async () => {
+  const one = { title: "Work One", artist: "Artist One" };
+  archive("one.cbz", one);
+  answers.nhentai = () => [betterEdition("nhentai", "901", one)];
+  answers.hitomi = () => [betterEdition("hitomi", "801", one)];
+  await search();
+  dismissBetterEditionFinds([{ source: "nhentai", galleryId: "901" }]);
+  const before = {
+    waiting: await listBetterEditionFinds("waiting"),
+    dismissed: await listBetterEditionFinds("dismissed"),
+  };
+  assert.deepEqual(
+    [before.waiting, before.dismissed].map((finds) =>
+      finds.map((find) => find.galleryId)
+    ),
+    [["801"], ["901"]]
+  );
+  sent();
+
+  updateFromBeforeRuleVersions();
+  assert.deepEqual(await listBetterEditionFinds("waiting"), before.waiting);
+  assert.deepEqual(await listBetterEditionFinds("dismissed"), before.dismissed);
+
+  const again = await search();
+
+  assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
+  assert.equal(again.newFinds, 0);
+  assert.deepEqual(await listBetterEditionFinds("waiting"), before.waiting);
+  assert.deepEqual(await listBetterEditionFinds("dismissed"), before.dismissed);
 });
 
 test("search everything again sends every query", async () => {

@@ -802,7 +802,8 @@ export const betterEditionFinds = sqliteTable(
  * What a Better Edition Search has searched: when a Doujin Provider last
  * completed the query for one artist of one Owned Copy. Scoped to the Kavita
  * server address. A search skips a query while every copy it covers has a row
- * from the last 30 days that still matches the copy's metadata.
+ * from the last 30 days that still matches the copy's metadata and was made
+ * with the current matching rule.
  */
 export const betterEditionSearched = sqliteTable(
   "better_edition_searched",
@@ -819,6 +820,8 @@ export const betterEditionSearched = sqliteTable(
     metadataJson: text("metadata_json").notNull(),
     /** Epoch milliseconds at which the query completed. */
     searchedAt: integer("searched_at").notNull(),
+    /** The version of the matching rule the query's results were checked with; NULL from before versions were kept. */
+    ruleVersion: integer("rule_version"),
   },
   (table) => [
     uniqueIndex("idx_better_edition_searched_unique").on(

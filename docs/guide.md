@@ -709,7 +709,9 @@ list of finds. What to expect:
 - A search skips copies it searched in the last 30 days, so running it again
   is quick, and a search that was cancelled or failed continues where it
   stopped. A copy you added or whose title, artist or language you edited is
-  searched again. Choose **Search everything again** to ignore this and send
+  searched again. After an update that improves how better editions are
+  recognised, the next search covers every copy once more, so it takes longer.
+  Choose **Search everything again** to ignore what was searched and send
   every query. A search for one series always searches everything.
 - While a search runs, the tab shows how many artists each source has
   searched out of how many it has to search. A source with nothing to search
