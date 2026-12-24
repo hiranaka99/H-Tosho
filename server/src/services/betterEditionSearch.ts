@@ -71,6 +71,7 @@ import type {
 import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
+import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
 import { fileOnDisk, folderHoldsEntries } from "../lib/storageLookups.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
@@ -1774,16 +1775,6 @@ async function archiveDeleted(
     dir = parent;
   }
   return storage.holdsEntries(dir);
-}
-
-/** Rows deleted per statement, well under SQLite's limit on bound values. */
-const DELETE_BATCH = 400;
-
-function batches<T>(values: readonly T[]): T[][] {
-  const out: T[][] = [];
-  for (let start = 0; start < values.length; start += DELETE_BATCH)
-    out.push(values.slice(start, start + DELETE_BATCH));
-  return out;
 }
 
 /**

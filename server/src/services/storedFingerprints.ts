@@ -15,6 +15,7 @@ import {
 } from "../contracts/guards.js";
 import { isPageSize, type PageSize } from "../contracts/pageSize.js";
 import { getDb, schema } from "../db/index.js";
+import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
 import { FINGERPRINT_VERSION, type Fingerprint } from "./imageFingerprint.js";
 
@@ -27,8 +28,6 @@ const DAY_MS = 86_400_000;
 const GALLERY_RETENTION_DAYS = 90;
 /** Changed records written together at the latest, so a search that dies loses little. */
 const SAVE_AT = 100;
-/** Rows read or deleted per statement, well under SQLite's limit on bound values. */
-const BATCH = 400;
 /** Archives a sweep looks up at once; their lookups share the server's limit. */
 const ARCHIVES_AT_ONCE = 16;
 
@@ -107,13 +106,6 @@ function decoded(json: string): Map<string, Fingerprint> {
         fine: BigInt(`0x${stored.fine}`),
       });
   return images;
-}
-
-function batches<T>(values: readonly T[]): T[][] {
-  const out: T[][] = [];
-  for (let start = 0; start < values.length; start += BATCH)
-    out.push(values.slice(start, start + BATCH));
-  return out;
 }
 
 /** The rows of these items, under `idOf()`. */
