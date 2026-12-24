@@ -15,7 +15,7 @@ import {
   type TestContext,
 } from "node:test";
 import Database from "better-sqlite3";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
@@ -794,6 +794,52 @@ test("the daily maintenance keeps a find whose library folder is not there at th
   assert.deepEqual(await listedIds(), ["501"]);
 });
 
+/** Set what the download queue holds for a gallery: one download with this status, or none. */
+function setDownload(
+  source: DoujinSource,
+  galleryId: string,
+  status: "queued" | "completed" | null
+) {
+  const { downloadQueue: queue } = schema;
+  getDb()
+    .delete(queue)
+    .where(and(eq(queue.source, source), eq(queue.galleryId, galleryId)))
+    .run();
+  if (status) getDb().insert(queue).values({ source, galleryId, status }).run();
+}
+
+test("the daily maintenance keeps a downloaded find while another find names its archive, and deletes it once none does", async () => {
+  archive("lantern.cbz", "The Lantern Keeper | Glass Harbour");
+  archive("meadow.cbz", "Meadow Song");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "503", "Meadow Song [Uncensored]"),
+  ];
+  answers.nhentai = [gallery("nhentai", "901", "Glass Harbour [Uncensored]")];
+  await search();
+  setDownload("hitomi", "501", "completed");
+  setDownload("hitomi", "503", "queued");
+  assert.deepEqual(await listedIds(), ["503"]);
+
+  await pruneBetterEditionSearch();
+
+  // The other find is still no upgrade.
+  assert.deepEqual(await listedIds(), ["503"]);
+  assert.deepEqual(await waitingCount(), { count: 1 });
+  // Both come back with the download undone: no row is gone.
+  setDownload("hitomi", "501", null);
+  assert.deepEqual(await listedIds(), ["501", "503", "901"]);
+
+  setDownload("hitomi", "501", "completed");
+  setDownload("nhentai", "901", "completed");
+  await pruneBetterEditionSearch();
+
+  // With both downloaded nothing is left to hide, so neither row was kept.
+  setDownload("hitomi", "501", null);
+  setDownload("nhentai", "901", null);
+  assert.deepEqual(await listedIds(), ["503"]);
+});
+
 /*
  * The lists are cached briefly, per Kavita server, for Home's count and every
  * page of both views; what H-Tosho itself changes shows at once.
@@ -1275,6 +1321,30 @@ test("the maintenance keeps a find that a search refreshed while it waited on li
   await sweep;
 
   assert.deepEqual(await listedIds(), ["901"]);
+});
+
+test("the maintenance keeps a downloaded find when a search finds another for its archive while it waits on library storage", async () => {
+  archive("lantern.cbz", "The Lantern Keeper | Glass Harbour");
+  const copy = archive("harbour.cbz", "Quiet Meadow");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "Quiet Meadow [Uncensored]"),
+  ];
+  await search();
+  setDownload("hitomi", "501", "completed");
+  fs.rmSync(copy);
+  const storage = watchLibraryStorage(copy);
+  const sweep = pruneBetterEditionSearch();
+  assert.equal(storage.seen.waiting, 1);
+
+  answers.hitomi = [];
+  answers.nhentai = [gallery("nhentai", "901", "Glass Harbour [Uncensored]")];
+  invalidateDuplicateLibrary();
+  await search();
+  storage.release();
+  await sweep;
+
+  assert.deepEqual(await listedIds(), []);
 });
 
 test("the maintenance looks up each archive and library folder once per sweep, without blocking", async () => {

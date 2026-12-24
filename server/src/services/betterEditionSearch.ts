@@ -694,6 +694,7 @@ function storeFind(
     );
   const seen = {
     title: result.title,
+    titleAlt: result.titleAlt ?? null,
     artistsJson: JSON.stringify(result.artists ?? []),
     language: result.language ?? null,
     pageCount: gallery.pageCount ?? null,
@@ -1477,11 +1478,12 @@ function archivesNamed(ownedCopiesJson: string): string[] {
  * A stored find as the Better Edition check reads it. Its tags were not kept;
  * every find was marked uncensored when it was stored.
  */
-function findIdentity(find: BetterEditionFind): GalleryIdentity {
+function findIdentity({ find, titleAlt }: StoredFind): GalleryIdentity {
   return {
     source: find.source,
     galleryId: find.galleryId,
     title: find.title,
+    ...(titleAlt === null ? {} : { titleAlt }),
     artists: find.artists,
     language: find.language,
     ...(find.pageCount === null ? {} : { pageCount: find.pageCount }),
@@ -1492,6 +1494,8 @@ function findIdentity(find: BetterEditionFind): GalleryIdentity {
 /** A stored find's row, with the Owned Copies it names, before the archives are looked up. */
 interface StoredFind {
   find: Omit<BetterEditionFind, "ownedCopies">;
+  /** Only compared, never shown. */
+  titleAlt: string | null;
   ownedCopies: ImprovedCopy[];
 }
 
@@ -1552,6 +1556,7 @@ export async function listBetterEditionFinds(
         url: row.url,
         foundAt: row.foundAt,
       },
+      titleAlt: row.titleAlt,
       ownedCopies: isImprovedCopies(copies) ? copies : [],
     });
   }
@@ -1561,32 +1566,32 @@ export async function listBetterEditionFinds(
       ownedCopies.flatMap((copy) => (copy.path ? [copy.path] : []))
     )
   );
-  const finds: BetterEditionFind[] = [];
-  for (const { find, ownedCopies } of stored) {
+  const finds: StoredFind[] = [];
+  for (const candidate of stored) {
     // A find is listed while an archive it improves on is on disk. A copy
     // without an archive (a gallery H-Tosho downloaded and keeps on record)
     // is named beside those archives and never lists a find on its own: no
     // search was asked about it, and it cannot be deleted from a library.
-    const listed = ownedCopies.filter(
+    const ownedCopies = candidate.ownedCopies.filter(
       (copy) => !copy.path || disk.known(copy.path)
     );
-    if (listed.some((copy) => copy.path))
-      finds.push({ ...find, ownedCopies: listed });
+    if (ownedCopies.some((copy) => copy.path))
+      finds.push({ ...candidate, ownedCopies });
   }
   // Every find is asked about, also those the archives will hide: a queued one
   // may hold the work of another by its title alone.
   const held = await heldEditionKeys(finds.map(findIdentity), disk);
   const taken = archivesTaken();
-  return finds.filter((find) => {
+  return finds.flatMap(({ find, ownedCopies }) => {
     const key = keyOf(find);
-    return !(
-      held.has(key) ||
-      find.ownedCopies.every(({ path: file }) => {
-        if (!file) return true;
-        const others = taken.get(pathKey(file));
-        return others && (others.size > 1 || !others.has(key));
-      })
-    );
+    const hasAnother = ({ path: file }: ImprovedCopy) => {
+      if (!file) return true;
+      const others = taken.get(pathKey(file));
+      return others !== undefined && (others.size > 1 || !others.has(key));
+    };
+    return held.has(key) || ownedCopies.every(hasAnother)
+      ? []
+      : [{ ...find, ownedCopies }];
   });
 }
 
@@ -1699,39 +1704,61 @@ const sweepsUnderway = new Set<Set<number>>();
 /** Finds a sweep looks at at once; their lookups share the server's limit. */
 const FINDS_AT_ONCE = 16;
 
+/** Every stored find, on any Kavita server, as a sweep reads it. */
+const storedFinds = () =>
+  getDb()
+    .select({
+      id: findsTable.id,
+      connectionKey: findsTable.connectionKey,
+      source: findsTable.source,
+      galleryId: findsTable.galleryId,
+      ownedCopiesJson: findsTable.ownedCopiesJson,
+    })
+    .from(findsTable)
+    .all();
+
 /**
- * Delete the stored finds that can never be listed again, on any Kavita
- * server: those whose gallery is owned or downloaded, and those with no
- * archive left to improve on, each one deleted. Library storage is asked
- * without blocking, so a slow share holds up nothing else.
+ * Delete the stored finds that no list needs any more, on any Kavita server:
+ * those with no archive left to improve on, each one deleted, and those whose
+ * gallery is owned or downloaded. One of the latter is kept while a find that
+ * may still be listed names one of its archives, because it is what hides that
+ * find (`archivesTaken()`). Library storage is asked without blocking, so a
+ * slow share holds up nothing else; what is deleted is then decided from the
+ * finds and downloads as they stand after that wait.
  */
 async function pruneFinds(storage: StorageLookup): Promise<void> {
-  const db = getDb();
-  const acquired = acquiredRule();
   const refreshed = new Set<number>();
   sweepsUnderway.add(refreshed);
   try {
-    const rows = db
-      .select({
-        id: findsTable.id,
-        source: findsTable.source,
-        galleryId: findsTable.galleryId,
-        ownedCopiesJson: findsTable.ownedCopiesJson,
-      })
-      .from(findsTable)
-      .all();
-    const doomed = await mapLimit(rows, FINDS_AT_ONCE, async (row) => {
-      if (acquired(row)) return true;
+    const acquiredBefore = acquiredRule();
+    const unread = storedFinds().filter((row) => !acquiredBefore(row));
+    const withoutArchive = new Set<number>();
+    await mapLimit(unread, FINDS_AT_ONCE, async (row) => {
       const stored = parseJson(row.ownedCopiesJson);
       const ownedCopies = isImprovedCopies(stored) ? stored : [];
       // A copy without an archive never lists a find (`listBetterEditionFinds()`).
       for (const copy of ownedCopies)
-        if (copy.path && !(await archiveDeleted(copy.path, storage)))
-          return false;
-      return true;
+        if (copy.path && !(await archiveDeleted(copy.path, storage))) return;
+      withoutArchive.add(row.id);
     });
+    const acquired = acquiredRule();
+    const rows = storedFinds();
+    const archivesOf = (row: (typeof rows)[number]) =>
+      archivesNamed(row.ownedCopiesJson).map((file) =>
+        JSON.stringify([row.connectionKey, file])
+      );
+    const isGone = ({ id }: { id: number }) =>
+      withoutArchive.has(id) && !refreshed.has(id);
+    const stillNamed = new Set(
+      rows.filter((row) => !acquired(row) && !isGone(row)).flatMap(archivesOf)
+    );
     const gone = rows
-      .filter((row, index) => doomed[index] && !refreshed.has(row.id))
+      .filter((row) =>
+        acquired(row)
+          ? !refreshed.has(row.id) &&
+            !archivesOf(row).some((file) => stillNamed.has(file))
+          : isGone(row)
+      )
       .map((row) => row.id);
     for (const ids of batches(gone))
       getDb().delete(findsTable).where(inArray(findsTable.id, ids)).run();
@@ -1760,7 +1787,7 @@ function forgetDeletedCopies(): void {
 
 /**
  * The module's share of the daily database maintenance, also run once at
- * startup: delete the finds that can never be listed again, and forget the
+ * startup: delete the finds that no list needs any more, and forget the
  * copies that no longer exist and the images of archives and galleries that no
  * search will ask about. It waits on library storage without blocking.
  */

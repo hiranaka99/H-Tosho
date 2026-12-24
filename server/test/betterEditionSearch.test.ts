@@ -1740,3 +1740,21 @@ test("a find that improves on several archives stays listed until each of them h
   fs.rmSync(signals);
   assert.deepEqual(await idsIn(), ["901"]);
 });
+
+test("a find matched by its alternate title leaves the list once another uncensored edition is downloaded, even one no search found", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "Toudai Mori no Hito [Decensored]", {
+      titleAlt: "The Lantern Keeper",
+    }),
+  ];
+  await run();
+  assert.deepEqual(await idsIn(), ["901"]);
+
+  downloaded(gallery("hitomi", "501", "The Lantern Keeper [Uncensored]"));
+
+  assert.deepEqual(await idsIn(), []);
+});

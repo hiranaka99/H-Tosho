@@ -343,6 +343,28 @@ const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
   queryKeys.betterEditions(),
 ];
 
+/**
+ * Whether a download was queued, failed, was retried or left the list since
+ * the previous report. Each hides a copy's other Better Edition finds or
+ * brings them back. A completed download that leaves the list is still owned.
+ */
+function findsChanged(
+  previous: ReadonlyMap<number, DownloadTask["status"]>,
+  list: readonly DownloadTask[]
+): boolean {
+  const present = new Set(list.map((task) => task.id));
+  return (
+    list.some(({ id, status }) => {
+      const before = previous.get(id) ?? "failed";
+      return (before === "failed") !== (status === "failed");
+    }) ||
+    [...previous].some(
+      ([id, status]) =>
+        !present.has(id) && status !== "failed" && status !== "completed"
+    )
+  );
+}
+
 /** How a download has Settled, or null while it is Unsettled. */
 const downloadOutcome = (task: DownloadTask) => settleOutcome(task.state.type);
 
@@ -358,6 +380,7 @@ export function createSettleTracker(
   let lastJobs: readonly Job[] | undefined;
   /** Null until the first report: downloads settled then are old news. */
   let downloads: Map<number, DownloadOutcome | null> | null = null;
+  let downloadStatuses = new Map<number, DownloadTask["status"]>();
   let fresh: number[] = [];
   let settling: ReadonlySet<number> = new Set();
   const listeners = new Set<() => void>();
@@ -393,8 +416,12 @@ export function createSettleTracker(
 
   const observeDownloads = (list: readonly DownloadTask[]) => {
     const previous = downloads;
+    const previousStatuses = downloadStatuses;
     downloads = new Map(list.map((task) => [task.id, downloadOutcome(task)]));
+    downloadStatuses = new Map(list.map((task) => [task.id, task.status]));
     if (previous === null) return [];
+    if (findsChanged(previousStatuses, list))
+      void refresh([{ queryKey: queryKeys.betterEditions() }]);
     const settles: DownloadSettle[] = [];
     for (const task of list) {
       const outcome = downloads.get(task.id) ?? null;

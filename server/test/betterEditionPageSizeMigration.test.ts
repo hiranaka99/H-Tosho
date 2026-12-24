@@ -58,7 +58,7 @@ for (const version of [46, 47] as const)
         .prepare("SELECT MAX(version) FROM schema_migrations")
         .pluck()
         .get(),
-      48
+      49
     );
     assert.deepEqual(
       sqlite

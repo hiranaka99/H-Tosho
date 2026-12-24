@@ -1391,15 +1391,26 @@ behaviour is documented in the [README](../README.md) and the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
     has a completed download, once none of the archives it improves on exist
-    any more, and while another copy of its work is held in the same or an
-    uncensored edition (`heldEditionKeys()` in
-    `services/galleryDuplicates.ts`: the gallery has a library match that is
-    not an earlier edition and is not the gallery itself, or an owned
-    uncensored edition of its work). That last rule is what removes the same
-    work's finds on the other Doujin Providers once one of them is queued or
-    downloaded; they come back if that download fails or is cancelled. It
-    runs no scan, so it knows the archives of the last scan and every gallery
-    on record, and a copy H-Tosho has not read yet hides nothing. Of the
+    any more, and while one of two rules says the work is taken care of:
+    - By archive (`archivesTaken()`): each archive it improves on has another
+      find that is owned, downloaded, or in the download queue (queued,
+      downloading or paused). Titles don't matter, so this covers finds made by
+      comparing images. The other find counts whichever view it is in, but only
+      on the same Kavita server address. A find that improves on several
+      archives stays listed while one of them has no such other find.
+    - By title (`heldEditionKeys()` in `services/galleryDuplicates.ts`): another
+      copy of its work is held in the same or an uncensored edition. The
+      gallery has a library match that is not an earlier edition and is not the
+      gallery itself, or an owned uncensored edition of its work. This covers
+      editions no search stored as a find. The title is compared along with the
+      alternate title the search result gave (`title_alt`, migration 49; NULL
+      in earlier rows until a search sees them again). The rule runs no scan,
+      so it knows the archives of the last scan and every gallery on record,
+      and a copy H-Tosho has not read yet hides nothing.
+
+    So queueing or downloading one find removes the copy's others, and they
+    come back if that download fails or is cancelled. The queued find itself
+    stays until its download completes. Of the
     archives, only an Owned Copy with an archive decides whether any exist: it
     exists
     while that file is on disk. One without an archive is a gallery H-Tosho
@@ -1423,13 +1434,16 @@ behaviour is documented in the [README](../README.md) and the
     A search clears the cache once after all its lanes settle if it wrote
     finds, including partial results on cancellation or failure.
     `invalidateBetterEditionFinds()` clears it at once when stored finds are
-    pruned, dismissed or restored, a download completes or a
-    gallery becomes owned, the duplicate library is invalidated (every Task
+    pruned, dismissed or restored, a gallery becomes owned, the duplicate library is invalidated (every Task
     that changes archives, such as deleting a series, and a change of the
-    library folders) or rescanned, and when the Kavita connection changes. A
+    library folders) or rescanned, and when the Kavita connection changes. The
+    download queue has many writers, so a read compares its revision
+    (`module:duplicate_tasks`) instead, and works the lists out again when a
+    download was queued, failed, completed or removed since. A
     list still being worked out when the cache is cleared is never kept. A
     change made outside H-Tosho, such as an archive deleted by hand, shows
     once the cached list lapses.
+
   - Dismissal: a find is dismissed while `dismissed_at` on its own row holds a
     time, and waiting while it is NULL. `dismissBetterEditionFinds()` and
     `restoreBetterEditionFinds()` (`services/betterEditionFindDismissal.ts`,
@@ -1446,10 +1460,13 @@ behaviour is documented in the [README](../README.md) and the
   - Maintenance: `pruneBetterEditionSearch()` is the module's share of the
     daily database maintenance, for the memory (above), the finds and the
     fingerprints (`pruneStoredFingerprints()`). It
-    deletes the finds that can never be listed again, on any Kavita server
+    deletes the finds no list needs any more, on any Kavita server
     address: those whose gallery is owned or downloaded, and those with no
     archive left to improve on, each one deleted (an Owned Copy without an
-    archive does not keep the row). An
+    archive does not keep the row). An owned or downloaded find is kept while
+    another find on the same address, not itself owned or downloaded, names one
+    of its archives: its row is what hides that find. This is decided after the
+    storage lookups, from the rows as they are then. An
     archive counts as deleted only when it is missing and the nearest folder
     that remains is readable and not empty, so the finds of a library on an
     unmounted share are kept. The fingerprints of an archive are deleted by the
@@ -1743,8 +1760,9 @@ behaviour is documented in the [README](../README.md) and the
   run's outcome. Keys of data a Settle can make stale are built only from
   `lib/queryKeys.ts`. A settled Better Edition Search refreshes
   `queryKeys.betterEditions()`, the prefix for its finds list, its search
-  status and the count of waiting finds. A completed download refreshes the
-  same prefix, because a downloaded find leaves the list.
+  status and the count of waiting finds. A download that is queued, fails, is
+  removed or completes refreshes the same prefix, because it hides finds or
+  brings them back.
 - `web/src/pages/downloader/` owns search transitions, selection,
   recommendation and watched-feed models, and focused presentation. Gallery
   components observe only their own download task through a query selector.
