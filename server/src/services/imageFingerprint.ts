@@ -30,9 +30,11 @@ export interface Fingerprint {
 
 /**
  * The version of how an image becomes a `Fingerprint`. Raise it by one with
- * every change to what `fingerprintOf()` gives for the same file, a new field
- * included: fingerprints kept from another version are then not used. The
- * thresholds below are applied afterwards and don't count.
+ * every change to the values `fingerprintOf()` gives for the same file:
+ * fingerprints kept from another version are then not used. A new field needs
+ * no rise once `storedFingerprints.ts` asks for it: a fingerprint kept without
+ * it is not used either. The thresholds below are applied afterwards and don't
+ * count.
  */
 export const FINGERPRINT_VERSION = 1;
 

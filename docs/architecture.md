@@ -606,8 +606,8 @@ behaviour is documented in the [README](../README.md) and the
   suite checks that every advertised sort reaches the site as its own
   ordering.
 - Capabilities: each descriptor declares
-  `capabilities: { watch, recommend, pacedPages }` (Hitomi `watch` and
-  `recommend`, nHentai `watch`, E-Hentai `watch` and `pacedPages`). Callers read the
+  `capabilities: { watch, recommend, pacedPages, foundByCover }` (Hitomi `watch` and
+  `recommend`, nHentai `watch`, E-Hentai `watch` and `pacedPages`, all three `foundByCover`). Callers read the
   flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
   `canWatchDoujinSource()`, and never check Doujin Provider names. Watch rules
   beyond the flag (E-Hentai's account, request-limit warning and query
@@ -1216,7 +1216,7 @@ behaviour is documented in the [README](../README.md) and the
     how finds are listed: a rise makes the next search of every library a full
     one, at about six seconds per artist on E-Hentai.
   - Images: `services/imageComparison.ts` owns comparing images, and the
-    search knows nothing of hashes. `openImageComparison(signal)` loads `sharp`
+    search knows nothing of hashes. `openImageComparison(stampOf, signal)` loads `sharp`
     once the search starts and returns one search's `ImageComparison`, whose
     `compare(gallery, copies, requests)` gives an `ImageVerdict` per archive: what
     the covers said and, where they were needed, what the inside pages said.
@@ -1264,7 +1264,8 @@ behaviour is documented in the [README](../README.md) and the
       decoder. One image is decoded at a time, on one thread, and none above
       60 megapixels, or 25 for AVIF, which keeps a decode under about 450 MB.
       **Raise `FINGERPRINT_VERSION`** by one, with no migration, whenever the
-      same file would give another fingerprint, a new field included.
+      same file would give another fingerprint. A new field needs no rise: a kept
+      fingerprint without it isn't used, so its image is looked at again.
     - `services/storedFingerprints.ts` keeps fingerprints between searches in
       `image_fingerprints` (migration 47), for any Kavita server: one row per
       gallery, by Doujin Provider and gallery ID, or per archive, by path and
@@ -1332,9 +1333,9 @@ behaviour is documented in the [README](../README.md) and the
     where the adapter has `getSmallPages()`. Unknown page counts rule a pair
     out. `matchesByCover()` then accepts a matching cover with matching pages,
     or with pages that are `not-offered`; pages that are `unread` don't count.
-    `FOUND_BY_COVER` lists the Doujin Providers this applies to, today all
-    three: adding one there switches the rule on for it, once the thresholds
-    were tested on it. The copies compared
+    The rule applies to the Doujin Providers whose descriptor declares the
+    `foundByCover` capability, today all three: turn it on for another once the
+    thresholds were tested on it. The copies compared
     are those the query covers. A result that would be a find is then compared
     with the same artist's uncensored copies in every library
     (`uncensoredCopies()`), and a match there means the work is already owned,
@@ -1471,7 +1472,8 @@ behaviour is documented in the [README](../README.md) and the
 
     So queueing or downloading one find removes the copy's others, and they
     come back if that download fails or is cancelled. The queued find itself
-    stays until its download completes. Of the
+    stays until its download completes, unless another find of the same archives
+    is queued as well: two queued finds hide each other. Of the
     archives, only an Owned Copy with an archive decides whether any exist: it
     exists
     while that file is on disk. One without an archive is a gallery H-Tosho
@@ -1929,8 +1931,8 @@ behaviour is documented in the [README](../README.md) and the
   `queryKeys.betterEditions("count")`), linking to
   `/downloader?tab=better-editions` and left out at zero. The query has no
   polling: it sits under the `queryKeys.betterEditions()` prefix, so the
-  refreshes above (a settled search, a dismissal or restore, a completed
-  download) cover it. It is a separate number from Following's
+  refreshes above (a settled search, a dismissal or restore, a download that is
+  queued, fails, is cancelled, is removed or completes) cover it. It is a separate number from Following's
   `betterEditionCount`, and it does not decide whether Home is caught up.
 
 ## Checks

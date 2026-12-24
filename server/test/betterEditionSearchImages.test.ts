@@ -13,6 +13,7 @@ import { inflateRawSync } from "node:zlib";
 import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import { doujinProviderDescriptors } from "../src/contracts/doujinProviders/index.js";
 import { downloadState, takesCareOfCopy } from "../src/contracts/downloads.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
 import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
@@ -1041,6 +1042,28 @@ test("an update that changes how fingerprints are made has every image compared 
   assert.deepEqual(await searchAgain(), NOTHING);
 });
 
+test("an image kept without its size, as a version that didn't keep one left it, is compared afresh", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20) });
+  const first = await searchAgain();
+  for (const { id, fingerprintsJson } of getDb()
+    .select()
+    .from(schema.imageFingerprints)
+    .all())
+    getDb()
+      .update(schema.imageFingerprints)
+      .set({
+        fingerprintsJson: fingerprintsJson.replace(/,"size":\{[^}]*\}/g, ""),
+      })
+      .where(eq(schema.imageFingerprints.id, id))
+      .run();
+
+  const second = await searchAgain();
+
+  assert.deepEqual(second.images.toSorted(), first.images.toSorted());
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+  assert.deepEqual(await searchAgain(), NOTHING);
+});
+
 test("an image that failed is tried again by the next search, and only that one", async () => {
   const pages = (await copyAndGalleries({ "501": seeds(200, 20) })).get("501")!;
   const third = images.get(pages[2])!;
@@ -1946,6 +1969,18 @@ test("an nHentai find keeps both page sizes when a later search reuses its finge
   assert.deepEqual(await sizes(), {
     "nhentai:601": ["1280x1810, 20 pages", "300x424, 20 pages"],
   });
+});
+
+test("a Doujin Provider whose thresholds were not tested needs a matching title, and no other cover is asked for", async (t) => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  const { capabilities } = doujinProviderDescriptors.hitomi;
+  t.mock.property(doujinProviderDescriptors.hitomi, "capabilities", {
+    ...capabilities,
+    foundByCover: false,
+  });
+
+  assert.equal((await run()).newFinds, 0);
+  assert.deepEqual(requested, []);
 });
 
 test("a gallery under another title needs the copy's artist and language, a label that marks it uncensored, and a cover that shows something", async () => {

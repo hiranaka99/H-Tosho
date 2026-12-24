@@ -1597,8 +1597,8 @@ interface StoredFind {
  * (`heldEditionKeys()`) or a search's image comparison says, and
  * while each of those archives has another find that is owned, downloaded or
  * queued (`archivesTaken()`), which needs no matching title: the same work
- * found on a second Doujin Provider is no upgrade once the first one is
- * downloaded.
+ * found on a second Doujin Provider is no Better Edition any more
+ * once the first one is downloaded.
  *
  * The rules are applied when the finds are read, so a find stops being listed
  * the moment a rule hides it, without its row being touched. The archives are

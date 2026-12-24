@@ -823,7 +823,7 @@ test("the daily maintenance keeps a downloaded find while another find names its
 
   await pruneBetterEditionSearch();
 
-  // The other find is still no upgrade.
+  // The other find still stays hidden.
   assert.deepEqual(await listedIds(), ["503"]);
   assert.deepEqual(await waitingCount(), { count: 1 });
   // Both come back with the download undone: no row is gone.

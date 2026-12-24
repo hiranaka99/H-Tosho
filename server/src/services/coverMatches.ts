@@ -5,7 +5,8 @@
  * are in docs/adr/0002-better-edition-search-compares-images.md; loading and
  * comparing the images is `imageComparison.ts`'s part.
  */
-import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import { isDoujinSource } from "../contracts/doujin.js";
+import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { doujinProviders } from "../downloader/providers.js";
 import {
   artistKey,
@@ -15,17 +16,6 @@ import {
 } from "./galleryDuplicates.js";
 import type { ImageVerdict } from "./imageComparison.js";
 import { compareLengths } from "./pageSampling.js";
-
-/**
- * The Doujin Providers whose galleries are found by their cover. Test the
- * thresholds on a new one before adding it (the ADR says how): without it, a
- * find there needs a matching title.
- */
-const FOUND_BY_COVER: ReadonlySet<DoujinSource> = new Set([
-  "hitomi",
-  "nhentai",
-  "ehentai",
-]);
 
 /**
  * Whether images could show that a gallery is an uncensored edition of an
@@ -46,7 +36,7 @@ export function mayMatchByCover(
 function comparedLengths(gallery: GalleryIdentity, copy: GalleryIdentity) {
   const { source } = gallery;
   return isDoujinSource(source) &&
-    FOUND_BY_COVER.has(source) &&
+    doujinProviderDescriptors[source].capabilities.foundByCover &&
     galleryEdition(gallery) === "uncensored" &&
     sameArtistAndLanguage(gallery, copy)
     ? compareLengths(copy.pageCount, gallery.pageCount)
