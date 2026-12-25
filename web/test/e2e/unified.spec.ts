@@ -9,7 +9,7 @@ import { authenticate } from "./auth";
 // retry UX. The E-Hentai lane is not configured in the harness.
 
 async function openUnifiedTab(page: Page) {
-  await page.goto("/downloader?tab=unified");
+  await page.goto("/downloader?tab=search");
   const tabs = page.getByRole("tab");
   await expect(tabs).toHaveCount(5);
   await expect(tabs.nth(0)).toHaveText("Search");

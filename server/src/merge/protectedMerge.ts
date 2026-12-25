@@ -341,9 +341,6 @@ export function createProtectedMerge(
     ...DEFAULT_LIBRARY_INDEX,
     ...deps.libraryIndex,
   };
-  const invalidateCache = (jobIds: number | readonly number[]) =>
-    deps.jobs.invalidateContextCache(jobIds);
-
   const checkCancelled = (jobId: number, signal?: AbortSignal) => {
     if (signal?.aborted || deps.jobs.isCancelRequested(jobId))
       throw new JobCancelled();
@@ -460,15 +457,11 @@ export function createProtectedMerge(
               move.status = "published";
             }
           }
-          persistMergeState(
-            job.id,
-            {
-              mergeProtection: state,
-              sourceFiles: job.payload.sourceFiles,
-              chapters: job.payload.chapters,
-            },
-            invalidateCache
-          );
+          persistMergeState(job.id, {
+            mergeProtection: state,
+            sourceFiles: job.payload.sourceFiles,
+            chapters: job.payload.chapters,
+          });
         },
         signal
       );
@@ -530,15 +523,11 @@ export function createProtectedMerge(
     job.payload.sourceFiles = checked.state.archives.map(
       (archive) => archive.path
     );
-    persistMergeState(
-      job.id,
-      {
-        mergeProtection: checked.state,
-        sourceFiles: job.payload.sourceFiles,
-        chapters: job.payload.chapters,
-      },
-      invalidateCache
-    );
+    persistMergeState(job.id, {
+      mergeProtection: checked.state,
+      sourceFiles: job.payload.sourceFiles,
+      chapters: job.payload.chapters,
+    });
     const downloaded = await stageMergeDownloads(
       {
         downloads: deps.downloads,
@@ -557,15 +546,11 @@ export function createProtectedMerge(
     ];
     job.payload.chapters = { ...job.payload.chapters, ...downloaded.chapters };
     checked.state.sourceAliases = await adoptRealPaths(job, downloaded.files);
-    persistMergeState(
-      job.id,
-      {
-        mergeProtection: checked.state,
-        sourceFiles: job.payload.sourceFiles,
-        chapters: job.payload.chapters,
-      },
-      invalidateCache
-    );
+    persistMergeState(job.id, {
+      mergeProtection: checked.state,
+      sourceFiles: job.payload.sourceFiles,
+      chapters: job.payload.chapters,
+    });
   }
 
   /** Phase 2 body (already inside libraryMutations['*'] and optional metadataHistory journal). */
@@ -604,11 +589,7 @@ export function createProtectedMerge(
     job.payload.mergeProtection = checked.state;
     sourceFiles = checked.state.archives.map((archive) => archive.path);
     job.payload.sourceFiles = sourceFiles;
-    persistMergeState(
-      job.id,
-      { mergeProtection: checked.state, sourceFiles },
-      invalidateCache
-    );
+    persistMergeState(job.id, { mergeProtection: checked.state, sourceFiles });
     const knownSeries = checked.preview.series.map((series) => ({
       id: series.seriesId,
       name: series.name,
@@ -648,11 +629,7 @@ export function createProtectedMerge(
       if (current.state.seriesName !== stampName)
         throw new Error("Effective series name changed; refresh merge review");
       job.payload.mergeProtection = current.state;
-      persistMergeState(
-        job.id,
-        { mergeProtection: current.state },
-        invalidateCache
-      );
+      persistMergeState(job.id, { mergeProtection: current.state });
     };
     const loopRecheck = () => recheck(true);
     if (!targetDir) throw new Error("targetDir required");
@@ -701,15 +678,11 @@ export function createProtectedMerge(
           };
           if (source !== destination) delete job.payload.chapters[source];
         }
-        persistMergeState(
-          job.id,
-          {
-            sourceFiles: job.payload.sourceFiles,
-            chapters: job.payload.chapters,
-            mergeProtection: job.payload.mergeProtection,
-          },
-          invalidateCache
-        );
+        persistMergeState(job.id, {
+          sourceFiles: job.payload.sourceFiles,
+          chapters: job.payload.chapters,
+          mergeProtection: job.payload.mergeProtection,
+        });
       },
       signal,
       async (source, destination) => {
@@ -727,11 +700,9 @@ export function createProtectedMerge(
           ),
           { source, destination, sha256, status: "pending" },
         ];
-        persistMergeState(
-          job.id,
-          { mergeProtection: job.payload.mergeProtection },
-          invalidateCache
-        );
+        persistMergeState(job.id, {
+          mergeProtection: job.payload.mergeProtection,
+        });
       }
     );
 
@@ -868,11 +839,7 @@ export function createProtectedMerge(
       ];
       protection.targetSeriesId = verified.id;
       protection.completedTargetSeriesId = verified.id;
-      persistMergeState(
-        job.id,
-        { mergeProtection: protection },
-        invalidateCache
-      );
+      persistMergeState(job.id, { mergeProtection: protection });
       if (renamedSeries && verified.name !== renamedSeries) {
         throw new Error(
           "Archives were merged and protection retained, but Kavita did not confirm the renamed title. Retry to finish the rename."
@@ -939,7 +906,7 @@ export function createProtectedMerge(
     // Recorded after the attempt: an interrupted repair is checked again,
     // and a cover it already restored is then left alone.
     protection.coverCheckedSeriesId = seriesId;
-    persistMergeState(job.id, { mergeProtection: protection }, invalidateCache);
+    persistMergeState(job.id, { mergeProtection: protection });
     return warnings.length ? { ...result, warnings } : result;
   }
 
@@ -989,11 +956,9 @@ export function createProtectedMerge(
       }
     );
     for (const { row, state } of due)
-      persistMergeState(
-        row.id,
-        { mergeProtection: { ...state, coverCheckedSeriesId: seriesId } },
-        invalidateCache
-      );
+      persistMergeState(row.id, {
+        mergeProtection: { ...state, coverCheckedSeriesId: seriesId },
+      });
   }
 
   /**
@@ -1170,15 +1135,11 @@ export function createProtectedMerge(
             ])
           )
         : undefined;
-      persistMergeState(
-        row.id,
-        {
-          mergeProtection: checked.state,
-          sourceFiles,
-          chapters: restoredChapters,
-        },
-        invalidateCache
-      );
+      persistMergeState(row.id, {
+        mergeProtection: checked.state,
+        sourceFiles,
+        chapters: restoredChapters,
+      });
       onCompleted();
     }
   }
@@ -1378,11 +1339,7 @@ export function createProtectedMerge(
           );
           requireMergeAuthority(checked.preview);
           if (mergeJob) {
-            persistMergeState(
-              mergeJob.id,
-              { mergeProtection: checked.state },
-              invalidateCache
-            );
+            persistMergeState(mergeJob.id, { mergeProtection: checked.state });
           }
         }
         return commit();
@@ -1440,11 +1397,7 @@ export function createProtectedMerge(
           );
           requireMergeAuthority(current.preview);
           job.payload.mergeProtection = current.state;
-          persistMergeState(
-            job.id,
-            { mergeProtection: current.state },
-            invalidateCache
-          );
+          persistMergeState(job.id, { mergeProtection: current.state });
           const targetId = current.state.targetSeriesId;
           const result = targetId
             ? await withMetadataHistory(

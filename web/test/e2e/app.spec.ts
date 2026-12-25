@@ -77,27 +77,6 @@ test("a new Home tab starts primary requests during auth and defers secondary re
   await tab.close();
 });
 
-test("old Settings links keep their section on the renamed tab", async ({
-  page,
-}) => {
-  for (const [old, tab, section] of [
-    ["general", "Kavita", "library-folders"],
-    ["providers", "Sources", "metadata-providers"],
-    ["downloader", "Downloads", "downloader"],
-    ["downloader", "Sources", "ehentai-account"],
-    ["downloader", "Kavita", "library-folders"],
-  ]) {
-    await page.goto(`/settings?tab=${old}#${section}`);
-    await expect(
-      page.getByRole("tab", { name: tab, selected: true })
-    ).toBeVisible();
-    await expect(page).toHaveURL(
-      `/settings?tab=${tab.toLowerCase()}#${section}`
-    );
-    await expect(page.locator(`#${section}`)).toBeVisible();
-  }
-});
-
 test("Settings keeps hidden drafts mounted without rendering them on tab switches", async ({
   page,
 }) => {

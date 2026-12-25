@@ -45,8 +45,7 @@ export type DownloaderTab = (typeof DOWNLOADER_TABS)[number];
 export type SearchScope = "all" | DoujinSource;
 
 export interface DownloaderStateCache {
-  /** Older sessions may still hold the retired 'unified' tab id. */
-  tab?: DownloaderTab | "unified";
+  tab?: DownloaderTab;
   scope?: SearchScope;
   source?: DoujinSource;
   query?: string;
@@ -125,7 +124,7 @@ export function readDownloaderState(): DownloaderStateCache {
       if (isDoujinSource(key) && search) savedSearches[key] = search;
     }
   return {
-    ...(isOneOf(DOWNLOADER_TABS, tab) || tab === "unified" ? { tab } : {}),
+    ...(isOneOf(DOWNLOADER_TABS, tab) ? { tab } : {}),
     ...(scope === "all" || isDoujinSource(scope) ? { scope } : {}),
     ...(isDoujinSource(source) ? { source } : {}),
     ...(typeof query === "string" ? { query } : {}),
@@ -142,11 +141,6 @@ export function readDownloaderState(): DownloaderStateCache {
       ? { unifiedSort: stored.unifiedSort }
       : {}),
   };
-}
-
-/** A remembered tab, when it is one this build still has. */
-export function isDownloaderTab(value: unknown): value is DownloaderTab {
-  return isOneOf(DOWNLOADER_TABS, value);
 }
 
 export function writeDownloaderState(update: Partial<DownloaderStateCache>) {

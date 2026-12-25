@@ -227,7 +227,7 @@ type PreparedDownload =
 /** Resolve and validate before starting workers, so a batch is registered together. */
 async function prepareDownload(
   body: Record<string, unknown>,
-  managedByProtectedMerge = false
+  merged = false
 ): Promise<PreparedDownload> {
   const { source: requestedSource, galleryId, url } = body;
   if (
@@ -256,30 +256,13 @@ async function prepareDownload(
       return respond({ error: "url must be an absolute http(s) URL" }, 400);
     }
   }
-  // Merge options: all chapters of one series land in a shared folder so Kavita
-  // groups them together. mergeFolder is a plain folder name, never a path.
-  const requestedFolder = body.mergeFolder;
-  if (requestedFolder !== undefined && typeof requestedFolder !== "string")
-    return respond({ error: "mergeFolder must be a plain folder name" }, 400);
-  const mergeFolder = requestedFolder?.trim() || undefined;
-  if (mergeFolder && /[\\/]/.test(mergeFolder))
-    return respond({ error: "mergeFolder must be a plain folder name" }, 400);
   const allowDuplicate = body.allowDuplicate;
   const downloaderSettings = getDownloaderSettings();
-  const outputFormat = body.format ?? downloaderSettings.format;
-  if (outputFormat !== "cbz" && outputFormat !== "folder")
-    return respond({ error: "format must be cbz or folder" }, 400);
-  if (mergeFolder && outputFormat === "folder")
-    return respond({ error: "Merged downloads require CBZ output" }, 400);
-  const requestedChapter = body.chapter;
-  const chapter =
-    typeof requestedChapter === "number" && Number.isFinite(requestedChapter)
-      ? requestedChapter
-      : undefined;
+  const outputFormat = merged ? "cbz" : downloaderSettings.format;
+  const chapter = merged ? body.chapter : undefined;
   if (
-    mergeFolder &&
-    requestedChapter !== undefined &&
-    (chapter === undefined || chapter <= 0)
+    chapter !== undefined &&
+    (typeof chapter !== "number" || !Number.isFinite(chapter) || chapter <= 0)
   )
     return respond(
       { error: "Merged chapter numbers must be positive numbers or blank" },
@@ -295,12 +278,6 @@ async function prepareDownload(
       },
       400
     );
-  // Queue priority: higher runs first; ties keep FIFO order. Defaults to 0.
-  const requestedPriority = body.priority;
-  const priority =
-    typeof requestedPriority === "number" && Number.isFinite(requestedPriority)
-      ? Math.trunc(requestedPriority)
-      : 0;
   try {
     const identities = await prepareDuplicateCheck([
       {
@@ -326,9 +303,9 @@ async function prepareDownload(
         galleryId,
         identities[0].title,
         outputFormat,
-        managedByProtectedMerge ? undefined : mergeFolder,
+        undefined,
         chapter,
-        priority,
+        0,
         undefined,
         sourceUrl
       );
@@ -383,24 +360,11 @@ function registerMergedDownloads(
 api.post("/downloads", async (c) => {
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "source and galleryId are required" }, 400);
-  if (
-    body.mergeFolder &&
-    (body.format ?? getDownloaderSettings().format) === "folder"
-  )
-    return c.json({ error: "Merged downloads require CBZ output" }, 400);
   try {
-    const mergeFolder =
-      typeof body.mergeFolder === "string" ? body.mergeFolder.trim() : "";
-    if (!mergeFolder) {
-      const prepared = await prepareDownload(body);
-      return prepared instanceof Response
-        ? prepared
-        : await withDuplicateChecker([prepared.identities], prepared.enqueue);
-    }
-    const [response] = await registerMergedDownloads(mergeFolder, async () => [
-      await prepareDownload(body, true),
-    ]);
-    return response;
+    const prepared = await prepareDownload(body);
+    return prepared instanceof Response
+      ? prepared
+      : await withDuplicateChecker([prepared.identities], prepared.enqueue);
   } catch (error) {
     return c.json(
       { error: errMsg(error) },
@@ -419,7 +383,7 @@ api.post("/downloads/merged", async (c) => {
     /[\\/]/.test(body.mergeFolder)
   )
     return c.json({ error: "mergeFolder must be a plain folder name" }, 400);
-  const mergeFolder = body.mergeFolder;
+  const mergeFolder = body.mergeFolder.trim();
   if (
     !Array.isArray(body.items) ||
     !body.items.length ||
@@ -444,10 +408,8 @@ api.post("/downloads/merged", async (c) => {
   )
     return c.json({ error: "Provide 1–100 distinct galleries." }, 400);
   try {
-    const responses = await registerMergedDownloads(mergeFolder.trim(), () =>
-      mapLimit(validItems, 3, (item) =>
-        prepareDownload({ ...item, format: "cbz", mergeFolder }, true)
-      )
+    const responses = await registerMergedDownloads(mergeFolder, () =>
+      mapLimit(validItems, 3, (item) => prepareDownload(item, true))
     );
     const items = await Promise.all(
       responses.map(async (response, index) => ({

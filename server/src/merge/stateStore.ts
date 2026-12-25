@@ -151,8 +151,7 @@ export function stateForMergeRetry(failedJob: Job): Record<string, unknown> {
 /** Preserve independent checkpoints and complete every Retry Family sibling atomically. */
 export function persistMergeState(
   jobId: number,
-  update: MergeStateUpdate,
-  invalidateCache?: (jobIds: number | readonly number[]) => void
+  update: MergeStateUpdate
 ): void {
   const db = getDb();
   const row = db
@@ -161,7 +160,6 @@ export function persistMergeState(
     .where(eq(schema.jobs.id, jobId))
     .get();
   if (!row || row.type !== "merge-series") return;
-  const touched: number[] = [jobId];
   db.transaction(() => {
     db.update(schema.jobs)
       .set({
@@ -246,10 +244,8 @@ export function persistMergeState(
         })
         .where(eq(schema.jobs.id, sibling.id))
         .run();
-      touched.push(sibling.id);
     }
   });
-  invalidateCache?.(touched);
 }
 
 type IncompleteMergeRow = ReturnType<typeof scanIncompleteMergeRows>[number];

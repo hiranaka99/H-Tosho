@@ -1,8 +1,7 @@
-import { deflateRaw, deflateRawSync } from "node:zlib";
+import { crc32, deflateRaw, deflateRawSync } from "node:zlib";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
-import { crc32 } from "../lib/crc.js";
 import { BufferedWriter } from "../lib/bufferedWriter.js";
 
 const deflateRawAsync = promisify(deflateRaw);

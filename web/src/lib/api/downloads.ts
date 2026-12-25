@@ -93,9 +93,6 @@ export const startDownload = (body: {
   galleryId: string;
   url?: string;
   title?: string;
-  format?: "cbz" | "folder";
-  mergeFolder?: string;
-  chapter?: number;
   allowDuplicate?: boolean;
 }) =>
   request<StartDownloadReply>("/downloads", {

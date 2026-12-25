@@ -186,7 +186,7 @@ test("enqueue persists an explicit priority", async () => {
   queue.remove(fallback);
 });
 
-test("POST /downloads blocks duplicates in flight and already owned, with distinct messages", async () => {
+test("POST /downloads blocks duplicates in flight and already owned, with distinct codes", async () => {
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: outputDir,
@@ -233,48 +233,16 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
     "active task row remains intact"
   );
 
-  const mergedFolder = await api.request("/downloads", {
-    method: "POST",
-    body: JSON.stringify({
-      source: "hitomi",
-      galleryId: "folder-merge",
-      format: "folder",
-      mergeFolder: "One Series",
-    }),
-  });
-  assert.equal(mergedFolder.status, 400);
-  assert.equal(
-    (await readJson(mergedFolder)).error,
-    "Merged downloads require CBZ output"
-  );
-
-  const invalidFormat = await api.request("/downloads", {
-    method: "POST",
-    body: JSON.stringify({
-      source: "hitomi",
-      galleryId: "bad-format",
-      format: "rar",
-    }),
-  });
-  assert.equal(invalidFormat.status, 400);
-
-  // A fresh gallery still enqueues, and its optional priority is persisted.
+  // A fresh gallery still enqueues.
   const res = await api.request("/downloads", {
     method: "POST",
     body: JSON.stringify({
       source: "hitomi",
       galleryId: "fresh-1",
-      priority: 3,
     }),
   });
   assert.equal(res.status, 202);
   const { id } = (await readJson(res)) as { id: number };
-  const row = getDb()
-    .select()
-    .from(schema.downloadQueue)
-    .all()
-    .find((r) => r.id === id);
-  assert.equal(row?.priority, 3);
   // The singleton pump claims whatever is 'queued' once fresh-1 is enqueued —
   // that includes dup-queued. Drain every claimable row to a terminal state and
   // drop all rows this test created so later tests start from a clean queue.

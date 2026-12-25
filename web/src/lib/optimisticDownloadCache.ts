@@ -127,12 +127,11 @@ export interface OptimisticDownloads {
   rollBack: (shown: Optimistic | undefined) => void;
   /**
    * A bulk control was answered: undo what it showed for the downloads the
-   * server left alone, since no frame will ever correct those. Without
-   * `changed` (an older server) every shown download is kept.
+   * server left alone, since no frame will ever correct those.
    */
   keepChanged: (
     shown: Optimistic | undefined,
-    changed: readonly number[] | null | undefined
+    changed: readonly number[]
   ) => void;
   /** The server accepted; without the stream no frame will confirm removals. */
   accepted: (shown: Optimistic | undefined, streamLive: boolean) => void;
@@ -335,7 +334,7 @@ export function createOptimisticDownloads(
     rollBack,
 
     keepChanged: (shown, changed) => {
-      if (!shown || !changed) return;
+      if (!shown) return;
       const kept = new Set(changed);
       const skipped = shown.tasks.filter(({ base }) => !kept.has(base.id));
       if (skipped.length) rollBack({ tasks: skipped, removals: [] });

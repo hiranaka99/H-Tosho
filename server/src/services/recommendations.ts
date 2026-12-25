@@ -11,7 +11,7 @@ import {
 } from "./recommendationProfile.js";
 import { MutationCoordinator } from "../lib/mutations.js";
 const recommendationMutations = new MutationCoordinator();
-import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type {
@@ -73,7 +73,7 @@ import {
   type FeedbackAction,
   type RecommendationFeedback,
 } from "./recommendationFeedback.js";
-import { isOneOf } from "../contracts/guards.js";
+import { isOneOf, parseJson } from "../contracts/guards.js";
 
 /**
  * Daily doujinshi recommendations based on the user's downloaded library.
@@ -848,7 +848,6 @@ function localDate(d = new Date()): string {
 // Generation + daily cache
 // ---------------------------------------------------------------------------
 
-const HISTORY_KEY = "recommendations-history";
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 1200;
 const HISTORY_ELIGIBILITY_BATCH = 50;
@@ -858,7 +857,6 @@ const HISTORY_PRUNE_BUFFER = 50;
 interface HistoryEntry {
   key: string;
   date: string;
-  servedAt: string;
   item: RecommendationItem;
 }
 
@@ -876,136 +874,30 @@ function isRecommendationItem(value: unknown): value is RecommendationItem {
   );
 }
 
-function parseHistoryEntry(value: unknown): HistoryEntry | null {
-  if (!value || typeof value !== "object") return null;
-  const entry = value as Partial<HistoryEntry>;
-  const { date } = entry;
-  if (
-    typeof date !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-    !isRecommendationItem(entry.item)
-  )
-    return null;
-  const key = keyOf(entry.item);
-  const servedAt =
-    typeof entry.servedAt === "string" &&
-    !Number.isNaN(Date.parse(entry.servedAt))
-      ? entry.servedAt
-      : `${date}T00:00:00.000Z`;
-  return entry.key === key ? { key, date, servedAt, item: entry.item } : null;
+/** The served item a history row holds; a malformed row holds none. */
+function parseHistoryItem(itemJson: string): RecommendationItem | undefined {
+  const item = parseJson(itemJson);
+  return isRecommendationItem(item) ? item : undefined;
 }
 
-function writeHistory(entries: HistoryEntry[]): void {
-  const db = getDb();
-  const keep = new Set(entries.map((entry) => entry.key));
-  db.transaction((tx) => {
-    const toDeleteBySource = new Map<string, string[]>();
-    for (const row of tx
-      .select({
-        source: schema.recommendationHistory.source,
-        galleryId: schema.recommendationHistory.galleryId,
-      })
-      .from(schema.recommendationHistory)
-      .all()) {
-      if (!keep.has(`${row.source}:${row.galleryId}`)) {
-        let list = toDeleteBySource.get(row.source);
-        if (!list) {
-          list = [];
-          toDeleteBySource.set(row.source, list);
-        }
-        list.push(row.galleryId);
-      }
-    }
-    for (const [source, ids] of toDeleteBySource) {
-      for (let i = 0; i < ids.length; i += 500) {
-        tx.delete(schema.recommendationHistory)
-          .where(
-            and(
-              eq(schema.recommendationHistory.source, source),
-              inArray(
-                schema.recommendationHistory.galleryId,
-                ids.slice(i, i + 500)
-              )
-            )
-          )
-          .run();
-      }
-    }
-    for (const entry of entries) {
-      const itemJson = JSON.stringify(entry.item);
-      tx.insert(schema.recommendationHistory)
-        .values({
-          source: entry.item.source,
-          galleryId: entry.item.galleryId,
-          servedDate: entry.date,
-          servedAt: entry.servedAt,
-          itemJson,
-        })
-        .onConflictDoUpdate({
-          target: [
-            schema.recommendationHistory.source,
-            schema.recommendationHistory.galleryId,
-          ],
-          set: { servedDate: entry.date, servedAt: entry.servedAt, itemJson },
-        })
-        .run();
-    }
-  });
-}
-
-/** Read normalized history and migrate the legacy JSON blob once. */
 function readHistory(): HistoryEntry[] {
-  const db = getDb();
-  const normalized = db
+  return getDb()
     .select()
     .from(schema.recommendationHistory)
     .orderBy(asc(schema.recommendationHistory.servedAt))
-    .all();
-  if (normalized.length) {
-    return normalized.flatMap((row) => {
-      try {
-        return (
-          parseHistoryEntry({
-            key: `${row.source}:${row.galleryId}`,
-            date: row.servedDate,
-            servedAt: row.servedAt,
-            item: JSON.parse(row.itemJson) as unknown,
-          }) ?? []
-        );
-      } catch {
-        return [];
-      }
+    .all()
+    .flatMap((row) => {
+      const item = parseHistoryItem(row.itemJson);
+      return item ? { key: keyOf(item), date: row.servedDate, item } : [];
     });
-  }
-  const legacyRow = db
-    .select()
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, HISTORY_KEY))
-    .get();
-  if (!legacyRow) return [];
-  try {
-    const parsed: unknown = JSON.parse(legacyRow.valueJson);
-    if (!Array.isArray(parsed)) return [];
-    const entries = (parsed as unknown[])
-      .map(parseHistoryEntry)
-      .filter((entry): entry is HistoryEntry => entry !== null);
-    writeHistory(entries);
-    db.delete(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, HISTORY_KEY))
-      .run();
-    return entries;
-  } catch {
-    return [];
-  }
 }
 
 function readHistoryItem(
   source: string,
   galleryId: string
 ): RecommendationItem | undefined {
-  const db = getDb();
-  const row = db
-    .select()
+  const row = getDb()
+    .select({ itemJson: schema.recommendationHistory.itemJson })
     .from(schema.recommendationHistory)
     .where(
       and(
@@ -1014,28 +906,7 @@ function readHistoryItem(
       )
     )
     .get();
-  if (row) {
-    try {
-      return parseHistoryEntry({
-        key: `${row.source}:${row.galleryId}`,
-        date: row.servedDate,
-        servedAt: row.servedAt,
-        item: JSON.parse(row.itemJson) as unknown,
-      })?.item;
-    } catch {
-      return undefined;
-    }
-  }
-  // Legacy migration fallback only when the normalized table is completely empty.
-  const anyRow = db
-    .select({ source: schema.recommendationHistory.source })
-    .from(schema.recommendationHistory)
-    .limit(1)
-    .get();
-  if (!anyRow)
-    return readHistory().find((entry) => entry.key === `${source}:${galleryId}`)
-      ?.item;
-  return undefined;
+  return row && parseHistoryItem(row.itemJson);
 }
 
 function pruneHistoryRows(): void {
@@ -1064,17 +935,8 @@ function pruneHistory(): HistoryEntry[] {
 
 function addHistory(date: string, items: RecommendationItem[]): void {
   const db = getDb();
-  // Ensure any legacy blob is migrated once before incremental upserts.
-  const anyRow = db
-    .select({ source: schema.recommendationHistory.source })
-    .from(schema.recommendationHistory)
-    .limit(1)
-    .get();
-  if (!anyRow) readHistory();
-  const seen = readSeenItems(date);
   const now = new Date().toISOString();
   const byKey = new Map<string, RecommendationItem>();
-  for (const it of seen) byKey.set(keyOf(it), it);
   for (const it of items) byKey.set(keyOf(it), it);
   for (const it of byKey.values()) {
     const itemJson = JSON.stringify(it);
@@ -1098,28 +960,6 @@ function addHistory(date: string, items: RecommendationItem[]): void {
   // Each roll prunes before it reads the history; between rolls the table
   // may run a little past its cap instead of pruning on every promotion.
   if (historyPastBuffer()) pruneHistoryRows();
-  db.delete(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, seenKey(date)))
-    .run();
-}
-
-const seenKey = (date: string) => `recommendations-seen:${date}`;
-
-function readSeenItems(date: string): RecommendationItem[] {
-  const row = getDb()
-    .select()
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, seenKey(date)))
-    .get();
-  if (!row) return [];
-  try {
-    const parsed: unknown = JSON.parse(row.valueJson);
-    return Array.isArray(parsed)
-      ? (parsed as unknown[]).filter(isRecommendationItem)
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 const top = (list: [string, number][]) =>
@@ -1556,22 +1396,13 @@ function writeCached(set: CachedRecommendationSet): void {
       set: { valueJson },
     })
     .run();
-  // Keep only today's cached set (the rolling history row prunes itself), and
-  // drop legacy per-day seen rows superseded by the history.
+  // Keep only today's cached set.
   db.delete(schema.keyValueStore)
     .where(
       and(
         gte(schema.keyValueStore.key, "recommendations-v2:"),
         lt(schema.keyValueStore.key, "recommendations-v2;"),
         ne(schema.keyValueStore.key, cacheKey(set.date))
-      )
-    )
-    .run();
-  db.delete(schema.keyValueStore)
-    .where(
-      and(
-        gte(schema.keyValueStore.key, "recommendations-seen:"),
-        lt(schema.keyValueStore.key, "recommendations-seen;")
       )
     )
     .run();
