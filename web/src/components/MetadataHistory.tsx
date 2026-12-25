@@ -43,6 +43,12 @@ const origins: Record<string, string> = {
   "cover-regenerated": "Kavita regenerated cover",
   "cover-first-page": "Cover generated from first page",
 };
+/** Statuses that do not read as plain words; the rest are shown as stored. */
+const statuses: Record<string, string> = {
+  partial: "partly done",
+  unverified: "not confirmed",
+  running: "in progress",
+};
 const lockNote = (cell: RecordedValue | undefined) =>
   cell?.nativeLocked === undefined
     ? undefined
@@ -104,8 +110,7 @@ function OperationSnapshot({
         ))}
       </dl>
       <p className="mt-3 text-xs text-muted">
-        {detail.data.archives.length} archive snapshot(s). Archive moves and
-        deletions cannot be undone here.
+        File moves and deletions cannot be undone here.
       </p>
       {detail.data.archives.map((file) => (
         <Disclosure
@@ -139,10 +144,7 @@ function OperationSnapshot({
               ))}
             </dl>
           ) : (
-            <p className="py-3 text-xs text-muted">
-              No changed text fields. Original XML is retained with this
-              operation.
-            </p>
+            <p className="py-3 text-xs text-muted">No text fields changed.</p>
           )}
         </Disclosure>
       ))}
@@ -192,10 +194,9 @@ export function MetadataHistory({
       {open && (
         <div className="min-w-0 space-y-3">
           <p className="max-w-prose text-xs text-muted">
-            Saved before-and-after metadata from new updates. Earlier activity
-            and archive edits without a connected series have no snapshots.
-            Review selected metadata and archive values before restoring. Covers
-            cannot be restored.
+            Changes made before history was recorded, and edits to files that
+            are not linked to a series, are not listed. Covers cannot be
+            restored.
           </p>
           {list.isPending ? (
             <Loading>Loading metadata history…</Loading>
@@ -231,7 +232,7 @@ export function MetadataHistory({
                       <div className="min-w-0">
                         <p className="text-sm font-medium">
                           {origins[entry.origin] ?? entry.origin} ·{" "}
-                          {entry.status}
+                          {statuses[entry.status] ?? entry.status}
                         </p>
                         <time
                           dateTime={entry.createdAt}
@@ -270,7 +271,7 @@ export function MetadataHistory({
                             ? entry.changedFields
                                 .map((field) => names[field] ?? field)
                                 .join(", ")
-                            : "No verified Kavita field changes"}
+                            : "No field changes"}
                         </p>
                       </div>
                       <Button

@@ -96,7 +96,7 @@ test("commits actual before values before mutation and retains null, absent, emp
     detail.restoreAvailability.before.find(
       (field) => field.field === "summary"
     )!.reason!,
-    /null/
+    /was empty/
   );
   assert.equal(
     detail.restoreAvailability.after.find((field) => field.field === "summary")!

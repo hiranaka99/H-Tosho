@@ -358,14 +358,14 @@ export async function createMetadataRestorePreview(
         (currentAvailability.nativeLockAvailable && titleCapability === null));
     const protectedField = policy.lockedFields.includes(field);
     const reason = protectedField
-      ? "Protected by H-Tosho field policy"
+      ? "Protected in H-Tosho. Unlock the field to restore it."
       : (available.reason ??
         titleCapability ??
         (!currentSupported
-          ? "Current field or required native name lock was not returned by Kavita; capability cannot be verified"
+          ? "Kavita did not return the current value or lock of this field, so it cannot be restored."
           : null) ??
         (source.status === "unverified"
-          ? "Later-edit baseline is unverified; review the current values explicitly"
+          ? "The values after this change were not confirmed. Check the current values before you restore."
           : null));
     const usable = !protectedField && available.available && currentSupported;
     if (usable) desired[field] = target;

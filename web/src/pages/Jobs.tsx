@@ -384,18 +384,6 @@ const JOB_PURPOSE: Record<string, string> = {
     "Apply certain metadata matches to unmatched series and suggest the rest for review on Home",
   "match-series":
     "Apply certain metadata matches to the selected series and suggest the rest for review on Home",
-  "sync-series": "Update series metadata and covers from their current match",
-  "apply-series": "Apply the reviewed metadata candidate and selected fields",
-  "undo-task":
-    "Restore previous matches and metadata or clear newly applied matches",
-  "restore-metadata":
-    "Restore the reviewed historical metadata and selected ComicInfo values",
-  "check-watched-searches": "Check saved searches for new galleries",
-  "edit-comicinfo": "Rewrite ComicInfo.xml in the selected archive",
-  "merge-series":
-    "Move archives into one series folder and update chapter metadata",
-  "delete-series": "Delete the series' files and request a Kavita rescan",
-  "delete-archive": "Delete the selected archive and request a Kavita rescan",
   "find-better-editions":
     "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
 };
@@ -428,7 +416,7 @@ function jobOutcome(job: Job): string {
   if (job.type === "undo-task" && isRecord(job.result))
     return `${job.status === "cancelled" ? "Cancelled · " : ""}${String(job.result.restored)} restored · ${String(job.result.skipped)} skipped · ${String(job.result.failed)} failed`;
   if (job.type === "restore-metadata" && job.status === "cancelled")
-    return "Restore cancelled. A write may already have occurred; inspect the linked metadata history before creating a new preview.";
+    return "Restore cancelled. Some values may already have changed; check metadata history before you start a new restore.";
   if (job.status === "cancelled") {
     // A cancelled search has no summary; its last progress report says what it stored.
     const search =
@@ -1012,11 +1000,7 @@ function RunningFacts({ job }: { job: Job }) {
       ? ((total - current) / current) * Math.max(1, (now - started) / 1000)
       : null;
   if (job.status === "queued")
-    return (
-      <p className="text-sm text-muted">
-        Waiting to start. No work has been performed yet.
-      </p>
-    );
+    return <p className="text-sm text-muted">Waiting to start.</p>;
   return (
     <section aria-label="Task progress" className="space-y-3">
       {total > 0 ? (
@@ -1045,9 +1029,7 @@ function RunningFacts({ job }: { job: Job }) {
           </div>
         </dl>
       ) : (
-        <p className="text-sm text-muted">
-          Work is in progress; no item count reported yet.
-        </p>
+        <p className="text-sm text-muted">Working…</p>
       )}
       <ProgressBar value={current} max={total} active />
       {search && <BetterEditionSearchLanes progress={search} active />}
@@ -2231,11 +2213,7 @@ export function Jobs() {
       >
         {announcement}
       </p>
-      <PageHeader
-        icon={<ListChecks className="h-5 w-5" />}
-        title="Tasks"
-        subtitle="Background work and recent results."
-      />
+      <PageHeader icon={<ListChecks className="h-5 w-5" />} title="Tasks" />
       <div
         className={cn(
           "grid min-w-0 gap-4",

@@ -4,7 +4,14 @@ import {
   type RecordedValue,
 } from "./metadataHistory.js";
 import { SYNC_FIELDS, type SyncField } from "./metadata.js";
-import { arrayOf, isOneOf, isRecord, parseJson, readField } from "./guards.js";
+import {
+  arrayOf,
+  isOneOf,
+  isRecord,
+  isString,
+  parseJson,
+  readField,
+} from "./guards.js";
 
 /** Title requires complete accessible archive inventory. */
 export const RESTORABLE_METADATA_FIELDS = SYNC_FIELDS;
@@ -70,6 +77,60 @@ export function changedMetadataFields(
   );
 }
 
+/** Whether Kavita stores this value unchanged; it trims, normalizes or ignores the others. */
+function representable(field: RestorableMetadataField, value: unknown) {
+  switch (field) {
+    case "genres":
+    case "tags":
+    case "writers":
+    case "artists": {
+      if (!Array.isArray(value)) return false;
+      const key = field === "genres" || field === "tags" ? "title" : "name";
+      const names = (value as unknown[]).map((item): unknown =>
+        typeof item === "string" ? item : readField(item, key)
+      );
+      return (
+        names.every(
+          (name) => isString(name) && !!name && name.trim() === name
+        ) && new Set(names).size === names.length
+      );
+    }
+    case "releaseDate":
+      // Kavita 0.9's NumberHelper.IsValidYear ignores years below 1000;
+      // releaseYear is also a non-nullable .NET Int32.
+      return (
+        Number.isInteger(value) &&
+        Number(value) >= 1000 &&
+        Number(value) <= 2_147_483_647
+      );
+    case "status":
+      return (
+        Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 4
+      );
+    case "title":
+      return (
+        isString(value) &&
+        !!value &&
+        value.trim() === value &&
+        !/[\u0000-\u001f]/.test(value)
+      );
+    case "summary":
+      return isString(value) && value.trim() === value;
+    case "url":
+      return (
+        isString(value) &&
+        value
+          .split(",")
+          .filter((part) => part.length > 0)
+          .map((part) => part.trim())
+          .join(",") === value
+      );
+    case "language":
+      break;
+  }
+  return isString(value);
+}
+
 /** Only values representable by Kavita's metadata endpoint can be promised exactly. */
 export function getMetadataRestoreFieldAvailability(
   field: string,
@@ -86,108 +147,14 @@ export function getMetadataRestoreFieldAvailability(
     reason,
     nativeLockAvailable,
   });
-  if (!mapping)
-    return unavailable(
-      "This field is not supported by selective metadata restoration."
-    );
-  if (!cell) return unavailable("The field was not captured in this snapshot.");
-  if (!cell.present)
-    return unavailable(
-      "Kavita cannot remove this DTO field; an absent field cannot be restored as empty or null."
-    );
-  if (!Object.prototype.hasOwnProperty.call(cell, "value"))
-    return unavailable("The captured field value is missing.");
-  if (
-    field === "genres" ||
-    field === "tags" ||
-    field === "writers" ||
-    field === "artists"
-  ) {
-    if (!Array.isArray(cell.value))
-      return unavailable(
-        "Kavita requires a list for this field; null cannot be restored as an empty list."
-      );
-    const rawNames = (cell.value as unknown[]).map((item): unknown =>
-      typeof item === "string"
-        ? item
-        : readField(
-            item,
-            field === "genres" || field === "tags" ? "title" : "name"
-          )
-    );
-    if (
-      !rawNames.every(
-        (name): name is string =>
-          typeof name === "string" && Boolean(name.trim())
-      )
-    )
-      return unavailable(
-        "Every captured list entry must have a non-blank name."
-      );
-    const names = rawNames;
-    if (names.some((name) => name.trim() !== name))
-      return unavailable(
-        "Kavita trims list entry names; surrounding whitespace cannot be restored exactly."
-      );
-    if (new Set(names).size !== names.length)
-      return unavailable(
-        "Kavita metadata lists cannot contain duplicate entries."
-      );
-  } else if (field === "releaseDate") {
-    // Kavita 0.9's NumberHelper.IsValidYear ignores years below 1000;
-    // releaseYear is also a non-nullable .NET Int32.
-    if (
-      typeof cell.value !== "number" ||
-      !Number.isInteger(cell.value) ||
-      cell.value < 1000 ||
-      cell.value > 2_147_483_647
-    ) {
-      return unavailable(
-        "Kavita only writes release years from 1000 through the 32-bit integer maximum; null and zero cannot be restored."
-      );
-    }
-  } else if (field === "status") {
-    if (
-      typeof cell.value !== "number" ||
-      !Number.isInteger(cell.value) ||
-      cell.value < 0 ||
-      cell.value > 4
-    ) {
-      return unavailable(
-        "The captured publication status is not a supported Kavita status (0–4)."
-      );
-    }
-  } else if (cell.value === null) {
-    return unavailable(
-      "Kavita converts null text to an empty string; exact null restoration is not supported."
-    );
-  } else if (typeof cell.value !== "string") {
-    return unavailable("The captured field must be text.");
-  } else if (
-    field === "title" &&
-    (!cell.value.trim() ||
-      cell.value.trim() !== cell.value ||
-      /[\u0000-\u001f]/.test(cell.value))
-  ) {
-    return unavailable(
-      "A title must be non-blank text without surrounding whitespace or control characters."
-    );
-  } else if (field === "summary" && cell.value.trim() !== cell.value) {
-    return unavailable(
-      "Kavita trims summary text; the captured surrounding whitespace cannot be restored exactly."
-    );
-  } else if (
-    field === "url" &&
-    cell.value
-      .split(",")
-      .filter((part) => part.length > 0)
-      .map((part) => part.trim())
-      .join(",") !== cell.value
-  ) {
-    return unavailable(
-      "Kavita normalizes comma-separated web links; the captured text cannot be restored exactly."
-    );
-  }
+  if (!isRestorableMetadataField(field))
+    return unavailable("This field cannot be restored here.");
+  if (!cell || (cell.present && !Object.hasOwn(cell, "value")))
+    return unavailable("This value was not saved.");
+  if (!cell.present || cell.value === null)
+    return unavailable("This field was empty, and Kavita cannot clear it.");
+  if (!representable(field, cell.value))
+    return unavailable("Kavita cannot store this exact value.");
   return { field, available: true, reason: null, nativeLockAvailable };
 }
 

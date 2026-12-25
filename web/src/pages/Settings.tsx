@@ -3206,7 +3206,6 @@ export function Settings() {
         <PageHeader
           icon={<SlidersHorizontal className="h-5 w-5" />}
           title="Settings"
-          subtitle="Connect Kavita, choose sources, and manage notifications and your account."
         />
         <SettingsTabs
           items={tabs}

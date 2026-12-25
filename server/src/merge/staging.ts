@@ -24,7 +24,7 @@ export async function stageMergeDownloads(
   if (!plans.length) return { files: [], chapters: {} };
   if (!getDownloaderSettings().downloadDirectory.trim()) {
     throw new Error(
-      "Set an output folder in Downloader settings before starting merge downloads."
+      "Set an output folder in Settings → Downloads before starting merge downloads."
     );
   }
   const queue = deps.downloads;
@@ -60,7 +60,7 @@ export async function stageMergeDownloads(
     const owner = jobQueue.get(task.mergeJobId);
     if (owner?.status === "queued" || owner?.status === "running")
       throw new Error(
-        `${plan.title} is already assigned to merge job #${owner.id}. Finish or cancel that merge in Jobs first.`
+        `${plan.title} is already assigned to merge task #${owner.id}. Let it finish or stop it in Tasks first.`
       );
   };
   const remember = (key: string, id: number) => {
@@ -187,7 +187,7 @@ export async function stageMergeDownloads(
         }
         if (hasMatchByKey.has(key)) {
           throw new Error(
-            `Possible duplicate for ${plan.title}. Review this gallery in Downloader before queueing the merge again.`
+            `Possible duplicate for ${plan.title}. Review this gallery in Discover before queueing the merge again.`
           );
         }
       }
@@ -214,7 +214,7 @@ export async function stageMergeDownloads(
           task.state.type !== "retry-wait"
         ) {
           throw new Error(
-            `Download failed for ${entry.plan.title}: ${task.errorMessage ?? "unknown error"}. Retry the merge in Jobs.`
+            `Download failed for ${entry.plan.title}: ${task.errorMessage ?? "unknown error"}. Retry the merge in Tasks.`
           );
         }
         if (task.status !== "completed" || queue.isRunning(task.id)) continue;

@@ -895,7 +895,7 @@ test("unavailable historical shapes and forbidden DTO paths fail before HTTP wri
       present: true,
       value: null,
     }).reason!,
-    /converts null text to an empty string/
+    /was empty, and Kavita cannot clear it/
   );
 });
 

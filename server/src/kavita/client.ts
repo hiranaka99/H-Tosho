@@ -301,7 +301,7 @@ export class KavitaClient {
       status === 401 || status === 403
         ? " Check that the Kavita Auth Key is valid and belongs to an admin user."
         : status === 404
-          ? " Check that the Base URL points to the Kavita server root (do not include /api)."
+          ? " Check that the server address points to the Kavita server root (do not include /api)."
           : "";
     // Strip any query string before displaying: image endpoints carry the API
     // key as ?apiKey= and must never leak it into error messages.

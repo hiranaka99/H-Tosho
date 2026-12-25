@@ -202,11 +202,8 @@ export function MetadataRestoreReview({
     >
       <h3 className="text-sm font-semibold">Restore selected metadata</h3>
       <p className="max-w-prose text-xs text-muted">
-        Restore saved metadata after reviewing current values. A Title restore
-        also updates ComicInfo.Series in every indexed CBZ. Selected archive
-        fields preserve other XML; complete XML replacement requires its own
-        selection. Kavita locks are preserved unless selected below. External
-        Kavita edits cannot be guarded atomically.
+        Restoring a Title also rewrites the series name in every CBZ. Kavita
+        locks stay as they are unless you select them.
       </p>
       <fieldset
         disabled={!!pending || taskId !== null}
@@ -329,11 +326,8 @@ export function MetadataRestoreReview({
           <legend className="text-xs font-medium">
             ComicInfo.xml to restore
           </legend>
-          <p className="max-w-prose text-xs text-muted">
-            Preview checks each archive against the current library index,
-            allowed folders and saved content identity. Moved, replaced or older
-            files without identity evidence remain unavailable. XML changes are
-            read by Kavita on its next library scan.
+          <p className="text-xs text-muted">
+            Kavita reads XML changes on its next library scan.
           </p>
           {detail.archives.map((file) => {
             const selected = archives.find((item) => item.id === file.id);
@@ -362,7 +356,8 @@ export function MetadataRestoreReview({
               >
                 {!available && (
                   <p className="text-xs text-muted">
-                    This archive snapshot is unavailable for the selected side.
+                    The file after this change was not confirmed, so it cannot
+                    be restored.
                   </p>
                 )}
                 <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -381,10 +376,9 @@ export function MetadataRestoreReview({
                 </label>
                 {replace && (
                   <p className="max-w-prose text-xs text-foreground dark:text-warning">
-                    This replaces all current XML with the saved document,
-                    including nested and unknown metadata. If the saved entry
-                    was absent, it removes ComicInfo.xml. A grouping conflict
-                    blocks restoration.
+                    This replaces the whole file, including fields not listed
+                    here. If the saved version has no ComicInfo.xml, it is
+                    removed from the archive.
                   </p>
                 )}
                 {file.changes
@@ -427,7 +421,7 @@ export function MetadataRestoreReview({
         </fieldset>
       )}
       <p className="text-xs text-muted">
-        Restores do not download galleries or reverse file moves and merges.
+        This does not undo file moves, merges or downloads.
       </p>
       {!availability.length && !detail.archives.length && (
         <p className="text-xs text-foreground dark:text-warning">
@@ -479,17 +473,6 @@ export function MetadataRestoreReview({
           >
             Review restore preview
           </h4>
-          <p className="text-xs text-muted">
-            {preview.effectiveFields.length} metadata field(s) and{" "}
-            {preview.archives?.filter((archive) => archive.available).length ??
-              0}{" "}
-            archive(s) eligible. Excluded metadata:{" "}
-            {preview.requestedFields
-              .filter((field) => !preview.effectiveFields.includes(field))
-              .map((field) => labels[field] ?? field)
-              .join(", ") || "None"}
-            . Only reviewed values will be restored.
-          </p>
           <dl className="divide-y divide-border">
             {preview.fields.map((row) => (
               <ComparisonRow

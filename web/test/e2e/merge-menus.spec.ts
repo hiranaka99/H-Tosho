@@ -242,8 +242,11 @@ test("reopening ComicInfo after a save Task settles shows the updated chapter", 
   await chapter.fill("4.5");
   await editor.getByRole("button", { name: "Queue save" }).click();
   await expect(
-    editor.getByText("Save queued as job #9901.", { exact: false })
+    editor.getByText("Save queued as task #9901.", { exact: false })
   ).toBeVisible();
+  await expect(
+    editor.getByRole("link", { name: "Check write progress" })
+  ).toHaveAttribute("href", "/jobs?job=9901");
   await editor
     .getByRole("button", { name: "Close", exact: true })
     .filter({ hasText: "Close" })
@@ -411,7 +414,7 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
   const protection = editor.getByRole("region", {
     name: "ComicInfo protection scope",
   });
-  await expect(protection).toContainText("changes: title.");
+  await expect(protection).toContainText("will not overwrite: Title.");
   const title = editor.getByRole("textbox", { name: /^Title/ });
   await title.fill("Unsaved series draft");
   const changeArchive = editor.getByRole("button", { name: "Change archive" });
@@ -426,9 +429,7 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
   await editor.getByLabel("Filter this folder").fill("oUTSiDE");
   await outsideArchive.click();
 
-  await expect(protection).toContainText(
-    "Series protection is unavailable for this path"
-  );
+  await expect(protection).toContainText("This file is not linked to a series");
   await expect(title).toHaveValue("Outside archive");
   await title.fill("Edited outside archive");
   await editor.getByRole("button", { name: "Queue save" }).click();

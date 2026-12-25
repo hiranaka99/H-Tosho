@@ -1611,11 +1611,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   if (needsConnection) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader
-          icon={<BookOpen className="h-5 w-5" />}
-          title="Libraries"
-          subtitle="Review matches and manage Kavita metadata."
-        />
+        <PageHeader icon={<BookOpen className="h-5 w-5" />} title="Libraries" />
         <Card className="flex flex-col items-center pb-8">
           <EmptyState
             icon={<BookOpen className="h-8 w-8" />}
@@ -1635,11 +1631,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
       <PageHeader
         icon={<BookOpen className="h-5 w-5" />}
         title={review ? "Review queue" : "Libraries"}
-        subtitle={
-          review
-            ? "Uncertain matches across all your libraries."
-            : "Review matches and manage Kavita metadata."
-        }
       />
       {linkedSeriesId && linkedSeries.isPending && (
         <p role="status" className="text-sm text-muted">

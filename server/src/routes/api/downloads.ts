@@ -265,7 +265,7 @@ async function prepareDownload(
     return respond(
       {
         error:
-          "Set an output folder in Downloader settings before starting a download.",
+          "Set an output folder in Settings → Downloads before starting a download.",
       },
       400
     );

@@ -1076,7 +1076,9 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
     })
   ).toBeDisabled();
   await expect(
-    restore.getByText(/This replaces all current XML with the saved document/)
+    restore.getByText(
+      /This replaces the whole file, including fields not listed here/
+    )
   ).toBeVisible();
   await restore
     .getByRole("button", { name: "Preview restore", exact: true })

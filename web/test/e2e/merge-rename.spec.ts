@@ -437,16 +437,15 @@ test("unlocking a title saves the reviewed policy without reading it again", asy
   await expect(queue).toBeDisabled();
   await expect(
     dialog.getByRole("region", { name: "Merge protection review" })
-  ).toContainText("Protected fields: title, summary, cover.");
+  ).toContainText("Protected fields: Title, Description, Cover.");
   await dialog
     .getByRole("button", {
       name: "Unlock title for Garden Stories 01",
       exact: true,
     })
     .click();
-  await expect(dialog.getByText("· target · revision 5")).toBeVisible();
   await expect(dialog.getByText(/^Protected fields:/)).toContainText(
-    "Protected fields: summary, cover."
+    "Protected fields: Description, Cover."
   );
   expect(policyRequests).toEqual(["PUT"]);
   expect(renamePreviews).toBe(2);
@@ -478,7 +477,7 @@ test("unlocking a title saves the reviewed policy without reading it again", asy
   const savedFields = editor
     .getByRole("region", { name: "ComicInfo protection scope" })
     .getByText(
-      "Protected from H-Tosho sync and automated merge changes: summary, cover."
+      "H-Tosho will not overwrite: Description, Cover. You can still edit protected fields here."
     );
   await expect(openArchive.or(savedFields).first()).toBeVisible();
   if (await openArchive.isVisible()) await openArchive.click();
@@ -517,7 +516,9 @@ test("an unlock failure leaves the merge blocked", async ({ page }) => {
     .click();
 
   await expect(dialog.getByRole("alert")).toHaveText(error);
-  await expect(dialog.getByText("· target · revision 4")).toBeVisible();
+  await expect(
+    dialog.getByText("Protected fields: Title, Cover.")
+  ).toBeVisible();
   await expect(
     dialog.getByRole("button", {
       name: "Queue merge (1 gallery)",
@@ -559,7 +560,7 @@ test("changed queue-time protection stops the merge until it is queued again", a
   });
   await dialog.getByRole("switch", { name: "Rename series" }).click();
   await dialog.getByLabel("New series name").fill("Queue-time review");
-  await expect(dialog.getByText("· target · revision 11")).toBeVisible();
+  await expect(dialog.getByText("Protected fields: Cover.")).toBeVisible();
   await queue.click();
 
   await expect(
@@ -568,9 +569,8 @@ test("changed queue-time protection stops the merge until it is queued again", a
       { exact: true }
     )
   ).toBeVisible();
-  await expect(dialog.getByText("· target · revision 12")).toBeVisible();
   await expect(dialog.getByText(/^Protected fields:/)).toContainText(
-    "Protected fields: summary, cover."
+    "Protected fields: Description, Cover."
   );
   expect(previews).toBe(2);
   expect(queues).toBe(0);
@@ -649,13 +649,9 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
   await expect(editor.getByLabel("CBZ file path")).toBeHidden();
   await expect(
     editor.getByRole("region", { name: "ComicInfo protection scope" })
-  ).toContainText("title, summary");
-  await expect(
-    editor.getByText(
-      "Deliberate manual ComicInfo editing is allowed and does not clear protection.",
-      { exact: false }
-    )
-  ).toBeVisible();
+  ).toContainText(
+    "H-Tosho will not overwrite: Title, Description. You can still edit protected fields here."
+  );
   await editor.getByLabel("Series", { exact: true }).fill("Deliberate edit");
   await editor.getByRole("button", { name: "Queue save", exact: true }).click();
   await expect.poll(() => submissions.length).toBe(1);
@@ -672,7 +668,7 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
   });
   await expect(
     pathEditor.getByRole("region", { name: "ComicInfo protection scope" })
-  ).toContainText("Series protection is unavailable for this path");
+  ).toContainText("This file is not linked to a series");
   await pathEditor.getByLabel("Series", { exact: true }).fill("Path-only edit");
   await pathEditor
     .getByRole("button", { name: "Queue save", exact: true })

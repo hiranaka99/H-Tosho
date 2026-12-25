@@ -6,6 +6,7 @@ import type {
   MergeProtectionSeries,
   MergeProtectionState,
 } from "../contracts/mergeProtection.js";
+import { countOf } from "../contracts/counts.js";
 import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { kavitaNormalizeName } from "../kavita/client.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
@@ -776,7 +777,7 @@ export async function resolveMergeAuthority(
     );
   const warnings = unassociatedArchives
     ? [
-        `${unassociatedArchives} incoming archive(s) have no indexed series policy. New downloads are also outside source series protection until indexed.`,
+        `${countOf(unassociatedArchives, "incoming archive is", "incoming archives are")} not in Kavita yet, so no field protection applies.`,
       ]
     : [];
   const blocked = series.filter(
@@ -784,7 +785,7 @@ export async function resolveMergeAuthority(
   );
   if (blocked.length) {
     warnings.push(
-      "A protected title would change in ComicInfo.Series or Kavita. Explicitly unlock each affected title, then refresh this review."
+      "This merge changes a protected title. Unlock the title to continue."
     );
   }
   const canonicalTarget = await canonical(targetDir);
@@ -807,7 +808,7 @@ export async function resolveMergeAuthority(
   if (libraryId === undefined) {
     warnings.push(
       indexable
-        ? "This output folder is outside mapped Kavita libraries. These unassociated archives can be merged locally, but no indexed series or inherited policy is claimed."
+        ? "This folder is not in a Kavita library, so field protection does not apply."
         : "Choose a mapped Kavita library folder before merging indexed sources or inheriting protection."
     );
   }

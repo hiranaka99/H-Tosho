@@ -78,17 +78,7 @@ export const ActivitySection = React.memo(function ActivitySection({
       aria-labelledby="home-activity"
       className="min-w-0 border-t border-border pt-6"
     >
-      <SectionHeading
-        id="home-activity"
-        title="Recent activity"
-        description={
-          !galleries
-            ? "Your latest matches and library updates."
-            : kavitaMissing
-              ? "Your latest downloads."
-              : "Your latest matches, downloads, and library updates."
-        }
-      >
+      <SectionHeading id="home-activity" title="Recent activity">
         <SectionLink to="/jobs">View tasks</SectionLink>
       </SectionHeading>
       {loading ? (
