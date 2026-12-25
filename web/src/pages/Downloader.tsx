@@ -79,7 +79,7 @@ import {
 } from "../components/GallerySelectionBar";
 import {
   switchProviderSearch,
-  type TranslationLink,
+  type TranslationNotice,
 } from "../lib/searchTranslation";
 
 import {
@@ -119,7 +119,6 @@ import { BetterEditionsTab as BetterEditionsTabView } from "./downloader/BetterE
 import {
   NativeSearchSection as NativeSearchSectionView,
   RESULTS_PAGE_SIZE,
-  type TranslationNotice,
 } from "./downloader/NativeSearchSection";
 import { RecommendationsTab as RecommendationsTabView } from "./downloader/RecommendationsTab";
 import { FollowingTab as FollowingTabView } from "./downloader/FollowingTab";
@@ -359,16 +358,10 @@ export function Downloader() {
   );
   const searches =
     React.useRef<DownloaderStateCache["searches"]>(initialSearches);
-  const initialTranslation =
-    linkedQuery === null ? (initialState.translation ?? null) : null;
-  const translation = React.useRef<TranslationLink | null>(initialTranslation);
   const [translationNotice, setTranslationNotice] =
-    React.useState<TranslationNotice | null>(() => {
-      const saved = initialTranslation;
-      return saved?.to === source
-        ? { query: saved.output.query, issues: saved.issues }
-        : null;
-    });
+    React.useState<TranslationNotice | null>(
+      linkedQuery === null ? (initialState.translationNotice ?? null) : null
+    );
   const rememberSearch = React.useCallback(() => {
     searches.current = {
       ...searches.current,
@@ -378,7 +371,6 @@ export function Downloader() {
   const replaceNativeSearch = React.useCallback(
     (nextSource: DoujinSource, nextQuery: string) => {
       rememberSearch();
-      translation.current = null;
       setTranslationNotice(null);
       dispatchSearch({
         type: "replace",
@@ -750,11 +742,11 @@ export function Downloader() {
         sort,
         page,
         searches: searches.current,
-        translation: translation.current,
+        translationNotice,
       });
     }, 300);
     return () => window.clearTimeout(t);
-  }, [source, query, searchKey, sort, page]);
+  }, [source, query, searchKey, sort, page, translationNotice]);
 
   const openMergedDownload = React.useCallback(
     (items: DoujinSearchResult[]) => {
@@ -1044,10 +1036,8 @@ export function Downloader() {
     const translated = switchProviderSearch(
       { query, searchKey, sort },
       source,
-      next,
-      translation.current
+      next
     );
-    translation.current = translated.link;
     setTranslationNotice({
       query: translated.search.query,
       issues: translated.issues,
@@ -1446,7 +1436,6 @@ export function Downloader() {
             {...galleryGrid}
             feed={watchedFeed}
             watches={watches}
-            searchScopes={scopeItems}
             followingEntry={followingEntry}
             followingScrollTop={followingScrollTop}
             onOpenSearch={openWatchedSearch}

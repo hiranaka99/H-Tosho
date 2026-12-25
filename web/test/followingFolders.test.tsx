@@ -151,28 +151,20 @@ void test("pause, resume and rollback only update the affected watch", async (t)
   );
 });
 
-void test("editing a watch blocks drag without updating other watches or folders", () => {
+void test("opening and closing a watch editor leaves other watches and folders alone", () => {
   const { reads } = manageWatches();
   const edit = screen.getByRole("button", {
     name: "Edit watch artist:watch-10",
   });
-  const handle = screen.getByRole("button", { name: "Move watch Sibling 11" });
   fireEvent.click(edit);
   assert.ok(screen.getByLabelText("Watch name"));
   // The new folder selector needs one label per option.
   assert.ok(screen.getByRole("option", { name: "Favorites" }));
   assert.deepEqual(reads, ["folder 2"]);
   reads.length = 0;
-  assert.equal(handle.hasAttribute("disabled"), false);
-  assert.equal(
-    fireEvent.dragStart(handle, { dataTransfer: new DataTransfer() }),
-    false
-  );
   fireEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
   assert.ok(document.activeElement === edit);
   assert.deepEqual(reads, []);
-  assert.ok(fireEvent.dragStart(handle, { dataTransfer: new DataTransfer() }));
-  assert.ok(screen.getAllByText("Drop here").length);
 });
 
 void test("a new folder updates the open selector without rendering sibling watches", async () => {
@@ -190,19 +182,6 @@ void test("a new folder updates the open selector without rendering sibling watc
     reads.filter((label) => label.startsWith("watch")),
     []
   );
-});
-
-void test("removing the edited watch releases the drag guard", async () => {
-  const { client } = manageWatches();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Edit watch artist:watch-10" })
-  );
-  client.setQueryData(queryKeys.watchedSearchesWithResults(), [watch(11, 1)]);
-  const handle = await screen.findByRole("button", {
-    name: "Move watch artist:watch-11",
-  });
-  assert.ok(!screen.queryByLabelText("Watch name"));
-  assert.ok(fireEvent.dragStart(handle, { dataTransfer: new DataTransfer() }));
 });
 
 void test("saving into another folder restores focus and keeps the watch expanded", async (t) => {
@@ -245,10 +224,7 @@ function setup(watches: WatchedSearch[]) {
     );
   };
   const client = new QueryClient();
-  const tree = (
-    nextWatches: WatchedSearch[],
-    draggedWatch: WatchedSearch | null = null
-  ): React.ReactElement => (
+  const tree = (nextWatches: WatchedSearch[]): React.ReactElement => (
     <QueryClientProvider client={client}>
       <FollowingFolders
         folders={folders}
@@ -256,9 +232,6 @@ function setup(watches: WatchedSearch[]) {
         watchesReady
         renderWatch={renderWatch}
         onRefresh={async () => undefined}
-        draggedWatch={draggedWatch}
-        movePending={false}
-        onMoveWatch={() => undefined}
       />
     </QueryClientProvider>
   );
@@ -275,16 +248,4 @@ void test("a watch change re-renders only the folder holding that watch", () => 
   view.rerender(tree([renamed, watches[1], watches[2]]));
   assert.deepEqual(rendered, [10]);
   assert.ok(screen.getByText("Renamed"));
-});
-
-void test("starting a drag marks drop targets without re-rendering watch rows", () => {
-  const watches = [watch(10, 1), watch(20, 2), watch(30, null)];
-  const { rendered, view, tree } = setup(watches);
-  rendered.length = 0;
-  view.rerender(tree(watches, watches[2]));
-  assert.deepEqual(rendered, []);
-  assert.equal(screen.getAllByText("Drop here").length, 2);
-  view.rerender(tree(watches, null));
-  assert.deepEqual(rendered, []);
-  assert.equal(screen.queryAllByText("Drop here").length, 0);
 });

@@ -5,7 +5,6 @@ import {
   ArrowUp,
   ArrowDown,
   Folder,
-  FolderOpen,
   FolderPlus,
   Inbox,
   Loader2,
@@ -30,7 +29,6 @@ import {
 } from "../../lib/api/following";
 import { Button, Input, Select } from "../../components/ui";
 import { ConfirmDialog } from "../../components/dialog";
-import { cn } from "../../lib/utils";
 import { isOneOf } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -44,93 +42,28 @@ import {
   writeCachedFolder,
 } from "./watchCache";
 
-export const WATCH_DRAG_TYPE = "application/x-h-tosho-watch";
-
-function WatchFolderDropTarget({
+function WatchFolderItem({
   folderId,
   folderName,
-  draggedWatch,
-  disabled,
-  onMove,
   children,
   content,
 }: {
   folderId: number | null;
   folderName: string;
-  draggedWatch: WatchedSearch | null;
-  disabled: boolean;
-  onMove: (watch: WatchedSearch, folderId: number | null) => void;
   children: React.ReactNode;
   content: React.ReactNode;
 }) {
-  const [over, setOver] = React.useState(false);
-  const acceptsWatch =
-    !disabled && draggedWatch !== null && draggedWatch.folderId !== folderId;
-  const active = acceptsWatch && over;
-  // A drag that ends anywhere leaves no folder highlighted.
-  if (!draggedWatch && over) setOver(false);
+  const Icon = folderId === null ? Inbox : Folder;
   return (
     <li
       data-watch-folder-id={folderId ?? "unfiled"}
       aria-label={folderName}
-      // Readiness lives in the border and a label over it, so a drag never changes folder height.
-      className={cn(
-        "relative rounded-lg border border-transparent px-2 py-2 sm:px-3",
-        acceptsWatch && "border-dashed border-primary/50",
-        active && "border-solid border-primary bg-primary/10"
-      )}
-      onDragOver={(event) => {
-        if (
-          !acceptsWatch ||
-          !event.dataTransfer.types.includes(WATCH_DRAG_TYPE)
-        )
-          return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        setOver(true);
-      }}
-      onDragLeave={(event) => {
-        if (
-          !(event.relatedTarget instanceof Node) ||
-          !event.currentTarget.contains(event.relatedTarget)
-        )
-          setOver(false);
-      }}
-      onDrop={(event) => {
-        setOver(false);
-        if (
-          !acceptsWatch ||
-          event.dataTransfer.getData(WATCH_DRAG_TYPE) !==
-            String(draggedWatch.id)
-        )
-          return;
-        event.preventDefault();
-        onMove(draggedWatch, folderId);
-      }}
+      className="px-2 py-2 sm:px-3"
     >
       <div className="flex min-w-0 items-center gap-2">
-        {folderId === null ? (
-          <Inbox aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
-        ) : active ? (
-          <FolderOpen
-            aria-hidden="true"
-            className="h-4 w-4 shrink-0 text-primary"
-          />
-        ) : (
-          <Folder aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
-        )}
+        <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
         <div className="min-w-0 flex-1">{children}</div>
       </div>
-      {acceptsWatch && (
-        <span
-          className={cn(
-            "pointer-events-none absolute -top-2 right-3 max-w-[calc(100%-1.5rem)] truncate rounded-full bg-surface px-1.5 text-[11px] font-medium leading-4",
-            active ? "text-primary" : "text-muted"
-          )}
-        >
-          {active ? "Release to move watch here" : "Drop here"}
-        </span>
-      )}
       {content}
     </li>
   );
@@ -192,7 +125,7 @@ interface FolderActions {
   requestRemove: (folderId: number) => void;
 }
 
-/** One folder (or Unfiled, for `folder: null`) as a drop target with its watches. */
+/** One folder (or Unfiled, for `folder: null`) with its watches. */
 const WatchFolderGroup = React.memo(function WatchFolderGroup({
   folder,
   isFirst,
@@ -200,9 +133,6 @@ const WatchFolderGroup = React.memo(function WatchFolderGroup({
   items,
   watchesReady,
   renderWatch,
-  draggedWatch,
-  dropDisabled,
-  onMoveWatch,
   editing,
   editName,
   pending,
@@ -215,9 +145,6 @@ const WatchFolderGroup = React.memo(function WatchFolderGroup({
   items: readonly WatchedSearch[];
   watchesReady: boolean;
   renderWatch: (watch: WatchedSearch) => React.ReactNode;
-  draggedWatch: WatchedSearch | null;
-  dropDisabled: boolean;
-  onMoveWatch: (watch: WatchedSearch, folderId: number | null) => void;
   editing: boolean;
   editName: string;
   pending: boolean;
@@ -225,12 +152,9 @@ const WatchFolderGroup = React.memo(function WatchFolderGroup({
   actions: FolderActions;
 }) {
   return (
-    <WatchFolderDropTarget
+    <WatchFolderItem
       folderId={folder?.id ?? null}
       folderName={folder?.name ?? "Unfiled"}
-      draggedWatch={draggedWatch}
-      disabled={dropDisabled}
-      onMove={onMoveWatch}
       content={
         watchesReady && (
           <WatchFolderList
@@ -353,7 +277,7 @@ const WatchFolderGroup = React.memo(function WatchFolderGroup({
           </div>
         </div>
       )}
-    </WatchFolderDropTarget>
+    </WatchFolderItem>
   );
 }, sameFolderProps);
 
@@ -617,15 +541,9 @@ export function FollowingFolders({
   watchesReady,
   renderWatch,
   onRefresh,
-  draggedWatch,
-  movePending,
-  onMoveWatch,
 }: {
   folders: WatchedSearchFolder[];
   onRefresh: () => Promise<unknown>;
-  draggedWatch: WatchedSearch | null;
-  movePending: boolean;
-  onMoveWatch: (watch: WatchedSearch, folderId: number | null) => void;
   watches: WatchedSearch[];
   watchesReady: boolean;
   renderWatch: (watch: WatchedSearch) => React.ReactNode;
@@ -934,14 +852,6 @@ export function FollowingFolders({
             items={groups.get(folder.id) ?? NO_WATCHES}
             watchesReady={watchesReady}
             renderWatch={renderWatch}
-            draggedWatch={draggedWatch}
-            dropDisabled={
-              pendingFolders.has(folder.id) ||
-              stale ||
-              movePending ||
-              editing === folder.id
-            }
-            onMoveWatch={onMoveWatch}
             editing={editing === folder.id}
             editName={editing === folder.id ? editName : ""}
             pending={pendingFolders.has(folder.id)}
@@ -956,9 +866,6 @@ export function FollowingFolders({
           items={groups.get(null) ?? NO_WATCHES}
           watchesReady={watchesReady}
           renderWatch={renderWatch}
-          draggedWatch={draggedWatch}
-          dropDisabled={stale || movePending}
-          onMoveWatch={onMoveWatch}
           editing={false}
           editName=""
           pending={false}

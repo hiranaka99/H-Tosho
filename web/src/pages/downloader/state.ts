@@ -5,7 +5,7 @@ import type {
 } from "../../lib/api/doujin";
 import type {
   ProviderSearch,
-  TranslationLink,
+  TranslationNotice,
 } from "../../lib/searchTranslation";
 import {
   DOUJIN_PROVIDER_DESCRIPTORS,
@@ -59,7 +59,7 @@ export interface DownloaderStateCache {
       { query: string; searchKey: string | null; sort: DoujinSort }
     >
   >;
-  translation?: TranslationLink | null;
+  translationNotice?: TranslationNotice | null;
   /** Unified-search draft and committed query — isolated from native search
    *  state. Only non-sensitive text; dead server cursors are never persisted. */
   unifiedQuery?: string;
@@ -92,17 +92,11 @@ function parseProviderSearch(value: unknown): ProviderSearch | undefined {
   };
 }
 
-function parseTranslation(value: unknown): TranslationLink | null | undefined {
-  if (value === null) return null;
-  if (!isRecord(value)) return undefined;
-  const input = parseProviderSearch(value.input);
-  const output = parseProviderSearch(value.output);
-  return isDoujinSource(value.from) &&
-    isDoujinSource(value.to) &&
-    input &&
-    output &&
+function parseNotice(value: unknown): TranslationNotice | undefined {
+  return isRecord(value) &&
+    typeof value.query === "string" &&
     isStringArray(value.issues)
-    ? { from: value.from, to: value.to, input, output, issues: value.issues }
+    ? { query: value.query, issues: value.issues }
     : undefined;
 }
 
@@ -122,7 +116,7 @@ export function readDownloaderState(): DownloaderStateCache {
   if (!stored) return {};
   const { tab, scope, source, query, sort, page, searches } = stored;
   const searchKey = textOrNull(stored.searchKey);
-  const translation = parseTranslation(stored.translation);
+  const translationNotice = parseNotice(stored.translationNotice);
   const unifiedSearchKey = textOrNull(stored.unifiedSearchKey);
   const savedSearches: DownloaderStateCache["searches"] = {};
   if (isRecord(searches))
@@ -139,7 +133,7 @@ export function readDownloaderState(): DownloaderStateCache {
     ...(isOneOf(DOUJIN_SORTS, sort) ? { sort } : {}),
     ...(typeof page === "number" ? { page } : {}),
     ...(isRecord(searches) ? { searches: savedSearches } : {}),
-    ...(translation !== undefined ? { translation } : {}),
+    ...(translationNotice ? { translationNotice } : {}),
     ...(typeof stored.unifiedQuery === "string"
       ? { unifiedQuery: stored.unifiedQuery }
       : {}),

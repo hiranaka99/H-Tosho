@@ -26,11 +26,7 @@ import {
   Select,
 } from "../../components/ui";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
-import {
-  SOURCE_LABELS,
-  writeFollowingScrollTop,
-  type SearchScope,
-} from "./state";
+import { SOURCE_LABELS, writeFollowingScrollTop } from "./state";
 import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
 import {
   FollowingCheckStatus,
@@ -62,7 +58,6 @@ interface FollowingTabProps extends GalleryGridProps {
   feed: WatchedFeedValue;
   watches: WatchedSearchSummary[] | undefined;
   /** The Search tab's scopes, offered by suggested follows. */
-  searchScopes: { id: SearchScope; label: string }[];
   /** This history entry's key for remembering the Following scroll position. */
   followingEntry: string;
   /** Scroll position to restore on Back, if this entry remembered one. */
@@ -74,7 +69,6 @@ interface FollowingTabProps extends GalleryGridProps {
 export function FollowingTab({
   feed,
   watches,
-  searchScopes,
   followingEntry,
   followingScrollTop,
   onOpenSearch,
@@ -565,7 +559,6 @@ export function FollowingTab({
       </section>
       <React.Suspense fallback={null}>
         <SuggestedFollows
-          searchScopes={searchScopes}
           onSearch={(link) => {
             const main = link.closest("main");
             if (main) writeFollowingScrollTop(followingEntry, main.scrollTop);

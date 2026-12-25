@@ -20,11 +20,9 @@ export interface SearchTranslation {
   issues: string[];
 }
 
-export interface TranslationLink {
-  from: DoujinSource;
-  to: DoujinSource;
-  input: ProviderSearch;
-  output: ProviderSearch;
+/** What a switch could not carry over, shown while its query is unchanged. */
+export interface TranslationNotice {
+  query: string;
   issues: string[];
 }
 
@@ -165,16 +163,6 @@ export function translateSearch(
       } else out.push(`${prefix}${word}`);
     }
   };
-  let ordering = sort.startsWith("popular") ? "popular" : "date";
-  let orderKey = sort.startsWith("popular-")
-    ? sort.slice(8)
-    : sort === "popular"
-      ? "year"
-      : sort === "date-published"
-        ? "published"
-        : "added";
-  let direction = sort === "random" ? "random" : "desc";
-
   for (const raw of terms) {
     if (from === "hitomi" && raw.toLowerCase() === "or") {
       addIssue(orIssue);
@@ -206,26 +194,6 @@ export function translateSearch(
       addIssue(
         `${raw} ends in a wildcard, which ${sourceName} cannot represent, and was left out.`
       );
-      continue;
-    }
-    if (
-      from === "hitomi" &&
-      namespace !== null &&
-      /^(?:sort|order)by(?:key|direction)?$/.test(namespace)
-    ) {
-      if (excluded) {
-        addIssue(`The excluded sort directive ${raw} has no equivalent.`);
-        continue;
-      }
-      const v = value.toLowerCase().replace(/[^0-9a-z]/g, "");
-      if (namespace.endsWith("key")) orderKey = v;
-      else if (namespace.endsWith("direction")) direction = v;
-      else if (v === "popular" || v === "popularity") ordering = "popular";
-      else if (v === "date") ordering = "date";
-      else if (v === "datepublished") {
-        ordering = "date";
-        orderKey = "published";
-      } else if (v === "random" || v === "rand") direction = "random";
       continue;
     }
     if (!value || (value.includes(":") && to === "hitomi" && namespace)) {
@@ -348,69 +316,34 @@ export function translateSearch(
     }
   }
 
-  let effectiveSort = sort;
-  if (from === "hitomi") {
-    if (direction === "random" || direction === "rand")
-      effectiveSort = "random";
-    else if (ordering === "popular") {
-      const popularity: Record<string, DoujinSort> = {
-        today: "popular-today",
-        week: "popular-week",
-        month: "popular-month",
-        year: "popular-year",
-      };
-      effectiveSort = popularity[orderKey] ?? "popular-year";
-    } else
-      effectiveSort = orderKey === "published" ? "date-published" : "default";
-    if (direction === "asc" || direction === "ascending")
-      addIssue(
-        `${sourceName} does not offer ascending order. Results use descending order.`
-      );
-  }
   // A sort carries over only when the target Doujin Provider offers it too.
-  if (offeredSort(to, effectiveSort) !== effectiveSort) {
+  const kept = offeredSort(to, sort);
+  if (kept !== sort)
     addIssue(
-      `${sourceName} has no matching “${sortLabel(effectiveSort, from)}” sort. Sorting was reset to newest.`
+      `${sourceName} has no matching “${sortLabel(sort, from)}” sort. Sorting was reset to newest.`
     );
-    effectiveSort = "default";
-  }
-  return { query: out.join(" "), sort: effectiveSort, issues };
+  return { query: out.join(" "), sort: kept, issues };
 }
 
-/** Preserve drafts and restore the exact original on an unchanged round trip. */
+/** The search to show after switching source; a draft or a lossy query waits for review. */
 export function switchProviderSearch(
   current: ProviderSearch,
   from: DoujinSource,
-  to: DoujinSource,
-  previous?: TranslationLink | null
-) {
-  if (
-    previous?.from === to &&
-    previous.to === from &&
-    previous.output.query === current.query &&
-    previous.output.sort === current.sort
-  ) {
-    return { search: previous.input, issues: [] as string[], link: null };
-  }
-  const translated = translateSearch(current.query, from, to, current.sort);
+  to: DoujinSource
+): { search: ProviderSearch; issues: string[] } {
+  const { query, sort, issues } = translateSearch(
+    current.query,
+    from,
+    to,
+    current.sort
+  );
   const committed = current.searchKey === current.query.trim();
-  const search: ProviderSearch = {
-    query: translated.query,
-    sort: translated.sort,
-    searchKey:
-      committed && !translated.issues.length
-        ? translated.query.trim() || null
-        : null,
-  };
   return {
-    search,
-    issues: translated.issues,
-    link: {
-      from,
-      to,
-      input: current,
-      output: search,
-      issues: translated.issues,
-    } satisfies TranslationLink,
+    search: {
+      query,
+      sort,
+      searchKey: committed && !issues.length ? query.trim() || null : null,
+    },
+    issues,
   };
 }

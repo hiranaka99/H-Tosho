@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
 import type {
   WatchedSearch,
@@ -61,33 +61,6 @@ function countListingReads(page: Page) {
       reads.push(pathname);
   });
   return reads;
-}
-
-async function dragWatch(page: Page, handle: Locator, destination: Locator) {
-  // Native mouse coordinates must be measured after the side sheet settles.
-  await expect
-    .poll(() =>
-      handle.evaluate(
-        (element) =>
-          !element
-            .closest(".sheet-content")
-            ?.getAnimations()
-            .some((animation) => animation.playState === "running")
-      )
-    )
-    .toBe(true);
-  await handle.hover();
-  const bounds = await handle.boundingBox();
-  expect(bounds).not.toBeNull();
-  await page.mouse.down();
-  await page.mouse.move(
-    bounds!.x + bounds!.width / 2 + 10,
-    bounds!.y + bounds!.height / 2,
-    { steps: 5 }
-  );
-  await destination.hover();
-  await destination.hover();
-  await page.mouse.up();
 }
 
 /** Folder saves: create, rename, reorder and delete. */
@@ -197,72 +170,6 @@ test("pausing and resuming a watch shows at once and leaves other watches usable
     .poll(async () => (await watchById(page, watchIds[0])).pausedAt)
     .toBeNull();
   await expect(first.getByRole("alert")).toHaveCount(0);
-  expect(reads).toEqual([]);
-});
-
-test("moving a watch regroups it at once and the Following filters follow without a refetch", async ({
-  page,
-  isMobile,
-}, testInfo) => {
-  test.skip(isMobile, "Touch users move watches through the editor.");
-  const folder = (id: number | string) =>
-    page.locator(`[data-watch-folder-id="${id}"]`);
-  const row = (id: number) => page.locator(`[data-watched-search-id="${id}"]`);
-  const manage = page.locator(".sheet-content");
-  // Following shows folder A's finds while the watch moves into it.
-  await manage
-    .getByRole("button", { name: "Close dialog", exact: true })
-    .click();
-  await page
-    .getByLabel("Filter discoveries by folder", { exact: true })
-    .selectOption(String(folderIds[0]));
-  const watchFilter = page.getByLabel("Filter discoveries by watch", {
-    exact: true,
-  });
-  const watchLabel = `artist:optimistic-first-${testInfo.project.name}`;
-  await expect(watchFilter.locator("option")).toHaveText(["All watches"]);
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-
-  const reads = countListingReads(page);
-  const held = await holdRequests(
-    page,
-    (method, pathname) =>
-      method === "PATCH" && pathname === `/api/watched-searches/${watchIds[0]}`
-  );
-  await dragWatch(
-    page,
-    row(watchIds[0]).getByRole("button", { name: /^Move watch/ }),
-    folder(folderIds[0])
-  );
-  await held.started();
-  await expect(
-    folder(folderIds[0]).locator(`[data-watched-search-id="${watchIds[0]}"]`)
-  ).toBeVisible();
-  await expect(
-    folder("unfiled").locator(`[data-watched-search-id="${watchIds[0]}"]`)
-  ).toHaveCount(0);
-  // The other watch can still be dragged while the first move saves.
-  await expect(
-    row(watchIds[1]).getByRole("button", { name: /^Move watch/ })
-  ).toBeEnabled();
-  // Hold the feed too: the watch filter must come from the cache.
-  const feed = await holdRequests(
-    page,
-    (method, pathname) =>
-      method === "GET" && pathname === "/api/watched-searches/feed"
-  );
-  await held.release();
-  await expect
-    .poll(async () => (await watchById(page, watchIds[0])).folderId)
-    .toBe(folderIds[0]);
-  await manage
-    .getByRole("button", { name: "Close dialog", exact: true })
-    .click();
-  await expect(watchFilter.locator("option")).toHaveText([
-    "All watches",
-    `Hitomi.la · ${watchLabel}`,
-  ]);
-  await feed.release();
   expect(reads).toEqual([]);
 });
 
@@ -406,7 +313,6 @@ test("creating, renaming, reordering and deleting folders shows at once", async 
 
 test("a failed edit rolls back to the saved state and says why", async ({
   page,
-  isMobile,
 }, testInfo) => {
   const project = testInfo.project.name;
   const nameA = `Optimistic A ${project}`;
@@ -430,31 +336,6 @@ test("a failed edit rolls back to the saved state and says why", async ({
   ).toHaveAttribute("aria-pressed", "false");
   await expect(row).not.toContainText("Paused");
   await page.unrouteAll({ behavior: "wait" });
-
-  // Move.
-  if (!isMobile) {
-    held = await holdRequests(
-      page,
-      (method, pathname) => method !== "GET" && pathname.includes("/api/")
-    );
-    await dragWatch(
-      page,
-      row.getByRole("button", { name: /^Move watch/ }),
-      folderA
-    );
-    await held.started();
-    await expect(
-      folderA.locator(`[data-watched-search-id="${watchIds[0]}"]`)
-    ).toBeVisible();
-    await held.fail(500, "Move unavailable");
-    await expect(row.getByRole("alert")).toContainText("Move unavailable");
-    await expect(
-      page
-        .locator('[data-watch-folder-id="unfiled"]')
-        .locator(`[data-watched-search-id="${watchIds[0]}"]`)
-    ).toBeVisible();
-    await page.unrouteAll({ behavior: "wait" });
-  }
 
   // Rename: the draft comes back for another try.
   held = await holdRequests(

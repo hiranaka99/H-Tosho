@@ -5,7 +5,7 @@ import { WatchedReveal } from "../../components/WatchedMotion";
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  GripVertical,
+  FolderInput,
   Loader2,
   Pause,
   Pencil,
@@ -44,7 +44,7 @@ import {
 import { PageCountPill } from "../../components/PageCountPill";
 import {
   switchProviderSearch,
-  type TranslationLink,
+  type TranslationNotice,
 } from "../../lib/searchTranslation";
 
 import type {
@@ -64,7 +64,6 @@ import {
   WatchEditor,
   FollowingFolders,
   cadenceLabel,
-  WATCH_DRAG_TYPE,
 } from "./FollowingOrganization";
 import { DATE_TIME_FMT, TIME_SHORT_FMT } from "./FollowingCheckStatus";
 import { SOURCE_LABELS } from "./state";
@@ -74,12 +73,7 @@ import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { createWatchRows, useWatchRow, type WatchRows } from "./watchRowState";
-import {
-  editCachedWatch,
-  moveFeedWatches,
-  refreshFolderFeeds,
-  writeCachedWatch,
-} from "./watchCache";
+import { editCachedWatch, writeCachedWatch } from "./watchCache";
 
 export {
   FollowingCheckStatus,
@@ -100,11 +94,8 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
   React.useEffect(() => {
     watchDraft = { source, query };
   }, [source, query]);
-  const watchTranslation = React.useRef<TranslationLink | null>(null);
-  const [watchTranslationNotice, setWatchTranslationNotice] = React.useState<{
-    query: string;
-    issues: string[];
-  } | null>(null);
+  const [watchTranslationNotice, setWatchTranslationNotice] =
+    React.useState<TranslationNotice | null>(null);
   const [adding, setAdding] = React.useState(false);
   const watchQueryId = React.useId();
   const accountReasonId = React.useId();
@@ -117,10 +108,8 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
     const translated = switchProviderSearch(
       { query, searchKey: null, sort: "default" },
       source,
-      next,
-      watchTranslation.current
+      next
     );
-    watchTranslation.current = translated.link;
     setQuery(translated.search.query);
     setWatchTranslationNotice({
       query: translated.search.query,
@@ -241,9 +230,6 @@ interface WatchRowActions {
   togglePause: (watch: WatchedSearch) => void;
   requestRemove: (watch: WatchedSearch) => void;
   rows: WatchRows;
-  /** Starts dragging `watch` when no other change is in flight; false refuses the drag. */
-  startDrag: (watch: WatchedSearch) => boolean;
-  endDrag: () => void;
   refreshWatches: () => Promise<unknown>;
 }
 
@@ -253,7 +239,7 @@ const FolderOptions = React.createContext(NO_FOLDERS);
 
 /**
  * One saved watch in Manage watches. Memoized with row-scoped props, so a
- * drag or a change to another watch leaves it alone.
+ * change to another watch leaves it alone.
  */
 const WatchRow = React.memo(function WatchRow({
   watch: w,
@@ -276,46 +262,25 @@ const WatchRow = React.memo(function WatchRow({
     if (!editor && rows.takeFocus(w.id, w.folderId))
       editButton.current?.focus();
   }, [editor, rows, w.id, w.folderId]);
-  const [dragging, setDragging] = React.useState(false);
   const canMove = !pending && !editor && foldersReady && !watchesError;
   return (
     <div
       data-watched-search-id={w.id}
       aria-busy={pending}
-      className={cn(
-        "cv-row border-b border-border py-3 text-xs last:border-b-0",
-        dragging && "opacity-60"
-      )}
+      className="cv-row border-b border-border py-3 text-xs last:border-b-0"
     >
       <div className="flex items-start gap-2">
         <Button
           type="button"
           size="icon"
           variant="ghost"
-          className="h-11 w-11 shrink-0 cursor-grab active:cursor-grabbing pointer-coarse:hidden"
+          className="h-11 w-11 shrink-0 pointer-coarse:hidden"
           aria-label={`Move watch ${w.displayName ?? w.query}`}
-          title="Drag to a folder, or click to choose a folder"
+          title="Move to a folder"
           disabled={!canMove}
-          draggable={canMove}
           onClick={() => rows.openEditor(w.id, "folder")}
-          onDragStart={(event) => {
-            if (!actions.startDrag(w)) {
-              event.preventDefault();
-              return;
-            }
-            event.dataTransfer.setData(WATCH_DRAG_TYPE, String(w.id));
-            event.dataTransfer.effectAllowed = "move";
-            setDragging(true);
-          }}
-          onDragEnd={() => {
-            setDragging(false);
-            actions.endDrag();
-          }}
         >
-          <GripVertical
-            aria-hidden="true"
-            className="pointer-events-none h-4 w-4"
-          />
+          <FolderInput aria-hidden="true" className="h-4 w-4" />
         </Button>
         <button
           type="button"
@@ -561,9 +526,6 @@ export function WatchedTab({
     staleTime: 30_000,
   });
   const folders = foldersQuery.data ?? NO_FOLDERS;
-  const [draggedWatch, setDraggedWatch] = React.useState<WatchedSearch | null>(
-    null
-  );
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: settings,
@@ -665,53 +627,6 @@ export function WatchedTab({
       rows.finishChange(watch.id, error);
     }
   }
-  async function moveWatch(watch: WatchedSearch, folderId: number | null) {
-    setDraggedWatch(null);
-    if (watch.folderId === folderId) return;
-    if (folderId !== null && !folders.some((folder) => folder.id === folderId))
-      return;
-    if (!rows.beginChange(watch.id)) return;
-    let error = null;
-    const undoWatch = editCachedWatch(qc, watch, { folderId });
-    const undoFeed = moveFeedWatches(qc, new Map([[watch.id, folderId]]));
-    try {
-      const saved = await updateWatchedSearch(watch.id, {
-        expectedRevision: watch.revision,
-        folderId,
-      });
-      writeCachedWatch(qc, saved);
-      void refreshFolderFeeds(qc);
-      toast({
-        tone: "success",
-        title: "Watch moved",
-        description: `“${saved.displayName ?? saved.query}” moved to ${folders.find((folder) => folder.id === folderId)?.name ?? "Unfiled"}.`,
-      });
-    } catch (failure) {
-      error =
-        failure instanceof ApiError && failure.status === 409
-          ? "This watch changed elsewhere. The latest version has been requested; review it and drag again."
-          : failure instanceof ApiError && failure.status === 404
-            ? "The watch or folder no longer exists. The latest lists have been requested; choose another folder."
-            : failure instanceof Error
-              ? failure.message
-              : String(failure);
-      undoWatch();
-      undoFeed();
-      toast({
-        tone: "danger",
-        title: "Could not move watch",
-        description: error,
-      });
-      if (
-        failure instanceof ApiError &&
-        (failure.status === 409 || failure.status === 404)
-      ) {
-        await Promise.all([watchesQuery.refetch(), foldersQuery.refetch()]);
-      }
-    } finally {
-      rows.finishChange(watch.id, error);
-    }
-  }
   async function saveInterval(minutes: number) {
     if (minutes === intervalMinutes || savingInterval) return;
     setSavingInterval(true);
@@ -743,17 +658,6 @@ export function WatchedTab({
   const stableTogglePause = useStableCallback(
     (watch: WatchedSearch) => void togglePause(watch)
   );
-  const startDrag = useStableCallback((watch: WatchedSearch) => {
-    if (
-      rows.get(watch.id).pending ||
-      rows.isEditing() ||
-      !foldersQuery.isSuccess ||
-      watchesQuery.isError
-    )
-      return false;
-    setDraggedWatch(watch);
-    return true;
-  });
   const refreshWatches = useStableCallback(() => watchesQuery.refetch());
   const rowActions = React.useMemo<WatchRowActions>(
     () => ({
@@ -761,15 +665,13 @@ export function WatchedTab({
       togglePause: stableTogglePause,
       requestRemove: setRemoveTarget,
       rows,
-      startDrag,
-      endDrag: () => setDraggedWatch(null),
       refreshWatches,
     }),
-    [openSearch, stableTogglePause, rows, startDrag, refreshWatches]
+    [openSearch, stableTogglePause, rows, refreshWatches]
   );
   const foldersReady = foldersQuery.isSuccess;
   const watchesError = watchesQuery.isError;
-  // Stable across a drag and across changes to other watches, so memoized
+  // Stable across changes to other watches, so memoized
   // folders and rows only re-render for what changed.
   const renderWatch = React.useCallback(
     (w: WatchedSearch) => (
@@ -784,11 +686,6 @@ export function WatchedTab({
     ),
     [foldersReady, watchesError, intervalMinutes, rowActions]
   );
-  const onMoveWatch = useStableCallback(
-    (watch: WatchedSearch, folderId: number | null) =>
-      void moveWatch(watch, folderId)
-  );
-
   const manageBody = () => (
     <div className="flex flex-col gap-4 pt-3">
       <AddWatchForm onAdded={onWatchAdded} />
@@ -809,9 +706,6 @@ export function WatchedTab({
             watchesReady={watches !== undefined}
             renderWatch={renderWatch}
             onRefresh={() => foldersQuery.refetch()}
-            draggedWatch={draggedWatch}
-            movePending={foldersQuery.isError}
-            onMoveWatch={onMoveWatch}
           />
         )
       )}
