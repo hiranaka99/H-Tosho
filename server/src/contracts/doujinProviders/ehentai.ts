@@ -9,7 +9,12 @@ import {
   ehentaiSiteForHost,
   type EhentaiSite,
 } from "../doujin.js";
-import { reference, referenceText, searchLanguage } from "./reference.js";
+import {
+  queryTerms,
+  reference,
+  referenceText,
+  searchLanguage,
+} from "./reference.js";
 import type { DoujinProviderDescriptor } from "./types.js";
 
 const GID_RE = /^[1-9]\d{0,9}$/;
@@ -114,7 +119,7 @@ export const EHENTAI_DEFAULT_LANGUAGE = "english";
  * they leave the search on the default language.
  */
 export function ehentaiLanguageTerms(query: string): string[] {
-  return (query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).filter((term) =>
+  return queryTerms(query).filter((term) =>
     /^(?:~)?(?:weak:)?(?:language|lang|l):/i.test(term)
   );
 }

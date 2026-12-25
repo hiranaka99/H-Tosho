@@ -22,6 +22,11 @@ export function searchLanguage(
   return language?.trim().toLowerCase() || fallback;
 }
 
+/** The terms of a search query, split on the spaces outside its quotes. */
+export function queryTerms(query: string): string[] {
+  return query.match(/(?:[^\s"\\]|\\.|"(?:[^"\\]|\\.)*")+/g) ?? [];
+}
+
 /** Parse an absolute http(s) URL, or null. */
 export function webUrl(value: string): URL | null {
   let url: URL;

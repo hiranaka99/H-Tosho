@@ -212,16 +212,11 @@ let candidatePool: {
 // ---------------------------------------------------------------------------
 
 let profileRevision = 0;
-onSettingChange("downloader", invalidateProfile);
-onSettingChange("kavita-connection", invalidateProfile);
-onRecommendationSeriesChange(invalidateProfile);
+onSettingChange("downloader", invalidateTasteInputs);
+onSettingChange("kavita-connection", invalidateTasteInputs);
+onRecommendationSeriesChange(invalidateTasteInputs);
 
-/** Update the next roll's inputs without replacing persisted daily picks. */
-function invalidateProfile(): void {
-  invalidateTasteInputs();
-}
-
-/** Learn from downloads without replacing the picks the user is browsing. */
+/** Update the next roll's inputs without replacing the picks the user is browsing. */
 function invalidateTasteInputs(): void {
   profileRevision += 1;
   candidatePool = null;
@@ -724,12 +719,7 @@ async function gatherCandidates(
   // Fire up to ~9 searches per generation. Run them all at once and Hitomi's
   // CDN answers with 429s (these direct calls bypass the downloader's
   // requestDelayMs throttle) — cap concurrency at 4.
-  const bySource = new Map<DoujinSource, QuerySpec[]>();
-  for (const spec of specs) {
-    const group = bySource.get(spec.source);
-    if (group) group.push(spec);
-    else bySource.set(spec.source, [spec]);
-  }
+  const bySource = Map.groupBy(specs, (spec) => spec.source);
   const resultsBySpec = await Promise.all(
     [...bySource.values()].map((group) => mapLimit(group, 4, runSpec))
   );
@@ -1958,5 +1948,5 @@ export async function applyRecommendationFeedback(
 export function setExcludedLibraries(ids: number[]): void {
   setRecommendationSettings({ excludedLibraryIds: [...new Set(ids)] });
   clearRecommendationSignals();
-  invalidateProfile();
+  invalidateTasteInputs();
 }

@@ -31,7 +31,7 @@ import {
 } from "./types.js";
 import { pageSizeOf } from "../contracts/pageSize.js";
 import { awaitWithSignal } from "../lib/abort.js";
-import { deleteOldest } from "../lib/collections.js";
+import { boundedSet, deleteOldest } from "../lib/collections.js";
 import { createSlots } from "../lib/slots.js";
 import {
   hasFields,
@@ -259,13 +259,11 @@ const UA =
  * used as a fallback so deployments can keep working without UI changes.
  */
 function getApiKey(): string {
-  try {
-    const fromSettings = getDownloaderSettings().nhentaiApiKey?.trim();
-    if (fromSettings) return fromSettings;
-  } catch {
-    // DB not ready yet — fall through to the env var.
-  }
-  return process.env.NHENTAI_API_KEY?.trim() || "";
+  return (
+    getDownloaderSettings().nhentaiApiKey?.trim() ||
+    process.env.NHENTAI_API_KEY?.trim() ||
+    ""
+  );
 }
 
 /**
@@ -278,17 +276,11 @@ function getApiKey(): string {
  * explicit request, so banned tags only affect keyword/tag searches.
  */
 function buildBannedExclusions(): string {
-  let tags: unknown;
-  try {
-    tags = getDownloaderSettings().nhentaiBannedTags;
-  } catch {
-    return "";
-  }
-  if (!Array.isArray(tags)) return "";
+  const tags = getDownloaderSettings().nhentaiBannedTags;
   const seen = new Set<string>();
   const parts: string[] = [];
   for (const raw of tags) {
-    const exclusion = nhentaiBannedTerm(String(raw ?? ""));
+    const exclusion = nhentaiBannedTerm(raw);
     if (!exclusion) continue;
     const key = exclusion.toLowerCase();
     if (seen.has(key)) continue;
@@ -393,23 +385,6 @@ interface NhentaiSearchRow extends DoujinSearchResult {
  */
 const tagCache = new Map<number, ApiTag>();
 const TAG_CACHE_MAX = 100_000;
-
-/** Insert into a bounded cache, evicting only the oldest entry when full
- *  (never the whole cache, which would stampede the tag endpoints). */
-function boundedSet<K, V>(
-  cache: Map<K, V>,
-  max: number,
-  key: K,
-  value: V
-): void {
-  cache.delete(key);
-  while (cache.size >= max) {
-    const oldest = cache.keys().next();
-    if (oldest.done) break;
-    cache.delete(oldest.value);
-  }
-  cache.set(key, value);
-}
 
 function rememberTag(id: number, tag: ApiTag): void {
   boundedSet(tagCache, TAG_CACHE_MAX, id, tag);

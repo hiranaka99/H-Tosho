@@ -1,7 +1,7 @@
 /**
  * Short-lived bounded LRU TTL cache with inflight deduplication for upstream
  * reads from Metadata Providers (search and series metadata) and Doujin
- * Providers (E-Hentai tag suggestions).
+ * Providers (Hitomi and E-Hentai tag suggestions).
  *
  * - Bounded by `maxEntries` (Map insertion order = LRU order).
  * - Concurrent identical reads share one upstream request while each caller
@@ -14,6 +14,7 @@
  */
 
 import { awaitWithSignal } from "../lib/abort.js";
+import { boundedSet } from "../lib/collections.js";
 
 interface CacheEntry<V> {
   at: number;
@@ -48,13 +49,10 @@ export class ProviderLookupCache<V> {
   }
 
   private write(key: string, value: V): void {
-    this.entries.delete(key);
-    while (this.entries.size >= this.options.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest === undefined) break;
-      this.entries.delete(oldest);
-    }
-    this.entries.set(key, { at: Date.now(), value: structuredClone(value) });
+    boundedSet(this.entries, this.options.maxEntries, key, {
+      at: Date.now(),
+      value: structuredClone(value),
+    });
   }
 
   async getOrLoad(

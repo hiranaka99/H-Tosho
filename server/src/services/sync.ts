@@ -12,7 +12,7 @@ import {
 import {
   PUBLICATION_STATUS,
   releaseYear,
-  mergeTagLists,
+  distinctNames,
   mergeWebLinks,
   selectMetadataFields,
   EXCLUDABLE_FIELDS,
@@ -142,12 +142,10 @@ export async function applyToKavita(
       if (payload.tags || payload.webLinks) {
         currentMetadata ??= await client.getSeriesMetadata(seriesId);
         if (payload.tags)
-          payload.tags = mergeTagLists(
-            (currentMetadata.tags ?? [])
-              .map((t) => t.title)
-              .filter((t): t is string => Boolean(t)),
-            payload.tags
-          );
+          payload.tags = distinctNames([
+            ...(currentMetadata.tags ?? []).map((t) => t.title),
+            ...payload.tags,
+          ]);
         if (payload.webLinks)
           payload.webLinks = mergeWebLinks(
             currentMetadata.webLinks,

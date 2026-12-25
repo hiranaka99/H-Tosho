@@ -8,7 +8,13 @@ import {
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer, HttpStatusError, isGone } from "../lib/http.js";
+import {
+  fetchBuffer,
+  fetchJson,
+  HttpStatusError,
+  isGone,
+} from "../lib/http.js";
+import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { GALLERY_TAG_LIMIT, keepsTag, stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
@@ -24,7 +30,7 @@ import type {
 } from "./types.js";
 import { descriptorIdentity, ImagesGoneError } from "./types.js";
 import { awaitWithSignal } from "../lib/abort.js";
-import { deleteOldest } from "../lib/collections.js";
+import { boundedSet, deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
 import {
   pageSizeOf,
@@ -247,13 +253,8 @@ export async function buildHitomiPageUrl(
 
 /** The page ref inside a Hitomi compressed-image URL; null for any other URL. */
 function hitomiImageRef(url: string): HitomiPageRef | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  if (!HITOMI_IMAGE_HOST.test(parsed.hostname)) return null;
+  const parsed = URL.parse(url);
+  if (!parsed || !HITOMI_IMAGE_HOST.test(parsed.hostname)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
   if (!match) return null;
   return {
@@ -640,11 +641,7 @@ async function loadBTreeNode(
     )
       .then((buf) => {
         const node = decodeNode(buf);
-        if (btreeNodeCache.size >= BTREE_NODE_CACHE_MAX) {
-          const oldest = btreeNodeCache.keys().next().value;
-          if (oldest !== undefined) btreeNodeCache.delete(oldest);
-        }
-        btreeNodeCache.set(nodeKey, node);
+        boundedSet(btreeNodeCache, BTREE_NODE_CACHE_MAX, nodeKey, node);
         return node;
       })
       .finally(() => {
@@ -805,14 +802,6 @@ function parseNozomiIds(buf: Buffer): Int32Array {
   return ids;
 }
 
-/** Fetch the big-endian int32 gallery-id list from a nozomi filter. */
-async function fetchNozomiIds(
-  f: NozomiFilter,
-  strict = false
-): Promise<Int32Array> {
-  return fetchNozomiUrl(nozomiUrl(f), strict);
-}
-
 /**
  * Short-lived cache of decoded `.nozomi` payloads (successful 200s only), with
  * in-flight dedupe. The ranking indexes are multi-megabyte and every keyword
@@ -820,51 +809,20 @@ async function fetchNozomiIds(
  * the same index. Entries are bounded by total id count, and the returned
  * arrays are shared: callers must never mutate them.
  */
-const NOZOMI_CACHE_TTL_MS = 4 * 60_000;
-const NOZOMI_CACHE_MAX_IDS = 3_000_000;
-const nozomiCache = new Map<
-  string,
-  { at: number; ids: Int32Array; set?: IdLookup }
->();
+const nozomiCache = new BoundedTtlCache<{ ids: Int32Array; set?: IdLookup }>({
+  ttlMs: 4 * 60_000,
+  maxWeight: 3_000_000,
+  weight: ({ ids }) => ids.length,
+});
 const nozomiInflight = new Map<
   string,
   Promise<{ status: number; ids: Int32Array }>
 >();
-let nozomiCacheIds = 0;
-
-function cacheNozomi(url: string, ids: Int32Array): void {
-  if (ids.length > NOZOMI_CACHE_MAX_IDS) return;
-  const existing = nozomiCache.get(url);
-  if (existing) {
-    nozomiCache.delete(url);
-    nozomiCacheIds -= existing.ids.length;
-  }
-  while (
-    nozomiCache.size &&
-    nozomiCacheIds + ids.length > NOZOMI_CACHE_MAX_IDS
-  ) {
-    const oldest = nozomiCache.entries().next();
-    if (oldest.done) break;
-    const [oldestKey, { ids: oldestIds }] = oldest.value;
-    nozomiCache.delete(oldestKey);
-    nozomiCacheIds -= oldestIds.length;
-  }
-  nozomiCache.set(url, { at: Date.now(), ids });
-  nozomiCacheIds += ids.length;
-}
-
 async function loadNozomi(
   url: string
 ): Promise<{ status: number; ids: Int32Array }> {
   const cached = nozomiCache.get(url);
-  if (cached) {
-    nozomiCache.delete(url);
-    if (Date.now() - cached.at < NOZOMI_CACHE_TTL_MS) {
-      nozomiCache.set(url, cached);
-      return { status: 200, ids: cached.ids };
-    }
-    nozomiCacheIds -= cached.ids.length;
-  }
+  if (cached) return { status: 200, ids: cached.ids };
   let pending = nozomiInflight.get(url);
   if (!pending) {
     pending = (async () => {
@@ -877,7 +835,7 @@ async function loadNozomi(
         return { status: r.status, ids: new Int32Array() };
       }
       const ids = parseNozomiIds(Buffer.from(await r.arrayBuffer()));
-      cacheNozomi(url, ids);
+      nozomiCache.set(url, { ids });
       return { status: 200, ids };
     })().finally(() => {
       if (nozomiInflight.get(url) === pending) nozomiInflight.delete(url);
@@ -1193,7 +1151,7 @@ async function resolveBannedEntry(
     terms.map(async (t) => {
       const f = t.ns ? nozomiFilterFromTerm(`${t.ns}:${t.val}`) : null;
       return f
-        ? fetchNozomiIds(f, strict)
+        ? fetchNozomiUrl(nozomiUrl(f), strict)
         : getGalleryIdsForTerm(t.val.toLowerCase(), version);
     })
   );
@@ -1235,13 +1193,8 @@ async function bannedIdSet(
   version: string,
   strict = false
 ): Promise<IdLookup | null> {
-  let rawTags: unknown;
-  try {
-    rawTags = getDownloaderSettings().hitomiBannedTags;
-  } catch {
-    return null; // DB not ready yet — fail open.
-  }
-  if (!Array.isArray(rawTags) || !rawTags.length) return null;
+  const rawTags = getDownloaderSettings().hitomiBannedTags;
+  if (!rawTags.length) return null;
 
   const queryTerms = new Set(tokenizeQuery(query).map(termKey));
 
@@ -1249,7 +1202,6 @@ async function bannedIdSet(
     bannedCache = {
       version,
       entries: new BoundedTtlCache({
-        ttlMs: Infinity,
         maxEntries: 512,
         maxWeight: BANNED_CACHE_MAX_IDS,
         weight: (ids) => ids.length,
@@ -1263,7 +1215,7 @@ async function bannedIdSet(
   const merged = bannedMerged.sets;
   const active = new Set<string>();
   for (const raw of rawTags) {
-    const entry = String(raw ?? "").trim();
+    const entry = raw.trim();
     if (!entry) continue;
     const terms = tokenizeQuery(entry);
     // Explicitly searched (every term of the entry appears verbatim) — this
@@ -1349,13 +1301,10 @@ interface TagSuggestion {
   ns: string;
 }
 
-const TAG_SUGGEST_CACHE_TTL_MS = 5 * 60_000;
-const TAG_SUGGEST_CACHE_MAX = 256;
-const tagSuggestCache = new Map<
-  string,
-  { at: number; items: TagSuggestion[] }
->();
-const tagSuggestInflight = new Map<string, Promise<TagSuggestion[] | null>>();
+const tagSuggestions = new ProviderLookupCache<TagSuggestion[]>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 256,
+});
 
 /** Tag suggestions for autocomplete: a lookup that fails suggests nothing. */
 async function fetchTagSuggestions(
@@ -1364,7 +1313,7 @@ async function fetchTagSuggestions(
   signal?: AbortSignal
 ): Promise<TagSuggestion[]> {
   try {
-    return (await readTagSuggestions(field, term, signal)) ?? [];
+    return await readTagSuggestions(field, term, signal);
   } catch {
     return [];
   }
@@ -1374,14 +1323,14 @@ async function fetchTagSuggestions(
  * Read tag suggestions from the tag index. Mirrors the live site's
  * `get_suggestions_for_query`: each character of the (lowercased) term becomes a
  * path segment under `{field}`, yielding `[name, count, namespace]` triples.
- * A prefix the index has nothing under (404) is an empty list; `null` means
- * the lookup failed, so the caller does not take it for an answer.
+ * A prefix the index has nothing under (404) is an empty list; a lookup that
+ * fails is an error, so the caller does not take it for an answer.
  */
 async function readTagSuggestions(
   field: string,
   term: string,
   signal?: AbortSignal
-): Promise<TagSuggestion[] | null> {
+): Promise<TagSuggestion[]> {
   const encoded = term.toLowerCase().replace(/_/g, " ");
   const chars = encoded
     .split("")
@@ -1393,56 +1342,30 @@ async function readTagSuggestions(
   if (chars.length > 0) url += "/" + chars.join("/");
   url += ".json";
 
-  const cached = tagSuggestCache.get(url);
-  if (cached && Date.now() - cached.at < TAG_SUGGEST_CACHE_TTL_MS) {
-    tagSuggestCache.delete(url);
-    tagSuggestCache.set(url, cached);
-    return cached.items;
-  }
-  if (cached) tagSuggestCache.delete(url);
-
-  let pending = tagSuggestInflight.get(url);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const r = await fetch(url, {
-          headers: { ...headers() },
-          signal: AbortSignal.timeout(SUGGEST_TIMEOUT_MS),
-        });
-        if (r.status !== 200) {
-          discardBody(r);
-          return r.status === 404 ? [] : null;
-        }
-        const data: unknown = await r.json();
-        if (!Array.isArray(data)) return null;
-        const out: TagSuggestion[] = [];
-        for (const item of data) {
-          if (!Array.isArray(item) || item.length < 3) continue;
-          const entry: unknown[] = item;
-          const [name, count, ns] = entry;
-          if (typeof name !== "string") continue;
-          out.push({
-            name,
-            count: typeof count === "number" ? count : 0,
-            ns: typeof ns === "string" ? ns : "",
-          });
-        }
-        if (tagSuggestCache.size >= TAG_SUGGEST_CACHE_MAX) {
-          const oldest = tagSuggestCache.keys().next().value;
-          if (oldest !== undefined) tagSuggestCache.delete(oldest);
-        }
-        tagSuggestCache.set(url, { at: Date.now(), items: out });
-        return out;
-      } catch {
-        return null;
-      }
-    })().finally(() => {
-      if (tagSuggestInflight.get(url) === pending)
-        tagSuggestInflight.delete(url);
-    });
-    tagSuggestInflight.set(url, pending);
-  }
-  return awaitWithSignal(pending, signal);
+  return tagSuggestions.getOrLoad(
+    url,
+    async (loadSignal) => {
+      const { status, data } = await fetchJson(
+        url,
+        { headers: headers(), signal: loadSignal },
+        SUGGEST_TIMEOUT_MS
+      );
+      if (status === 404) return [];
+      if (status !== 200 || !Array.isArray(data))
+        throw new Error("Hitomi tag lookup failed.");
+      return (data as unknown[]).flatMap((entry) => {
+        if (!Array.isArray(entry) || entry.length < 3) return [];
+        const [name, count, ns] = entry as unknown[];
+        if (typeof name !== "string") return [];
+        return {
+          name,
+          count: typeof count === "number" ? count : 0,
+          ns: typeof ns === "string" ? ns : "",
+        };
+      });
+    },
+    { signal }
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1455,8 +1378,8 @@ const EXCLUDED_GALLERY_TYPES: Record<string, true> = { imageset: true };
 let imageSetIndex: { version: string; ids: Promise<IdLookup> } | null = null;
 async function imageSetIds(version: string): Promise<IdLookup> {
   if (imageSetIndex?.version === version) return imageSetIndex.ids;
-  const ids = fetchNozomiIds(
-    { area: "type", tag: "imageset", language: "all" },
+  const ids = fetchNozomiUrl(
+    nozomiUrl({ area: "type", tag: "imageset", language: "all" }),
     true
   ).then((list) => idLookup([list]));
   imageSetIndex = { version, ids };
@@ -1534,8 +1457,6 @@ async function resolveHitomiTagInfo(
   const cacheKey = ns ? `${ns}:${key}` : key;
   if (tagInfoCache.has(cacheKey)) return tagInfoCache.get(cacheKey) ?? null;
   const suggestions = await readTagSuggestions("global", key);
-  // Not an answer: remembering it would hide the tag until a restart.
-  if (!suggestions) throw new Error("Hitomi tag lookup failed.");
   const tagMatches = suggestions.filter(
     (s) =>
       s.name.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ") ===
@@ -1547,11 +1468,7 @@ async function resolveHitomiTagInfo(
   const resolved = match
     ? { name: match.name, ns: match.ns, count: match.count }
     : null;
-  if (tagInfoCache.size >= TAG_INFO_CACHE_MAX) {
-    const oldest = tagInfoCache.keys().next().value;
-    if (oldest !== undefined) tagInfoCache.delete(oldest);
-  }
-  tagInfoCache.set(cacheKey, resolved);
+  boundedSet(tagInfoCache, TAG_INFO_CACHE_MAX, cacheKey, resolved);
   return resolved;
 }
 

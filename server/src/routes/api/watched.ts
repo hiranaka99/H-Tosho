@@ -5,7 +5,6 @@ import type {
 import { Hono, type Context } from "hono";
 import { revalidated, revisionTag } from "./revalidation.js";
 import { jobQueue } from "../../jobs/queue.js";
-import { getDoujinProvider } from "../../downloader/providers.js";
 import {
   publicCover,
   publicWatchCovers,
@@ -185,7 +184,7 @@ api.post("/watched-searches", async (c) => {
   )
     return c.json({ error: "Provide source and query." }, 400);
   const { source } = body;
-  if (!isDoujinSource(source) || !getDoujinProvider(source))
+  if (!isDoujinSource(source))
     return c.json(
       {
         error: `Unknown source: ${typeof source === "string" ? source : ""}`,
@@ -210,21 +209,10 @@ api.delete("/watched-searches/:id", async (c) => {
 });
 
 api.post("/watched-searches/check", async (c) => {
-  const text = await c.req.text();
-  let body: unknown = {};
-  try {
-    if (text.trim()) body = JSON.parse(text);
-  } catch {
-    return c.json({ error: "Invalid check request." }, 400);
-  }
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    Object.keys(body).some((key) => key !== "watchIds")
-  )
+  const body = await readJsonObject(c);
+  if (!body || Object.keys(body).some((key) => key !== "watchIds"))
     return c.json({ error: "Provide {} or watchIds only." }, 400);
-  const ids = "watchIds" in body ? body.watchIds : undefined;
+  const ids = body.watchIds;
   if (
     ids !== undefined &&
     (!Array.isArray(ids) ||
@@ -237,9 +225,7 @@ api.post("/watched-searches/check", async (c) => {
       400
     );
   const watchIds =
-    ids === undefined
-      ? undefined
-      : [...new Set(ids.filter(isPositiveId))].toSorted((a, b) => a - b);
+    ids && [...new Set(ids.filter(isPositiveId))].toSorted((a, b) => a - b);
   if (watchIds && !watchedSearchesExist(watchIds))
     return c.json(
       { error: "Watched search not found. Refresh and try again." },
@@ -249,16 +235,10 @@ api.post("/watched-searches/check", async (c) => {
   const same = active.find((job) => {
     if (job.type !== "check-watched-searches") return false;
     const command = job.payload as CheckWatchedSearchesCommand;
-    if (command.mode === "due") return false;
-    const runningIds =
-      command.watchIds === undefined
-        ? undefined
-        : [...new Set(command.watchIds)].toSorted((a, b) => a - b);
-    return watchIds === undefined
-      ? runningIds === undefined
-      : runningIds !== undefined &&
-          watchIds.length === runningIds.length &&
-          watchIds.every((id, index) => id === runningIds[index]);
+    return (
+      command.mode !== "due" &&
+      JSON.stringify(command.watchIds) === JSON.stringify(watchIds)
+    );
   });
   if (same)
     return c.json<WatchedCheckStartReply>(
@@ -275,7 +255,7 @@ api.post("/watched-searches/check", async (c) => {
     );
   const id = jobQueue.enqueue("check-watched-searches", {
     mode: "manual",
-    ...(watchIds !== undefined ? { watchIds } : {}),
+    ...(watchIds ? { watchIds } : {}),
   });
   return c.json<WatchedCheckStartReply>({ id, alreadyRunning: false }, 202);
 });

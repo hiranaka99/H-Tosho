@@ -13,6 +13,7 @@ import {
   type CheckWatchedSearchesCommand,
 } from "./following.js";
 import type { MergeProtectionState } from "./mergeProtection.js";
+import { webUrl } from "./doujinProviders/index.js";
 /** Types of background jobs the queue can run. */
 export const JOB_TYPES = [
   "scan-new",
@@ -255,13 +256,8 @@ export function validateMergeDownloads(
     if (entry.url !== undefined) {
       if (typeof entry.url !== "string")
         throw new Error("Merge download urls must be strings");
-      try {
-        const parsed = new URL(entry.url);
-        if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-          throw new Error("bad");
-      } catch {
+      if (!webUrl(entry.url))
         throw new Error("Merge download urls must be absolute http(s) URLs");
-      }
     }
     if (
       entry.allowDuplicate !== undefined &&

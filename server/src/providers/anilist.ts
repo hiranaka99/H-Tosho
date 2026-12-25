@@ -25,6 +25,7 @@ import {
   type Guard,
   type Guarded,
 } from "../contracts/guards.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 
 const isAniListTitle = objectOf({
   romaji: maybe(isString),
@@ -88,10 +89,6 @@ const isMediaPage = objectOf({
   Page: maybe(objectOf({ media: maybe(arrayOf(isAniListMedia)) })),
 });
 
-/** Short-lived response cache bounds (per provider instance). */
-const GQL_CACHE_TTL_MS = 10 * 60_000;
-const GQL_CACHE_MAX = 256;
-
 /**
  * AniList (GraphQL) — primary source for manga & light novel metadata:
  * summary, tags, release date.
@@ -118,10 +115,10 @@ export class AniListProvider extends BaseProvider {
    * in line behind every queued request for data fetched moments ago. Errors
    * and rate-limited responses are never cached. Entries are read-only.
    */
-  private readonly responseCache = new Map<
-    string,
-    { at: number; data: unknown }
-  >();
+  private readonly responseCache = new BoundedTtlCache<unknown>({
+    ttlMs: 10 * 60_000,
+    maxEntries: 256,
+  });
 
   /**
    * Run a query and narrow its `data` with `guard`. A cached answer is checked
@@ -136,13 +133,10 @@ export class AniListProvider extends BaseProvider {
   ): Promise<TData | null> {
     const key = JSON.stringify([query, variables]);
     const hit = cache ? this.responseCache.get(key) : undefined;
-    if (hit && Date.now() - hit.at < GQL_CACHE_TTL_MS) {
+    if (hit !== undefined) {
       signal?.throwIfAborted();
-      this.responseCache.delete(key);
-      this.responseCache.set(key, hit);
-      return this.checkedData(guard, hit.data);
+      return this.checkedData(guard, hit);
     }
-    if (hit) this.responseCache.delete(key);
     const response = await this.client.post({ query, variables }, signal);
     if (response.status >= 400)
       throw new Error(this.describeError(response.status, response.data));
@@ -157,12 +151,7 @@ export class AniListProvider extends BaseProvider {
       );
     const data = readField(response.data, "data") ?? null;
     const checked = this.checkedData(guard, data);
-    while (this.responseCache.size >= GQL_CACHE_MAX) {
-      const oldest = this.responseCache.keys().next();
-      if (oldest.done) break;
-      this.responseCache.delete(oldest.value);
-    }
-    this.responseCache.set(key, { at: Date.now(), data });
+    this.responseCache.set(key, data);
     return checked;
   }
 

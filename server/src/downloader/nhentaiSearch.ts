@@ -1,3 +1,4 @@
+import { queryTerms } from "../contracts/doujinProviders/index.js";
 import { NHENTAI_DEFAULT_LANGUAGE } from "../contracts/doujinProviders/nhentai.js";
 
 /** Namespace aliases used by the official nHentai search bar. */
@@ -17,11 +18,6 @@ export const NHENTAI_TAG_NAMESPACES: Record<string, string> = {
   category: "category",
   categories: "category",
 };
-
-/** Recognize fields without mistaking text inside a quoted phrase for a filter. */
-function queryTerms(query: string): string[] {
-  return query.match(/(?:[^\s"\\]|\\.|"(?:[^"\\]|\\.)*")+/g) ?? [];
-}
 
 /** Artist-only searches use the exact tag listing. Leave compound queries to
  * the search engine so their operators and exclusions keep their meaning. */

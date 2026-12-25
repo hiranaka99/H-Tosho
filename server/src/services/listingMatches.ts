@@ -2,6 +2,7 @@ import { inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { seriesRevision } from "../db/revisions.js";
 import { onSettingChange } from "./settings.js";
+import { boundedSet } from "../lib/collections.js";
 
 export const matchColumns = {
   kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
@@ -43,19 +44,6 @@ function parseMatchMeta(metadataJson: string | null): MatchMeta {
   return { artists: [], tags: [] };
 }
 
-function rememberMatchMeta(
-  seriesId: number,
-  entry: { stamp: number; meta: MatchMeta }
-): void {
-  matchMetaCache.delete(seriesId);
-  matchMetaCache.set(seriesId, entry);
-  while (matchMetaCache.size > MATCH_META_CACHE_MAX) {
-    const oldest = matchMetaCache.keys().next().value;
-    if (oldest === undefined) break;
-    matchMetaCache.delete(oldest);
-  }
-}
-
 /** Shelves and Review Queue share parsed metadata. A row revision also
  * catches writes in the same millisecond and reused ids after deletion. */
 export function listingMatchMetadata(
@@ -68,7 +56,7 @@ export function listingMatchMetadata(
     const stamp = seriesRevision(seriesId);
     const cached = matchMetaCache.get(seriesId);
     if (cached?.stamp === stamp) {
-      rememberMatchMeta(seriesId, cached);
+      boundedSet(matchMetaCache, MATCH_META_CACHE_MAX, seriesId, cached);
       result.set(seriesId, cached.meta);
     } else misses.push({ seriesId, stamp });
   }
@@ -93,7 +81,10 @@ export function listingMatchMetadata(
     );
     for (const { seriesId, stamp } of batch) {
       const meta = parseMatchMeta(blobs.get(seriesId) ?? null);
-      rememberMatchMeta(seriesId, { stamp, meta });
+      boundedSet(matchMetaCache, MATCH_META_CACHE_MAX, seriesId, {
+        stamp,
+        meta,
+      });
       result.set(seriesId, meta);
     }
   }

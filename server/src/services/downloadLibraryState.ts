@@ -135,12 +135,8 @@ function getScanDownloadedJobIndex(): Map<string, number> {
     .all();
   // Apply oldest first so the newest attempt wins for each path.
   for (const row of rows.toReversed()) {
-    try {
-      const scanned = readField(JSON.parse(row.payloadJson), "path");
-      if (typeof scanned === "string") byPath.set(pathKey(scanned), row.id);
-    } catch {
-      /* a malformed payload has no path to match */
-    }
+    const scanned = readField(parseJson(row.payloadJson), "path");
+    if (typeof scanned === "string") byPath.set(pathKey(scanned), row.id);
   }
   scanJobCache = {
     revision,
@@ -206,14 +202,7 @@ export function downloadLibraryStates(
       for (const item of target.series) allSeriesIds.push(item.id);
   }
 
-  let reviewIds: Set<number> = new Set();
-  if (allSeriesIds.length) {
-    try {
-      reviewIds = pendingMatchSuggestionSeriesIds(allSeriesIds);
-    } catch {
-      reviewIds = new Set();
-    }
-  }
+  const reviewIds = pendingMatchSuggestionSeriesIds(allSeriesIds);
 
   const result: Record<number, DownloadLibraryState> = {};
   for (const [taskId, jobId] of jobIdByTask) {

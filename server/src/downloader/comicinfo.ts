@@ -1,4 +1,5 @@
 import type { DoujinGallery } from "./types.js";
+import { distinctNames } from "../contracts/metadata.js";
 import { isXmlCharCode, xmlSafeText } from "../lib/xmlChar.js";
 
 /**
@@ -16,24 +17,7 @@ function cdata(value: string | null | undefined): string {
 
 /** Names as ComicInfo lists them: trimmed, each once whatever its case, comma-separated. */
 export function joinNames(values?: (string | null | undefined)[]): string {
-  if (!values?.length) return "";
-  // de-duplicate while preserving order
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const v of values) {
-    const t = (v ?? "").trim();
-    if (!t) continue;
-    const key = t.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(t);
-  }
-  return out.join(", ");
-}
-
-function pickLanguage(g: DoujinGallery): string {
-  // Real field, populated by every provider at gallery-resolve time.
-  return g.language?.trim() ?? "";
+  return distinctNames(values ?? []).join(", ");
 }
 
 function pickYear(g: DoujinGallery): string {
@@ -82,7 +66,7 @@ export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
     SeriesGroup: joinNames(g.parodies),
     Summary: joinNames(g.tags).slice(0, 2000),
     Tags: joinNames(g.tags),
-    Language: pickLanguage(g),
+    Language: g.language?.trim() ?? "",
     Year: pickYear(g),
     Web: g.url ?? "",
     AgeRating: g.isAdult === false ? "" : "Adults Only 18+",

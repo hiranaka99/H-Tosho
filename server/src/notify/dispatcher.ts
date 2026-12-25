@@ -185,15 +185,12 @@ async function postDiscord(
   embed: Record<string, unknown>,
   acknowledged: boolean
 ): Promise<void> {
-  let url: URL;
-  try {
-    url = new URL(webhookUrl);
-  } catch {
+  const url = URL.parse(webhookUrl);
+  if (!url)
     throw new NotificationFailure(
       "Invalid Discord webhook URL; no request was sent.",
       "failed"
     );
-  }
   if (!["http:", "https:"].includes(url.protocol))
     throw new NotificationFailure(
       "Invalid Discord webhook protocol; no request was sent.",

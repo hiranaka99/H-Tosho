@@ -1828,6 +1828,25 @@ test("Kavita retains term order and spelling when watched terms tie or overlap",
   assert.equal(glasses?.weight, 3.5);
 });
 
+test("watched terms with quoted values count under their whole name", () => {
+  resetColdProfile();
+  getDb()
+    .insert(schema.watchedSearches)
+    .values([
+      { source: "nhentai", query: 'artist:"quoted author" -tag:"not this"' },
+      { source: "ehentai", query: 'artist:"exact author$" language:english' },
+    ])
+    .run();
+  assert.deepEqual(
+    buildProfile([])
+      .terms.filter((term) => term.kind === "artist")
+      .map((term) => term.name)
+      .filter((name) => name.includes("author"))
+      .toSorted(),
+    ["exact author", "quoted author"]
+  );
+});
+
 test("a cold refresh reads the local taste profile once", async (t) => {
   resetColdProfile();
   doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);

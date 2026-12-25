@@ -114,15 +114,10 @@ function decoded(json: string): Map<string, Fingerprint> {
 
 /** The rows of these items, under `idOf()`. */
 function readRows(items: readonly Item[]): Map<string, Row> {
-  const bySource = new Map<string, string[]>();
-  for (const { source, itemId } of items) {
-    const ids = bySource.get(source);
-    if (ids) ids.push(itemId);
-    else bySource.set(source, [itemId]);
-  }
+  const bySource = Map.groupBy(items, ({ source }) => source);
   const rows = new Map<string, Row>();
-  for (const [source, ids] of bySource)
-    for (const batch of batches(ids))
+  for (const [source, sourceItems] of bySource)
+    for (const batch of batches(sourceItems.map(({ itemId }) => itemId)))
       for (const row of getDb()
         .select()
         .from(table)

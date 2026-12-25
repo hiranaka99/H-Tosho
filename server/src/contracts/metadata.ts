@@ -87,17 +87,16 @@ export function releaseYear(meta: {
   return year >= 1 && year <= 9999 ? year : undefined;
 }
 
-export function mergeTagLists(
-  existing: readonly string[],
-  incoming: readonly string[]
+/** The names trimmed, without blanks, each once whatever its case; the first spelling stays. */
+export function distinctNames(
+  names: readonly (string | null | undefined)[]
 ): string[] {
   const seen = new Set<string>();
-  return [...existing, ...incoming].flatMap((raw) => {
-    const tag = raw.trim(),
-      key = tag.toLowerCase();
-    if (!tag || seen.has(key)) return [];
-    seen.add(key);
-    return [tag];
+  return names.flatMap((raw) => {
+    const name = raw?.trim();
+    if (!name || seen.has(name.toLowerCase())) return [];
+    seen.add(name.toLowerCase());
+    return [name];
   });
 }
 

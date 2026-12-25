@@ -11,6 +11,7 @@ import { BufferedWriter } from "./bufferedWriter.js";
 import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
 import { fitFilename } from "../downloader/util.js";
 import { xmlSafeSeriesTitle, xmlSafeText } from "./xmlChar.js";
+import { boundedSet } from "./collections.js";
 
 const deflateRawAsync = promisify(deflateRaw);
 const inflateRawAsync = promisify(inflateRaw);
@@ -70,15 +71,6 @@ function getCachedCd(key: string): ZipEntryInfo[] | undefined {
   cdCache.delete(key);
   cdCache.set(key, cached);
   return cached;
-}
-
-function setCachedCd(key: string, entries: ZipEntryInfo[]): void {
-  if (cdCache.has(key)) cdCache.delete(key);
-  else if (cdCache.size >= CD_CACHE_MAX) {
-    const oldest = cdCache.keys().next().value;
-    if (oldest !== undefined) cdCache.delete(oldest);
-  }
-  cdCache.set(key, entries);
 }
 
 function invalidateCdCache(filePath: string): void {
@@ -173,7 +165,7 @@ async function readCachedZipEntriesFromDisk({
   const cached = getCachedCd(key);
   if (cached) return cached;
   const entries = await readZipEntriesFromDisk(handle, stat.size);
-  setCachedCd(key, entries);
+  boundedSet(cdCache, CD_CACHE_MAX, key, entries);
   return entries;
 }
 

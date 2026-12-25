@@ -39,6 +39,7 @@ import {
   getAccountRevision,
 } from "../services/ehentaiAccount.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
+import { boundedSet } from "../lib/collections.js";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
@@ -232,11 +233,7 @@ function lookupPinnedAddress(hostname: string, key: string): Promise<string> {
       // exact address the connection is pinned to — so reuse never skips the
       // public-address check, and rebinding within the window cannot redirect
       // a pinned connection (it never re-resolves).
-      if (pinnedAddressCache.size >= PINNED_ADDRESS_CACHE_MAX) {
-        const oldest = pinnedAddressCache.keys().next().value;
-        if (oldest !== undefined) pinnedAddressCache.delete(oldest);
-      }
-      pinnedAddressCache.set(key, {
+      boundedSet(pinnedAddressCache, PINNED_ADDRESS_CACHE_MAX, key, {
         address: addresses[0].address,
         expiresAt: Date.now() + PINNED_ADDRESS_TTL_MS,
       });
@@ -1037,21 +1034,11 @@ export function approveGalleryImageRefs(
     accountRevision: getAccountRevision(),
   };
   for (const ref of refs) {
-    try {
-      const parsed = new URL(ref);
-      if (parsed.protocol !== "https:") continue;
-      if (!parsed.username && !parsed.password)
-        approval.origins.add(parsed.origin);
-    } catch {
-      /* unparseable refs are simply not approved */
-    }
+    const parsed = URL.parse(ref);
+    if (parsed?.protocol === "https:" && !parsed.username && !parsed.password)
+      approval.origins.add(parsed.origin);
   }
-  approvals.set(galleryKey, approval);
-  while (approvals.size > 256) {
-    const oldest = approvals.keys().next().value;
-    if (oldest === undefined) break;
-    approvals.delete(oldest);
-  }
+  boundedSet(approvals, 256, galleryKey, approval);
 }
 
 /** True when an image URL is approved for this gallery (an approved origin
@@ -1333,13 +1320,7 @@ export function classifyAccessEvidence(
   site: EhentaiSite,
   response: { finalUrl: string; body: string }
 ): EhentaiAccessEvidence {
-  const final = (() => {
-    try {
-      return new URL(response.finalUrl);
-    } catch {
-      return null;
-    }
-  })();
+  const final = URL.parse(response.finalUrl);
   const finalHost = final?.hostname.toLowerCase() ?? null;
   const bodyLower = response.body.toLowerCase();
   const memberPage = bodyLower.includes(FAVORITES_PAGE_MARKER);

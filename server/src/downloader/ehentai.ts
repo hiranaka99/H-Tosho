@@ -176,17 +176,11 @@ interface EhentaiBan {
 }
 
 function ehentaiBans(): EhentaiBan[] {
-  let raw: unknown;
-  try {
-    raw = getDownloaderSettings().ehentaiBannedTags;
-  } catch {
-    return []; // DB not ready yet — fail open (the ban UI is the source of truth)
-  }
-  if (!Array.isArray(raw)) return [];
+  const raw = getDownloaderSettings().ehentaiBannedTags;
   const seen = new Set<string>();
   const bans: EhentaiBan[] = [];
   for (const entry of raw) {
-    const tag = String(entry ?? "").trim();
+    const tag = entry.trim();
     const match = /^([a-z]+):(.*)$/i.exec(tag);
     // Aliases (`f:`) map to the full name (`female:`) the tags carry.
     const namespace = match ? ehentaiNamespace(match[1]) : null;
@@ -1940,12 +1934,8 @@ export function parseEhentaiViewerImage(
     if (htmlAttribute(image[0], "id") !== "img") continue;
     const src = htmlAttribute(image[0], "src");
     if (!src) break;
-    let url: URL;
-    try {
-      url = new URL(src, viewerUrl);
-    } catch {
-      break;
-    }
+    const url = URL.parse(src, viewerUrl);
+    if (!url) break;
     if (url.hostname === "ehgt.org" && url.pathname === "/g/509.gif") {
       throw new EhentaiUpstreamError(
         "The E-Hentai image quota is exhausted for this account.",

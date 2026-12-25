@@ -1,3 +1,4 @@
+import { boundedSet } from "../lib/collections.js";
 /**
  * Title normalization utilities for the auto-matcher.
  * Converts arbitrary manga/comic series titles into a canonical comparable
@@ -247,11 +248,7 @@ function titleForms(raw: string): TitleForms {
     return hit;
   }
   const value = readTitle(raw);
-  if (formsCache.size >= FORMS_CACHE_MAX) {
-    const oldest = formsCache.keys().next().value;
-    if (oldest !== undefined) formsCache.delete(oldest);
-  }
-  formsCache.set(raw, value);
+  boundedSet(formsCache, FORMS_CACHE_MAX, raw, value);
   return value;
 }
 

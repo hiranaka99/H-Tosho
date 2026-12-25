@@ -2,11 +2,11 @@ import { eq, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { type DoujinSource, parseDoujinSource } from "../contracts/doujin.js";
-import { galleryReferencesInText } from "../contracts/doujinProviders/index.js";
 import {
-  createPathTranslator,
-  type PathTranslator,
-} from "../kavita/libraryPaths.js";
+  galleryReferencesInText,
+  queryTerms,
+} from "../contracts/doujinProviders/index.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import type { GalleryTagEntry } from "./recommendations.js";
 import {
   getExcludedKavitaLibraryPaths,
@@ -17,7 +17,8 @@ import {
   normalizeArtist,
   normalizeTag,
 } from "./recommendationFeedback.js";
-import { readField } from "../contracts/guards.js";
+import { readField, textList } from "../contracts/guards.js";
+import { distinctNames } from "../contracts/metadata.js";
 
 /**
  * Structural/meta Hitomi tags that appear on the majority of galleries and
@@ -326,12 +327,7 @@ function normalizePathPrefix(p: string): string {
 function excludedDownloadKeys(): Set<string> {
   const excludedKavitaPaths = getExcludedKavitaLibraryPaths();
   if (!excludedKavitaPaths.length) return new Set();
-  let paths: PathTranslator;
-  try {
-    paths = createPathTranslator();
-  } catch {
-    paths = createPathTranslator(() => []);
-  }
+  const paths = createPathTranslator();
   const roots = excludedKavitaPaths
     .flatMap((p) => {
       const mapped = paths.toHostOrNull(p);
@@ -422,16 +418,18 @@ function watchedSearchVotes(): PreferenceVote[] {
       watch.source === "hitomi" || watch.source === "nhentai"
         ? (watch.source as DoujinSource)
         : null;
-    const tokens = watch.query.trim().split(/\s+/).filter(Boolean);
-    for (const raw of tokens) {
+    for (const raw of queryTerms(watch.query)) {
       if (raw.startsWith("-") || raw.toLowerCase() === "or") continue;
       const colon = raw.indexOf(":");
       if (colon <= 0) continue;
       const ns = raw.slice(0, colon).toLowerCase();
       const value = raw
         .slice(colon + 1)
-        .replace(/_/g, " ")
         .replace(/^["']|["']$/g, "")
+        .replace(/\\(.)/g, "$1")
+        // E-Hentai's exact-tag mark.
+        .replace(/\$$/, "")
+        .replace(/_/g, " ")
         .trim();
       if (!value) continue;
       if (ns === "artist") votes.push(["artist", value, source, "artist", 2]);
@@ -476,21 +474,9 @@ interface GalleryVote {
   tags: GalleryTagEntry[];
 }
 
-/** Trimmed text entries, once each, comparing case-insensitively. */
-function distinctText(values: readonly unknown[]): string[] {
-  const seen = new Map<string, string>();
-  for (const value of values) {
-    const text =
-      typeof value === "string"
-        ? value.trim()
-        : typeof value === "number"
-          ? String(value)
-          : "";
-    if (text && !seen.has(text.toLowerCase()))
-      seen.set(text.toLowerCase(), text);
-  }
-  return [...seen.values()];
-}
+/** The texts in a stored list, once each, comparing case-insensitively. */
+const distinctText = (values: readonly unknown[]): string[] =>
+  distinctNames(textList(values));
 
 /** Tags stored as plain names or as `{name, ns}`, without the structural ones. */
 function tagEntries(values: readonly unknown[]): GalleryTagEntry[] {
