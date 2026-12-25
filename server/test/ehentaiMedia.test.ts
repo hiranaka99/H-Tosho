@@ -71,6 +71,7 @@ function fakeRequest(
     statusCode: number;
     headers: Record<string, string>;
     resume(): void;
+    destroy(): void;
     on(
       event: "data" | "end" | "error",
       cb: (chunk?: Buffer, error?: Error) => void
@@ -117,6 +118,9 @@ function fakeRequest(
           on: (event, cb) => resEvents.on(event, cb),
           resume: () => {
             /* fixture: body delivered in one chunk */
+          },
+          destroy: () => {
+            /* fixture: nothing in flight */
           },
           [Symbol.asyncIterator]: async function* () {
             yield buf;
