@@ -181,13 +181,11 @@ async function readFull(
  * for the EOCD, then a central-directory read), so an archive is never loaded
  * into RAM whole — only its directory and the payloads actually consumed.
  */
-export async function readZipEntriesFromDisk(
+async function readZipEntriesFromDisk(
   fh: fs.promises.FileHandle,
-  fileSize: number,
-  keepCentralRecord = true
+  fileSize: number
 ): Promise<ZipEntryInfo[]> {
-  return (await readZipDirectoryFromDisk(fh, fileSize, keepCentralRecord))
-    .entries;
+  return (await readZipDirectoryFromDisk(fh, fileSize, false)).entries;
 }
 
 async function readCachedZipEntriesFromDisk({
@@ -198,7 +196,7 @@ async function readCachedZipEntriesFromDisk({
   const key = `${path.resolve(archivePath)}|${stat.dev}|${stat.ino}|${stat.ctimeMs}|${stat.mtimeMs}|${stat.size}`;
   const cached = getCachedCd(key);
   if (cached) return cached;
-  const entries = await readZipEntriesFromDisk(handle, stat.size, false);
+  const entries = await readZipEntriesFromDisk(handle, stat.size);
   setCachedCd(key, entries);
   return entries;
 }
@@ -261,26 +259,6 @@ async function readZipDirectoryFromDisk(
     entries: parseCentralDirectory(cd, count, keepCentralRecord),
     comment: Buffer.from(tail.subarray(eocd + 22)),
   };
-}
-
-/** Yield the compressed payload without taking ownership of the shared handle. */
-export async function* readZipPayloadFromDisk(
-  fh: fs.promises.FileHandle,
-  fileSize: number,
-  entry: ZipEntryInfo
-): AsyncGenerator<Buffer> {
-  const start = await payloadStartFromDisk(fh, entry);
-  const end = start + entry.compressedSize;
-  if (end > fileSize)
-    throw new Error(
-      `Corrupt ZIP (entry "${entry.name}" extends past end of file)`
-    );
-  for (let offset = start; offset < end;) {
-    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, end - offset));
-    await readFull(fh, chunk, offset);
-    yield chunk;
-    offset += chunk.length;
-  }
 }
 
 /** Payload start offset inside a file-open ZIP (reads the entry's local header). */
@@ -786,7 +764,7 @@ export async function captureArchiveSnapshot(
     if (!before.isFile()) throw new Error("Archive is not a regular file");
     const hash = createHash("sha256");
     const content = createHash("sha256");
-    const entries = await readZipEntriesFromDisk(fh, before.size, false);
+    const entries = await readZipEntriesFromDisk(fh, before.size);
     if (entries.filter((entry) => entry.name === "ComicInfo.xml").length > 1)
       throw new Error("Duplicate ComicInfo.xml ZIP entries are ambiguous");
     const reader = new WindowedReader(fh, before.size, hash);
@@ -874,7 +852,7 @@ export async function verifyArchiveSnapshot(
       return false;
     const xml = await readComicInfoFromHandle(
       fh,
-      await readZipEntriesFromDisk(fh, before.size, false)
+      await readZipEntriesFromDisk(fh, before.size)
     );
     if (xml !== expected.xml) return false;
     const hash = createHash("sha256");

@@ -24,13 +24,10 @@ import {
   setup,
 } from "./services/auth.js";
 
-/** Locate the built frontend (web/dist). Works from any cwd or staged update bundle. */
+/** Locate the built frontend (web/dist). Works from any cwd. */
 function resolveWebDist(): string | null {
   const candidates = [
-    ...(process.env.HTOSHO_WEB_DIST
-      ? [path.resolve(process.env.HTOSHO_WEB_DIST)]
-      : []),
-    path.resolve(import.meta.dirname, "../../web/dist"), // server/dist -> repo root or bundle root
+    path.resolve(import.meta.dirname, "../../web/dist"), // server/dist -> repo root
     path.resolve(process.cwd(), "web/dist"), // run from repo root
   ];
   for (const dir of candidates) {

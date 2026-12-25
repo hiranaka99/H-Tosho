@@ -137,12 +137,20 @@ the rest:
 
 ## Updating
 
-H-Tosho checks for new releases and can update itself under
-**Settings → Account → App updates**. When a release needs a new Docker image,
-it tells you; then run:
+H-Tosho checks for new releases and shows them under
+**Settings → Account → App updates**. With Docker, update by running this in the
+folder with your `docker-compose.yml`:
 
 ```bash
 docker compose pull && docker compose up -d
+```
+
+Without Docker, stop H-Tosho and run this in the `H-Tosho` folder, with the
+number of the new version:
+
+```bash
+git fetch --tags && git checkout v5.3.0 && npm ci
+npm start
 ```
 
 To back up, stop H-Tosho and copy its data volume or folder. Never run
@@ -169,12 +177,7 @@ which contains the UTC date and time it was made.
    ```
 
 2. Only to return to an older version: set its number in `docker-compose.yml`,
-   such as `image: ghcr.io/hiranaka99/h-tosho:4.8.0`, and turn off the installed
-   in-app update:
-
-   ```bash
-   docker compose run --rm h-tosho rm -f /data/updates/active.json
-   ```
+   such as `image: ghcr.io/hiranaka99/h-tosho:4.8.0`.
 
 3. Put the copy in place and start H-Tosho:
 
@@ -282,13 +285,6 @@ it in a terminal on the computer that runs H-Tosho.
 ```bash
 docker compose exec h-tosho node server/dist/resetPassword.js
 docker compose restart h-tosho
-```
-
-If the first command says `Cannot find module`, your image is older than the
-version you installed from inside the app. Run this instead, then restart:
-
-```bash
-docker compose exec h-tosho node -e 'import(require("/data/updates/active.json").bundleDir + "/server/dist/resetPassword.js")'
 ```
 
 **Without Docker**, in the `H-Tosho` folder (if you set `HTOSHO_DATA_DIR` for

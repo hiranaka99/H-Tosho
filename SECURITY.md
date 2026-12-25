@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Only the latest release receives security fixes. Update through
-**Settings → Account → App updates** or by pulling the latest release.
+Only the latest release receives security fixes.
+**Settings → Account → App updates** shows how to update.
 
 ## Reporting a vulnerability
 
@@ -28,8 +28,8 @@ allow time for a fix and release before disclosing the issue publicly.
 H-Tosho stores credentials for the services you connect, including Kavita Auth
 Keys, provider credentials, E-Hentai/ExHentai session cookies, and Discord
 webhook URLs. Issues that expose those values, bypass sign-in, let a provider
-or remote page reach internal network addresses, write files outside the
-configured library and data folders, or tamper with in-app updates are in scope.
+or remote page reach internal network addresses, or write files outside the
+configured library and data folders are in scope.
 
 H-Tosho is designed for a trusted home network. If you expose it to the
 internet, put it behind HTTPS and a reverse proxy you trust.

@@ -1,12 +1,10 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle,
   ArrowUpCircle,
   Check,
   CheckCircle2,
   Copy,
-  Download,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -14,14 +12,10 @@ import {
 } from "lucide-react";
 import {
   appUpdateStatus,
-  updateRestarted,
-  applyAppUpdate,
   checkAppUpdate,
-  dismissUpdateRollback,
   type AppUpdateStatus,
   type InstallMode,
 } from "../lib/api/appUpdates";
-import { formatBytes } from "../lib/format";
 import { toast } from "../lib/toast";
 import { timeAgo } from "../lib/utils";
 import {
@@ -32,19 +26,7 @@ import {
   CardHeader,
   CardTitle,
   Disclosure,
-  ProgressBar,
 } from "./ui";
-import { ConfirmDialog } from "./dialog";
-
-const ACTIVE_PHASES = new Set([
-  "checking",
-  "downloading",
-  "verifying",
-  "extracting",
-  "fetching-git",
-  "installing-deps",
-  "building",
-]);
 
 const INSTALL_MODE_LABELS: Record<InstallMode, string> = {
   docker: "Docker",
@@ -97,77 +79,87 @@ function CopyCommand({ label, command }: { label: string; command: string }) {
   );
 }
 
+/** How to update this kind of installation, outside the app. */
+function UpdateInstructions({
+  status,
+  tagName,
+}: {
+  status: AppUpdateStatus;
+  tagName: string;
+}) {
+  const dataFolder = (
+    <code className="break-all font-mono text-foreground">
+      {status.dataDirectory}
+    </code>
+  );
+  if (status.installMode === "docker")
+    return (
+      <div className="flex flex-col gap-3 text-sm">
+        <p className="text-pretty text-muted">
+          To update, run the command for your setup in the folder with your
+          Compose file. Your account, settings and history live in {dataFolder}{" "}
+          and are kept. Do not run{" "}
+          <code className="font-mono text-foreground">
+            docker compose down -v
+          </code>
+          , which deletes them.
+        </p>
+        <CopyCommand
+          label="Prebuilt Docker image"
+          command="docker compose pull && docker compose up -d"
+        />
+        <CopyCommand
+          label="Local Git checkout with Docker Compose"
+          command="git pull && docker compose up -d --build"
+        />
+      </div>
+    );
+  if (status.installMode === "git")
+    return (
+      <div className="flex flex-col gap-3 text-sm">
+        <p className="text-pretty text-muted">
+          To update, stop H-Tosho, run this command in its folder, then start
+          H-Tosho again. Your account, settings and history live in {dataFolder}{" "}
+          and are kept.
+        </p>
+        <CopyCommand
+          label="Git checkout"
+          command={`git fetch --tags && git checkout ${tagName} && npm ci && npm run build`}
+        />
+      </div>
+    );
+  if (status.installMode === "standalone")
+    return (
+      <p className="text-pretty text-sm text-muted">
+        To update, stop H-Tosho, download the new release from GitHub, then run{" "}
+        <code className="font-mono text-foreground">npm install</code> and{" "}
+        <code className="font-mono text-foreground">npm start</code> in its
+        folder. Your account, settings and history live in {dataFolder}: keep
+        that folder.
+      </p>
+    );
+  return (
+    <p className="text-pretty text-sm text-muted">
+      This is a development server. Update it with{" "}
+      <code className="font-mono text-foreground">git pull</code> and{" "}
+      <code className="font-mono text-foreground">npm install</code>.
+    </p>
+  );
+}
+
 export function AppUpdatesCard() {
   const qc = useQueryClient();
-  const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const [restartingTimedOut, setRestartingTimedOut] = React.useState(false);
-  const [applyError, setApplyError] = React.useState<string | null>(null);
-
   const statusQuery = useQuery({
     queryKey: ["app-update-status"],
     queryFn: appUpdateStatus,
     staleTime: 5 * 60_000,
     retry: false,
-    refetchInterval: (query) => {
-      const phase = query.state.data?.progress.phase;
-      return phase && ACTIVE_PHASES.has(phase) ? 1000 : false;
-    },
   });
 
   const data = statusQuery.data;
-  const phase = data?.progress.phase ?? "idle";
-  const isUpdating = ACTIVE_PHASES.has(phase);
-  const isRestarting = phase === "restarting";
-
-  // Only a restarted server goes from an update back to idle: a failed update
-  // says so. Reload then, so the browser picks up the new UI. The status query
-  // itself notices when its polling missed the short restarting phase.
-  const reportedPhase = data?.progress.phase;
-  const updateSeen = React.useRef(false);
-  React.useEffect(() => {
-    if (isUpdating || isRestarting) updateSeen.current = true;
-    else if (reportedPhase === "failed") updateSeen.current = false;
-    else if (reportedPhase === "idle" && updateSeen.current)
-      window.location.reload();
-  }, [isUpdating, isRestarting, reportedPhase]);
-
-  // Poll while the server restarts. A 401 also comes from a restarted server:
-  // a rollback can bring back a version that doesn't know this session.
-  // A restart that finished, or never began, has not timed out.
-  if (!isRestarting && restartingTimedOut) setRestartingTimedOut(false);
-  React.useEffect(() => {
-    if (!isRestarting) return undefined;
-    let cancelled = false;
-    const deadline = Date.now() + 90_000;
-
-    const poll = async () => {
-      if (cancelled) return;
-      if (Date.now() > deadline) {
-        setRestartingTimedOut(true);
-        return;
-      }
-      try {
-        if (await updateRestarted()) {
-          window.location.reload();
-          return;
-        }
-      } catch {
-        // The server is down while it restarts.
-      }
-      if (!cancelled) window.setTimeout(() => void poll(), 1200);
-    };
-
-    const initial = window.setTimeout(() => void poll(), 1200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(initial);
-    };
-  }, [isRestarting]);
-
   const checkMutation = useMutation({
     mutationFn: checkAppUpdate,
     onSuccess: (next) => {
-      setApplyError(null);
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], next);
     },
     onError: (error) => {
@@ -179,51 +171,9 @@ export function AppUpdatesCard() {
     },
   });
 
-  const applyMutation = useMutation({
-    mutationFn: (version: string) => applyAppUpdate(version),
-    onSuccess: async (next) => {
-      // A status read from before the update would look like a finished restart.
-      await qc.cancelQueries({ queryKey: ["app-update-status"] });
-      setConfirmOpen(false);
-      setApplyError(null);
-      qc.setQueryData<AppUpdateStatus>(["app-update-status"], next);
-    },
-    onError: (error) => {
-      setConfirmOpen(false);
-      setApplyError(error instanceof Error ? error.message : String(error));
-    },
-  });
-
-  const dismissRollbackMutation = useMutation({
-    mutationFn: dismissUpdateRollback,
-    onSuccess: () => {
-      qc.setQueryData<AppUpdateStatus>(["app-update-status"], (current) =>
-        current
-          ? {
-              ...current,
-              rolledBackVersion: null,
-              rolledBackDatabaseCopy: null,
-            }
-          : current
-      );
-    },
-  });
-
-  const requiresDockerReplace = Boolean(
-    data?.installMode === "docker" &&
-    data.docker?.requiresImageReplacement &&
-    data.updateAvailable
-  );
-  const activeJobs = data?.activeWork.jobs ?? 0;
-  const activeDownloads = data?.activeWork.downloads ?? 0;
-  const hasActiveWork = activeJobs > 0 || activeDownloads > 0;
   const latest = data?.latestRelease ?? null;
 
-  const badge = !data ? null : isUpdating || isRestarting ? (
-    <Badge tone="info">Updating…</Badge>
-  ) : requiresDockerReplace ? (
-    <Badge tone="warning">Replace image</Badge>
-  ) : data.updateAvailable ? (
+  const badge = !data ? null : data.updateAvailable ? (
     <Badge tone="info">Update available</Badge>
   ) : data.checkedAt && !data.checkError ? (
     <Badge tone="success">Up to date</Badge>
@@ -244,12 +194,7 @@ export function AppUpdatesCard() {
             type="button"
             size="sm"
             variant="outline"
-            disabled={
-              checkMutation.isPending ||
-              statusQuery.isPending ||
-              isUpdating ||
-              isRestarting
-            }
+            disabled={checkMutation.isPending || statusQuery.isPending}
             onClick={() => checkMutation.mutate()}
             className="max-lg:min-h-11 pointer-coarse:min-h-11"
           >
@@ -314,61 +259,6 @@ export function AppUpdatesCard() {
               )}
             </div>
 
-            {data.docker?.runningBundledOverlay &&
-              data.docker.baseImageVersion && (
-                <p className="text-xs text-muted">
-                  Running an in-app update layered over Docker base image v
-                  {data.docker.baseImageVersion}. Replacing the container image
-                  later will automatically supersede this bundle.
-                </p>
-              )}
-
-            {data.rolledBackVersion && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"
-              >
-                <p className="flex min-w-0 flex-1 items-start gap-2">
-                  <AlertTriangle
-                    aria-hidden="true"
-                    className="mt-0.5 h-4 w-4 shrink-0 text-warning"
-                  />
-                  <span className="min-w-0 break-words">
-                    <span className="font-medium">Automatic rollback:</span> v
-                    {data.rolledBackVersion} exited unexpectedly during startup,
-                    so H-Tosho restored v{data.currentVersion}.
-                    {data.rolledBackDatabaseCopy && (
-                      <>
-                        {" "}
-                        Your database from before that update is in{" "}
-                        <code className="break-all font-mono text-xs">
-                          {data.rolledBackDatabaseCopy}
-                        </code>
-                        .{" "}
-                        <a
-                          href={`https://github.com/${data.repo}#restore-a-database-copy`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-medium text-primary underline underline-offset-4"
-                        >
-                          How to restore it
-                        </a>
-                      </>
-                    )}
-                  </span>
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={dismissRollbackMutation.isPending}
-                  onClick={() => dismissRollbackMutation.mutate()}
-                >
-                  Dismiss
-                </Button>
-              </div>
-            )}
-
             {data.checkError && (
               <div
                 role="alert"
@@ -416,9 +306,6 @@ export function AppUpdatesCard() {
                       {latest.publishedAt
                         ? `Published ${timeAgo(latest.publishedAt)}`
                         : latest.tagName}
-                      {latest.bundleSize
-                        ? ` · ${formatBytes(latest.bundleSize)}`
-                        : ""}
                     </p>
                   </div>
                   <a
@@ -444,245 +331,12 @@ export function AppUpdatesCard() {
                   </Disclosure>
                 )}
 
-                {requiresDockerReplace && data.docker && (
-                  <div
-                    role="alert"
-                    className="flex flex-col gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3.5 text-sm"
-                  >
-                    <div className="flex items-start gap-2.5">
-                      <AlertTriangle
-                        aria-hidden="true"
-                        className="mt-0.5 h-5 w-5 shrink-0 text-warning"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-foreground">
-                          Docker image must be completely replaced
-                        </p>
-                        <p className="mt-1 text-pretty text-sm text-muted">
-                          This release cannot be updated from inside the running
-                          container. Replace the Docker image and recreate the
-                          container to upgrade to v{latest.version}.
-                        </p>
-                      </div>
-                    </div>
-
-                    {data.docker.reasons.length > 0 && (
-                      <ul className="list-disc space-y-1 pl-7 text-xs text-foreground">
-                        {data.docker.reasons.map((reason) => (
-                          <li key={reason.code} className="break-words">
-                            {reason.summary}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                    <p className="rounded-md border border-warning/30 bg-surface/70 px-3 py-2 text-xs text-muted">
-                      <span className="font-medium text-foreground">
-                        Keep your data safe:
-                      </span>{" "}
-                      Your account, settings, and history live in{" "}
-                      <code className="font-mono text-foreground">
-                        {data.docker.dataDirectory}
-                      </code>{" "}
-                      and are preserved when recreating the container. Do not
-                      run{" "}
-                      <code className="font-mono text-foreground">
-                        docker compose down -v
-                      </code>
-                      .
-                    </p>
-
-                    <div className="flex flex-col gap-2.5">
-                      <CopyCommand
-                        label="Prebuilt Docker image"
-                        command={data.docker.pullCommand}
-                      />
-                      <CopyCommand
-                        label="Local Git checkout with Docker Compose"
-                        command={data.docker.buildCommand}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {!requiresDockerReplace &&
-                  !data.canUpdateInApp &&
-                  data.unavailableReason && (
-                    <div
-                      role="status"
-                      className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"
-                    >
-                      <AlertTriangle
-                        aria-hidden="true"
-                        className="mt-0.5 h-4 w-4 shrink-0 text-warning"
-                      />
-                      <span className="min-w-0 break-words">
-                        {data.unavailableReason}
-                      </span>
-                    </div>
-                  )}
-
-                {(isUpdating || isRestarting) && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3"
-                  >
-                    <div className="flex items-center gap-2 text-sm font-medium">
-                      <Loader2
-                        aria-hidden="true"
-                        className="h-4 w-4 shrink-0 animate-spin text-primary"
-                      />
-                      <span className="min-w-0 break-words">
-                        {data.progress.message ||
-                          `Updating to v${latest.version}…`}
-                      </span>
-                    </div>
-                    <ProgressBar
-                      label="App update progress"
-                      value={
-                        data.progress.phase === "downloading" &&
-                        data.progress.bytesTotal
-                          ? (data.progress.bytesReceived ?? 0)
-                          : 0
-                      }
-                      max={
-                        data.progress.phase === "downloading" &&
-                        data.progress.bytesTotal
-                          ? data.progress.bytesTotal
-                          : 0
-                      }
-                      active
-                    />
-                    {data.progress.phase === "downloading" &&
-                      typeof data.progress.bytesReceived === "number" && (
-                        <p className="text-xs text-muted">
-                          {formatBytes(data.progress.bytesReceived)}
-                          {data.progress.bytesTotal
-                            ? ` of ${formatBytes(data.progress.bytesTotal)}`
-                            : ""}
-                        </p>
-                      )}
-                    {isRestarting && (
-                      <p className="text-xs text-muted">
-                        {restartingTimedOut
-                          ? "H-Tosho is taking longer than expected to come back. Reload this page manually once the server is running."
-                          : "Waiting for the updated server to come back online. This page will reload automatically."}
-                      </p>
-                    )}
-                    {isRestarting && restartingTimedOut && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="self-start"
-                        onClick={() => window.location.reload()}
-                      >
-                        Reload page
-                      </Button>
-                    )}
-                  </div>
-                )}
-
-                {!isUpdating &&
-                  !isRestarting &&
-                  (applyError ||
-                    (data.progress.phase === "failed" &&
-                      data.progress.error)) && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 p-3 text-sm"
-                    >
-                      <XCircle
-                        aria-hidden="true"
-                        className="mt-0.5 h-4 w-4 shrink-0 text-danger"
-                      />
-                      <span className="min-w-0 break-words">
-                        <span className="font-medium">
-                          Update did not complete.
-                        </span>{" "}
-                        {applyError ?? data.progress.error} Your current
-                        installation (v{data.currentVersion}) is still running.
-                      </span>
-                    </div>
-                  )}
-
-                {!requiresDockerReplace &&
-                  data.canUpdateInApp &&
-                  !isUpdating &&
-                  !isRestarting && (
-                    <div className="flex flex-col gap-2.5">
-                      {hasActiveWork && (
-                        <p
-                          role="alert"
-                          className="flex items-start gap-2 text-xs text-warning"
-                        >
-                          <AlertTriangle
-                            aria-hidden="true"
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                          />
-                          <span>
-                            Finish or pause{" "}
-                            {[
-                              activeJobs > 0
-                                ? `${activeJobs} active ${activeJobs === 1 ? "task" : "tasks"}`
-                                : "",
-                              activeDownloads > 0
-                                ? `${activeDownloads} active ${activeDownloads === 1 ? "download" : "downloads"}`
-                                : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" and ")}{" "}
-                            before updating so nothing is interrupted mid-write.
-                          </span>
-                        </p>
-                      )}
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Button
-                          type="button"
-                          disabled={hasActiveWork || applyMutation.isPending}
-                          onClick={() => setConfirmOpen(true)}
-                          className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                        >
-                          <Download aria-hidden="true" className="h-4 w-4" />
-                          Update to v{latest.version}
-                        </Button>
-                        <span className="text-xs text-muted">
-                          H-Tosho will restart briefly after applying the
-                          update.
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                <UpdateInstructions status={data} tagName={latest.tagName} />
               </div>
             )}
           </>
         ) : null}
       </CardContent>
-
-      {latest && data && (
-        <ConfirmDialog
-          open={confirmOpen}
-          title={`Update H-Tosho to v${latest.version}?`}
-          description={
-            data.installMode === "docker"
-              ? `H-Tosho will download and verify the v${latest.version} update bundle, stage it in ${data.docker?.dataDirectory ?? "/data"}/updates, and restart automatically.`
-              : `H-Tosho will fetch ${latest.tagName}, install dependencies, rebuild the app, and restart automatically.`
-          }
-          details={
-            <p className="text-xs text-muted">
-              Your account, settings, matches, and library files are preserved.
-              {data.installMode === "docker"
-                ? " If the new version fails to start, H-Tosho automatically rolls back to the base Docker image."
-                : ""}
-            </p>
-          }
-          confirmLabel={`Update to v${latest.version}`}
-          pending={applyMutation.isPending}
-          onConfirm={() => applyMutation.mutate(latest.version)}
-          onOpenChange={setConfirmOpen}
-        />
-      )}
     </Card>
   );
 }

@@ -37,8 +37,7 @@ behaviour is documented in the [README](../README.md) and the
   `initDb()` has `db/upgradeCopy.ts` write a copy to `backups/` in the data
   folder; a failed copy stops startup (`UpgradeCopyError`). Because failed
   upgrades change nothing, restarts that retry one can't push the original
-  data out of the two copies kept. `bootstrap.ts` records the copy a
-  rolled-back bundle made. Add an explicit new migration for changes to
+  data out of the two copies kept. Add an explicit new migration for changes to
   existing installations; never rely on bootstrap to alter an existing table or
   edit an already-applied migration. Legacy filename imports retain ownership,
   approvals and job checkpoints.
@@ -64,9 +63,8 @@ behaviour is documented in the [README](../README.md) and the
   record their history. GET only reads, returning an empty list of picks if
   today's set isn't ready yet.
 - `resetPassword.ts` is the command that replaces a forgotten password, run
-  beside the server and also from an in-app update's own files. It opens the
-  database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
-  refuses one with pending migrations.
+  beside the server. It opens the database with `openDbAsIs()`, never
+  `initDb()`, so it can't upgrade it, and refuses one with pending migrations.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
@@ -1925,10 +1923,6 @@ behaviour is documented in the [README](../README.md) and the
 - A localStorage hint lets a new tab start landing queries alongside the
   session check. Logout and unauthorized responses clear the hint. The server
   still authenticates each request.
-- `components/AppUpdatesCard.tsx` reloads the page once an in-app update has
-  restarted the server. It knows by the update status: only a new server process
-  goes from an update's phases back to `idle`, since a failed update reports
-  `failed`.
 - React Router supports one navigation blocker at a time. Settings mounts
   `NavigationGuard` on its own page so `ComicInfoModal` can block navigation
   from Libraries or the Downloader while any archive has unsaved edits. The

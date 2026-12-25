@@ -75,7 +75,10 @@ function runningFacts(): RunningFacts {
   return {
     version: appUpdateManager.getCurrentVersion(),
     install_mode: appUpdateManager.getInstallMode(),
-    image_version: appUpdateManager.getBaseImageVersion(),
+    image_version:
+      appUpdateManager.getInstallMode() === "docker"
+        ? appUpdateManager.getCurrentVersion()
+        : null,
     arch: process.arch,
     platform: process.platform,
     node_major: Number(process.versions.node.split(".")[0]),

@@ -2,10 +2,7 @@ import type Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 
-/**
- * The database copies written before an upgrade. The bootstrapper reads them
- * too, so nothing here may load the database driver.
- */
+/** The database copies written before an upgrade. */
 
 const COPIES_KEPT = 2;
 const COPY_NAME = /^htosho-\d{4}-\d{2}-\d{2}T[\d-]+Z\.db$/;
@@ -28,7 +25,7 @@ export class UpgradeCopyError extends Error {
 const copiesFolder = (dataDir: string): string => path.join(dataDir, "backups");
 
 /** The full paths of the copies in the data folder, oldest first. */
-export function listUpgradeCopies(dataDir: string): string[] {
+function listUpgradeCopies(dataDir: string): string[] {
   const folder = copiesFolder(dataDir);
   try {
     return fs
