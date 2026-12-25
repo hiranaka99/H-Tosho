@@ -30,7 +30,10 @@ test("E-Hentai access tests show their results without refetching the account", 
   let accountGets = 0;
   const testedModes: string[] = [];
   await page.route("**/api/settings/ehentai", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
     accountGets += 1;
     await route.fulfill({ json: savedView });
   });

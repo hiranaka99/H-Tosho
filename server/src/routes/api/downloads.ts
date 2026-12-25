@@ -577,7 +577,10 @@ api.get("/downloads/events", (c) => {
   // With no stream buffer, each pull authorizes exactly one frame. The Node
   // adapter won't pull again until a backpressured socket drains.
   function flush() {
-    if (pending.size > MAX_PENDING_FRAMES) return evict();
+    if (pending.size > MAX_PENDING_FRAMES) {
+      evict();
+      return;
+    }
     if (!ready) return;
     const next = pending.values().next();
     if (next.done) return;

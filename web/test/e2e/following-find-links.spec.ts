@@ -43,7 +43,10 @@ test("downloading a find from the Following tab sends the find's own gallery lin
     route.fulfill({ json: { reports: [], warnings: [] } })
   );
   await page.route("**/api/downloads", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
     sent.push(route.request().postDataJSON());
     await route.fulfill({
       status: 201,

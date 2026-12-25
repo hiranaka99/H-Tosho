@@ -641,7 +641,10 @@ test("Save all overlaps independent sections and keeps both changes to shared do
   let inFlight = 0;
   let overlapped = false;
   await page.route("**/api/settings/downloader", async (route) => {
-    if (route.request().method() !== "PUT") return route.continue();
+    if (route.request().method() !== "PUT") {
+      await route.continue();
+      return;
+    }
     inFlight++;
     if (inFlight > 1) overlapped = true;
     await holdWrite();
@@ -882,7 +885,10 @@ test("Metadata Provider switches apply at once, stay independent, and roll back 
   const held = new Map<string, () => void>();
   const holdPut = (id: string, outcome: "fail" | "save") =>
     page.route(`**/api/providers/${id}`, async (route) => {
-      if (route.request().method() !== "PUT") return route.fallback();
+      if (route.request().method() !== "PUT") {
+        await route.fallback();
+        return;
+      }
       await new Promise<void>((release) => held.set(id, release));
       if (outcome === "fail")
         await route.fulfill({

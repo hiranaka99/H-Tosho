@@ -75,7 +75,10 @@ export function invalidateLibrarySeriesListings(
   seriesIds?: Iterable<number>
 ): void {
   inflight.clear();
-  if (seriesIds === undefined) return listings.clear();
+  if (seriesIds === undefined) {
+    listings.clear();
+    return;
+  }
   const ids = [...seriesIds];
   listings.deleteWhere((listing) =>
     ids.some((id) => listing.seriesIds.has(id))

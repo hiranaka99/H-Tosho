@@ -164,7 +164,10 @@ test("Back continues once the last ComicInfo draft is queued for saving", async 
   const { editor, title, prompt } = await openComicInfoFromHome(page);
   const save = Promise.withResolvers<void>();
   await page.route("**/api/jobs", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
     await save.promise;
     await route.fulfill({ json: { id: 9903 } });
   });
