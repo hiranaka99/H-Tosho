@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useStableCallback } from "../../lib/useStableCallback";
 
 /** Idle time after the last keystroke before the draft reaches the page. */
 const DRAFT_SYNC_MS = 250;
@@ -20,10 +21,7 @@ export function useBufferedDraft(
   const valueRef = React.useRef(draft);
   // The last draft both sides agree on: what the page sent or was sent.
   const syncedRef = React.useRef(draft);
-  const onDraftChangeRef = React.useRef(onDraftChange);
-  React.useLayoutEffect(() => {
-    onDraftChangeRef.current = onDraftChange;
-  }, [onDraftChange]);
+  const sendDraft = useStableCallback(onDraftChange);
 
   React.useLayoutEffect(() => {
     if (draft !== syncedRef.current) {
@@ -39,13 +37,16 @@ export function useBufferedDraft(
   }, []);
 
   /** Sends the local draft (or `next`) to the page now; returns what was sent. */
-  const flush = React.useCallback((next: string = valueRef.current) => {
-    if (next !== syncedRef.current) {
-      syncedRef.current = next;
-      onDraftChangeRef.current(next);
-    }
-    return next;
-  }, []);
+  const flush = React.useCallback(
+    (next: string = valueRef.current) => {
+      if (next !== syncedRef.current) {
+        syncedRef.current = next;
+        sendDraft(next);
+      }
+      return next;
+    },
+    [sendDraft]
+  );
 
   React.useEffect(() => {
     if (value === syncedRef.current) return undefined;

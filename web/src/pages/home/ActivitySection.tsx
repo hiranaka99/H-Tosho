@@ -79,13 +79,9 @@ export const ActivitySection = React.memo(function ActivitySection({
   retryingSeriesIds,
   onRetrySync,
 }: ActivitySectionProps) {
-  const visible = React.useMemo(
-    () =>
-      (items ?? [])
-        .filter((item) => !kavitaMissing || item.action === "downloaded")
-        .slice(0, VISIBLE),
-    [items, kavitaMissing]
-  );
+  const visible = (items ?? [])
+    .filter((item) => !kavitaMissing || item.action === "downloaded")
+    .slice(0, VISIBLE);
   return (
     <section
       aria-labelledby="home-activity"

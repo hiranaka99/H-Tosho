@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usePendingSet } from "../lib/usePendingSet";
 import { useLocation, useSearchParams } from "react-router";
 import {
   useQuery,
@@ -92,6 +93,7 @@ import {
   SegmentedControl,
   TabPanel,
   Disclosure,
+  Notice,
   Skeleton,
 } from "../components/ui";
 import { Switch } from "../components/switch";
@@ -270,11 +272,16 @@ function SectionStatus({
 /** Keep the instruction and validation message attached to their field. */
 function SettingsInput({
   id,
+  label,
+  wrapperClassName,
   error,
   hint,
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement> & {
   id: string;
+  /** Leave out where something else labels the field or shares its column. */
+  label?: React.ReactNode;
+  wrapperClassName?: string;
   error?: string;
   hint?: React.ReactNode;
 }) {
@@ -286,7 +293,7 @@ function SettingsInput({
     ]
       .filter(Boolean)
       .join(" ") || undefined;
-  return (
+  const field = (
     <>
       <Input
         {...props}
@@ -305,6 +312,13 @@ function SettingsInput({
         </p>
       )}
     </>
+  );
+  if (label === undefined) return field;
+  return (
+    <div className={cn("flex flex-col gap-1", wrapperClassName)}>
+      <Label htmlFor={id}>{label}</Label>
+      {field}
+    </div>
   );
 }
 
@@ -437,65 +451,13 @@ function describeKavitaProblem(raw: string): {
   return { cause: sentence(text || "The connection test failed.") };
 }
 
-type Notice = {
+type ConnectionNotice = {
   tone: "success" | "warning" | "danger";
   title: string;
   cause?: string;
   detail?: string;
   canRestore?: boolean;
 };
-function NoticeLine({
-  notice,
-  children,
-}: {
-  notice: Notice;
-  children?: React.ReactNode;
-}) {
-  const Icon =
-    notice.tone === "success"
-      ? CheckCircle2
-      : notice.tone === "warning"
-        ? AlertTriangle
-        : XCircle;
-  return (
-    <div
-      role={notice.tone === "success" ? "status" : "alert"}
-      className={cn(
-        "flex min-w-0 flex-col gap-2 rounded-lg border p-3 text-sm",
-        notice.tone === "success"
-          ? "border-success/30 bg-success/10"
-          : notice.tone === "warning"
-            ? "border-warning/40 bg-warning/10"
-            : "border-danger/40 bg-danger/10"
-      )}
-    >
-      <p className="flex min-w-0 items-start gap-2">
-        <Icon
-          aria-hidden="true"
-          className={cn(
-            "mt-0.5 h-4 w-4 shrink-0",
-            notice.tone === "success"
-              ? "text-success"
-              : notice.tone === "warning"
-                ? "text-warning"
-                : "text-danger"
-          )}
-        />
-        <span className="min-w-0 break-words">
-          <span className="font-medium">{notice.title}</span>
-          {notice.cause && <> {notice.cause}</>}
-        </span>
-      </p>
-      {notice.detail && (
-        <p className="break-words pl-6 text-xs text-muted">
-          Details: <span className="font-mono">{notice.detail}</span>
-        </p>
-      )}
-      {children && <div className="flex flex-wrap gap-2 pl-6">{children}</div>}
-    </div>
-  );
-}
-
 /** One place to save or discard every changed section, pinned while anything is unsaved. */
 function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   const drafts = useSettingsNavigation();
@@ -661,7 +623,7 @@ const AppearanceCard = React.memo(function AppearanceCard() {
     { id: "dark", label: "Dark", icon: Moon },
   ];
   return (
-    <Card id="appearance" className="animate-fade-up">
+    <Card id="appearance">
       <SectionHeader
         icon={<Palette className="h-4 w-4" />}
         title="Appearance"
@@ -692,7 +654,7 @@ function DoujinFeaturesCard() {
   const { doujinFeatures, setDoujinFeatures } = useAuth();
   const toggle = useMutation({ mutationFn: setDoujinFeatures });
   return (
-    <Card id="doujin-features" className="animate-fade-up scroll-mt-16">
+    <Card id="doujin-features" className="scroll-mt-16">
       <SectionHeader
         icon={<Download className="h-4 w-4" />}
         title="Doujinshi features"
@@ -758,7 +720,7 @@ const UsageDataCard = React.memo(function UsageDataCard({
     },
   });
   return (
-    <Card id="usage-data" className="animate-fade-up scroll-mt-16">
+    <Card id="usage-data" className="scroll-mt-16">
       <SectionHeader
         icon={<ChartNoAxesColumn className="h-4 w-4" />}
         title="Usage data"
@@ -843,7 +805,7 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
     };
   const passwordShort = password.length < 8;
   return (
-    <Card id="account-security" className="animate-fade-up scroll-mt-16">
+    <Card id="account-security" className="scroll-mt-16">
       <SectionHeader
         icon={<LockKeyhole className="h-4 w-4" />}
         title="Account security"
@@ -864,89 +826,79 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
               account.submit();
             }}
           >
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="current-password">Current password</Label>
-              <SettingsInput
-                id="current-password"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={currentPassword}
-                onChange={setField("currentPassword")}
-                onBlur={onBlur("currentPassword")}
-                hint="Required to confirm any change to this account."
-                error={
-                  show("currentPassword") && !currentPassword
-                    ? "Enter your current password to confirm this change."
-                    : undefined
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="account-username">Username</Label>
-              <SettingsInput
-                id="account-username"
-                autoComplete="username"
-                required
-                maxLength={100}
-                value={username}
-                onChange={setField("username")}
-                onBlur={onBlur("username")}
-                error={
-                  show("username") && !username.trim()
-                    ? "Enter a username."
-                    : undefined
-                }
-              />
-            </div>
+            <SettingsInput
+              id="current-password"
+              label="Current password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={currentPassword}
+              onChange={setField("currentPassword")}
+              onBlur={onBlur("currentPassword")}
+              hint="Required to confirm any change to this account."
+              error={
+                show("currentPassword") && !currentPassword
+                  ? "Enter your current password to confirm this change."
+                  : undefined
+              }
+            />
+            <SettingsInput
+              id="account-username"
+              label="Username"
+              autoComplete="username"
+              required
+              maxLength={100}
+              value={username}
+              onChange={setField("username")}
+              onBlur={onBlur("username")}
+              error={
+                show("username") && !username.trim()
+                  ? "Enter a username."
+                  : undefined
+              }
+            />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="new-password">New password</Label>
-                <SettingsInput
-                  id="new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={setField("password")}
-                  onBlur={onBlur("password")}
-                  hint={
-                    show("password") && passwordShort
-                      ? undefined
-                      : "At least 8 characters."
-                  }
-                  error={
-                    show("password") && passwordShort
-                      ? "Use at least 8 characters."
+              <SettingsInput
+                id="new-password"
+                label="New password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={password}
+                onChange={setField("password")}
+                onBlur={onBlur("password")}
+                hint={
+                  show("password") && passwordShort
+                    ? undefined
+                    : "At least 8 characters."
+                }
+                error={
+                  show("password") && passwordShort
+                    ? "Use at least 8 characters."
+                    : undefined
+                }
+              />
+              <SettingsInput
+                id="confirm-new-password"
+                label="Confirm new password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={setField("confirmPassword")}
+                onBlur={onBlur("confirmPassword")}
+                error={
+                  confirmPassword && password !== confirmPassword
+                    ? "The passwords do not match."
+                    : show("confirmPassword") &&
+                        !passwordShort &&
+                        !confirmPassword
+                      ? "Enter the new password again."
                       : undefined
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="confirm-new-password">
-                  Confirm new password
-                </Label>
-                <SettingsInput
-                  id="confirm-new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  value={confirmPassword}
-                  onChange={setField("confirmPassword")}
-                  onBlur={onBlur("confirmPassword")}
-                  error={
-                    confirmPassword && password !== confirmPassword
-                      ? "The passwords do not match."
-                      : show("confirmPassword") &&
-                          !passwordShort &&
-                          !confirmPassword
-                        ? "Enter the new password again."
-                        : undefined
-                  }
-                />
-              </div>
+                }
+              />
             </div>
             {/* Enter submits; the page save bar is the visible Save action. */}
             <button
@@ -991,7 +943,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     queryFn: kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
-  const [notice, setNotice] = React.useState<Notice | null>(null);
+  const [notice, setNotice] = React.useState<ConnectionNotice | null>(null);
   // Open while a save waits for the user to say whether it is the same server.
   const [question, setQuestion] = React.useState<{
     problem?: string;
@@ -1127,7 +1079,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         ? "error"
         : "connected";
   // With no fresh result to report, the saved connection's own problem is the one message.
-  const savedProblem: Notice | null = kavita.isError
+  const savedProblem: ConnectionNotice | null = kavita.isError
     ? {
         tone: "danger",
         title: "Could not check the saved connection.",
@@ -1156,7 +1108,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     <Card
       id="kavita-connection"
       className={cn(
-        "animate-fade-up scroll-mt-16",
+        "scroll-mt-16",
         state === "unconfigured" && "border-primary/40"
       )}
     >
@@ -1199,26 +1151,24 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
           </p>
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="kavita-base-url">Server address</Label>
-            <SettingsInput
-              id="kavita-base-url"
-              type="url"
-              autoComplete="url"
-              spellCheck={false}
-              disabled={connection.pending || testKavita.isPending}
-              value={conn.baseUrl}
-              onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
-              onBlur={connTouched.onBlur("baseUrl")}
-              placeholder="e.g. http://kavita:5000"
-              error={
-                connTouched.touched.baseUrl || revealed
-                  ? httpUrlError(conn.baseUrl) || undefined
-                  : undefined
-              }
-              hint="The address without /api. In Docker, use an address reachable from H-Tosho's container."
-            />
-          </div>
+          <SettingsInput
+            id="kavita-base-url"
+            label="Server address"
+            type="url"
+            autoComplete="url"
+            spellCheck={false}
+            disabled={connection.pending || testKavita.isPending}
+            value={conn.baseUrl}
+            onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })}
+            onBlur={connTouched.onBlur("baseUrl")}
+            placeholder="e.g. http://kavita:5000"
+            error={
+              connTouched.touched.baseUrl || revealed
+                ? httpUrlError(conn.baseUrl) || undefined
+                : undefined
+            }
+            hint="The address without /api. In Docker, use an address reachable from H-Tosho's container."
+          />
           <div className="flex flex-col gap-1">
             <Label htmlFor="kavita-auth-key">Auth Key</Label>
             <SettingsInput
@@ -1245,23 +1195,34 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
           </div>
         </div>
         {shown && (
-          <NoticeLine notice={shown}>
-            {shown.canRestore && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => revertConnection.mutate()}
-                disabled={revertConnection.isPending}
-              >
-                {revertConnection.isPending ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RotateCcw className="h-3.5 w-3.5" />
-                )}{" "}
-                Revert to previous connection
-              </Button>
+          <Notice
+            tone={shown.tone}
+            title={shown.title}
+            action={
+              shown.canRestore && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => revertConnection.mutate()}
+                  disabled={revertConnection.isPending}
+                >
+                  {revertConnection.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}{" "}
+                  Revert to previous connection
+                </Button>
+              )
+            }
+          >
+            {shown.cause}
+            {shown.detail && (
+              <p className="text-xs text-muted">
+                Details: <span className="font-mono">{shown.detail}</span>
+              </p>
             )}
-          </NoticeLine>
+          </Notice>
         )}
         <div className="flex flex-wrap items-center gap-3">
           <Button
@@ -1368,7 +1329,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
   const waitingForKavita = !connected && draft.length === 0;
 
   return (
-    <Card id="library-folders" className="animate-fade-up scroll-mt-16">
+    <Card id="library-folders" className="scroll-mt-16">
       <SectionHeader
         icon={<FolderTree className="h-4 w-4" />}
         title="Kavita library folders"
@@ -1427,27 +1388,26 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
                   (mapping) => rootKey(mapping.kavitaPath) === rootKey(remote)
                 )?.localPath ?? "";
               return (
-                <div key={`${id}:${remote}`} className="flex flex-col gap-1">
-                  <Label htmlFor={`library-folder-${id}-${remote}`}>
-                    {name}{" "}
-                    <span className="font-mono text-xs text-muted">
-                      {remote}
-                    </span>
-                  </Label>
-                  <SettingsInput
-                    id={`library-folder-${id}-${remote}`}
-                    aria-label={`H-Tosho folder for ${name}: ${remote}`}
-                    aria-describedby="library-folders-hint"
-                    value={localPath}
-                    onChange={(e) => setPath(remote, e.target.value)}
-                    placeholder="Same as Kavita's path"
-                    error={
-                      localPath
-                        ? folderError(localPath) || undefined
-                        : undefined
-                    }
-                  />
-                </div>
+                <SettingsInput
+                  key={`${id}:${remote}`}
+                  id={`library-folder-${id}-${remote}`}
+                  label={
+                    <>
+                      {name}{" "}
+                      <span className="font-mono text-xs text-muted">
+                        {remote}
+                      </span>
+                    </>
+                  }
+                  aria-label={`H-Tosho folder for ${name}: ${remote}`}
+                  aria-describedby="library-folders-hint"
+                  value={localPath}
+                  onChange={(e) => setPath(remote, e.target.value)}
+                  placeholder="Same as Kavita's path"
+                  error={
+                    localPath ? folderError(localPath) || undefined : undefined
+                  }
+                />
               );
             })}
             {other.map(({ mapping, index }) => (
@@ -1455,50 +1415,44 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
                 key={index}
                 className="grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"
               >
-                <div className="flex min-w-0 flex-col gap-1">
-                  <Label htmlFor={`extra-kavita-path-${index}`}>
-                    Kavita folder
-                  </Label>
-                  <SettingsInput
-                    id={`extra-kavita-path-${index}`}
-                    value={mapping.kavitaPath}
-                    onChange={(e) =>
-                      setDraft(
-                        draft.map((m, i) =>
-                          i === index ? { ...m, kavitaPath: e.target.value } : m
-                        )
+                <SettingsInput
+                  id={`extra-kavita-path-${index}`}
+                  label="Kavita folder"
+                  wrapperClassName="min-w-0"
+                  value={mapping.kavitaPath}
+                  onChange={(e) =>
+                    setDraft(
+                      draft.map((m, i) =>
+                        i === index ? { ...m, kavitaPath: e.target.value } : m
                       )
-                    }
-                    placeholder="e.g. /media/Manga"
-                    error={
-                      mapping.kavitaPath || revealed
-                        ? folderError(mapping.kavitaPath) || undefined
-                        : undefined
-                    }
-                  />
-                </div>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <Label htmlFor={`extra-local-path-${index}`}>
-                    H-Tosho folder
-                  </Label>
-                  <SettingsInput
-                    id={`extra-local-path-${index}`}
-                    value={mapping.localPath}
-                    onChange={(e) =>
-                      setDraft(
-                        draft.map((m, i) =>
-                          i === index ? { ...m, localPath: e.target.value } : m
-                        )
+                    )
+                  }
+                  placeholder="e.g. /media/Manga"
+                  error={
+                    mapping.kavitaPath || revealed
+                      ? folderError(mapping.kavitaPath) || undefined
+                      : undefined
+                  }
+                />
+                <SettingsInput
+                  id={`extra-local-path-${index}`}
+                  label="H-Tosho folder"
+                  wrapperClassName="min-w-0"
+                  value={mapping.localPath}
+                  onChange={(e) =>
+                    setDraft(
+                      draft.map((m, i) =>
+                        i === index ? { ...m, localPath: e.target.value } : m
                       )
-                    }
-                    placeholder="e.g. /mnt/manga"
-                    error={
-                      mapping.localPath || revealed
-                        ? folderError(mapping.localPath) || undefined
-                        : undefined
-                    }
-                  />
-                </div>
+                    )
+                  }
+                  placeholder="e.g. /mnt/manga"
+                  error={
+                    mapping.localPath || revealed
+                      ? folderError(mapping.localPath) || undefined
+                      : undefined
+                  }
+                />
                 <Button
                   type="button"
                   variant="ghost"
@@ -1589,7 +1543,7 @@ const AutoScanCard = React.memo(function AutoScanCard({
     },
   });
   return (
-    <Card id="auto-scan" className="animate-fade-up scroll-mt-16">
+    <Card id="auto-scan" className="scroll-mt-16">
       <SectionHeader
         icon={<Timer className="h-4 w-4" />}
         title="Auto-scan interval"
@@ -1677,7 +1631,7 @@ const TitleLanguageCard = React.memo(function TitleLanguageCard({
     },
   });
   return (
-    <Card id="title-language" className="animate-fade-up scroll-mt-16">
+    <Card id="title-language" className="scroll-mt-16">
       <SectionHeader
         icon={<Languages className="h-4 w-4" />}
         title="Title language"
@@ -1751,16 +1705,7 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
     });
   };
   // Switches move at once; each provider rolls back alone if its save fails.
-  const [togglingIds, setTogglingIds] = React.useState<ReadonlySet<string>>(
-    () => new Set()
-  );
-  const setToggling = (id: string, pending: boolean) =>
-    setTogglingIds((current) => {
-      const next = new Set(current);
-      if (pending) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  const [togglingIds, setToggling] = usePendingSet<string>();
   const providerToggle = useMutation({
     mutationFn: (v: { id: string; name: string; enabled: boolean }) =>
       saveProvider(v.id, { enabled: v.enabled }),
@@ -1799,7 +1744,7 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
   });
 
   return (
-    <Card id="metadata-providers" className="animate-fade-up scroll-mt-16">
+    <Card id="metadata-providers" className="scroll-mt-16">
       <SectionHeader
         icon={<ListOrdered className="h-4 w-4" />}
         title="Metadata providers"
@@ -2122,33 +2067,30 @@ function ProviderRow({
           <div className={cn("flex flex-col gap-3 pb-2 pt-1", indent)}>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {provider.credentialFields.map((cf) => (
-                <div key={cf.key} className="flex flex-col gap-1">
-                  <Label htmlFor={`provider-${provider.id}-${cf.key}`}>
-                    {cf.label}
-                  </Label>
-                  <SettingsInput
-                    id={`provider-${provider.id}-${cf.key}`}
-                    type="password"
-                    autoComplete="off"
-                    disabled={test.isPending || credentials.pending}
-                    value={creds[cf.key] ?? ""}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setCredentials((prev) => ({
-                        ...prev,
-                        [cf.key]: next,
-                      }));
-                    }}
-                    onBlur={onBlur(cf.key)}
-                    error={
-                      (touched[cf.key] || revealed || credentials.dirty) &&
-                      provider.requiresCredentials &&
-                      !creds[cf.key]?.trim()
-                        ? `Enter the ${cf.label}.`
-                        : undefined
-                    }
-                  />
-                </div>
+                <SettingsInput
+                  key={cf.key}
+                  id={`provider-${provider.id}-${cf.key}`}
+                  label={cf.label}
+                  type="password"
+                  autoComplete="off"
+                  disabled={test.isPending || credentials.pending}
+                  value={creds[cf.key] ?? ""}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setCredentials((prev) => ({
+                      ...prev,
+                      [cf.key]: next,
+                    }));
+                  }}
+                  onBlur={onBlur(cf.key)}
+                  error={
+                    (touched[cf.key] || revealed || credentials.dirty) &&
+                    provider.requiresCredentials &&
+                    !creds[cf.key]?.trim()
+                      ? `Enter the ${cf.label}.`
+                      : undefined
+                  }
+                />
               ))}
             </div>
             {provider.helpUrl && (
@@ -2491,7 +2433,7 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
   const perf = `${dlSettings.maxConcurrentDownloads || "–"} at once · ${dlSettings.maxImageConcurrency || "–"} images per gallery · ${dlSettings.requestDelayMs === "" ? "–" : dlSettings.requestDelayMs} ms between requests`;
 
   return (
-    <Card id="downloader" className="animate-fade-up scroll-mt-16">
+    <Card id="downloader" className="scroll-mt-16">
       <SectionHeader
         icon={<Download className="h-4 w-4" />}
         title="Doujinshi downloads"
@@ -2642,84 +2584,76 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
           summaryClassName="px-0 text-foreground"
         >
           <div className="grid grid-cols-1 gap-3 pt-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="download-concurrency">Downloads at once</Label>
-              <SettingsInput
-                id="download-concurrency"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={10}
-                value={dlSettings.maxConcurrentDownloads}
-                onChange={(e) =>
-                  setDlSettings({
-                    ...dlSettings,
-                    maxConcurrentDownloads:
-                      e.target.value === "" ? "" : Number(e.target.value),
-                  })
-                }
-                onBlur={onBlur("maxConcurrentDownloads")}
-                hint="Galleries downloading at the same time, 1–10."
-                error={
-                  showError("maxConcurrentDownloads")
-                    ? performanceErrors.maxConcurrentDownloads || undefined
-                    : undefined
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="image-concurrency">
-                Images per gallery at once
-              </Label>
-              <SettingsInput
-                id="image-concurrency"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={20}
-                value={dlSettings.maxImageConcurrency}
-                onChange={(e) =>
-                  setDlSettings({
-                    ...dlSettings,
-                    maxImageConcurrency:
-                      e.target.value === "" ? "" : Number(e.target.value),
-                  })
-                }
-                onBlur={onBlur("maxImageConcurrency")}
-                hint="Images fetched in parallel for one gallery, 1–20."
-                error={
-                  showError("maxImageConcurrency")
-                    ? performanceErrors.maxImageConcurrency || undefined
-                    : undefined
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="request-delay">Delay between requests (ms)</Label>
-              <SettingsInput
-                id="request-delay"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={60000}
-                step="any"
-                value={dlSettings.requestDelayMs}
-                onChange={(e) =>
-                  setDlSettings({
-                    ...dlSettings,
-                    requestDelayMs:
-                      e.target.value === "" ? "" : Number(e.target.value),
-                  })
-                }
-                onBlur={onBlur("requestDelayMs")}
-                hint="0–60,000. Higher is gentler on the source sites."
-                error={
-                  showError("requestDelayMs")
-                    ? performanceErrors.requestDelayMs || undefined
-                    : undefined
-                }
-              />
-            </div>
+            <SettingsInput
+              id="download-concurrency"
+              label="Downloads at once"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={10}
+              value={dlSettings.maxConcurrentDownloads}
+              onChange={(e) =>
+                setDlSettings({
+                  ...dlSettings,
+                  maxConcurrentDownloads:
+                    e.target.value === "" ? "" : Number(e.target.value),
+                })
+              }
+              onBlur={onBlur("maxConcurrentDownloads")}
+              hint="Galleries downloading at the same time, 1–10."
+              error={
+                showError("maxConcurrentDownloads")
+                  ? performanceErrors.maxConcurrentDownloads || undefined
+                  : undefined
+              }
+            />
+            <SettingsInput
+              id="image-concurrency"
+              label="Images per gallery at once"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={20}
+              value={dlSettings.maxImageConcurrency}
+              onChange={(e) =>
+                setDlSettings({
+                  ...dlSettings,
+                  maxImageConcurrency:
+                    e.target.value === "" ? "" : Number(e.target.value),
+                })
+              }
+              onBlur={onBlur("maxImageConcurrency")}
+              hint="Images fetched in parallel for one gallery, 1–20."
+              error={
+                showError("maxImageConcurrency")
+                  ? performanceErrors.maxImageConcurrency || undefined
+                  : undefined
+              }
+            />
+            <SettingsInput
+              id="request-delay"
+              label="Delay between requests (ms)"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={60000}
+              step="any"
+              value={dlSettings.requestDelayMs}
+              onChange={(e) =>
+                setDlSettings({
+                  ...dlSettings,
+                  requestDelayMs:
+                    e.target.value === "" ? "" : Number(e.target.value),
+                })
+              }
+              onBlur={onBlur("requestDelayMs")}
+              hint="0–60,000. Higher is gentler on the source sites."
+              error={
+                showError("requestDelayMs")
+                  ? performanceErrors.requestDelayMs || undefined
+                  : undefined
+              }
+            />
           </div>
         </Disclosure>
       </CardContent>
@@ -2744,7 +2678,7 @@ const NhentaiCard = React.memo(function NhentaiCard() {
         .nhentaiApiKey,
   });
   return (
-    <Card id="nhentai" className="animate-fade-up scroll-mt-16">
+    <Card id="nhentai" className="scroll-mt-16">
       <SectionHeader icon={<Key className="h-4 w-4" />} title="nHentai">
         <SectionStatus draft={key} label="nHentai" />
       </SectionHeader>
@@ -3037,73 +2971,74 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
         </ol>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="ehentai-member-id">
-            Member ID{" "}
-            <span className="font-mono text-xs font-normal text-muted">
-              ipb_member_id
-            </span>
-          </Label>
-          <SettingsInput
-            id="ehentai-member-id"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={draft.pending}
-            value={draft.value.memberId}
-            onChange={(e) =>
-              setDraft((current) => ({ ...current, memberId: e.target.value }))
-            }
-            placeholder={
-              view.configured ? "Saved. Enter a value to replace it" : undefined
-            }
-            error={memberError}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="ehentai-pass-hash">
-            Pass hash{" "}
-            <span className="font-mono text-xs font-normal text-muted">
-              ipb_pass_hash
-            </span>
-          </Label>
-          <SettingsInput
-            id="ehentai-pass-hash"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={draft.pending}
-            value={draft.value.passHash}
-            onChange={(e) =>
-              setDraft((current) => ({ ...current, passHash: e.target.value }))
-            }
-            placeholder={
-              view.configured ? "Saved. Enter a value to replace it" : undefined
-            }
-            error={hashError}
-          />
-        </div>
-        <div className="flex flex-col gap-1 sm:col-span-2">
-          <Label htmlFor="ehentai-igneous">
-            igneous{" "}
-            <span className="text-xs font-normal text-muted">(optional)</span>
-          </Label>
-          <SettingsInput
-            id="ehentai-igneous"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={draft.pending}
-            value={draft.value.igneous}
-            onChange={(e) =>
-              setDraft((current) => ({ ...current, igneous: e.target.value }))
-            }
-            placeholder={
-              view.hasIgneous ? "Saved. Enter a value to replace it" : undefined
-            }
-            hint="Only some ExHentai sessions have this cookie. Leave blank if yours does not."
-          />
-        </div>
+        <SettingsInput
+          id="ehentai-member-id"
+          label={
+            <>
+              Member ID{" "}
+              <span className="font-mono text-xs font-normal text-muted">
+                ipb_member_id
+              </span>
+            </>
+          }
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={draft.pending}
+          value={draft.value.memberId}
+          onChange={(e) =>
+            setDraft((current) => ({ ...current, memberId: e.target.value }))
+          }
+          placeholder={
+            view.configured ? "Saved. Enter a value to replace it" : undefined
+          }
+          error={memberError}
+        />
+        <SettingsInput
+          id="ehentai-pass-hash"
+          label={
+            <>
+              Pass hash{" "}
+              <span className="font-mono text-xs font-normal text-muted">
+                ipb_pass_hash
+              </span>
+            </>
+          }
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={draft.pending}
+          value={draft.value.passHash}
+          onChange={(e) =>
+            setDraft((current) => ({ ...current, passHash: e.target.value }))
+          }
+          placeholder={
+            view.configured ? "Saved. Enter a value to replace it" : undefined
+          }
+          error={hashError}
+        />
+        <SettingsInput
+          id="ehentai-igneous"
+          label={
+            <>
+              igneous{" "}
+              <span className="text-xs font-normal text-muted">(optional)</span>
+            </>
+          }
+          wrapperClassName="sm:col-span-2"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={draft.pending}
+          value={draft.value.igneous}
+          onChange={(e) =>
+            setDraft((current) => ({ ...current, igneous: e.target.value }))
+          }
+          placeholder={
+            view.hasIgneous ? "Saved. Enter a value to replace it" : undefined
+          }
+          hint="Only some ExHentai sessions have this cookie. Leave blank if yours does not."
+        />
       </div>
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -3182,7 +3117,7 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
     </div>
   );
   return (
-    <Card id="ehentai-account" className="animate-fade-up scroll-mt-16">
+    <Card id="ehentai-account" className="scroll-mt-16">
       <SectionHeader
         icon={<KeyRound className="h-4 w-4" />}
         title="E-Hentai account"
@@ -3199,18 +3134,13 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
           sent to the browser.
         </p>
         {view.sessionError && (
-          <div
-            role="alert"
-            className="flex flex-col gap-1 rounded-lg border border-danger/40 bg-danger/10 p-3 text-sm"
+          <Notice
+            tone="danger"
+            title="The saved account cannot be read on this server."
           >
-            <span className="font-medium text-danger">
-              The saved account cannot be read on this server.
-            </span>
-            <span className="break-words text-muted">
-              {sentence(view.sessionError)} Save the cookies again to restore
-              the account.
-            </span>
-          </div>
+            {sentence(view.sessionError)} Save the cookies again to restore the
+            account.
+          </Notice>
         )}
         {conflict && (
           <div
@@ -3343,7 +3273,7 @@ const NotificationsCard = React.memo(function NotificationsCard({
       }),
   });
   return (
-    <Card id="notifications" className="animate-fade-up scroll-mt-16">
+    <Card id="notifications" className="scroll-mt-16">
       <SectionHeader icon={<Bell className="h-4 w-4" />} title="Notifications">
         <SectionStatus draft={notifications} label="notification" />
       </SectionHeader>

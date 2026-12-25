@@ -11,6 +11,7 @@
  * share their shape with single-source search.
  */
 import * as React from "react";
+import { useBufferedDraft } from "./useBufferedDraft";
 import { Link } from "react-router";
 import {
   Search,
@@ -33,6 +34,7 @@ import {
   UNIFIED_SORTS,
 } from "../../../../server/src/contracts/doujinProviders/index";
 import { cn } from "../../lib/utils";
+import { sameProps } from "../../lib/sameProps";
 import { UnifiedGrid } from "./UnifiedGrid";
 import {
   Button,
@@ -195,7 +197,7 @@ function ProviderStatusSummary({
               <Button
                 size="sm"
                 variant="ghost"
-                className="max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0 px-2 text-xs"
+                className="shrink-0 px-2 text-xs"
                 aria-label={`Retry ${label}`}
                 disabled={busy !== null || !canRetry}
                 onClick={() => onRetry(p.source)}
@@ -227,16 +229,11 @@ function ProviderStatusSummary({
 
 // ---------------- entry card ----------------
 
+/** The other sources an entry was found on. */
 function extraSources(entry: UnifiedSearchEntry): DoujinSource[] {
-  const primary = entry.primary.source;
-  const seen = new Set<string>();
-  const out: DoujinSource[] = [];
-  for (const v of entry.variants) {
-    if (v.source === primary || seen.has(v.source)) continue;
-    seen.add(v.source);
-    out.push(v.source);
-  }
-  return out;
+  return [...new Set(entry.variants.map((v) => v.source))].filter(
+    (source) => source !== entry.primary.source
+  );
 }
 
 // ---------------- tab ----------------
@@ -274,25 +271,6 @@ interface UnifiedEntryCardProps {
   priority: boolean;
 }
 
-/** Ownership is rebuilt per render; the card (like GalleryCard) only reads its type. */
-function sameEntryCardProps(
-  prev: UnifiedEntryCardProps,
-  next: UnifiedEntryCardProps
-): boolean {
-  return (
-    prev.entry === next.entry &&
-    prev.onOpenEntry === next.onOpenEntry &&
-    prev.onDownload === next.onDownload &&
-    prev.downloadStatus === next.downloadStatus &&
-    prev.starting === next.starting &&
-    prev.ownership === next.ownership &&
-    prev.selectMode === next.selectMode &&
-    prev.selected === next.selected &&
-    prev.onToggleGroup === next.onToggleGroup &&
-    prev.priority === next.priority
-  );
-}
-
 const UnifiedEntryCard = React.memo(function UnifiedEntryCard({
   entry,
   onOpenEntry,
@@ -306,48 +284,29 @@ const UnifiedEntryCard = React.memo(function UnifiedEntryCard({
   priority,
 }: UnifiedEntryCardProps) {
   const { primary } = editionFor(entry);
-  const provenance = React.useMemo(
-    () =>
-      entry.variants.length > 1
-        ? { extraSources: extraSources(entry) }
-        : undefined,
-    [entry]
-  );
-  const handleOpen = React.useCallback(
-    () => onOpenEntry(entry),
-    [onOpenEntry, entry]
-  );
-  const handleDownload = React.useCallback(
-    () => onDownload(primary, entry.entryId),
-    [onDownload, primary, entry.entryId]
-  );
-  const handleToggle = React.useCallback(
-    () => onToggleGroup(entry),
-    [onToggleGroup, entry]
-  );
-  const selection = React.useMemo(
-    () => ({
-      mode: selectMode ? ("select" as const) : ("browse" as const),
-      selected,
-      onToggle: handleToggle,
-    }),
-    [selectMode, selected, handleToggle]
-  );
   return (
     <GalleryCard
       item={primary}
-      onOpen={handleOpen}
-      onDownload={handleDownload}
+      onOpen={() => onOpenEntry(entry)}
+      onDownload={() => onDownload(primary, entry.entryId)}
       downloadSetup={downloadStatus}
       starting={starting}
-      provenance={provenance}
+      provenance={
+        entry.variants.length > 1
+          ? { extraSources: extraSources(entry) }
+          : undefined
+      }
       ownership={ownership}
-      selection={selection}
+      selection={{
+        mode: selectMode ? "select" : "browse",
+        selected,
+        onToggle: () => onToggleGroup(entry),
+      }}
       quietAction
       priority={priority}
     />
   );
-}, sameEntryCardProps);
+}, sameProps);
 
 const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
   draft,
@@ -366,42 +325,28 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
   sort: UnifiedSort;
   onSortChange: (sort: UnifiedSort) => void;
 }) {
-  const [formDraft, setFormDraft] = React.useState(draft);
-  const syncedDraftRef = React.useRef(draft);
-  React.useEffect(() => {
-    if (draft !== syncedDraftRef.current) {
-      syncedDraftRef.current = draft;
-      setFormDraft(draft);
-    }
-  }, [draft]);
-  React.useEffect(() => {
-    if (formDraft === syncedDraftRef.current) return undefined;
-    const timer = window.setTimeout(() => {
-      syncedDraftRef.current = formDraft;
-      onDraftChange(formDraft);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [formDraft, onDraftChange]);
+  const buffered = useBufferedDraft(draft, onDraftChange);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const q = formDraft.trim();
-    if (!q) return;
-    syncedDraftRef.current = q;
-    onDraftChange(q);
-    onStartSearch(q);
+    const q = buffered.value.trim();
+    if (q) onStartSearch(buffered.flush(q));
   }
 
   return (
     <Card>
       <CardContent className="flex flex-col gap-3">
         {scopeControl}
-        <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row">
+        <form
+          onSubmit={submit}
+          onBlur={() => buffered.flush()}
+          className="flex flex-col gap-2 sm:flex-row"
+        >
           <div className="flex min-w-0 flex-1 gap-2">
             <GallerySearchInput
-              value={formDraft}
+              value={buffered.value}
               source="unified"
-              onChange={setFormDraft}
+              onChange={buffered.change}
               label="Search galleries"
               describedBy="unified-search-hint"
               placeholder="Keyword, tag, artist or gallery URL…"
@@ -411,7 +356,7 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
             <Button
               className="h-11 shrink-0"
               type="submit"
-              disabled={busy || !formDraft.trim()}
+              disabled={busy || !buffered.value.trim()}
             >
               {busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

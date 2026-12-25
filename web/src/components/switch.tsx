@@ -4,18 +4,15 @@ import * as SwitchPrimitive from "@radix-ui/react-switch";
 import { cn } from "../lib/utils";
 
 export function Switch({
-  checked,
-  onCheckedChange,
   className,
   ...props
-}: { checked: boolean; onCheckedChange: (c: boolean) => void } & Omit<
-  React.ComponentProps<typeof SwitchPrimitive.Root>,
-  "checked" | "onCheckedChange"
->) {
+}: React.ComponentProps<typeof SwitchPrimitive.Root> & {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  "aria-label": string;
+}) {
   return (
     <SwitchPrimitive.Root
-      checked={checked}
-      onCheckedChange={onCheckedChange}
       className={cn(
         "group inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full bg-transparent transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
         className

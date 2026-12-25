@@ -24,13 +24,17 @@ import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
 import type { TranslationNotice } from "../../lib/searchTranslation";
 import { EHENTAI_ACCOUNT_SETTINGS_URL, SOURCE_LABELS, sortsFor } from "./state";
-import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
+import { GalleryCard } from "./GalleryCard";
 import { useBufferedDraft } from "./useBufferedDraft";
 import { SearchHint } from "./SearchHint";
 import { SearchFailure } from "./SearchFailure";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { SearchResultsHeader, SelectModeButton } from "./SearchResultsHeader";
-import type { GalleryGridProps } from "./galleryGrid";
+import {
+  GALLERY_GRID,
+  gridCardProps,
+  type GalleryGridProps,
+} from "./galleryGrid";
 
 /** Galleries per page of single-source results. */
 export const RESULTS_PAGE_SIZE = 25;
@@ -190,18 +194,10 @@ export function NativeSearchSection({
   onPageChange,
   onNextPageIntent,
   watchControl,
-  onOpen,
-  onDownload,
-  downloadStatus,
-  startingKeys,
-  ownershipFor,
-  selectMode,
-  onToggleSelectMode,
-  selectedKeys,
-  onToggleSelect,
-  selectionActions,
-  showSelection,
+  ...grid
 }: NativeSearchSectionProps) {
+  const { selectMode, onToggleSelectMode, selectionActions, showSelection } =
+    grid;
   return (
     <>
       <NativeSearchCard
@@ -293,30 +289,16 @@ export function NativeSearchSection({
                 aria-busy={showingStaleResults}
                 inert={showingStaleResults}
                 className={cn(
-                  "grid grid-cols-1 gap-3 transition-opacity duration-150 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6",
+                  GALLERY_GRID,
+                  "transition-opacity duration-150",
                   showingStaleResults && "opacity-50"
                 )}
               >
                 {results.map((item, index) => (
                   <GalleryCard
                     key={item.source + item.galleryId}
-                    item={item}
-                    priority={index < PRIORITY_COVERS}
-                    onOpen={onOpen}
-                    starting={startingKeys.has(
-                      `${item.source}:${item.galleryId}`
-                    )}
-                    onDownload={onDownload}
-                    downloadSetup={downloadStatus}
+                    {...gridCardProps(grid, item, index)}
                     quietAction
-                    ownership={ownershipFor(item)}
-                    selection={{
-                      mode: selectMode ? "select" : "browse",
-                      selected: selectedKeys.has(
-                        `${item.source}:${item.galleryId}`
-                      ),
-                      onToggle: onToggleSelect,
-                    }}
                   />
                 ))}
               </div>

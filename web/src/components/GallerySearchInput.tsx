@@ -9,7 +9,7 @@ import {
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { useDepsChanged } from "../lib/useDepsChanged";
-import { Input, Spinner } from "./ui";
+import { Input, Loading } from "./ui";
 
 /** Typing must pause this long before an unanswered term is looked up. */
 const SUGGESTION_DEBOUNCE_MS = 200;
@@ -315,13 +315,7 @@ export function GallerySearchInput({
           className="absolute left-0 right-0 top-full z-50 mt-1 origin-top animate-scale-in overflow-hidden rounded-md border border-border bg-surface shadow-lg"
         >
           {loading && !suggestions.length ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 px-3 py-2 text-sm text-muted"
-            >
-              <Spinner />
-              Searching tags…
-            </div>
+            <Loading className="px-3 py-2">Searching tags…</Loading>
           ) : (
             <div className="max-h-80 overflow-y-auto py-1">
               {suggestions.map((suggestion, index) => (

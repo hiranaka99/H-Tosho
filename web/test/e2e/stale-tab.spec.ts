@@ -3,6 +3,7 @@ import { saveData } from "./chunks";
 import { seriesDetail, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
 import { mockKavita } from "./libraryPage";
+import { navigate } from "./navigation";
 
 const APP_FILES = "**/assets/*.js";
 
@@ -109,12 +110,7 @@ test("unsaved settings survive when the unsaved-changes dialog can't load", asyn
   page,
 }) => {
   await signIn(page, "/settings");
-  const home = page.getByRole("link", { name: "Home", exact: true });
-  const openHome = async () => {
-    const menu = page.getByRole("button", { name: "Open navigation" });
-    if (await menu.isVisible()) await menu.click();
-    await home.click();
-  };
+  const openHome = () => navigate(page, "Home", true);
   const interval = page.getByLabel("Hours between background scans", {
     exact: true,
   });

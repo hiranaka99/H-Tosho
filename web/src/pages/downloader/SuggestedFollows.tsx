@@ -259,12 +259,7 @@ export function SuggestedFollows({
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  asChild
-                  size="sm"
-                  variant="ghost"
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                >
+                <Button asChild size="sm" variant="ghost">
                   <Link
                     to={`?${new URLSearchParams({
                       tab: "search",
@@ -288,7 +283,6 @@ export function SuggestedFollows({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11"
                   disabled={!!blocked}
                   onClick={() => void follow(item)}
                   aria-label={`Follow ${item.artist}`}
@@ -306,7 +300,7 @@ export function SuggestedFollows({
                   onClick={() => void dismiss(item)}
                   aria-label={`Don’t suggest ${item.artist}`}
                   title="Don’t suggest this artist"
-                  className="max-lg:min-h-11 max-lg:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-muted"
+                  className="max-lg:min-w-11 pointer-coarse:min-w-11 text-muted"
                 >
                   <X className="h-4 w-4" />
                 </Button>

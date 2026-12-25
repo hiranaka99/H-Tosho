@@ -9,7 +9,7 @@ import type { TaskUndoPage } from "../../../server/src/contracts/taskUndo";
 import { taskUndoPreview, undoTask } from "../lib/api/taskUndo";
 import { queryKeys } from "../lib/queryKeys";
 import { recordedValue } from "../lib/recordedValue";
-import { Button, Spinner } from "./ui";
+import { Button, Loading } from "./ui";
 
 type Item = TaskUndoPage["items"][number];
 function SeriesPreview({
@@ -143,10 +143,7 @@ export default function TaskUndoPreview({
     <div className="space-y-3 pb-3 text-sm">
       <p>These values would return. Nothing has changed.</p>
       {preview.isPending ? (
-        <p role="status" className="flex items-center gap-2">
-          <Spinner />
-          Checking series…
-        </p>
+        <Loading>Checking series…</Loading>
       ) : preview.isError ? (
         <div role="alert">
           {preview.error.message}{" "}

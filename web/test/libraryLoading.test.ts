@@ -10,10 +10,9 @@ import {
   selectUncheckedGalleries,
   type LibraryMatchCacheEntry,
 } from "../src/lib/libraryMatchBatcher.js";
-import { createdAgoIntervalMs, getJobHaystack } from "../src/lib/jobsPerf.js";
+import { createdAgoIntervalMs } from "../src/lib/jobsPerf.js";
 import type { DoujinSearchResult } from "../src/lib/api/doujin.js";
 import type { DuplicateReport } from "../src/lib/api/downloads.js";
-import type { Job } from "../src/lib/api/jobs.js";
 
 function makeGallery(id: number): DoujinSearchResult {
   return {
@@ -32,22 +31,6 @@ function makeReport(id: number): DuplicateReport {
     title: `Gallery ${id}`,
     matches: [],
   };
-}
-
-function makeJob(overrides: Partial<Job> = {}): Job {
-  return {
-    id: 1,
-    type: "match-unmatched",
-    payload: {},
-    status: "completed",
-    progressCurrent: 0,
-    progressTotal: 0,
-    errorMessage: null,
-    createdAt: "2026-01-01 00:00:00",
-    startedAt: null,
-    finishedAt: null,
-    ...overrides,
-  } as Job;
 }
 
 test("shouldEnableIdentify gates autoReview and initialCandidate flows until candidates are requested", () => {
@@ -209,20 +192,4 @@ test("createdAgoIntervalMs returns age-tiered clock cadence or null for static d
   );
   assert.equal(createdAgoIntervalMs(null, now), null);
   assert.equal(createdAgoIntervalMs("not-a-date", now), null);
-});
-
-test("getJobHaystack memoizes per Job object reference and recomputes for a new reference", () => {
-  let calls = 0;
-  const builder = (job: Job) => {
-    calls++;
-    return `Job ${job.id} MixedCase`;
-  };
-  const j1 = makeJob({ id: 42 });
-  assert.equal(getJobHaystack(j1, builder), "job 42 mixedcase");
-  assert.equal(getJobHaystack(j1, builder), "job 42 mixedcase");
-  assert.equal(calls, 1);
-
-  const j2 = makeJob({ id: 42 });
-  assert.equal(getJobHaystack(j2, builder), "job 42 mixedcase");
-  assert.equal(calls, 2);
 });

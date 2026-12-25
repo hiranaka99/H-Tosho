@@ -4,9 +4,11 @@ import { cva, type VariantProps } from "class-variance-authority";
 import {
   Loader2,
   AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  XCircle,
 } from "lucide-react";
 import { cn, PROVIDER_COLORS, PROVIDER_NAMES } from "../lib/utils";
 import { useMediaQuery } from "../lib/useMediaQuery";
@@ -40,26 +42,22 @@ const buttonVariants = cva(
   }
 );
 
-export interface ButtonProps
-  extends
-    React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean;
+export function Button({
+  className,
+  variant,
+  size,
+  asChild = false,
+  ...props
+}: React.ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
+  const Comp = asChild ? Slot : "button";
+  return (
+    <Comp
+      className={cn(buttonVariants({ variant, size, className }))}
+      {...props}
+    />
+  );
 }
-
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button";
-    return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
-        {...props}
-      />
-    );
-  }
-);
-Button.displayName = "Button";
 
 export function Card({
   className,
@@ -111,21 +109,18 @@ export function CardContent({
   return <div className={cn("p-3 sm:p-4", className)} {...props} />;
 }
 
-export const Input = React.forwardRef<
-  HTMLInputElement,
-  React.InputHTMLAttributes<HTMLInputElement>
->(({ className, ...props }, ref) => (
-  <input
-    ref={ref}
-    className={cn(
-      "ui-field flex h-9 w-full rounded-lg border border-border-2 bg-surface-2 px-3 text-base text-foreground placeholder:text-muted focus:border-primary focus:bg-surface aria-[invalid=true]:border-danger sm:text-sm",
-      "transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
-      className
-    )}
-    {...props}
-  />
-));
-Input.displayName = "Input";
+export function Input({ className, ...props }: React.ComponentProps<"input">) {
+  return (
+    <input
+      className={cn(
+        "ui-field flex h-9 w-full rounded-lg border border-border-2 bg-surface-2 px-3 text-base text-foreground placeholder:text-muted focus:border-primary focus:bg-surface aria-[invalid=true]:border-danger sm:text-sm",
+        "transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
+        className
+      )}
+      {...props}
+    />
+  );
+}
 
 export function Label({
   className,
@@ -139,23 +134,21 @@ export function Label({
   );
 }
 
-export const Select = React.forwardRef<
-  HTMLSelectElement,
-  React.SelectHTMLAttributes<HTMLSelectElement>
->(({ className, children, ...props }, ref) => (
-  <select
-    ref={ref}
-    className={cn(
-      "ui-field flex h-9 w-full rounded-lg border border-border-2 bg-surface-2 px-3 text-base text-foreground focus:border-primary focus:bg-surface sm:text-sm",
-      "transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
-      className
-    )}
-    {...props}
-  >
-    {children}
-  </select>
-));
-Select.displayName = "Select";
+export function Select({
+  className,
+  ...props
+}: React.ComponentProps<"select">) {
+  return (
+    <select
+      className={cn(
+        "ui-field flex h-9 w-full rounded-lg border border-border-2 bg-surface-2 px-3 text-base text-foreground focus:border-primary focus:bg-surface sm:text-sm",
+        "transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
+        className
+      )}
+      {...props}
+    />
+  );
+}
 
 const badgeVariants = cva(
   "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-xs font-medium",
@@ -297,6 +290,75 @@ export function Spinner({ className }: { className?: string }) {
   );
 }
 
+/** A spinner with the sentence that says what is loading. */
+export function Loading({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      role="status"
+      className={cn("flex items-center gap-2 text-sm text-muted", className)}
+    >
+      <Spinner /> {children}
+    </div>
+  );
+}
+
+const NOTICE_LOOK = {
+  success: {
+    Icon: CheckCircle2,
+    box: "border-success/30 bg-success/10",
+    ink: "text-success",
+  },
+  warning: {
+    Icon: AlertTriangle,
+    box: "border-warning/40 bg-warning/10",
+    ink: "text-warning",
+  },
+  danger: {
+    Icon: XCircle,
+    box: "border-danger/40 bg-danger/10",
+    ink: "text-danger",
+  },
+} as const;
+
+/** A bordered result or problem, in place next to what it is about. */
+export function Notice({
+  tone,
+  title,
+  children,
+  action,
+}: {
+  tone: keyof typeof NOTICE_LOOK;
+  title?: string;
+  children?: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  const { Icon, box, ink } = NOTICE_LOOK[tone];
+  return (
+    <div
+      role={tone === "success" ? "status" : "alert"}
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-2 rounded-lg border p-3 text-sm",
+        box
+      )}
+    >
+      <Icon
+        aria-hidden="true"
+        className={cn("mt-0.5 h-4 w-4 shrink-0 self-start", ink)}
+      />
+      <div className="min-w-0 grow basis-48 break-words">
+        {title && <span className="font-medium">{title}</span>} {children}
+      </div>
+      {action}
+    </div>
+  );
+}
+
 /** Page numbers with ellipses: [1 … 4 5 6 … 42] style, capped to a sane width. */
 function pageList(page: number, count: number): (number | "…")[] {
   if (count <= 7) return Array.from({ length: count }, (_, i) => i + 1);
@@ -332,7 +394,6 @@ export function Pager({
       <Button
         size="sm"
         variant="outline"
-        className="max-lg:min-h-11 pointer-coarse:min-h-11"
         disabled={page <= 1}
         onClick={() => onPageChange(page - 1)}
       >
@@ -353,7 +414,7 @@ export function Pager({
             size="sm"
             variant="outline"
             className={cn(
-              "max-lg:min-w-11 pointer-coarse:min-w-11 max-lg:min-h-11 pointer-coarse:min-h-11",
+              "max-lg:min-w-11 pointer-coarse:min-w-11",
               p === page &&
                 "border-primary/40 bg-primary/10 text-primary-hover hover:bg-primary/15"
             )}
@@ -367,7 +428,6 @@ export function Pager({
       <Button
         size="sm"
         variant="outline"
-        className="max-lg:min-h-11 pointer-coarse:min-h-11"
         disabled={page >= count}
         onClick={() => onPageChange(page + 1)}
         onPointerEnter={onNextIntent}
@@ -408,6 +468,53 @@ export function ErrorState({
         </Button>
       )}
     </div>
+  );
+}
+
+/** Arrow, Home and End keys choose another item of a group of buttons and focus it. */
+function moveSelection<T>(
+  event: React.KeyboardEvent<HTMLElement>,
+  items: readonly { id: T }[],
+  index: number,
+  onChange: (id: T) => void,
+  vertical = false
+) {
+  const { key } = event;
+  const last = items.length - 1;
+  let next: number;
+  if (key === "Home") next = 0;
+  else if (key === "End") next = last;
+  else if (key === "ArrowRight" || (vertical && key === "ArrowDown"))
+    next = (index + 1) % items.length;
+  else if (key === "ArrowLeft" || (vertical && key === "ArrowUp"))
+    next = (index + last) % items.length;
+  else return;
+  event.preventDefault();
+  const buttons = event.currentTarget.parentElement?.querySelectorAll("button");
+  onChange(items[next].id);
+  requestAnimationFrame(() => buttons?.[next]?.focus());
+}
+
+function CountPill({
+  count,
+  tone,
+  className,
+}: {
+  count: number;
+  tone: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "rounded-full px-1.5 text-xs tabular-nums",
+        tone,
+        className
+      )}
+    >
+      <span className="sr-only"> </span>
+      {count}
+    </span>
   );
 }
 
@@ -467,33 +574,14 @@ export function SegmentedTabs<T extends string>({
           onClick={() => onChange(item.id)}
           onPointerEnter={onItemIntent && (() => onItemIntent(item.id))}
           onFocus={onItemIntent && (() => onItemIntent(item.id))}
-          onKeyDown={(event) => {
-            if (
-              event.key !== "ArrowLeft" &&
-              event.key !== "ArrowRight" &&
-              event.key !== "Home" &&
-              event.key !== "End"
+          onKeyDown={(event) =>
+            moveSelection(
+              event,
+              items,
+              items.findIndex((candidate) => candidate.id === value),
+              onChange
             )
-              return;
-            event.preventDefault();
-            const index = items.findIndex(
-              (candidate) => candidate.id === value
-            );
-            const nextIndex =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? items.length - 1
-                  : event.key === "ArrowRight"
-                    ? (index + 1) % items.length
-                    : (index - 1 + items.length) % items.length;
-            const tabs =
-              event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
-                '[role="tab"]'
-              );
-            onChange(items[nextIndex].id);
-            requestAnimationFrame(() => tabs?.[nextIndex]?.focus());
-          }}
+          }
           className={cn(
             "ui-choice relative min-h-9 shrink-0 border-b-2 border-transparent px-1 text-xs font-medium transition-colors duration-150 min-[360px]:px-1.5 sm:px-3 sm:text-sm",
             value === item.id
@@ -503,19 +591,17 @@ export function SegmentedTabs<T extends string>({
         >
           {item.label}
           {item.count !== undefined && (
-            <span
-              className={cn(
-                "ml-1.5 rounded-full px-1.5 text-xs tabular-nums",
+            <CountPill
+              count={item.count}
+              className="ml-1.5"
+              tone={
                 item.alert
                   ? "bg-danger/15 text-danger"
                   : value === item.id
                     ? "bg-primary/15 text-primary"
                     : "bg-surface-2 text-muted"
-              )}
-            >
-              <span className="sr-only"> </span>
-              {item.count}
-            </span>
+              }
+            />
           )}
           {item.dirty && (
             <>
@@ -642,39 +728,9 @@ export function SegmentedControl<T extends string | number>({
           tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
           onClick={() => onChange(item.id)}
           {...(onItemIntent && intent(item.id))}
-          onKeyDown={(event) => {
-            if (
-              ![
-                "ArrowLeft",
-                "ArrowRight",
-                "ArrowUp",
-                "ArrowDown",
-                "Home",
-                "End",
-              ].includes(event.key)
-            )
-              return;
-            event.preventDefault();
-            const nextIndex =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? items.length - 1
-                  : (index +
-                      (event.key === "ArrowRight" || event.key === "ArrowDown"
-                        ? 1
-                        : items.length - 1)) %
-                    items.length;
-            onChange(items[nextIndex].id);
-            requestAnimationFrame(() => {
-              const group = Array.from(
-                document.querySelectorAll('[role="radiogroup"]')
-              ).find((element) => element.getAttribute("aria-label") === label);
-              const radios =
-                group?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-              radios?.[nextIndex]?.focus();
-            });
-          }}
+          onKeyDown={(event) =>
+            moveSelection(event, items, index, onChange, true)
+          }
           className={cn(
             "ui-choice relative z-10 flex min-h-8 shrink-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors duration-150",
             item.id === value
@@ -686,19 +742,16 @@ export function SegmentedControl<T extends string | number>({
           {item.icon}
           {item.label}
           {item.count !== undefined && (
-            <span
-              className={cn(
-                "rounded-full px-1.5 text-xs tabular-nums",
+            <CountPill
+              count={item.count}
+              tone={
                 item.alert
                   ? "bg-danger/15 text-danger"
                   : item.id === value
                     ? "bg-primary/15 text-primary"
                     : "bg-surface text-muted"
-              )}
-            >
-              <span className="sr-only"> </span>
-              {item.count}
-            </span>
+              }
+            />
           )}
         </button>
       ))}
@@ -713,14 +766,17 @@ export function Disclosure({
   className,
   summaryClassName,
   lazy = false,
+  inline = false,
   open,
   onToggle,
   ...props
 }: React.ComponentPropsWithoutRef<"details"> & {
   label: React.ReactNode;
   summaryClassName?: string;
-  /** Mount the content only once the disclosure is first opened, then keep it (like LazyDetails). */
+  /** Mount the content only once the disclosure is first opened, then keep it. */
   lazy?: boolean;
+  /** A quiet row as wide as its label, with the arrow in front. */
+  inline?: boolean;
 }) {
   const [opened, setOpened] = React.useState(Boolean(open));
   return (
@@ -735,15 +791,26 @@ export function Disclosure({
     >
       <summary
         className={cn(
-          "flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md px-3 py-2 text-sm font-medium text-muted transition-colors duration-150 hover:text-foreground [&::-webkit-details-marker]:hidden",
+          "flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm text-muted transition-colors duration-150 hover:text-foreground [&::-webkit-details-marker]:hidden",
+          inline
+            ? "w-fit max-w-full px-2 hover:bg-surface-2"
+            : "justify-between px-3 font-medium",
           summaryClassName
         )}
       >
+        {inline && (
+          <ChevronRight
+            className="h-4 w-4 shrink-0 transition-transform duration-150 group-open/disclosure:rotate-90"
+            aria-hidden="true"
+          />
+        )}
         <span className="min-w-0 flex-1">{label}</span>
-        <ChevronDown
-          className="h-4 w-4 shrink-0 transition-transform duration-150 group-open/disclosure:rotate-180"
-          aria-hidden="true"
-        />
+        {!inline && (
+          <ChevronDown
+            className="h-4 w-4 shrink-0 transition-transform duration-150 group-open/disclosure:rotate-180"
+            aria-hidden="true"
+          />
+        )}
       </summary>
       {(!lazy || opened || open) && children}
     </details>
@@ -768,7 +835,6 @@ export function InlineConfirm({
   onKeep,
   onConfirm,
   className,
-  controlClassName,
 }: {
   label: string;
   children: React.ReactNode;
@@ -779,7 +845,6 @@ export function InlineConfirm({
   onKeep: () => void;
   onConfirm: () => void;
   className?: string;
-  controlClassName?: string;
 }) {
   const keepRef = React.useRef<HTMLButtonElement>(null);
   const groupRef = React.useRef<HTMLDivElement>(null);
@@ -822,19 +887,12 @@ export function InlineConfirm({
     >
       <p className="text-sm">{children}</p>
       <div className="flex flex-wrap gap-2">
-        <Button
-          ref={keepRef}
-          variant="outline"
-          size="sm"
-          className={controlClassName}
-          onClick={onKeep}
-        >
+        <Button ref={keepRef} variant="outline" size="sm" onClick={onKeep}>
           {keepLabel}
         </Button>
         <Button
           variant="danger"
           size="sm"
-          className={controlClassName}
           disabled={pending}
           onClick={onConfirm}
         >
@@ -891,21 +949,14 @@ export function PageHeader({
   title,
   subtitle,
   children,
-  className,
 }: {
   icon?: React.ReactNode;
   title: string;
   subtitle?: string;
   children?: React.ReactNode;
-  className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap sm:items-center",
-        className
-      )}
-    >
+    <div className="flex min-w-0 flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap sm:items-center">
       <div className="flex min-w-0 items-start gap-3 sm:items-center">
         {icon && (
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">

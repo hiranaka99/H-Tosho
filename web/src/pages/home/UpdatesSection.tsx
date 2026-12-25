@@ -58,9 +58,9 @@ export const UpdatesSection = React.memo(function UpdatesSection({
   const [page, setPage] = React.useState(1);
   const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const visible = React.useMemo(
-    () => items.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
-    [items, currentPage]
+  const visible = items.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
   );
   if (
     !items.length &&
@@ -126,7 +126,7 @@ export const UpdatesSection = React.memo(function UpdatesSection({
             type="button"
             onClick={onRefresh}
             disabled={refreshing || requesting}
-            className="font-medium underline underline-offset-4 disabled:opacity-50 max-lg:min-h-11 pointer-coarse:min-h-11"
+            className="font-medium underline underline-offset-4 disabled:opacity-50"
           >
             Retry
           </button>

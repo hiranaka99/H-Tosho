@@ -61,68 +61,26 @@ import { recommendationQuery } from "./lib/recommendationQuery";
 
 const DESKTOP_BREAKPOINT = "(min-width: 1024px)";
 
-function scheduleDeferred(
-  delayMs: number,
-  idleTimeoutMs: number | null,
-  onReady: () => void
-): () => void {
-  let cancelled = false;
-  let idleId: number | null = null;
-  const run = () => {
-    if (!cancelled) onReady();
-  };
-  const timer = window.setTimeout(() => {
-    if (
-      idleTimeoutMs !== null &&
-      typeof window.requestIdleCallback === "function"
-    ) {
-      idleId = window.requestIdleCallback(run, { timeout: idleTimeoutMs });
-    } else {
-      run();
-    }
-  }, delayMs);
-  return () => {
-    cancelled = true;
-    window.clearTimeout(timer);
-    if (idleId !== null && typeof window.cancelIdleCallback === "function") {
-      window.cancelIdleCallback(idleId);
-    }
-  };
-}
-
 /** Defer secondary chrome queries briefly so landing page data claims sockets first. */
 function useDeferredStartup(delayMs = 150): boolean {
   const [ready, setReady] = React.useState(false);
-  React.useEffect(
-    () => scheduleDeferred(delayMs, 400, () => setReady(true)),
-    [delayMs]
-  );
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setReady(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs]);
   return ready;
 }
 
 /**
  * Owns the single startup recommendation fetch without re-rendering App on settle.
- * Immediate on Discover, short defer on Home, idle-deferred elsewhere; stays
- * enabled once activated so failed initial loads never auto-retry.
+ * `enabled` never goes back to false, so failed initial loads never auto-retry.
  */
-function RecommendationLoader({ pathname }: { pathname: string }) {
-  const [deferredReady, setDeferredReady] = React.useState(false);
-  const isDiscover = pathname === "/downloader";
-  const isHome = pathname === "/";
-  const enabled = isDiscover || deferredReady;
-
-  React.useEffect(() => {
-    if (enabled) return undefined;
-    return scheduleDeferred(isHome ? 80 : 250, isHome ? null : 600, () =>
-      setDeferredReady(true)
-    );
-  }, [enabled, isHome]);
-
+function RecommendationLoader({ enabled }: { enabled: boolean }) {
   useQuery({ ...recommendationQuery, enabled });
   return null;
 }
 
-function LowConfidenceBadge({ enabled = true }: { enabled?: boolean }) {
+function LowConfidenceBadge({ enabled }: { enabled: boolean }) {
   const qc = useQueryClient();
   const { data } = useQuery({
     queryKey: queryKeys.lowConfidence(),
@@ -151,7 +109,7 @@ function LowConfidenceBadge({ enabled = true }: { enabled?: boolean }) {
 
 /** Quiet sidebar notice when a newer H-Tosho release is available. */
 function UpdateIndicator() {
-  // Load the update contract with idle work, after the landing queries.
+  // Load the update contract well after the landing queries.
   const enabled = useDeferredStartup(1500);
   const qc = useQueryClient();
   const { data } = useQuery({
@@ -185,7 +143,7 @@ function UpdateIndicator() {
 }
 
 /** Always-visible Kavita connection state — polled so a dead server is obvious from any page. */
-function KavitaIndicator({ enabled = true }: { enabled?: boolean }) {
+function KavitaIndicator({ enabled }: { enabled: boolean }) {
   const { data } = useQuery({
     queryKey: queryKeys.kavitaStatus(),
     queryFn: kavitaStatus,
@@ -369,17 +327,16 @@ const AppSidebar = React.memo(function AppSidebar({
     <aside
       ref={sidebarRef}
       id="app-navigation"
-      role={!isDesktop && navOpen ? "dialog" : undefined}
-      aria-modal={!isDesktop && navOpen ? true : undefined}
+      role={navOpen ? "dialog" : undefined}
+      aria-modal={navOpen ? true : undefined}
       aria-label="Navigation"
       onKeyDown={onNavKeyDown}
       onTransitionEnd={(event) => {
-        // A visibility transition interrupted by a media preference change can
-        // postpone focus. Recover once the drawer itself finishes opening.
+        // With reduced motion the links can still be hidden when the drawer
+        // opens, which drops the focus. Recover once it has finished opening.
         if (
           event.target !== event.currentTarget ||
           !navOpen ||
-          isDesktop ||
           event.currentTarget.contains(document.activeElement)
         )
           return;
@@ -575,11 +532,7 @@ export default function App() {
   }, [openRouteKey, location.key, isDesktop]);
 
   const closeNav = React.useCallback(() => setOpenRouteKey(null), []);
-  const toggleNav = React.useCallback(
-    () =>
-      setOpenRouteKey((prev) => (prev === location.key ? null : location.key)),
-    [location.key]
-  );
+  const toggleNav = () => setOpenRouteKey(navOpen ? null : location.key);
 
   const sidebarRef = React.useRef<HTMLElement>(null);
   const mainRef = React.useRef<HTMLElement>(null);
@@ -587,8 +540,8 @@ export default function App() {
 
   React.useLayoutEffect(() => {
     if (sidebarRef.current) sidebarRef.current.inert = !isDesktop && !navOpen;
-    if (mainRef.current) mainRef.current.inert = !isDesktop && navOpen;
-    if (!navOpen || isDesktop) return undefined;
+    if (mainRef.current) mainRef.current.inert = navOpen;
+    if (!navOpen) return undefined;
     // Focus after the drawer's visible styles have committed, including the
     // reduced-motion fade. Focusing a still-hidden link can silently fail.
     const trigger = navToggleRef.current;
@@ -614,7 +567,7 @@ export default function App() {
 
   const onNavKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLElement>) => {
-      if (isDesktop || !navOpen) return;
+      if (!navOpen) return;
       if (event.key === "Escape") {
         event.preventDefault();
         setOpenRouteKey(null);
@@ -636,7 +589,7 @@ export default function App() {
         }
       }
     },
-    [isDesktop, navOpen]
+    [navOpen]
   );
 
   return (
@@ -647,9 +600,13 @@ export default function App() {
       >
         Skip to content
       </a>
-      {galleries && <RecommendationLoader pathname={location.pathname} />}
+      {galleries && (
+        <RecommendationLoader
+          enabled={startupReady || location.pathname === "/downloader"}
+        />
+      )}
       <header
-        aria-hidden={navOpen && !isDesktop ? true : undefined}
+        aria-hidden={navOpen ? true : undefined}
         className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3 pt-[env(safe-area-inset-top)] sm:px-4 lg:hidden"
       >
         <Button

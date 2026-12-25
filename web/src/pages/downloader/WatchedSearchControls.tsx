@@ -1,4 +1,4 @@
-import { useDownloaderTransitions } from "./motion";
+import { useListMotion } from "../../lib/listMotion";
 import { Cover } from "../../components/Cover";
 import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { WatchedReveal } from "../../components/WatchedMotion";
@@ -401,7 +401,7 @@ const WatchRow = React.memo(function WatchRow({
         </div>
       )}
       {w.lastResults.length > 0 && (
-        <WatchedReveal id={`watched-results-${w.id}`} open={expanded} lazy>
+        <WatchedReveal id={`watched-results-${w.id}`} open={expanded}>
           {() => (
             <div className="mt-2 flex flex-col gap-1.5 border-t border-border pt-2">
               {w.lastFindsAt && (
@@ -487,9 +487,9 @@ export function WatchedTab({
   const [removing, setRemoving] = React.useState(false);
   const intervalId = React.useId();
   const [rows] = React.useState(createWatchRows);
-  const onWatchAdded = React.useCallback(() => {
+  const onWatchAdded = () => {
     void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
-  }, [qc]);
+  };
 
   async function remove(target: WatchedSearch): Promise<boolean> {
     setRemoving(true);
@@ -652,7 +652,7 @@ export function WatchedTab({
     </div>
   );
 
-  const watchMotionRef = useDownloaderTransitions(
+  const watchMotionRef = useListMotion(
     (watches ?? []).map((watch) => watch.id).join(","),
     "[data-watched-search-id]"
   );
@@ -750,12 +750,10 @@ export function WatchedManagerDrawer({
   open,
   onOpenChange,
   onOpenSearch,
-  returnFocusTo,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenSearch: (source: DoujinSource, query: string) => void;
-  returnFocusTo?: React.RefObject<HTMLElement | null>;
 }) {
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   return (
@@ -767,12 +765,6 @@ export function WatchedManagerDrawer({
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           titleRef.current?.focus();
-        }}
-        onCloseAutoFocus={(event) => {
-          if (returnFocusTo?.current?.isConnected) {
-            event.preventDefault();
-            returnFocusTo.current.focus();
-          }
         }}
         onEscapeKeyDown={(event) => {
           if (

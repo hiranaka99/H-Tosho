@@ -1,5 +1,19 @@
 import { expect, type Page } from "@playwright/test";
 
+const shell = (page: Page) => ({
+  toggle: page.getByRole("button", { name: "Open navigation", exact: true }),
+  menu: page.getByRole("navigation", { name: "Primary navigation" }),
+});
+
+/** Open the drawer at phone width; wider layouts always show the menu. */
+export async function openNavigation(page: Page): Promise<void> {
+  const { toggle, menu } = shell(page);
+  // isVisible() does not wait: right after a reload the shell may not have
+  // rendered yet, which would read a mobile layout as desktop.
+  await expect(toggle.or(menu).filter({ visible: true }).first()).toBeVisible();
+  if (await toggle.isVisible()) await toggle.click();
+}
+
 /**
  * Follow a Primary navigation link, through the drawer at phone width, without
  * reloading the app. Set `blocked` when the page is expected to refuse to leave.
@@ -9,15 +23,9 @@ export async function navigate(
   name: string,
   blocked = false
 ): Promise<void> {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  const link = page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name, exact: true });
-  // isVisible() does not wait: right after a reload the shell may not have
-  // rendered yet, which would read a mobile layout as desktop.
+  const { toggle, menu } = shell(page);
+  const link = menu.getByRole("link", { name, exact: true });
+  // Wait for the shell first, as in openNavigation.
   await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
   const mobile = await toggle.isVisible();
   let target: string | null = null;

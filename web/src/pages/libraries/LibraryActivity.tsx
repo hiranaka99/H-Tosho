@@ -248,11 +248,7 @@ export const LibraryActivity = React.memo(function LibraryActivity({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {outcome && outcome.review > 0 && (
-          <Button
-            size="sm"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11"
-            onClick={() => onShowFilter("review")}
-          >
+          <Button size="sm" onClick={() => onShowFilter("review")}>
             Review {outcome.review}
           </Button>
         )}
@@ -260,18 +256,12 @@ export const LibraryActivity = React.memo(function LibraryActivity({
           <Button
             size="sm"
             variant="outline"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11"
             onClick={() => onShowFilter("failed")}
           >
             Show {outcome.failed} failed
           </Button>
         )}
-        <Button
-          asChild
-          size="sm"
-          variant="outline"
-          className="max-lg:min-h-11 pointer-coarse:min-h-11"
-        >
+        <Button asChild size="sm" variant="outline">
           <Link
             to={
               activeCount > 1

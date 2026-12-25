@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import {
   reviewVolumeCovers,
   type VolumeCoverReviewEntry,
@@ -8,9 +8,8 @@ import {
 import type { VolumeCover } from "../../../server/src/providers/types";
 import { volumeCovers } from "../lib/api/series";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
-import { cn } from "../lib/utils";
-import { LazyDetails } from "./LazyDetails";
-import { Badge, Button, Pager, Spinner } from "./ui";
+import { Cover } from "./Cover";
+import { Badge, Button, Disclosure, Loading, Pager } from "./ui";
 
 const VOLUME_COVER_PAGE_SIZE = 20;
 
@@ -41,51 +40,7 @@ function volumeCoverSummary(
   return parts.filter(Boolean).join(" · ");
 }
 
-/** Small volume cover; tap to enlarge, like the series covers above it. */
-function VolumeThumb({
-  src,
-  alt,
-  empty,
-  onZoom,
-}: {
-  src: string | null;
-  alt: string;
-  /** Shown instead of an image when there is none to load. */
-  empty: string;
-  onZoom: (src: string, alt: string) => void;
-}) {
-  // Remember which URL failed, so a new cover gets its own chance to load.
-  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  const size = "aspect-[2/3] h-32 sm:h-36";
-  if (!src || failedSrc === src)
-    return (
-      <span
-        className={cn(
-          size,
-          "flex items-center justify-center rounded bg-surface-2 px-1 text-center text-xs text-muted"
-        )}
-      >
-        {empty}
-      </span>
-    );
-  return (
-    <button
-      type="button"
-      aria-label={`Enlarge ${alt}`}
-      onClick={() => onZoom(src, alt)}
-      className="shrink-0 cursor-zoom-in rounded transition-opacity hover:opacity-90"
-    >
-      <img
-        src={src}
-        alt={alt}
-        loading="lazy"
-        decoding="async"
-        onError={() => setFailedSrc(src)}
-        className={cn(size, "rounded object-cover")}
-      />
-    </button>
-  );
-}
+const volumeCover = "aspect-[2/3] h-32 rounded sm:h-36";
 
 function VolumeCoverPair({
   entry,
@@ -114,10 +69,11 @@ function VolumeCoverPair({
       </div>
       <div className="flex items-start gap-2">
         <figure className="m-0 flex flex-col gap-1">
-          <VolumeThumb
-            src={currentCoverSrc}
-            alt={`${label} current cover`}
-            empty={entry.volumeId === null ? "Not in Kavita" : "No cover"}
+          <Cover
+            url={currentCoverSrc}
+            title={`${label} current cover`}
+            className={volumeCover}
+            fallback={entry.volumeId === null ? "Not in Kavita" : "No cover"}
             onZoom={onZoom}
           />
           <figcaption className="text-xs text-muted">Current</figcaption>
@@ -127,10 +83,11 @@ function VolumeCoverPair({
           className="mt-14 h-4 w-4 shrink-0 text-muted sm:mt-16"
         />
         <figure className="m-0 flex flex-col gap-1">
-          <VolumeThumb
-            src={entry.proposedUrl}
-            alt={`${label} proposed cover`}
-            empty="No cover"
+          <Cover
+            url={entry.proposedUrl}
+            title={`${label} proposed cover`}
+            className={volumeCover}
+            fallback="No cover"
             onZoom={onZoom}
           />
           <figcaption className="text-xs text-muted">
@@ -245,11 +202,7 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
           </p>
         )}
       </div>
-      {current.isPending && (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted">
-          <Spinner /> Loading Kavita’s volumes…
-        </p>
-      )}
+      {current.isPending && <Loading>Loading Kavita’s volumes…</Loading>}
       {current.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 text-sm text-muted">
@@ -276,18 +229,13 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
         />
       )}
       {rest.length > 0 && (
-        <LazyDetails
-          className="group/volumes min-w-0"
-          summary={
-            <summary className="flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-2 py-2 text-sm text-muted hover:bg-surface-2 hover:text-foreground sm:min-h-9 [&::-webkit-details-marker]:hidden">
-              <ChevronRight
-                aria-hidden="true"
-                className="h-4 w-4 shrink-0 group-open/volumes:rotate-90"
-              />
-              {compared
-                ? plural(rest.length, "unchanged volume cover")
-                : `Show ${plural(rest.length, "volume cover")}`}
-            </summary>
+        <Disclosure
+          inline
+          lazy
+          label={
+            compared
+              ? plural(rest.length, "unchanged volume cover")
+              : `Show ${plural(rest.length, "volume cover")}`
           }
         >
           <div className="mt-2">
@@ -298,7 +246,7 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
               onZoom={onZoom}
             />
           </div>
-        </LazyDetails>
+        </Disclosure>
       )}
     </section>
   );

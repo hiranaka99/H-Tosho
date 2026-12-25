@@ -23,7 +23,6 @@ import {
   downloadNeedsAttention,
   isSettled,
   isWorking,
-  type DownloadAction,
 } from "../../../server/src/contracts/downloads";
 import {
   DOWNLOAD_PHASE_LOOK,
@@ -34,7 +33,7 @@ import {
   working,
 } from "../lib/downloadPhase";
 import { formatBytes, formatSpeed } from "../lib/format";
-import { jobLabel } from "../lib/utils";
+import { cn, jobLabel } from "../lib/utils";
 import { needsAttention } from "../../../server/src/contracts/jobAttention";
 import { ProgressBar } from "./ui";
 import { queryKeys } from "../lib/queryKeys";
@@ -95,34 +94,35 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
           </button>
         )}
       </div>
-      {running &&
-        (job.progressTotal > 0 ? (
-          <>
-            <ProgressBar
-              value={job.progressCurrent}
-              max={job.progressTotal}
-              className="h-1.5"
-            />
-            <span className="text-xs leading-none text-muted">
-              {job.progressCurrent}/{job.progressTotal}
-            </span>
-          </>
-        ) : (
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
-            <div className="animate-indeterminate h-full w-1/3 rounded-full bg-primary" />
-          </div>
-        ))}
+      {running && (
+        <ProgressBar
+          value={job.progressCurrent}
+          max={job.progressTotal}
+          className="h-1.5"
+        />
+      )}
+      {running && job.progressTotal > 0 && (
+        <span className="text-xs leading-none text-muted">
+          {job.progressCurrent}/{job.progressTotal}
+        </span>
+      )}
     </div>
   );
 });
 
+const DOWNLOAD_CONTROLS = [
+  { op: "pause", verb: "Pause", Icon: Pause, hover: "hover:text-foreground" },
+  { op: "resume", verb: "Resume", Icon: Play, hover: "hover:text-foreground" },
+  { op: "cancel", verb: "Cancel", Icon: XCircle, hover: "hover:text-danger" },
+] as const;
+
 const DownloadRow = React.memo(function DownloadRow({
   task,
-  onAction,
 }: {
   task: DownloadTask;
-  onAction: (op: Exclude<DownloadAction, "retry">, id: number) => void;
 }) {
+  const send = useDownloadActions();
+  const name = task.title ?? `Gallery ${task.galleryId}`;
   const phase = task.state.type;
   const actions = downloadActions(phase);
   const counted = pagesDownloaded(task);
@@ -134,37 +134,24 @@ const DownloadRow = React.memo(function DownloadRow({
           className="min-w-0 flex-1 truncate text-xs"
           title={task.title ?? ""}
         >
-          {task.title ?? `Gallery ${task.galleryId}`}
+          {name}
         </span>
-        {actions.pause && (
-          <button
-            type="button"
-            onClick={() => onAction("pause", task.id)}
-            aria-label={`Pause ${task.title ?? `Gallery ${task.galleryId}`}`}
-            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
-          >
-            <Pause className="h-3.5 w-3.5" />
-          </button>
-        )}
-        {actions.resume && (
-          <button
-            type="button"
-            onClick={() => onAction("resume", task.id)}
-            aria-label={`Resume ${task.title ?? `Gallery ${task.galleryId}`}`}
-            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
-          >
-            <Play className="h-3.5 w-3.5" />
-          </button>
-        )}
-        {actions.cancel && (
-          <button
-            type="button"
-            onClick={() => onAction("cancel", task.id)}
-            aria-label={`Cancel ${task.title ?? `Gallery ${task.galleryId}`}`}
-            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger"
-          >
-            <XCircle className="h-3.5 w-3.5" />
-          </button>
+        {DOWNLOAD_CONTROLS.map(
+          ({ op, verb, Icon, hover }) =>
+            actions[op] && (
+              <button
+                key={op}
+                type="button"
+                onClick={() => send[op](task.id)}
+                aria-label={`${verb} ${name}`}
+                className={cn(
+                  "ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2",
+                  hover
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            )
         )}
       </div>
       {isWorking(phase) && (
@@ -225,27 +212,36 @@ const NO_DOWNLOAD_COUNTS = { shown: 0, downloading: false, failed: 0 };
 /** The live progress rows: the only part that re-renders on download ticks. */
 function SidebarDownloadRows() {
   const { tasks } = useDownloadTasks();
-  const { pause, resume, cancel } = useDownloadActions();
-  const shownTasks = React.useMemo(
-    () => tasks.filter(isShownTask).slice(0, 6),
-    [tasks]
-  );
-  const onTaskAction = React.useCallback(
-    (op: Exclude<DownloadAction, "retry">, id: number) => {
-      if (op === "pause") pause(id);
-      else if (op === "resume") resume(id);
-      else cancel(id);
-    },
-    [pause, resume, cancel]
-  );
+  const shownTasks = tasks.filter(isShownTask).slice(0, 6);
   return (
     <>
       {shownTasks.map((task) => (
-        <DownloadRow key={task.id} task={task} onAction={onTaskAction} />
+        <DownloadRow key={task.id} task={task} />
       ))}
     </>
   );
 }
+
+function Shortcut({
+  to,
+  ...props
+}: { to: string } & React.ComponentProps<"button">) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const warm = () => prefetchRoute(to, qc);
+  return (
+    <button
+      type="button"
+      onPointerEnter={warm}
+      onFocus={warm}
+      onClick={() => void navigate(to)}
+      {...props}
+    />
+  );
+}
+
+const SHORTCUT_CLASS =
+  "flex items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium hover:bg-surface-2";
 
 /**
  * Sidebar footer summary of active background Tasks and download controls.
@@ -259,8 +255,6 @@ export function SidebarStatus({
   live?: boolean;
   showDownloads?: boolean;
 }) {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
   const { activeJobs, attentionCount } =
     useQuery({
       queryKey: queryKeys.jobs(),
@@ -283,47 +277,28 @@ export function SidebarStatus({
     <div className="flex max-h-1/2 min-h-0 flex-col gap-3 overflow-y-auto border-t border-border p-3">
       <nav aria-label="Activity shortcuts" className="flex flex-col gap-1">
         {activeJobs.length > 0 && (
-          <button
-            type="button"
-            onPointerEnter={() => prefetchRoute("/jobs?filter=active", qc)}
-            onFocus={() => prefetchRoute("/jobs?filter=active", qc)}
-            onClick={() => {
-              void navigate("/jobs?filter=active");
-            }}
-            className="flex items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium text-primary hover:bg-surface-2"
+          <Shortcut
+            to="/jobs?filter=active"
+            className={`${SHORTCUT_CLASS} text-primary`}
           >
             Active tasks · {activeJobs.length}
-          </button>
+          </Shortcut>
         )}
         {attentionCount > 0 && (
-          <button
-            type="button"
-            onPointerEnter={() => prefetchRoute("/jobs?filter=failed", qc)}
-            onFocus={() => prefetchRoute("/jobs?filter=failed", qc)}
-            onClick={() => {
-              void navigate("/jobs?filter=failed");
-            }}
-            className="flex items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium text-danger hover:bg-surface-2"
+          <Shortcut
+            to="/jobs?filter=failed"
+            className={`${SHORTCUT_CLASS} text-danger`}
           >
             Needs attention · {attentionCount}
-          </button>
+          </Shortcut>
         )}
         {downloads.failed > 0 && (
-          <button
-            type="button"
-            onPointerEnter={() =>
-              prefetchRoute("/downloader?tab=downloads&status=failed", qc)
-            }
-            onFocus={() =>
-              prefetchRoute("/downloader?tab=downloads&status=failed", qc)
-            }
-            onClick={() => {
-              void navigate("/downloader?tab=downloads&status=failed");
-            }}
-            className="flex items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium text-danger hover:bg-surface-2"
+          <Shortcut
+            to="/downloader?tab=downloads&status=failed"
+            className={`${SHORTCUT_CLASS} text-danger`}
           >
             Failed downloads · {downloads.failed}
-          </button>
+          </Shortcut>
         )}
       </nav>
       {activeJobs.length > 0 && (
@@ -338,17 +313,8 @@ export function SidebarStatus({
       )}
       {downloads.shown > 0 && (
         <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            onPointerEnter={() =>
-              prefetchRoute("/downloader?tab=downloads&status=active", qc)
-            }
-            onFocus={() =>
-              prefetchRoute("/downloader?tab=downloads&status=active", qc)
-            }
-            onClick={() => {
-              void navigate("/downloader?tab=downloads&status=active");
-            }}
+          <Shortcut
+            to="/downloader?tab=downloads&status=active"
             title="Open active downloads"
             className="group flex items-center gap-1.5 text-left"
           >
@@ -360,7 +326,7 @@ export function SidebarStatus({
             <span className="min-w-0 flex-1 truncate text-xs font-medium uppercase tracking-wide text-muted group-hover:text-foreground">
               Downloads{downloads.shown > 1 ? ` · ${downloads.shown}` : ""}
             </span>
-          </button>
+          </Shortcut>
           {live && <SidebarDownloadRows />}
         </div>
       )}

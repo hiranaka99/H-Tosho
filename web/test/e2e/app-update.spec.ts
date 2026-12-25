@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
 import { expectNoSidewaysScroll } from "./overflow";
+import { openNavigation } from "./navigation";
 
 async function signIn(page: Page) {
   await page.route("**/api/recommendations", (route) =>
@@ -58,11 +59,7 @@ test("Docker installs show an update notice with a command to copy", async ({
 
   await signIn(page);
 
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  if (await toggle.isVisible()) await toggle.click();
+  await openNavigation(page);
   const sidebarNotice = page.getByRole("link", {
     name: /Update available · v4\.3\.0/,
   });

@@ -60,7 +60,7 @@ import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { lazyDialog, lazyPart } from "../lib/lazyPart";
 const MergeIntoSeriesDialog = lazyDialog(
   () =>
-    import("../components/MergeIntoSeriesDialog").then((m) => ({
+    import("./downloader/MergeIntoSeriesDialog").then((m) => ({
       default: m.MergeIntoSeriesDialog,
     })),
   (props) => props.onClose
@@ -138,7 +138,7 @@ const MergeDownloadDialog = lazyDialog(
     })),
   (props) => props.onClose
 );
-import { useDownloaderTransitions } from "./downloader/motion";
+import { useListMotion } from "../lib/listMotion";
 import {
   canWatchDoujinSource,
   offeredSort,
@@ -253,17 +253,6 @@ export function Downloader() {
     [navigationType, followingEntry]
   );
   const [initialState] = React.useState(readDownloaderState);
-  const initialSearches = React.useMemo(() => {
-    const previousSource = initialState.source ?? "hitomi";
-    return {
-      [previousSource]: {
-        query: initialState.query ?? "",
-        searchKey: initialState.searchKey ?? null,
-        sort: initialState.sort ?? "default",
-      },
-      ...initialState.searches,
-    };
-  }, [initialState]);
   const linkedSource = searchParams.get("source");
   const linkedScope =
     linkedSource === "all" || isDoujinSource(linkedSource)
@@ -313,7 +302,7 @@ export function Downloader() {
     gallerySearchReducer,
     undefined,
     () => {
-      const saved = initialSearches[initialSource];
+      const saved = initialState.searches?.[initialSource];
       return {
         source: initialSource,
         query: nativeLinkedQuery ?? saved?.query ?? "",
@@ -343,8 +332,9 @@ export function Downloader() {
     (next: DoujinSort) => dispatchSearch({ type: "sort", sort: next }),
     []
   );
-  const searches =
-    React.useRef<DownloaderStateCache["searches"]>(initialSearches);
+  const searches = React.useRef<DownloaderStateCache["searches"]>(
+    initialState.searches
+  );
   const [translationNotice, setTranslationNotice] =
     React.useState<TranslationNotice | null>(
       linkedQuery === null ? (initialState.translationNotice ?? null) : null
@@ -372,30 +362,29 @@ export function Downloader() {
     },
     [rememberSearch, sort]
   );
-  const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
-    null
+  // The gallery in the detail dialog, with its edition group in All sources.
+  const [open, setOpen] = React.useState<{
+    item: DoujinSearchResult;
+    entry?: UnifiedSearchEntry;
+  } | null>(null);
+  const openGallery = React.useCallback(
+    (item: DoujinSearchResult) => setOpen({ item }),
+    []
   );
-
-  // Unified search (all sources at once). State is isolated from native
-  // per-source searches and only runs while its tab is visible.
-  const [unifiedSelectedEntry, setUnifiedSelectedEntry] =
-    React.useState<UnifiedSearchEntry | null>(null);
-  const [unifiedVariantKey, setUnifiedVariantKey] = React.useState<
-    string | null
-  >(null);
 
   // Multi-select mode for merged downloads (mirrors the Libraries page). One
   // selection, keyed `${source}:${galleryId}`, serves every scope and tab and
   // survives new searches, so a shortlist can be built across several queries.
   // Click order defines chapter numbering for merges.
   const [selectMode, setSelectMode] = React.useState(false);
-  const [mergeOpen, setMergeOpen] = React.useState(false);
+  const [merge, setMerge] = React.useState<{
+    items: DoujinSearchResult[];
+    result: MergeDownloadResult | null;
+  } | null>(null);
   const [mergePending, setMergePending] = React.useState(false);
-  const mergePendingRef = React.useRef(false);
-  const [mergeItems, setMergeItems] = React.useState<DoujinSearchResult[]>([]);
-  const [mergeResult, setMergeResult] =
-    React.useState<MergeDownloadResult | null>(null);
-  const [mergeIntoOpen, setMergeIntoOpen] = React.useState(false);
+  const [mergeIntoItems, setMergeIntoItems] = React.useState<
+    DoujinSearchResult[] | null
+  >(null);
 
   const {
     setup,
@@ -403,7 +392,7 @@ export function Downloader() {
     duplicateDialog,
     ensureDownloadReady,
     pendingKeys,
-    doStartDownload,
+    startOne,
     downloadEach,
   } = useGalleryDownload();
   const downloadStatus = setup.status;
@@ -475,8 +464,7 @@ export function Downloader() {
     // oxlint-disable-next-line react/set-state-in-effect -- a new route query also starts a request or updates the translation refs
     setAppliedDeepLink(deepLink);
     if (linkedQuery === null) return;
-    setSelected(null);
-    setUnifiedSelectedEntry(null);
+    setOpen(null);
     const nextScope = linkedScope ?? source;
     setScope(nextScope);
     if (nextScope === "all") {
@@ -664,13 +652,8 @@ export function Downloader() {
 
   const selection = useGallerySelection();
   const watchedFeed = useWatchedFeed(tab, selection.remove);
-  const {
-    galleryFeed,
-    feedItems,
-    knownDiscoveries,
-    feedPageItems,
-    reviewDiscoveries,
-  } = watchedFeed;
+  const { galleryFeed, feedItems, knownDiscoveries, reviewDiscoveries } =
+    watchedFeed;
   const selectionView = React.useMemo(
     () =>
       resolveGallerySelection(
@@ -714,9 +697,6 @@ export function Downloader() {
       };
       writeDownloaderState({
         source,
-        query,
-        searchKey,
-        sort,
         page,
         searches: searches.current,
         translationNotice,
@@ -725,24 +705,6 @@ export function Downloader() {
     return () => window.clearTimeout(t);
   }, [source, query, searchKey, sort, page, translationNotice]);
 
-  const openMergedDownload = React.useCallback(
-    (items: DoujinSearchResult[]) => {
-      if (!items.length) return;
-      // Snapshot click order so successful requests never shift remaining chapters.
-      setMergeItems(items);
-      setMergeResult(null);
-      setMergeOpen(true);
-    },
-    []
-  );
-  const [mergeIntoItems, setMergeIntoItems] = React.useState<
-    DoujinSearchResult[] | null
-  >(null);
-  const openMergeInto = React.useCallback((items: DoujinSearchResult[]) => {
-    if (!items.length) return;
-    setMergeIntoItems(items);
-    setMergeIntoOpen(true);
-  }, []);
   const clearSelection = selection.clear;
   const toggleSelectMode = React.useCallback(
     () => setSelectMode((current) => !current),
@@ -752,12 +714,6 @@ export function Downloader() {
     clearSelection();
     setSelectMode(false);
   }, [clearSelection]);
-  const handleStartDownload = React.useCallback(
-    (item: DoujinSearchResult) => {
-      void doStartDownload(item);
-    },
-    [doStartDownload]
-  );
 
   // ---------------- unified search selection ----------------
   // An edition group is selected when any of its variants is; selecting it
@@ -778,18 +734,11 @@ export function Downloader() {
       ),
     [unified.entries, selection.keys]
   );
-  const openUnifiedEntry = React.useCallback((entry: UnifiedSearchEntry) => {
-    setUnifiedSelectedEntry(entry);
-    setUnifiedVariantKey(`${entry.primary.source}:${entry.primary.galleryId}`);
-    setSelected(null);
-  }, []);
-  const unifiedCommittedRef = React.useRef(unified.committed);
-  React.useEffect(() => {
-    if (unifiedCommittedRef.current === unified.committed) return;
-    unifiedCommittedRef.current = unified.committed;
-    setUnifiedSelectedEntry(null);
-    setUnifiedVariantKey(null);
-  }, [unified.committed]);
+  const openUnifiedEntry = React.useCallback(
+    (entry: UnifiedSearchEntry) =>
+      setOpen({ item: editionFor(entry).primary, entry }),
+    []
+  );
   const showSelection =
     (tab === "search" || tab === "recommend" || tab === "watched") &&
     (selectMode || selectedGalleries.size > 0);
@@ -805,7 +754,7 @@ export function Downloader() {
           : tab === "recommend"
             ? visibleRecs
             : tab === "watched"
-              ? feedPageItems
+              ? feedItems
               : EMPTY_GALLERIES,
     [
       searchAll,
@@ -814,7 +763,7 @@ export function Downloader() {
       tab,
       pageItems,
       visibleRecs,
-      feedPageItems,
+      feedItems,
     ]
   );
   // Stable handlers + a memoized actions object keep the (memoized) selection
@@ -828,10 +777,11 @@ export function Downloader() {
     selection.addMany(pageSelectable)
   );
   const mergeSelected = useStableCallback(() =>
-    openMergedDownload(selectedItems)
+    // Snapshot click order so successful requests never shift remaining chapters.
+    setMerge({ items: selectedItems, result: null })
   );
   const mergeSelectedInto = useStableCallback(() =>
-    openMergeInto(selectedItems)
+    setMergeIntoItems(selectedItems)
   );
   const hasPageSelectable = pageSelectable.length > 0;
   const allPageSelected = searchAll
@@ -902,26 +852,25 @@ export function Downloader() {
   /** Queue only unfinished entries, keeping failed items and all merge inputs. */
   async function doMergedDownload(folder: string, numbers: (number | null)[]) {
     if (
-      mergePendingRef.current ||
+      mergePending ||
+      !merge ||
       !ensureDownloadReady() ||
       setup.format !== "cbz"
     )
       return;
-    if (!mergeItems.length) return;
-    mergePendingRef.current = true;
     setMergePending(true);
-    const queuedKeys = [...(mergeResult?.queuedKeys ?? [])];
-    const skippedKeys = [...(mergeResult?.skippedKeys ?? [])];
+    const queuedKeys = [...(merge.result?.queuedKeys ?? [])];
+    const skippedKeys = [...(merge.result?.skippedKeys ?? [])];
     const settled = new Set([...queuedKeys, ...skippedKeys]);
     const failures: MergeDownloadResult["failures"] = [];
     try {
       const approved = await checkDuplicates(
-        mergeItems.filter(
+        merge.items.filter(
           (item) => !settled.has(`${item.source}:${item.galleryId}`)
         )
       );
       if (approved === null) return;
-      const items = mergeItems.flatMap((item, i) => {
+      const items = merge.items.flatMap((item, i) => {
         const key = `${item.source}:${item.galleryId}`;
         return settled.has(key)
           ? []
@@ -958,11 +907,17 @@ export function Downloader() {
               .message,
           });
       }
-      setMergeResult({ queuedKeys, skippedKeys, failures });
+      setMerge(
+        (current) =>
+          current && {
+            ...current,
+            result: { queuedKeys, skippedKeys, failures },
+          }
+      );
       selection.remove(settled);
       if (!failures.length) {
         setSelectMode(false);
-        setMergeOpen(false);
+        setMerge(null);
         toast({
           tone: queuedKeys.length ? "success" : "info",
           title: queuedKeys.length
@@ -978,7 +933,6 @@ export function Downloader() {
         description: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      mergePendingRef.current = false;
       setMergePending(false);
     }
   }
@@ -998,11 +952,10 @@ export function Downloader() {
       if (nextScope === "all") {
         // A shared filter from an All-sources result keeps searching every source.
         startUnifiedSearch(trimmed);
-        setUnifiedSelectedEntry(null);
       } else replaceNativeSearch(nextScope, trimmed);
       setScope(nextScope);
       setTab("search");
-      setSelected(null);
+      setOpen(null);
     }
   );
 
@@ -1068,10 +1021,10 @@ export function Downloader() {
           : tab === "recommend"
             ? visibleRecs
             : tab === "watched"
-              ? feedPageItems
+              ? feedItems
               : EMPTY_GALLERIES
       ).filter((item) => !item.detailsPending),
-    [searchAll, unified.entries, tab, pageItems, visibleRecs, feedPageItems]
+    [searchAll, unified.entries, tab, pageItems, visibleRecs, feedItems]
   );
   // A gallery is checked once its artists and tags are known: the verdict is kept.
   // Incremental per-gallery check: cached galleries (including 0-match results) skip network calls within TTL.
@@ -1133,7 +1086,7 @@ export function Downloader() {
       : tab === "recommend"
         ? visibleRecs
         : tab === "watched"
-          ? feedPageItems
+          ? feedItems
           : EMPTY_GALLERIES;
   const motionEntries = searchAll ? unified.entries : null;
   const galleryMotionKey = React.useMemo(
@@ -1143,7 +1096,7 @@ export function Downloader() {
   );
   // Download rows animate in their own queue; a tab or scope switch is the
   // tab panel's to animate, and streamed cards only append.
-  const galleryMotionRef = useDownloaderTransitions(
+  const galleryMotionRef = useListMotion(
     galleryMotionKey,
     "[data-gallery-motion-id], [data-gallery-shortlist-id]",
     {
@@ -1168,21 +1121,14 @@ export function Downloader() {
     !canWatchDoujinSource(source) || !watchedQuery
       ? []
       : [{ source, query: watchedQuery }];
-  const unifiedWatchTargets = React.useMemo(
-    () =>
-      unified.providers.flatMap((p) =>
-        p.watchQuery ? [{ source: p.source, query: p.watchQuery }] : []
-      ),
-    [unified.providers]
+  const unifiedWatchTargets = unified.providers.flatMap((p) =>
+    p.watchQuery ? [{ source: p.source, query: p.watchQuery }] : []
   );
-  const unifiedWatching = React.useMemo(
-    () =>
-      unifiedWatchTargets.length > 0 &&
-      unifiedWatchTargets.every((t) =>
-        (watches ?? []).some((w) => sameWatch(w, t))
-      ),
-    [unifiedWatchTargets, watches]
-  );
+  const unifiedWatching =
+    unifiedWatchTargets.length > 0 &&
+    unifiedWatchTargets.every((t) =>
+      (watches ?? []).some((w) => sameWatch(w, t))
+    );
   const unifiedWatchNames = unifiedWatchTargets
     .map((t) => SOURCE_LABELS[t.source])
     .join(" and ");
@@ -1259,52 +1205,33 @@ export function Downloader() {
   const openWatchedSearch = useStableCallback((src: DoujinSource, q: string) =>
     searchTagFragment(q, src)
   );
-  const edition = unifiedSelectedEntry && editionFor(unifiedSelectedEntry);
-  const detail = edition
-    ? (edition.byKey.get(unifiedVariantKey ?? "") ?? edition.first)
-    : selected;
+  const edition = open?.entry && editionFor(open.entry);
+  const detail = open?.item;
   const detailKey = detail && galleryKey(detail);
-  const closeDetail = React.useCallback(() => {
-    setSelected(null);
-    setUnifiedSelectedEntry(null);
-  }, []);
+  const closeDetail = React.useCallback(() => setOpen(null), []);
   const downloadDetail = useStableCallback(() => {
-    if (detail) handleStartDownload(detail);
+    if (detail) startOne(detail);
   });
   const selectVariant = useStableCallback((item: DoujinSearchResult) => {
     if (!edition) return;
-    setUnifiedVariantKey(galleryKey(item));
+    setOpen({ item, entry: open?.entry });
     selection.replaceGroup(edition.keys, item);
   });
 
   // Every gallery grid tab shares the page's downloads, ownership and selection.
-  const galleryGrid = React.useMemo<GalleryGridProps>(
-    () => ({
-      onOpen: setSelected,
-      onDownload: handleStartDownload,
-      downloadStatus,
-      startingKeys: pendingKeys,
-      ownershipFor,
-      selectMode,
-      onToggleSelectMode: toggleSelectMode,
-      selectedKeys: selectedGalleries,
-      onToggleSelect: toggleGallerySelect,
-      selectionActions,
-      showSelection,
-    }),
-    [
-      handleStartDownload,
-      downloadStatus,
-      pendingKeys,
-      ownershipFor,
-      selectMode,
-      toggleSelectMode,
-      selectedGalleries,
-      toggleGallerySelect,
-      selectionActions,
-      showSelection,
-    ]
-  );
+  const galleryGrid: GalleryGridProps = {
+    onOpen: openGallery,
+    onDownload: startOne,
+    downloadStatus,
+    startingKeys: pendingKeys,
+    ownershipFor,
+    selectMode,
+    onToggleSelectMode: toggleSelectMode,
+    selectedKeys: selectedGalleries,
+    onToggleSelect: toggleGallerySelect,
+    selectionActions,
+    showSelection,
+  };
 
   return (
     <div
@@ -1351,7 +1278,7 @@ export function Downloader() {
                 scopeControl={searchInControl}
                 watchControl={watchControl}
                 onOpenEntry={openUnifiedEntry}
-                onDownload={handleStartDownload}
+                onDownload={startOne}
                 downloadStatus={downloadStatus}
                 startingKeys={pendingKeys}
                 ownershipFor={unifiedOwnership}
@@ -1413,8 +1340,8 @@ export function Downloader() {
         )}
         {tab === "better-editions" && (
           <BetterEditionsTab
-            onOpen={setSelected}
-            onDownload={handleStartDownload}
+            onOpen={openGallery}
+            onDownload={startOne}
             downloadSetup={downloadStatus}
             pendingKeys={pendingKeys}
           />
@@ -1430,27 +1357,27 @@ export function Downloader() {
         {/* Each lazy modal suspends alone, so loading one never blanks the tab behind it. */}
         {/* Merged download confirm — reachable from both results grids */}
         <React.Suspense fallback={null}>
-          {mergeOpen && mergeItems.length > 0 && (
+          {merge && (
             <MergeDownloadDialog
-              items={mergeItems}
-              defaultFolder={folderNameFrom(mergeItems[0].title ?? "")}
-              onClose={() => setMergeOpen(false)}
+              items={merge.items}
+              defaultFolder={folderNameFrom(merge.items[0].title ?? "")}
+              onClose={() => setMerge(null)}
               onConfirm={(folder, numbers) =>
                 void doMergedDownload(folder, numbers)
               }
               setup={setup}
               pending={mergePending}
-              result={mergeResult}
+              result={merge.result}
             />
           )}
         </React.Suspense>
 
         {/* Merge selected galleries into an existing Kavita series */}
         <React.Suspense fallback={null}>
-          {mergeIntoOpen && mergeIntoItems && mergeIntoItems.length > 0 && (
+          {mergeIntoItems && (
             <MergeIntoSeriesDialog
               items={mergeIntoItems}
-              onClose={() => setMergeIntoOpen(false)}
+              onClose={() => setMergeIntoItems(null)}
               onQueued={(keys) => {
                 const queued = new Set(keys);
                 selection.remove(queued);

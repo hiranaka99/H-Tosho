@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { UnifiedSearchEntry } from "../../lib/api/doujin";
 import { GallerySkeletonCard } from "./GallerySkeletons";
+import { GALLERY_GRID } from "./galleryGrid";
 
 const WINDOW_AFTER = 100;
 
@@ -86,7 +87,7 @@ export function UnifiedGrid({
     entries.length > WINDOW_AFTER &&
     typeof IntersectionObserver !== "undefined";
   return (
-    <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+    <div className={GALLERY_GRID}>
       {entries.map((entry, index) => (
         <GalleryCell
           key={entry.entryId}

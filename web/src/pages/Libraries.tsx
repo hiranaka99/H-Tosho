@@ -97,6 +97,7 @@ import {
   seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
+import { Cover } from "../components/Cover";
 import { TitleLanguageOptions } from "../components/TitleLanguageOptions";
 import {
   isTitleLanguage,
@@ -122,7 +123,8 @@ import { useSettleTracker } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { useShortlist } from "../lib/useShortlist";
-import { MAX_FLIP_ROWS } from "../lib/listMotion";
+import { MAX_FLIP_ROWS, useListMotion } from "../lib/listMotion";
+import { sameProps } from "../lib/sameProps";
 import {
   DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
@@ -201,6 +203,9 @@ const deletedFiles = ({ own, sideFiles }: { own: number; sideFiles: number }) =>
 const loadIdentifyModal = () => import("../components/IdentifyModal");
 const loadComicInfoModal = () => import("../components/ComicInfoModal");
 const loadSeriesPreviewModal = () => import("../components/SeriesPreviewModal");
+const SHELF_GRID =
+  "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6";
+
 const loadMergeSeriesModal = () => import("../components/MergeSeriesModal");
 const loadDeleteArchiveDialog = () =>
   import("../components/DeleteArchiveDialog");
@@ -344,54 +349,6 @@ function MatchingTags({ matches }: { matches: readonly string[] }) {
   );
 }
 
-function Cover({
-  src,
-  name,
-  className,
-  priority = false,
-}: {
-  src?: string | null;
-  name: string;
-  className?: string;
-  priority?: boolean;
-}) {
-  // Remember which URL failed, so a new cover gets its own chance to load.
-  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  const failed = failedSrc !== null && failedSrc === src;
-  // Covers may be absolute provider URLs or same-origin relative paths
-  // (e.g. the Kavita proxy at /api/kavita/series/{id}/cover). Fall back to a
-  // letter placeholder when there is no URL or the image fails to load
-  // (e.g. Kavita returns 404 because the cover file is missing on disk).
-  const showImage =
-    !failed &&
-    src !== null &&
-    src !== undefined &&
-    src !== "" &&
-    (/^https?:\/\//i.test(src) || src.startsWith("/"));
-  if (showImage) {
-    return (
-      <img
-        src={src}
-        alt={name}
-        className={cn("h-full w-full object-cover", className)}
-        loading={priority ? "eager" : "lazy"}
-        decoding="async"
-        fetchPriority={priority ? "high" : undefined}
-        onError={() => setFailedSrc(src)}
-      />
-    );
-  }
-  return (
-    <div
-      className={cn(
-        "flex h-full w-full items-center justify-center bg-surface-2 text-2xl font-semibold text-muted",
-        className
-      )}
-    >
-      {name.charAt(0).toUpperCase()}
-    </div>
-  );
-}
 /** Site icons for "More by this artist"; names come from the descriptors. */
 const ARTIST_SOURCE_ICONS: Record<DoujinSource, string> = {
   hitomi: "hitomi.png",
@@ -459,6 +416,12 @@ function CardActionMenu({
   const searchArtist = (source: DoujinSource) => {
     setOpen(false);
     onSearchArtist(row, source);
+  };
+  /** Close the menu, hand focus back to its button, then act. */
+  const choose = (action: () => void) => () => {
+    setOpen(false);
+    trigger.current?.focus();
+    action();
   };
 
   const menuKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -541,22 +504,14 @@ function CardActionMenu({
           onKeyDown={menuKeys}
           className="absolute right-0 top-full mt-1 w-52 overflow-hidden rounded-md border border-border bg-surface p-1 text-foreground shadow-xl"
         >
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
+          <MenuItem
             onPointerEnter={() =>
               void queryClient.prefetchQuery(seriesPreviewQuery(row.id))
             }
-            onClick={() => {
-              setOpen(false);
-              trigger.current?.focus();
-              onPreview();
-            }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+            onSelect={choose(onPreview)}
           >
             <Eye className="h-4 w-4" /> Preview pages
-          </button>
+          </MenuItem>
           <div role="separator" className="mx-1 my-1 h-px bg-border" />
           {galleries && (
             <>
@@ -566,13 +521,9 @@ function CardActionMenu({
                     More by this artist
                   </p>
                   {DOUJIN_SOURCES.map((source) => (
-                    <button
+                    <MenuItem
                       key={source}
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      onClick={() => searchArtist(source)}
-                      className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+                      onSelect={() => searchArtist(source)}
                     >
                       <img
                         src={`/${ARTIST_SOURCE_ICONS[source]}`}
@@ -585,89 +536,74 @@ function CardActionMenu({
                         aria-hidden="true"
                       />
                       {sourceDisplayName(source)}
-                    </button>
+                    </MenuItem>
                   ))}
                 </>
               ) : null}
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                onClick={() => {
-                  setOpen(false);
-                  trigger.current?.focus();
-                  onFindBetterEditions();
-                }}
-                className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-              >
+              <MenuItem onSelect={choose(onFindBetterEditions)}>
                 <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
                 editions
-              </button>
+              </MenuItem>
               <div role="separator" className="mx-1 my-1 h-px bg-border" />
             </>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            onClick={() => {
-              setOpen(false);
-              trigger.current?.focus();
-              onEdit();
-            }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-          >
+          <MenuItem onSelect={choose(onEdit)}>
             <FileText className="h-4 w-4" /> Edit ComicInfo.xml
-          </button>
+          </MenuItem>
           {row.providerId && (
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              onClick={() => {
-                setOpen(false);
-                trigger.current?.focus();
-                onUnmatch();
-              }}
-              className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-            >
+            <MenuItem onSelect={choose(onUnmatch)}>
               <Unlink className="h-4 w-4" /> Unmatch series
-            </button>
+            </MenuItem>
           )}
           <div role="separator" className="mx-1 my-1 h-px bg-border" />
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            aria-disabled={deleteDisabled || undefined}
-            onClick={() => {
-              if (deleteDisabled) return;
-              setOpen(false);
-              trigger.current?.focus();
-              onDeleteArchive();
-            }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          <MenuItem
+            danger
+            disabled={deleteDisabled}
+            onSelect={choose(onDeleteArchive)}
           >
             <FileX className="h-4 w-4" /> Delete one file
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            aria-disabled={deleteDisabled || undefined}
-            onClick={() => {
-              if (deleteDisabled) return;
-              setOpen(false);
-              trigger.current?.focus();
-              onDelete();
-            }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          </MenuItem>
+          <MenuItem
+            danger
+            disabled={deleteDisabled}
+            onSelect={choose(onDelete)}
           >
             <Trash2 className="h-4 w-4" /> Delete files
-          </button>
+          </MenuItem>
         </div>
       )}
     </div>
+  );
+}
+
+function MenuItem({
+  danger = false,
+  disabled = false,
+  onSelect,
+  onPointerEnter,
+  children,
+}: {
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  onPointerEnter?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onSelect}
+      onPointerEnter={onPointerEnter}
+      className={cn(
+        "flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+        danger && "text-danger"
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -709,7 +645,7 @@ function LibraryToolsMenu({
       <Button
         ref={trigger}
         variant="ghost"
-        className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11"
+        className="min-h-9"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
@@ -789,20 +725,6 @@ interface SeriesCardProps {
   onDelete: (row: SeriesRow) => void;
   onFindBetterEditions: (row: SeriesRow) => void;
   onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
-}
-
-/** Tag lists are rebuilt on every search keystroke; an equal list keeps the card memoized. */
-function sameSeriesCardProps(a: SeriesCardProps, b: SeriesCardProps) {
-  const entries = Object.entries(a);
-  return (
-    entries.length === Object.keys(b).length &&
-    entries.every(
-      ([key, value]) =>
-        key === "matchingTags" || Object.is(value, Reflect.get(b, key))
-    ) &&
-    a.matchingTags.length === b.matchingTags.length &&
-    a.matchingTags.every((tag, i) => tag === b.matchingTags[i])
-  );
 }
 
 /** Memoized: polls keep unchanged rows referentially equal, and checking one card re-renders only that card. */
@@ -887,7 +809,7 @@ const SeriesCard = React.memo(function SeriesCard({
             aria-hidden
           >
             {checked ? (
-              <Check className="library-selection-check h-5 w-5" />
+              <Check className="selection-check h-5 w-5" />
             ) : (
               <span className="h-4 w-4 rounded-sm border-2 border-current" />
             )}
@@ -895,9 +817,9 @@ const SeriesCard = React.memo(function SeriesCard({
         )}
         <div className="relative aspect-[3/4] w-full overflow-hidden rounded-t-xl">
           <Cover
-            src={r.cover}
-            name={r.name}
-            className="library-cover"
+            url={r.cover}
+            title={r.name}
+            className="cover-zoom h-full w-full"
             priority={priority}
           />
           <PageCountPill
@@ -961,7 +883,7 @@ const SeriesCard = React.memo(function SeriesCard({
             variant={action.needsAction ? "outline" : "ghost"}
             aria-label={action.aria}
             className={cn(
-              "mt-auto min-h-9 w-full px-2 text-xs max-lg:min-h-11 pointer-coarse:min-h-11",
+              "mt-auto min-h-9 w-full px-2 text-xs",
               action.needsAction
                 ? "border-primary/40 text-primary-hover hover:text-primary-hover"
                 : "text-muted"
@@ -1003,7 +925,7 @@ const SeriesCard = React.memo(function SeriesCard({
       )}
     </Card>
   );
-}, sameSeriesCardProps);
+}, sameProps);
 
 const STATUS_CHIPS: readonly { id: LibraryStatusFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -1012,105 +934,6 @@ const STATUS_CHIPS: readonly { id: LibraryStatusFilter; label: string }[] = [
   { id: "failed", label: "Failed" },
   { id: "matched", label: "Matched" },
 ];
-
-/** Follow visible books through shelf changes; never measure on idle job polls.
- * Changes of `quietKey` (the text filter, the library, the page) neither measure
- * nor animate: typing in the search box never starts dozens of animations per
- * keystroke, and switching library or page swaps the shelf in a single frame. */
-function useLibraryMotion(state: string, quietKey: string) {
-  const ref = React.useRef<HTMLDivElement>(null);
-  const previous = React.useRef<Map<string, { x: number; y: number }> | null>(
-    null
-  );
-  const previousQuiet = React.useRef(quietKey);
-  React.useLayoutEffect(() => {
-    const quietChanged = previousQuiet.current !== quietKey;
-    previousQuiet.current = quietKey;
-    const container = ref.current;
-    if (!container) return undefined;
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (quietChanged || preference.matches || document.hidden) {
-      previous.current = null;
-      return undefined;
-    }
-    const elements = Array.from(
-      container.querySelectorAll<HTMLElement>("[data-library-motion-id]")
-    );
-    if (elements.length === 0 || elements.length > MAX_FLIP_ROWS) {
-      previous.current = null;
-      return undefined;
-    }
-    const origin = container.getBoundingClientRect();
-    const positions = new Map<string, { x: number; y: number }>();
-    const animations: Animation[] = [];
-    // Batch all DOM measurements before starting animations to avoid layout thrashing.
-    const measured = elements.flatMap((element) => {
-      const id = element.dataset.libraryMotionId;
-      return id
-        ? [{ element, id, bounds: element.getBoundingClientRect() }]
-        : [];
-    });
-    measured.forEach(({ element, id, bounds }) => {
-      const position = {
-        x: bounds.left - origin.left,
-        y: bounds.top - origin.top,
-      };
-      positions.set(id, position);
-      if (
-        !previous.current ||
-        preference.matches ||
-        document.hidden ||
-        bounds.bottom < 0 ||
-        bounds.top > window.innerHeight ||
-        typeof element.animate !== "function"
-      )
-        return;
-      const old = previous.current.get(id);
-      const dx = old ? old.x - position.x : 0;
-      const dy = old ? old.y - position.y : 0;
-      if (old && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      const nearby =
-        old &&
-        Math.abs(dx) < bounds.width * 2 &&
-        Math.abs(dy) < bounds.height * 2;
-      animations.push(
-        element.animate(
-          nearby
-            ? [
-                { transform: `translate(${dx}px, ${dy}px)` },
-                { transform: "none" },
-              ]
-            : id.startsWith("selection:")
-              ? [
-                  { opacity: 0.4, transform: "translateX(-8px)" },
-                  { opacity: 1, transform: "none" },
-                ]
-              : [{ opacity: 0.65 }, { opacity: 1 }],
-          {
-            duration: nearby ? 260 : 180,
-            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-          }
-        )
-      );
-    });
-    previous.current = positions;
-    const cancel = () => animations.forEach((animation) => animation.cancel());
-    const onPreferenceChange = () => {
-      if (preference.matches) cancel();
-    };
-    const onVisibilityChange = () => {
-      if (document.hidden) cancel();
-    };
-    preference.addEventListener("change", onPreferenceChange);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      cancel();
-      preference.removeEventListener("change", onPreferenceChange);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [state, quietKey]);
-  return ref;
-}
 
 /** Arrow keys move between books; Tab still walks the actions inside each card. */
 const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1259,10 +1082,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         staleTime: 60_000,
       });
     }
-    if (nextReview.cover) {
-      const img = new Image();
-      img.src = nextReview.cover;
-    }
+    if (nextReview.cover) warmCovers([nextReview.cover]);
   }, [identify, nextReview, qc]);
   const [comicInfo, setComicInfo] = React.useState<{
     id: number;
@@ -1569,22 +1389,21 @@ export function Libraries({ review = false }: { review?: boolean }) {
     () => selectedShelfRows(shelfIndex.byId, checked),
     [shelfIndex, checked]
   );
-  const matchedSelected = React.useMemo(
-    () => selectedRows.filter((row) => row.providerId),
-    [selectedRows]
-  );
-  const pageCount = React.useMemo(
-    () => Math.max(1, Math.ceil(filtered.length / SERIES_PAGE_SIZE)),
-    [filtered.length]
-  );
+  const matchedSelected = selectedRows.filter((row) => row.providerId);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / SERIES_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visibleRows = filtered.slice(
     (currentPage - 1) * SERIES_PAGE_SIZE,
     currentPage * SERIES_PAGE_SIZE
   );
-  const motionRef = useLibraryMotion(
+  // Typing in the search box, or switching library or page, neither measures nor animates.
+  const motionRef = useListMotion(
     `${visibleRows.map(({ row }) => row.id).join(",")}:${selectMode}`,
-    `${review}:${selected}:${currentPage}:${deferredQuery}`
+    "[data-library-motion-id]",
+    {
+      context: `${review}:${selected}:${currentPage}:${deferredQuery}`,
+      rebaseline: false,
+    }
   );
   React.useEffect(() => {
     if (review) return;
@@ -1621,13 +1440,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
       toggleShelfSelection(prev, id, { anchor, range, order: filteredIds })
     );
   });
-  const uncheck = React.useCallback((id: number) => {
+  const uncheck = (id: number) => {
     setChecked((prev) => {
       const next = new Set(prev);
       next.delete(id);
       return next;
     });
-  }, []);
+  };
   const prefetchCard = React.useCallback(
     (row: SeriesRow) => {
       void qc.prefetchQuery({
@@ -2138,7 +1957,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full justify-start"
+                    className="min-h-9 w-full justify-start"
                     onClick={() => {
                       queueLibraryJob("scan-new");
                       close();
@@ -2201,7 +2020,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                           });
                       }}
                       disabled={selected === null || !override.data}
-                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full font-normal"
+                      className="min-h-9 w-full font-normal"
                     >
                       <option value="">Use global setting</option>
                       <TitleLanguageOptions />
@@ -2223,7 +2042,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                           });
                       }}
                       disabled={selected === null || !override.data}
-                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 font-normal"
+                      className="min-h-9 font-normal"
                     >
                       <option value="automatic">Automatic</option>
                       <option value="manga">Manga</option>
@@ -2260,7 +2079,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   title="Use tag:romance to search tags only"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11 w-full pl-8 pr-11 sm:min-h-9"
+                  className="w-full pl-8 pr-11 sm:min-h-9"
                 />
                 {query && (
                   <Button
@@ -2283,7 +2102,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     setPage(1);
                   }}
                   className={cn(
-                    "max-lg:min-h-11 pointer-coarse:min-h-11 min-w-0 sm:min-h-9 sm:w-52",
+                    "min-w-0 sm:min-h-9 sm:w-52",
                     selectMode || checked.size > 0 ? "col-span-2" : ""
                   )}
                 >
@@ -2296,7 +2115,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 <Button
                   variant="outline"
                   aria-label="Select to merge"
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0 sm:min-h-9"
+                  className="shrink-0 sm:min-h-9"
                   onClick={() => setSelectMode(true)}
                 >
                   <CheckSquare className="h-4 w-4" />{" "}
@@ -2351,7 +2170,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                         }
                         onClick={() => showFilter(chip.id)}
                         className={cn(
-                          "inline-flex min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-150",
+                          "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-150",
                           active
                             ? "border-primary bg-primary/10 text-primary-hover"
                             : "border-border-2 bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
@@ -2369,7 +2188,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
                     title="Searches your metadata providers for every unmatched series. Certain matches are applied to Kavita without asking. Other likely matches are not applied: review them under Matches to review on Home."
                     onClick={() => queueLibraryJob("match-unmatched")}
                     disabled={selected === null || enqueue.isPending}
@@ -2387,7 +2205,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 {!review && statusFilter !== "all" && filtered.length > 0 && (
                   <Button
                     size="sm"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
                     onClick={() => openIdentify(filtered[0].row)}
                   >
                     <ListChecks className="h-3.5 w-3.5" /> Review these{" "}
@@ -2423,7 +2240,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <Button
             size="sm"
             variant="outline"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             onClick={() => checkAll(visibleRows.map(({ row }) => row.id))}
             disabled={visibleRows.every(({ row }) => checked.has(row.id))}
             title={`Select the ${visibleRows.length} series on this page`}
@@ -2433,7 +2250,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <Button
             size="sm"
             variant="outline"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             aria-label="Select all matching"
             onClick={() => checkAll(filteredIds)}
             disabled={filteredIds.every((id) => checked.has(id))}
@@ -2445,7 +2262,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           </Button>
           <Button
             size="sm"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             onClick={() => setMergeOpen(true)}
             disabled={checked.size < 2}
             title={checked.size < 2 ? "Select at least two series" : undefined}
@@ -2458,7 +2275,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <Button
             size="sm"
             variant="outline"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             onClick={() => openIdentify(selectedRows[0], selectedRows)}
             disabled={selectedRows.length === 0}
             title={
@@ -2475,7 +2292,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <Button
             size="sm"
             variant="outline"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             onClick={() => setBulkUnmatchOpen(true)}
             disabled={matchedSelected.length === 0 || bulkUnmatch.isPending}
             title={
@@ -2492,7 +2309,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <Button
             size="sm"
             variant="ghost"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             disabled={checked.size === 0}
             onClick={clearSelection}
           >
@@ -2503,7 +2320,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           <Button
             size="sm"
             variant="outline"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            className="sm:min-h-9"
             onClick={() => {
               setSelectMode(false);
               clearSelection();
@@ -2529,7 +2346,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   className="flex min-w-0 items-center gap-2 py-2"
                 >
                   <div className="h-10 w-8 shrink-0 overflow-hidden rounded">
-                    <Cover src={row.cover} name={row.name} />
+                    <Cover
+                      url={row.cover}
+                      title={row.name}
+                      className="h-full w-full"
+                    />
                   </div>
                   <span className="min-w-0 flex-1 break-words text-xs font-medium">
                     {row.name}
@@ -2551,7 +2372,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             <Button
               size="sm"
               variant="ghost"
-              className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+              className="sm:min-h-9"
               aria-expanded={shortlist.expanded}
               onClick={shortlist.showMore}
             >
@@ -2606,7 +2427,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
               <div
                 role="status"
                 aria-label="Loading series"
-                className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
+                className={SHELF_GRID}
               >
                 {Array.from({ length: 12 }, (_, index) => (
                   <Card key={index} className="overflow-hidden">
@@ -2635,7 +2456,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 {isFiltering && !(review && rows.length === 0) && (
                   <Button
                     variant="outline"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+                    className="sm:min-h-9"
                     onClick={clearFilters}
                   >
                     Clear filters
@@ -2658,10 +2479,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 )}
               </Card>
             ) : (
-              <div
-                onKeyDown={gridKeys}
-                className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
-              >
+              <div onKeyDown={gridKeys} className={SHELF_GRID}>
                 {visibleRows.map(({ row: r, bucket, matchingTags }, index) => (
                   <SeriesCard
                     key={r.id}

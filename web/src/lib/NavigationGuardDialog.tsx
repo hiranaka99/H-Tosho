@@ -31,15 +31,7 @@ export default function NavigationGuardDialog({
         if (!open) stay();
       }}
     >
-      <DialogContent
-        className="max-w-lg"
-        onEscapeKeyDown={(event) => {
-          if (saving || drafts.pending) event.preventDefault();
-        }}
-        onPointerDownOutside={(event) => {
-          if (saving || drafts.pending) event.preventDefault();
-        }}
-      >
+      <DialogContent className="max-w-lg">
         <div className="flex flex-col gap-4 p-5 pr-12">
           <div>
             <DialogTitle>Save your settings changes?</DialogTitle>

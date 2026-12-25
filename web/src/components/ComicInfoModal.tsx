@@ -6,25 +6,22 @@ import {
   useQueryClient,
   skipToken,
 } from "@tanstack/react-query";
-import {
-  FileText,
-  FolderOpen,
-  FileArchive,
-  ArrowUp,
-  Save,
-  HardDrive,
-} from "lucide-react";
-import {
-  cbzBrowse,
-  cbzComicInfo,
-  cbzRoots,
-  cbzSeriesFiles,
-} from "../lib/api/cbz";
+import { FileText, FolderOpen, FileArchive, Save } from "lucide-react";
+import { cbzComicInfo, cbzSeriesFiles } from "../lib/api/cbz";
 import { fieldPolicy } from "../lib/api/fieldPolicy";
 import { enqueue } from "../lib/api/jobs";
 import { cn } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { Button, Input, Label, Spinner, EmptyState, Disclosure } from "./ui";
+import {
+  Button,
+  Input,
+  Label,
+  Loading,
+  Spinner,
+  EmptyState,
+  Disclosure,
+} from "./ui";
+import { ArchiveFolderBrowser } from "./ArchiveFolderBrowser";
 import {
   Dialog,
   DialogContent,
@@ -59,11 +56,6 @@ const FIELD_LABELS: Record<string, string> = {
 };
 const EDITOR_FIELDS = FIELD_GROUPS.flatMap((group) => group.fields);
 
-/** Join a directory + child using the separator the server's paths actually use. */
-const joinPath = (dir: string, name: string): string =>
-  `${dir}${dir.includes("\\") ? "\\" : "/"}${name}`;
-/** Folder listings longer than this render a filter and only the first matches. */
-const BROWSE_RENDER_LIMIT = 200;
 const archiveOrder = new Intl.Collator();
 
 interface ComicInfoModalProps {
@@ -95,13 +87,6 @@ export function ComicInfoEditor({
   );
   const [file, setFile] = React.useState<string | null>(initialPath ?? null);
   const [dir, setDir] = React.useState<string | null>(null);
-  const [browseFilter, setBrowseFilter] = React.useState("");
-  // Each folder opens unfiltered.
-  const [filteredDir, setFilteredDir] = React.useState(dir);
-  if (dir !== filteredDir) {
-    setFilteredDir(dir);
-    setBrowseFilter("");
-  }
   const [drafts, setDrafts] = React.useState<Record<string, ComicInfoDraft>>(
     {}
   );
@@ -120,52 +105,6 @@ export function ComicInfoEditor({
     );
   };
 
-  const roots = useQuery({
-    queryKey: queryKeys.cbzRoots(),
-    queryFn: cbzRoots,
-    enabled: browseOpen,
-  });
-  const dirData = useQuery({
-    queryKey: ["cbz-browse", dir],
-    queryFn:
-      dir != null ? ({ signal }) => cbzBrowse(dir, { signal }) : skipToken,
-    enabled: browseOpen && !!dir,
-  });
-  const deferredBrowseFilter = React.useDeferredValue(browseFilter);
-  const browseNeedle = browseFilter
-    ? deferredBrowseFilter.trim().toLowerCase()
-    : "";
-  const browseEntries = React.useMemo(() => {
-    if (!dirData.data) return null;
-    const normalize = (name: string) => ({ name, folded: name.toLowerCase() });
-    return {
-      dirs: dirData.data.dirs.map(normalize),
-      files: dirData.data.files.map(normalize),
-    };
-  }, [dirData.data]);
-  // Library roots can hold thousands of folders: past the limit, offer a filter
-  // and render only the first matches instead of every button at once.
-  const browseListing = React.useMemo(() => {
-    if (!browseEntries) return null;
-    const total = browseEntries.dirs.length + browseEntries.files.length;
-    const match = ({ folded }: { folded: string }) =>
-      folded.includes(browseNeedle);
-    const matchedDirs = browseNeedle
-      ? browseEntries.dirs.filter(match)
-      : browseEntries.dirs;
-    const matchedFiles = browseNeedle
-      ? browseEntries.files.filter(match)
-      : browseEntries.files;
-    const dirs = matchedDirs.slice(0, BROWSE_RENDER_LIMIT);
-    const files = matchedFiles.slice(0, BROWSE_RENDER_LIMIT - dirs.length);
-    return {
-      dirs,
-      files,
-      total,
-      matched: matchedDirs.length + matchedFiles.length,
-      large: total > BROWSE_RENDER_LIMIT,
-    };
-  }, [browseEntries, browseNeedle]);
   const seriesFiles = useQuery({
     queryKey: queryKeys.cbzSeriesFiles(seriesId),
     queryFn:
@@ -235,10 +174,7 @@ export function ComicInfoEditor({
     setPickerOpen(false);
   }
 
-  const changedFields = React.useMemo(
-    () => (draft ? changedComicInfoFields(draft) : []),
-    [draft]
-  );
+  const changedFields = draft ? changedComicInfoFields(draft) : [];
   const save = useMutation({
     mutationFn: ({
       path,
@@ -473,9 +409,7 @@ export function ComicInfoEditor({
             {seriesId !== undefined && (
               <div className="flex flex-col gap-1.5">
                 {seriesFiles.isLoading ? (
-                  <div className="flex items-center gap-2 text-xs text-muted">
-                    <Spinner /> Loading series files…
-                  </div>
+                  <Loading className="text-xs">Loading series files…</Loading>
                 ) : seriesFiles.data?.reason ? (
                   <p className="text-xs text-warning">
                     {seriesFiles.data.reason}
@@ -534,137 +468,19 @@ export function ComicInfoEditor({
             )}
 
             {browseOpen && (
-              <div className="flex flex-col gap-2">
-                {roots.isLoading ? (
-                  <div className="flex items-center gap-2 text-xs text-muted">
-                    <Spinner /> Loading roots…
-                  </div>
-                ) : roots.data && roots.data.roots.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="flex items-center gap-1 text-2xs font-medium uppercase tracking-wider text-muted">
-                      <HardDrive className="h-3 w-3" /> Roots
-                    </span>
-                    {roots.data.roots.map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setDir(r)}
-                        title={r}
-                        className={cn(
-                          "min-h-9 max-w-56 break-all rounded-full border px-2.5 py-1 text-xs transition-colors",
-                          dir === r
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border-2 hover:border-primary/50 hover:text-foreground"
-                        )}
-                      >
-                        {r}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted">
-                    No browse roots available — set a download directory in
-                    Settings and connect Kavita.
-                  </p>
-                )}
-
-                {dir && dirData.isLoading && (
-                  <div className="flex items-center gap-2 text-xs text-muted">
-                    <Spinner /> Listing…
-                  </div>
-                )}
-                {dir && dirData.error && (
-                  <p className="text-xs text-danger">
-                    {dirData.error instanceof Error
-                      ? dirData.error.message
-                      : String(dirData.error)}
-                  </p>
-                )}
-                {dir && dirData.data && (
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setDir(dirData.data.parent)}
-                        disabled={!dirData.data.parent}
-                        title={dirData.data.parent ?? undefined}
-                        className="flex min-h-9 items-center gap-1 rounded-md border border-border-2 px-3 py-1 text-muted transition-colors hover:text-foreground disabled:opacity-40"
-                      >
-                        <ArrowUp className="h-3 w-3" /> Up
-                      </button>
-                      <span className="break-all font-mono text-xs text-muted">
-                        {dirData.data.path}
-                      </span>
-                    </div>
-                    {browseListing?.large && (
-                      <div className="flex flex-col gap-1">
-                        <Input
-                          aria-label="Filter this folder"
-                          value={browseFilter}
-                          onChange={(e) => setBrowseFilter(e.target.value)}
-                          placeholder={`Filter ${browseListing.total} items…`}
-                          className="text-base lg:text-xs"
-                        />
-                        {browseListing.matched > BROWSE_RENDER_LIMIT && (
-                          <p className="text-xs text-muted">
-                            Showing the first {BROWSE_RENDER_LIMIT} of{" "}
-                            {browseListing.matched}. Type to narrow the list.
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {browseListing &&
-                    (browseListing.dirs.length > 0 ||
-                      browseListing.files.length > 0) ? (
-                      <div className="grid max-h-48 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
-                        {browseListing.dirs.map(({ name }) => (
-                          <button
-                            key={name}
-                            type="button"
-                            onClick={() =>
-                              setDir(joinPath(dirData.data.path, name))
-                            }
-                            aria-label={`Open folder ${name}`}
-                            className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-border-2 px-2 py-1 text-left text-xs transition-colors hover:border-primary/50"
-                          >
-                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted" />{" "}
-                            <span className="break-all">{name}</span>
-                          </button>
-                        ))}
-                        {browseListing.files.map(({ name }) => (
-                          <button
-                            key={name}
-                            type="button"
-                            onClick={() =>
-                              openFile(joinPath(dirData.data.path, name))
-                            }
-                            aria-label={`Open file ${name}`}
-                            className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-border-2 px-2 py-1 text-left text-xs transition-colors hover:border-primary/50"
-                          >
-                            <FileArchive className="h-3.5 w-3.5 shrink-0 text-success" />{" "}
-                            <span className="break-all">{name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-muted">
-                        {browseListing?.total
-                          ? "Nothing here matches the filter."
-                          : "No subdirectories or .cbz files here."}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
+              <ArchiveFolderBrowser
+                dir={dir}
+                onDirChange={setDir}
+                onPick={openFile}
+                fileAction="Open"
+              />
             )}
           </div>
         )}
 
         {/* Document editor */}
         {doc.isFetching && file && !draft && (
-          <div className="flex items-center gap-2 py-6 text-sm text-muted">
-            <Spinner /> Reading ComicInfo.xml…
-          </div>
+          <Loading className="py-6">Reading ComicInfo.xml…</Loading>
         )}
         {doc.error && file && (
           <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
@@ -797,15 +613,7 @@ export function ComicInfoModal({
           if (!open) requestClose();
         }}
       >
-        <DialogContent
-          className="flex h-[min(58rem,calc(100dvh-1.5rem))] max-w-2xl flex-col"
-          onEscapeKeyDown={(event) => {
-            if (state.pending) event.preventDefault();
-          }}
-          onPointerDownOutside={(event) => {
-            if (state.pending) event.preventDefault();
-          }}
-        >
+        <DialogContent className="flex h-[min(58rem,calc(100dvh-1.5rem))] max-w-2xl flex-col">
           <div className="flex shrink-0 items-start gap-2 border-b border-border p-4 pr-14 sm:p-5 sm:pr-14">
             <FileText
               className="mt-0.5 h-5 w-5 shrink-0 text-primary"

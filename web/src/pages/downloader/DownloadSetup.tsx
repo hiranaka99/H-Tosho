@@ -85,7 +85,7 @@ export function DownloadFailure({
       <Disclosure
         label="Technical details"
         className="text-muted"
-        summaryClassName="w-fit justify-start px-0 text-xs max-lg:min-h-11 pointer-coarse:min-h-11"
+        summaryClassName="w-fit justify-start px-0 text-xs"
       >
         <p className="break-all pb-1 text-xs">{message}</p>
       </Disclosure>

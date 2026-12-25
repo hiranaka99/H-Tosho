@@ -166,7 +166,7 @@ function ToastCard({
           <Button
             size="sm"
             variant="outline"
-            className="mt-2 max-lg:min-h-11 pointer-coarse:min-h-11"
+            className="mt-2"
             onClick={() => {
               t.action?.onClick();
               setClosing(true);
@@ -213,13 +213,7 @@ export function Toaster() {
     const on = (t: ToastItem) => {
       setItems((prev) => [...prev.slice(-4), t]); // keep at most ~5 visible
     };
-    const onVisibilityChange = () => {
-      setHidden(document.hidden);
-      document.documentElement.toggleAttribute(
-        "data-motion-paused",
-        document.hidden
-      );
-    };
+    const onVisibilityChange = () => setHidden(document.hidden);
     onVisibilityChange();
     document.addEventListener("visibilitychange", onVisibilityChange);
     listeners.push(on);
@@ -228,7 +222,6 @@ export function Toaster() {
       listeners = listeners.filter((l) => l !== on);
       withdrawListeners = withdrawListeners.filter((l) => l !== dismiss);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      document.documentElement.removeAttribute("data-motion-paused");
     };
   }, [dismiss]);
 

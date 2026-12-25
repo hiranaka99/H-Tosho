@@ -83,8 +83,6 @@
   --skeleton-hi: #eed9e3;
   --control-shadow: rgb(92 35 64 / 0.12);
   --card-shadow: rgb(92 35 64 / 0.045);
-  /* Dark backing for labels laid over cover art; covers are not themed, so it is the same in both modes. */
-  --cover-scrim: rgb(0 0 0 / 0.75);
   /* Page reader stage: artwork is never themed, so it sits on a plum near-black in both modes. */
   --reader-stage: #1c141b;
   --reader-ink: #f6e9f0;
@@ -133,25 +131,11 @@
      staggered items stay hidden until their delay elapses. */
   --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --animate-fade-up: fade-up 0.5s var(--ease-out-soft) both;
   --animate-fade-in: fade-in 0.18s ease both;
   --animate-scale-in: scale-in 0.22s var(--ease-out-soft) both;
-  --animate-slide-in-right: slide-in-right 0.35s var(--ease-out-soft) both;
-  --animate-shimmer: shimmer 1.8s ease-in-out infinite;
   --animate-toast-progress: toast-progress 5s linear both;
   --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
-  --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 
-  @keyframes fade-up {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
   @keyframes fade-in {
     from {
       opacity: 0;
@@ -311,6 +295,9 @@ body {
   :where(h1, h2, h3, h4, h5, h6) {
     font-family: var(--font-heading);
   }
+  :where(input[type="checkbox"], input[type="radio"]) {
+    accent-color: var(--primary);
+  }
 }
 
 /* User-provided titles, paths, and API errors must never widen the viewport. */
@@ -341,7 +328,7 @@ body {
   select,
   input:not([type="checkbox"]):not([type="radio"]),
   summary,
-  a[role="button"],
+  .ui-button,
   nav a,
   #app-navigation a {
     min-height: 44px;
@@ -464,22 +451,9 @@ select {
 }
 
 /* Inline stop confirmation: the bar shows how long it stays open before reverting. */
-@keyframes confirm-countdown {
-  from {
-    transform: scaleX(1);
-  }
-  to {
-    transform: scaleX(0);
-  }
-}
 .confirm-countdown {
   transform-origin: left;
-  animation: confirm-countdown 6s linear forwards;
-}
-@media (prefers-reduced-motion: reduce) {
-  .confirm-countdown {
-    display: none;
-  }
+  animation: toast-progress 6s linear forwards;
 }
 
 /* Radix dialog open/close — driven by data-state on the portal elements. */
@@ -661,12 +635,7 @@ select {
   /* Pseudo-elements inside :is() are ignored by browsers. */
   .app-nav-drawer:not(.app-nav-open) .progress-stripes::after,
   .app-nav-drawer:not(.app-nav-open)
-    :is(
-      .animate-spin,
-      .animate-indeterminate,
-      .ui-progress-indeterminate,
-      .animate-pulse-soft
-    ) {
+    :is(.animate-spin, .ui-progress-indeterminate, .animate-pulse-soft) {
     animation-play-state: paused;
   }
 }
@@ -683,23 +652,8 @@ select {
   pointer-events: none;
 }
 
-/* A hidden tab should not keep working on loading and countdown animations. */
-html[data-motion-paused]
-  :is(
-    .skeleton::after,
-    .progress-stripes::after,
-    .animate-spin,
-    .animate-shimmer,
-    .animate-pulse-soft,
-    .animate-indeterminate,
-    .ui-progress-indeterminate,
-    .animate-toast-progress
-  ) {
-  animation-play-state: paused;
-}
-
 /* A drawn check confirms a gallery joined the merged-download selection. */
-@keyframes downloader-selection-check {
+@keyframes selection-check {
   from {
     stroke-dashoffset: 24;
   }
@@ -708,10 +662,9 @@ html[data-motion-paused]
   }
 }
 
-.downloader-selection-check path,
-.library-selection-check path {
+.selection-check path {
   stroke-dasharray: 24;
-  animation: downloader-selection-check 240ms var(--ease-out-soft);
+  animation: selection-check 240ms var(--ease-out-soft);
 }
 
 @keyframes downloader-task-status {
@@ -757,13 +710,7 @@ html[data-motion-paused]
   animation: downloader-task-status 140ms ease-out;
 }
 
-/* The whole panel enters together, rather than animating each nested card twice. */
-.ui-tab-panel .animate-fade-up {
-  animation: none;
-}
-
-.library-cover,
-.downloader-cover {
+.cover-zoom {
   transition: transform 240ms var(--ease-out-soft);
 }
 
@@ -797,7 +744,7 @@ html[data-motion-paused]
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .group:hover :is(.library-cover, .downloader-cover) {
+  .group:hover .cover-zoom {
     transform: scale(1.04);
   }
 }
@@ -826,34 +773,15 @@ html[data-motion-paused]
   .watched-check-status {
     animation: downloader-task-status 100ms ease-out !important;
   }
-  .app-nav-indicator {
-    transition: none;
-  }
   .app-nav-icon {
     transform: none !important;
   }
 
-  .ui-progress-fill {
-    transition: none;
-  }
-
-  .downloader-selection-check path,
-  .library-selection-check path,
-  .downloader-task-status {
-    animation: none;
-  }
-
-  .library-cover,
-  .downloader-cover {
+  .cover-zoom {
     transform: none !important;
   }
   .library-card-changed {
-    animation: none;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 45%, transparent);
-  }
-
-  .ui-tab-indicator {
-    transition: none !important;
   }
 
   .ui-button,
@@ -873,14 +801,6 @@ html[data-motion-paused]
     .app-nav-drawer,
     .app-nav-drawer.app-nav-open {
       transform: none;
-    }
-
-    .app-nav-drawer {
-      opacity: 0;
-    }
-
-    .app-nav-drawer.app-nav-open {
-      opacity: 1;
     }
   }
 
@@ -936,19 +856,6 @@ html[data-motion-paused]
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .settings-save-bar {
-    animation: settings-save-bar-fade 100ms ease-out both;
-  }
-  @keyframes settings-save-bar-fade {
-    from {
-      opacity: 0.6;
-    }
-    to {
-      opacity: 1;
-    }
   }
 }
 

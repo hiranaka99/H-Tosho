@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usePendingSet } from "../lib/usePendingSet";
 import {
   useIsMutating,
   useMutation,
@@ -19,7 +20,6 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
-import type { DismissReason } from "../../../server/src/contracts/recommendationFeedback";
 import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
 import { downloadsCompleted } from "../lib/api/downloads";
 import { watchedGalleryFeed } from "../lib/api/following";
@@ -186,7 +186,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     doDismissGallery,
     undoDismissGallery,
   } = useRecommendations("search");
-  const { setup, pendingKeys, doStartDownload, duplicateDialog } =
+  const { setup, pendingKeys, startOne, duplicateDialog } =
     useGalleryDownload(galleries);
   const { inProgress: downloadsInProgress, failed: failedDownloads } =
     useDownloadSummary();
@@ -204,9 +204,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     ReadonlySet<number>
   >(new Set());
   const [recUndoHidden, setRecUndoHidden] = React.useState(false);
-  const [retryingSeriesIds, setRetryingSeriesIds] = React.useState<
-    ReadonlySet<number>
-  >(new Set());
+  const [retryingSeriesIds, markRetrying] = usePendingSet<number>();
   const matchTriage = useMatchTriage();
   // A poll answered while a triage decision is on its way would show the item
   // again until the decision's own refetch; the lists wait for it instead.
@@ -441,15 +439,9 @@ export function Home({ startupReady }: { startupReady: boolean }) {
       );
     }
   );
-  const handleStartDownload = React.useCallback(
-    (item: DoujinSearchResult) => {
-      void doStartDownload(item);
-    },
-    [doStartDownload]
-  );
   const closeGallery = React.useCallback(() => setSelected(null), []);
   const downloadGallery = useStableCallback(() => {
-    if (selected) void doStartDownload(selected);
+    if (selected) startOne(selected);
   });
   const searchTag = useStableCallback(
     (fragment: string, source?: DoujinSource | "all") => {
@@ -459,20 +451,9 @@ export function Home({ startupReady }: { startupReady: boolean }) {
         );
     }
   );
-  const handleDismissRecommendation = React.useCallback(
-    async (
-      item: DoujinSearchResult,
-      reason: DismissReason,
-      archivePath?: string
-    ) => {
-      setRecUndoHidden(false);
-      await doDismissGallery(item, reason, archivePath);
-    },
-    [doDismissGallery]
-  );
-  const retryActivitySync = useStableCallback(
-    async (seriesId: number, title: string) => {
-      setRetryingSeriesIds((current) => new Set(current).add(seriesId));
+  const retrySync = useStableCallback((seriesId: number, title: string) => {
+    void (async () => {
+      markRetrying(seriesId, true);
       try {
         await enqueue("sync-series", { seriesIds: [seriesId] });
         // Only the Task list shows the queued sync; the Settle tracker
@@ -486,18 +467,10 @@ export function Home({ startupReady }: { startupReady: boolean }) {
       } catch (error) {
         notifyError("Could not retry sync")(error);
       } finally {
-        setRetryingSeriesIds(
-          (current) => new Set([...current].filter((id) => id !== seriesId))
-        );
+        markRetrying(seriesId, false);
       }
-    }
-  );
-  const retrySync = React.useCallback(
-    (seriesId: number, title: string) => {
-      void retryActivitySync(seriesId, title);
-    },
-    [retryActivitySync]
-  );
+    })();
+  });
   // Polled every minute by the sidebar's LowConfidenceBadge.
   const uncertain = useQuery({
     queryKey: queryKeys.lowConfidence(),
@@ -628,7 +601,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
       pendingKeys={pendingKeys}
       setupStatus={setup.status}
       onOpen={setSelected}
-      onDownload={handleStartDownload}
+      onDownload={startOne}
     />
   );
 
@@ -770,7 +743,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             pendingKeys={pendingKeys}
             setupStatus={setup.status}
             onOpen={setSelected}
-            onDownload={handleStartDownload}
+            onDownload={startOne}
             onDismiss={dismissFinds}
             dismissed={findTriage}
           />
@@ -885,13 +858,10 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             }
             onClose={() => setFeedbackItem(null)}
             onAction={(request) => void updateFeedback(request)}
-            onDismiss={(reason, archivePath) =>
-              void handleDismissRecommendation(
-                feedbackItem,
-                reason,
-                archivePath
-              )
-            }
+            onDismiss={(reason, archivePath) => {
+              setRecUndoHidden(false);
+              void doDismissGallery(feedbackItem, reason, archivePath);
+            }}
           />
         )}
         {review && (
