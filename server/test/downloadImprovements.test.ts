@@ -837,6 +837,32 @@ test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsCh
   assert.equal(queue.isRunning(shutId), false);
 });
 
+test("a download cancelled just before shutdown stays cancelled", async () => {
+  const fetching = Promise.withResolvers<void>();
+  doujinProviders.hitomi = {
+    ...originalProviders.hitomi,
+    getGallery: async (idOrUrl) => onePageGallery(idOrUrl),
+  };
+  globalThis.fetch = (_input, init) =>
+    new Promise((_, reject) => {
+      fetching.resolve();
+      init?.signal?.addEventListener("abort", () =>
+        reject(new Error("aborted"))
+      );
+    });
+  const queue = new DownloadQueue(() => makeSettings());
+  const id = queue.enqueue("hitomi", "cancel-shutdown", "Cancelled", "cbz");
+  await fetching.promise;
+
+  assert.equal(queue.cancel(id), true);
+  assert.equal(queue.isRunning(id), true, "the run has not stopped yet");
+  await queue.shutdown(1000);
+
+  assert.equal(queue.isRunning(id), false);
+  assert.equal(queue.get(id)?.status, "failed");
+  assert.equal(queue.get(id)?.errorCode, "cancelled");
+});
+
 // ---------------- New API routes & cover natural ordering + nosniff ----------------
 
 test("new download API endpoints and cover natural sorting + nosniff work properly", async () => {
