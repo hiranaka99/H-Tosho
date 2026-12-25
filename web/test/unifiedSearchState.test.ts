@@ -84,13 +84,14 @@ test("a retried source's catch-up cards follow the cards already shown, in the s
   );
   const caughtUp = reducer(retrying, {
     type: "page",
-    items: [card("e3", ["nhentai"]), card("e4", ["nhentai"])],
-    updates: [],
-    cursor: "c2",
-    hasMore: true,
-    loadedUniqueCount: 4,
-    totalUnique: null,
-    providers: providers("success"),
+    page: {
+      items: [card("e3", ["nhentai"]), card("e4", ["nhentai"])],
+      updates: [],
+      nextCursor: "c2",
+      hasMore: true,
+      loadedUniqueCount: 4,
+      providers: providers("success"),
+    },
   });
   assert.deepEqual(
     caughtUp.entries.map((e) => e.entryId),
@@ -137,18 +138,19 @@ test("streamed provider results appear while the search keeps running, and the f
 
   const done = reducer(nhentai, {
     type: "page",
-    items: [
-      grown,
-      card("e2", ["hitomi"]),
-      card("e3", ["nhentai"]),
-      card("e4", ["hitomi"]),
-    ],
-    updates: [],
-    cursor: "c1",
-    hasMore: true,
-    loadedUniqueCount: 4,
-    totalUnique: null,
-    providers: providers("success"),
+    page: {
+      items: [
+        grown,
+        card("e2", ["hitomi"]),
+        card("e3", ["nhentai"]),
+        card("e4", ["hitomi"]),
+      ],
+      updates: [],
+      nextCursor: "c1",
+      hasMore: true,
+      loadedUniqueCount: 4,
+      providers: providers("success"),
+    },
   });
   assert.equal(done.status, "idle");
   assert.deepEqual(

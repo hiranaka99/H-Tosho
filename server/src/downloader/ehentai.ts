@@ -46,9 +46,9 @@ import type {
   DoujinProvider,
   DoujinSearchResult,
   DoujinGallery,
-  DoujinSuggestion,
 } from "./types.js";
 import { descriptorIdentity, ensureStartsWithinBudget } from "./types.js";
+import type { DoujinSuggestion } from "../contracts/replies.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { awaitWithSignal } from "../lib/abort.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";

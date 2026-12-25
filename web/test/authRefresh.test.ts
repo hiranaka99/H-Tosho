@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import {
-  AUTH_SESSION_HINT_KEY,
   createSingleFlight,
   prefetchLandingRouteData,
+} from "../src/lib/authBootstrap.js";
+import {
+  AUTH_SESSION_HINT_KEY,
   readAuthSessionHint,
   writeAuthSessionHint,
-} from "../src/lib/authBootstrap.js";
+} from "../src/lib/authSessionHint.js";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;

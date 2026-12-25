@@ -79,7 +79,6 @@ async function openIdentify(page: Page): Promise<Locator> {
       json: {
         candidates: [],
         best: null,
-        searchedProviders: ["anilist"],
         errors: {},
         matched: false,
       },

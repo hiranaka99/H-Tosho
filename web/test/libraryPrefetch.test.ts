@@ -45,6 +45,8 @@ const rows = Array.from({ length: 95 }, (_, index) => ({
   id: index + 1,
   name: `Series ${index + 1}`,
   status: "matched",
+  artists: [],
+  tags: [],
   cover: `/api/kavita/series/${index + 1}/cover`,
 }));
 

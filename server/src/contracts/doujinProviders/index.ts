@@ -16,12 +16,10 @@ import type {
 } from "./types.js";
 
 export type {
-  DoujinProviderCapabilities,
   DoujinProviderDescriptor,
   DoujinSort,
   DoujinSortOption,
   GalleryReference,
-  GalleryReferenceOptions,
 } from "./types.js";
 export { galleryKey, keyOf, queryTerms, webUrl } from "./reference.js";
 export { DOUJIN_SORTS } from "./types.js";

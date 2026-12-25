@@ -340,7 +340,6 @@ test("review opens the discovered candidate directly, returns to provider matche
           },
         ],
         best: match.candidate,
-        searchedProviders: ["anilist", "mangadex"],
         matched: false,
       },
     });
@@ -413,7 +412,6 @@ test("Home match search shows a recoverable error after Back to matches and hand
         : {
             json: {
               candidates: [],
-              searchedProviders: ["anilist"],
               matched: false,
             },
           }

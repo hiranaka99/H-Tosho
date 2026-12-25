@@ -269,7 +269,6 @@ async function sampleLibrary(page: Page) {
         matched: true,
         best: candidate,
         candidates: [candidate],
-        searchedProviders: ["anilist"],
         errors: {},
       },
     })

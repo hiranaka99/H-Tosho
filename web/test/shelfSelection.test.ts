@@ -58,6 +58,8 @@ test("the original selection is left untouched", () => {
 const row = (id: number, name: string): SeriesRow => ({
   id,
   name,
+  artists: [],
+  tags: [],
   status: "unmatched",
 });
 

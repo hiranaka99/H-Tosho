@@ -44,11 +44,9 @@ export function recommendationSet(
 ): RecommendationSet {
   return {
     date: "2026-10-12",
-    generatedAt: "2026-10-12T00:00:00Z",
     mode: "popular",
     profile: { artists: [], tags: [], series: [], language: null },
     items: [],
-    repeatedCount: 0,
     degradedReason: null,
     ownedKeys: [],
     dismissedKeys: [],
@@ -200,8 +198,6 @@ export function seriesDetail(detail: {
       id,
       libraryId,
       name: name ?? "",
-      slug: String(id),
-      bookCount: 0,
       ...(cover === undefined ? {} : { cover }),
     },
     match: detail.match ?? null,

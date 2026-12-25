@@ -1,4 +1,7 @@
-import type { DownloadedGallery } from "../contracts/replies.js";
+import type {
+  DownloadedGallery,
+  DownloaderSettings,
+} from "../contracts/replies.js";
 import { errMsg } from "../lib/errors.js";
 import { pathContains } from "../lib/paths.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
@@ -68,7 +71,6 @@ import { errnoCode, isOneOf } from "../contracts/guards.js";
 import {
   doujinFeaturesOn,
   getDownloaderSettings,
-  type DownloaderSettings,
 } from "../services/settings.js";
 import { recordGalleryTags } from "../services/recommendations.js";
 import { guardDownloadPublication } from "./publishGuard.js";

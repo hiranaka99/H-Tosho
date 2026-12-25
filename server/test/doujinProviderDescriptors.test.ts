@@ -18,8 +18,8 @@ import {
   parseGalleryReference,
   UNIFIED_SORTS,
   type DoujinSort,
-  type DoujinProviderCapabilities,
 } from "../src/contracts/doujinProviders/index.js";
+import type { DoujinProviderCapabilities } from "../src/contracts/doujinProviders/types.js";
 import type {
   CommonSearchQuery,
   DoujinSource,

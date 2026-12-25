@@ -5,12 +5,11 @@ import {
   type UseMutationOptions,
   useQuery,
 } from "@tanstack/react-query";
-import type { Job, JobLog } from "./api/jobs";
+import type { Job } from "./api/jobs";
+import type { JobDetails } from "./jobDetails";
 import { toast } from "./toast";
 import { queryKeys } from "./queryKeys";
 import { jobs } from "./api/jobs";
-
-type JobDetails = { job: Job; logs: JobLog[] };
 
 /**
  * Stopping a Task, from the Tasks page or the sidebar. Both send it under this

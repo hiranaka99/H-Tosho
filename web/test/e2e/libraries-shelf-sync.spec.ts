@@ -622,7 +622,6 @@ test("applying a match from Identify shows the card Syncing at once, until its T
       json: {
         candidates: [candidate],
         best: null,
-        searchedProviders: ["anilist"],
         errors: {},
         matched: false,
       },

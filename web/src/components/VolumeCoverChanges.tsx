@@ -140,9 +140,7 @@ function VolumeCoverGrid({
           />
         ))}
       </ul>
-      {pageCount > 1 && (
-        <Pager page={currentPage} count={pageCount} onPageChange={setPage} />
-      )}
+      <Pager page={currentPage} count={pageCount} onPageChange={setPage} />
     </div>
   );
 }

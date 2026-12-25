@@ -168,7 +168,6 @@ const ProviderResults = React.memo(function ProviderResults({
     }
   }, [search.data, artistPage, dismissedDirect]);
   const chooseArtist = (item: ProviderArtist) => {
-    setDismissedDirect(false);
     setArtist(item);
     setWorksPage(1);
   };
@@ -235,7 +234,6 @@ const ProviderResults = React.memo(function ProviderResults({
             onClick={() => {
               void problem.query.refetch();
               if (problem.isWorks && search.isError) void search.refetch();
-              else if (!problem.isWorks && works.isError) void works.refetch();
             }}
             disabled={problem.query.isFetching}
           >

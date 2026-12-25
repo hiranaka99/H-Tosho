@@ -15,12 +15,6 @@ import {
 import { getLibraryPathMappings, providers, settings } from "./api/settings";
 import { QUERY_STALE_TIME, queryKeys, HOME_FEED_LIMIT } from "./queryKeys";
 
-export {
-  AUTH_SESSION_HINT_KEY,
-  readAuthSessionHint,
-  writeAuthSessionHint,
-} from "./authSessionHint";
-
 /**
  * Coalesces concurrent calls to an async operation onto a single in-flight
  * promise so bursts (e.g. multiple 401 responses) trigger one refresh.

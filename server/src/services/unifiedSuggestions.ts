@@ -1,7 +1,7 @@
 import { doujinProviders } from "../downloader/providers.js";
+import type { DoujinSuggestion } from "../contracts/replies.js";
 import {
   type DoujinProvider,
-  type DoujinSuggestion,
   SuggestionsSkipped,
 } from "../downloader/types.js";
 import type { DoujinSource } from "../contracts/doujin.js";

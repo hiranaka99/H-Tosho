@@ -402,7 +402,7 @@ export async function rescanAfterArchiveDeletion(
  */
 export async function runKavitaLibraryScan(
   client: KavitaClient,
-  libs: { id: number; name: string; lastModified?: string }[],
+  libs: { id: number; name: string }[],
   jobId: number,
   log: LogFn
 ): Promise<ScanOutcome> {

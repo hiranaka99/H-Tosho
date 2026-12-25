@@ -87,7 +87,7 @@
   --reader-stage: #1c141b;
   --reader-ink: #f6e9f0;
   --reader-ink-muted: #c9b2c0;
-  /* Metadata provider identity accents: the same in both themes (mirrors backend provider.color). */
+  /* Metadata provider identity accents: the same in both themes. */
   --provider-anilist: #02b968;
   --provider-mangadex: #f4c145;
   --provider-myanimelist: #3b82f6;

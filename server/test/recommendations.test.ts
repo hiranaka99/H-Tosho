@@ -41,7 +41,6 @@ function stubProvider(
   return {
     id: source,
     name: source,
-    color: "#000",
     async getGallery() {
       throw new Error("not used");
     },
@@ -187,7 +186,6 @@ test("manual refresh during an in-flight generation re-rolls instead of joining 
   const gatedProvider = (source: DoujinSource): DoujinProvider => ({
     id: source,
     name: source,
-    color: "#000",
     async getGallery() {
       throw new Error("not used");
     },
@@ -232,7 +230,6 @@ test("empty daily generation is persisted and changes only on a manual refresh",
   const emptyProvider = (source: DoujinSource): DoujinProvider => ({
     id: source,
     name: source,
-    color: "#000",
     async getGallery() {
       throw new Error("not used");
     },
@@ -411,7 +408,6 @@ test("repeated refreshes rotate through a static ranking via seeded skips", asyn
   doujinProviders.hitomi = {
     id: "hitomi",
     name: "hitomi",
-    color: "#000",
     async getGallery() {
       throw new Error("not used");
     },

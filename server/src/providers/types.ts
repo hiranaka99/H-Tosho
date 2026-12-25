@@ -87,7 +87,6 @@ export interface MetadataFetchOptions {
 export interface MetadataProvider {
   id: string;
   name: string;
-  color: string;
   helpUrl?: string;
   supportedTypes: MediaType[];
   requiresCredentials: boolean;

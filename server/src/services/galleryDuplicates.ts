@@ -7,7 +7,11 @@ import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
-import type { LibraryArchiveSearchReply } from "../contracts/replies.js";
+import type {
+  DuplicateCheck,
+  DuplicateMatch,
+  LibraryArchiveSearchReply,
+} from "../contracts/replies.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import { duplicateTasksByGallery } from "../downloader/duplicateTasks.js";
@@ -266,28 +270,6 @@ export function searchResultIdentity(
     ...pageCountMetadata(result.pageCount),
     tags: result.tags ?? [],
   };
-}
-
-export interface DuplicateMatch {
-  title: string;
-  source: string;
-  galleryId: string;
-  artists: string[];
-  language?: string | null;
-  pageCount?: number;
-  path?: string;
-  taskId?: number;
-  status: string;
-  reasons: string[];
-  confirmed?: boolean;
-  /** The checked gallery is an uncensored/decensored edition of this owned copy. */
-  betterEdition?: boolean;
-}
-export interface DuplicateReport {
-  source: DoujinSource;
-  galleryId: string;
-  title: string;
-  matches: DuplicateMatch[];
 }
 
 function sourceKeys(web: string): string[] {
@@ -2016,13 +1998,10 @@ export function isUncensoredArchive(file: string): boolean {
   return copy !== undefined && galleryEdition(copy) === "uncensored";
 }
 
-type DuplicateCheck = Pick<LibraryInspection, "reports" | "warnings">;
 export type DuplicateChecker = (incoming: GalleryIdentity[]) => DuplicateCheck;
 
 /** What one check found, beyond the matches a duplicate report lists. */
-interface LibraryInspection {
-  reports: DuplicateReport[];
-  warnings: string[];
+interface LibraryInspection extends DuplicateCheck {
   /**
    * Keys of the checked galleries the user already owns an uncensored edition
    * of (`isOwnedUncensoredEdition()`), whether or not that copy is a match.

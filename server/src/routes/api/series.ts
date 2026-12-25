@@ -270,7 +270,6 @@ async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
     providerSeriesId: match.providerSeriesId ?? null,
     matchScore: match.matchScore,
     confirmed: match.confirmed,
-    lastSyncedAt: match.lastSyncedAt,
     artists:
       metadata.get(match.kavitaSeriesId)?.artists.map((a) => a.trim()) ?? [],
     tags: metadata.get(match.kavitaSeriesId)?.tags.map((t) => t.trim()) ?? [],

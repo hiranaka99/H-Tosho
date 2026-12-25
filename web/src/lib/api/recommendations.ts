@@ -1,5 +1,8 @@
 import type { DoujinSource } from "../../../../server/src/contracts/doujin";
-import type { DismissReason } from "../../../../server/src/contracts/recommendationFeedback";
+import type {
+  DismissReason,
+  FeedbackAction,
+} from "../../../../server/src/contracts/recommendationFeedback";
 import type {
   DismissReply,
   LibraryArchiveSearchReply,
@@ -24,13 +27,7 @@ export type {
 } from "../../../../server/src/contracts/replies";
 
 export interface FeedbackRequest {
-  action:
-    | "like"
-    | "unlike"
-    | "mute-artist"
-    | "unmute-artist"
-    | "mute-tag"
-    | "unmute-tag";
+  action: FeedbackAction;
   source: DoujinSource;
   galleryId: string;
   artist?: string;

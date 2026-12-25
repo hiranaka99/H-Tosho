@@ -95,7 +95,6 @@ test.beforeEach(async ({ page }) => {
       json: {
         candidates: [],
         best: null,
-        searchedProviders: ["anilist", "mangadex"],
         errors: {},
         matched: false,
       },

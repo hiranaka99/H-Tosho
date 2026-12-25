@@ -102,7 +102,6 @@ test("Identify shows each candidate's type and names skipped providers", async (
         type: "MANGA",
       },
     ],
-    searchedProviders: ["anilist", "myanimelist"],
     skippedProviders: { mangadex: "does not list light novels" },
   });
 
@@ -200,7 +199,6 @@ test("Home shows Manga and Light novel badges on match suggestions", () => {
 
 test("a new Identify score leaves the existing match in Needs review on the cached shelf", async () => {
   const match = {
-    kavitaSeriesId: 20,
     status: "matched" as const,
     providerId: "anilist",
     providerSeriesId: "10",
@@ -226,7 +224,6 @@ test("a new Identify score leaves the existing match in Needs review on the cach
         candidate,
         { ...candidate, providerSeriesId: "11", title: "Autumn Letter" },
       ],
-      searchedProviders: ["anilist"],
     },
     match,
     client

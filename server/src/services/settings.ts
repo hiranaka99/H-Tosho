@@ -7,7 +7,11 @@ import type { MediaType, ProviderCredentials } from "../providers/types.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import type { LibraryContentType } from "../contracts/libraryContentType.js";
 import path from "node:path";
-import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
+import type {
+  DownloaderSettings,
+  LibraryPathMapping,
+  RecommendationSettings,
+} from "../contracts/replies.js";
 import { hasDotSegment, remoteRootKey } from "../contracts/remoteRoots.js";
 import { createHash } from "node:crypto";
 import {
@@ -641,31 +645,6 @@ export function setNotificationSettings(
   return settings;
 }
 
-export type DownloadFormat = "cbz" | "folder";
-
-export interface DownloaderSettings {
-  /** Directory galleries are written to (absolute path). */
-  downloadDirectory: string;
-  /** Kavita library roots mapped to folders accessible by H-Tosho. */
-  libraryPathMappings?: LibraryPathMapping[];
-  /** Save as compressed .cbz archive or a raw image folder. */
-  format: DownloadFormat;
-  /** Max number of galleries downloaded in parallel. */
-  maxConcurrentDownloads: number;
-  /** Max concurrent image requests within a single gallery. */
-  maxImageConcurrency: number;
-  /** Delay (ms) between individual image requests to avoid rate limits. */
-  requestDelayMs: number;
-  /** Optional nhentai.net API key for higher rate limits. Falls back to the NHENTAI_API_KEY env var when empty. */
-  nhentaiApiKey: string;
-  /** Tag names to exclude from all NHentai searches (e.g. "loli", "big breasts"). */
-  nhentaiBannedTags: string[];
-  /** Tag names to exclude from all Hitomi searches (e.g. "loli", "artist:foo"). */
-  hitomiBannedTags: string[];
-  /** Tag names to exclude from all E-Hentai/ExHentai searches (e.g. "loli", "artist:foo"). */
-  ehentaiBannedTags: string[];
-}
-
 export const DEFAULT_DOWNLOADER: DownloaderSettings = {
   downloadDirectory: "",
   libraryPathMappings: [],
@@ -782,11 +761,6 @@ export function setDownloaderSettings(s: DownloaderSettings): void {
 }
 
 // ---------------- Recommendations ----------------
-
-export interface RecommendationSettings {
-  /** Kavita library ids excluded from the recommendation profile. */
-  excludedLibraryIds: number[];
-}
 
 const recommendationsSetting = settingCache<RecommendationSettings>(
   (v) => structuredClone(v),

@@ -13,10 +13,8 @@ import { AuthProvider } from "./lib/AuthContext";
 import { ThemeProvider } from "./lib/theme";
 import { SettingsDraftsProvider } from "./lib/SettingsDrafts";
 import { preloadRouteChunk } from "./lib/routeChunks";
-import {
-  prefetchLandingRouteData,
-  readAuthSessionHint,
-} from "./lib/authBootstrap";
+import { prefetchLandingRouteData } from "./lib/authBootstrap";
+import { readAuthSessionHint } from "./lib/authSessionHint";
 import "./index.css";
 
 // Fetch the landing page's chunk in parallel with the auth check instead of

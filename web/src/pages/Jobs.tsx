@@ -232,31 +232,19 @@ function jobTarget(job: Job): string {
     return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${count} series`;
   if (job.context?.libraryName) return job.context.libraryName;
   const payload = job.payload;
-  if (job.type === "scan-downloaded" && typeof payload.seriesName === "string")
+  if (job.type === "scan-downloaded" && payload.seriesName)
     return payload.seriesName;
-  if (job.type === "find-better-editions" && Array.isArray(payload.libraryIds))
+  if (job.type === "find-better-editions" && payload.libraryIds)
     return payload.libraryIds.length === 1
       ? "1 library"
       : `${payload.libraryIds.length} libraries`;
-  const name =
-    payload.title ??
-    payload.name ??
-    payload.path ??
-    payload.targetDir ??
-    payload.target ??
-    payload.query;
-  if (name !== undefined && name !== null) return readableValue(name);
-  if (
-    typeof payload.seriesId === "number" ||
-    typeof payload.seriesId === "string"
-  )
+  const name = payload.path ?? payload.targetDir;
+  if (name !== undefined) return name;
+  if (payload.seriesId !== undefined)
     return `Series #${payload.seriesId} · name not recorded`;
-  if (Array.isArray(payload.seriesIds) && payload.seriesIds.length)
+  if (payload.seriesIds?.length)
     return `${payload.seriesIds.length} series · names not recorded`;
-  if (
-    typeof payload.libraryId === "number" ||
-    typeof payload.libraryId === "string"
-  )
+  if (payload.libraryId !== undefined)
     return `Library #${payload.libraryId} · name not recorded`;
   return job.type === "check-watched-searches"
     ? "All watched searches"
@@ -1637,7 +1625,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                   <p className="text-sm text-muted">{JOB_PURPOSE[job.type]}.</p>
                 )}
                 {job.type === "restore-metadata" &&
-                  typeof job.payload.seriesId === "number" && (
+                  job.payload.seriesId !== undefined && (
                     <div className="pt-2">
                       <Button asChild variant="outline" className="min-h-11">
                         <Link
@@ -1677,11 +1665,11 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
             )}
             {(job.context?.libraryName ||
               (job.type === "apply-series" &&
-                typeof job.payload.selectedTitle === "string") ||
+                job.payload.selectedTitle !== undefined) ||
               seriesCount > 1) && (
               <section className="space-y-2">
                 {job.type === "apply-series" &&
-                  typeof job.payload.selectedTitle === "string" && (
+                  job.payload.selectedTitle !== undefined && (
                     <p className="text-sm">
                       Selected title: {job.payload.selectedTitle}
                     </p>

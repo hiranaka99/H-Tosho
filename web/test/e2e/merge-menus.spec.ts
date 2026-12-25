@@ -44,14 +44,14 @@ test.beforeEach(async ({ page }) => {
           name: "Garden Stories 01",
           status: "unmatched",
           artists: ["Sample Artist"],
-          bookCount: 1,
+          tags: [],
         },
         {
           id: 51,
           name: "Seasonal Stories",
           status: "unmatched",
           artists: ["Sample Artist"],
-          bookCount: 1,
+          tags: [],
         },
       ],
     })
@@ -458,7 +458,8 @@ test("library merge waits for every source before reviewing chapter edits", asyn
         id: 50 + index,
         name,
         status: "unmatched",
-        bookCount: 1,
+        artists: [],
+        tags: [],
       })),
     })
   );
@@ -771,14 +772,14 @@ test("the merge target picker reuses fresh shelves and refreshes stale ones", as
           name: targetName,
           status: "unmatched",
           artists: gallery.artists,
-          bookCount: 1,
+          tags: [],
         },
         {
           id: 51,
           name: "Seasonal Stories",
           status: "unmatched",
           artists: ["Ｓｅｃｏｎｄ_Artist"],
-          bookCount: 1,
+          tags: [],
         },
       ],
     });
@@ -840,7 +841,7 @@ test("the first eight visible merge targets load covers eagerly", async ({
         name: `Garden Target 0${index + 1}`,
         status: "unmatched",
         artists: gallery.artists,
-        bookCount: 1,
+        tags: [],
         cover: `/__fixture/merge-target-cover/${index}.gif`,
       })),
     })

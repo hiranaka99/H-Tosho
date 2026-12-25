@@ -10,12 +10,6 @@ import {
   normalizeTag,
 } from "../../../server/src/contracts/recommendationFeedback";
 
-/** How the server compares artist names in feedback. */
-export const artistKey = normalizeArtist;
-
-/** How the server compares tags in feedback, ignoring the namespace. */
-export const tagKey = normalizeTag;
-
 /**
  * The saved feedback once `request` is applied, as the server will save it.
  * Liking needs the gallery itself; without it the liked list is left as is.
@@ -25,12 +19,7 @@ export function withFeedback(
   request: FeedbackRequest,
   gallery?: DoujinSearchResult
 ): RecommendationFeedback {
-  return applyFeedback(
-    { ...feedback, mutedTags: feedback.mutedTags ?? [] },
-    request.action,
-    request,
-    gallery
-  );
+  return applyFeedback(feedback, request.action, request, gallery);
 }
 
 /**
@@ -51,12 +40,12 @@ function mutedBy(
   request: FeedbackRequest
 ): ((item: DoujinSearchResult) => boolean) | null {
   if (request.action === "mute-artist" && request.artist) {
-    const muted = artistKey(request.artist);
-    return (item) => item.artists.some((a) => artistKey(a) === muted);
+    const muted = normalizeArtist(request.artist);
+    return (item) => item.artists.some((a) => normalizeArtist(a) === muted);
   }
   if (request.action === "mute-tag" && request.tag) {
-    const muted = tagKey(request.tag);
-    return (item) => item.tags.some((t) => tagKey(t) === muted);
+    const muted = normalizeTag(request.tag);
+    return (item) => item.tags.some((t) => normalizeTag(t) === muted);
   }
   return null;
 }

@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { cbzBrowse, cbzRoots } from "../lib/api/cbz";
 import { queryKeys } from "../lib/queryKeys";
-import { cn } from "../lib/utils";
+import { cn, errorMessage } from "../lib/utils";
 import { Input, Loading } from "./ui";
 
 /** Join a directory + child using the separator the server's paths actually use. */
@@ -106,11 +106,7 @@ export function ArchiveFolderBrowser({
         <Loading className="text-xs">Listing…</Loading>
       )}
       {listing.error && (
-        <p className="text-xs text-danger">
-          {listing.error instanceof Error
-            ? listing.error.message
-            : String(listing.error)}
-        </p>
+        <p className="text-xs text-danger">{errorMessage(listing.error)}</p>
       )}
       {listing.data && shown && (
         <div className="flex flex-col gap-1.5">

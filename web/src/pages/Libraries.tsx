@@ -517,7 +517,7 @@ function CardActionMenu({
           <div role="separator" className="mx-1 my-1 h-px bg-border" />
           {galleries && (
             <>
-              {row.artists?.length ? (
+              {row.artists.length ? (
                 <>
                   <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
                     More by this artist
@@ -867,7 +867,7 @@ const SeriesCard = React.memo(function SeriesCard({
               "Matching or sync failed. Retry identification, or check provider settings."}
           </p>
         )}
-        {!!r.artists?.length && (
+        {r.artists.length > 0 && (
           <p
             className="min-w-0 break-words text-xs font-medium text-foreground line-clamp-2"
             title={`Artists: ${r.artists.join(", ")}`}
@@ -1168,11 +1168,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         )
           return false;
         if (review) return true;
-        const payloadLibrary = j.payload.libraryId;
-        const jobLibrary =
-          typeof payloadLibrary === "number"
-            ? payloadLibrary
-            : j.context?.libraryId;
+        const jobLibrary = j.payload.libraryId ?? j.context?.libraryId;
         return jobLibrary === undefined || jobLibrary === selected;
       }),
     [review, selected]
@@ -1591,7 +1587,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   );
   const searchArtistCard = useStableCallback(
     (row: SeriesRow, source: DoujinSource) => {
-      const artist = row.artists?.[0];
+      const artist = row.artists.at(0);
       const fragment = artist
         ? buildTagSearchFragment(artist, "artist", source)
         : null;

@@ -129,7 +129,7 @@ function targetIndex(
 
   const targets = shelves.flatMap((rows, i) => {
     const library = libraries[i].name;
-    return (rows ?? []).map(({ id, name, artists = [], cover }) => ({
+    return (rows ?? []).map(({ id, name, artists, cover }) => ({
       id,
       name,
       library,
@@ -689,7 +689,7 @@ export function MergeIntoSeriesDialog({
     () => [
       ...new Map(
         items
-          .flatMap((item) => item.artists ?? [])
+          .flatMap((item) => item.artists)
           .filter((artist) => normalizeArtist(artist))
           .map((artist) => [normalizeArtist(artist), artist.trim()])
       ).values(),

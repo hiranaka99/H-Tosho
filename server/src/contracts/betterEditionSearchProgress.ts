@@ -6,7 +6,7 @@
  */
 
 import { countOf } from "./counts.js";
-import { isDoujinSource, type DoujinSource } from "./doujin.js";
+import { isDoujinSource } from "./doujin.js";
 import {
   arrayOf,
   isNonNegativeInteger,
@@ -14,7 +14,7 @@ import {
   literal,
   objectOf,
   optional,
-  type Guard,
+  type Guarded,
 } from "./guards.js";
 
 /**
@@ -35,36 +35,25 @@ export type BetterEditionLaneState =
   (typeof BETTER_EDITION_LANE_STATES)[number];
 
 /** One Doujin Provider's lane. */
-export interface BetterEditionLaneProgress {
-  source: DoujinSource;
-  state: BetterEditionLaneState;
+const isLaneProgress = objectOf({
+  source: isDoujinSource,
+  state: literal(...BETTER_EDITION_LANE_STATES),
   /** Artists the lane has got through: every query for them was sent, whether it completed or failed. */
-  artistsDone: number;
+  artistsDone: isNonNegativeInteger,
   /** Artists the lane set out to search in this search. Zero for a skipped lane. */
-  artistsTotal: number;
+  artistsTotal: isNonNegativeInteger,
   /** Why the lane stopped or was skipped: one of `LANE_STOP_REASONS` or `LANE_SKIP_REASONS`. */
-  reason?: string;
-}
+  reason: optional(isString),
+});
+export type BetterEditionLaneProgress = Guarded<typeof isLaneProgress>;
 
-export interface BetterEditionSearchProgress {
+const isProgress = objectOf({
   /** One entry per Doujin Provider, searched or skipped, in a fixed order. */
-  lanes: BetterEditionLaneProgress[];
+  lanes: arrayOf(isLaneProgress),
   /** Galleries stored as finds for the first time by this search, so far. */
-  newFinds: number;
-}
-
-const isProgress: Guard<BetterEditionSearchProgress> = objectOf({
-  lanes: arrayOf(
-    objectOf({
-      source: isDoujinSource,
-      state: literal(...BETTER_EDITION_LANE_STATES),
-      artistsDone: isNonNegativeInteger,
-      artistsTotal: isNonNegativeInteger,
-      reason: optional(isString),
-    })
-  ),
   newFinds: isNonNegativeInteger,
 });
+export type BetterEditionSearchProgress = Guarded<typeof isProgress>;
 
 /** A Task's kept progress as a Better Edition Search's, or null when it is not one. */
 export function readBetterEditionSearchProgress(

@@ -18,11 +18,8 @@ import {
   Label,
 } from "../components/ui";
 import { AuthContext } from "./appContexts";
-import {
-  createSingleFlight,
-  prefetchLandingRouteData,
-  writeAuthSessionHint,
-} from "./authBootstrap";
+import { createSingleFlight, prefetchLandingRouteData } from "./authBootstrap";
+import { writeAuthSessionHint } from "./authSessionHint";
 import { errorMessage } from "./utils";
 
 export interface AuthContextValue extends AuthStatus {

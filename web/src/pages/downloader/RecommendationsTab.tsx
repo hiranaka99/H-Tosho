@@ -168,7 +168,7 @@ export function RecommendationsTab({
         {recs &&
           (recs.profile.artists.length > 0 ||
             recs.profile.tags.length > 0 ||
-            (recs.profile.series?.length ?? 0) > 0) && (
+            recs.profile.series.length > 0) && (
             <Disclosure
               label="What shapes these picks"
               className="border-t border-border pt-2"
@@ -178,7 +178,7 @@ export function RecommendationsTab({
                 {[
                   { label: "Artists", values: recs.profile.artists },
                   { label: "Tags", values: recs.profile.tags },
-                  { label: "Series", values: recs.profile.series ?? [] },
+                  { label: "Series", values: recs.profile.series },
                 ]
                   .filter((group) => group.values.length > 0)
                   .map((group) => (

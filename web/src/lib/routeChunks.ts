@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { prefetchRouteQueries, stripRouteQuery } from "./authBootstrap";
-import { memoImport, preloadChunk, scheduleIdlePreload } from "./chunkPreload";
+import { preloadChunk, scheduleIdlePreload } from "./chunkPreload";
+import { memoImport } from "./memoImport";
 
 /**
  * Route chunk loaders shared by `React.lazy` in App and the startup preload in

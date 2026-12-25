@@ -50,7 +50,6 @@ function stubFetch(): void {
 doujinProviders.hitomi = {
   id: "hitomi",
   name: "Hitomi",
-  color: "#000",
   searchPage: async () => ({ items: [], total: 0 }),
   async search() {
     return [];

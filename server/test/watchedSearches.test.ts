@@ -54,7 +54,6 @@ let searchResults: {
 doujinProviders.hitomi = {
   id: "hitomi",
   name: "Hitomi.la",
-  color: "#ff5722",
   async getGallery() {
     throw new Error("not used");
   },

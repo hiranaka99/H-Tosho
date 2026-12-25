@@ -1,4 +1,4 @@
-import { isDoujinSource, type DoujinSource } from "./doujin.js";
+import { isDoujinSource } from "./doujin.js";
 import {
   anyOf,
   isNumber,
@@ -10,7 +10,7 @@ import {
   objectOf,
   readField,
   oneOf,
-  type Guard,
+  type Guarded,
 } from "./guards.js";
 export const DOWNLOAD_STATUSES = [
   "queued",
@@ -23,47 +23,6 @@ export type DownloadStatus = (typeof DOWNLOAD_STATUSES)[number];
 
 export const DOWNLOAD_OUTPUT_FORMATS = ["cbz", "folder"] as const;
 export type DownloadOutputFormat = (typeof DOWNLOAD_OUTPUT_FORMATS)[number];
-
-export interface DownloadTask {
-  id: number;
-  source: DoujinSource;
-  galleryId: string;
-  /**
-   * Provider-resolved canonical gallery URL, frozen at enqueue time.
-   * Null for sources without a canonical URL and all pre-existing rows.
-   */
-  sourceUrl: string | null;
-  title: string | null;
-  status: DownloadStatus;
-  progressCurrent: number;
-  progressTotal: number;
-  speed: number | null;
-  currentFile: string | null;
-  /** Total image bytes received so far this run. */
-  bytesCurrent: number;
-  /** Total image bytes expected for the run (0 until known). */
-  bytesTotal: number;
-  outputFormat: DownloadOutputFormat;
-  outputPath: string | null;
-  /** When set, the task writes into this shared folder (series merge) instead of its own per-gallery folder. */
-  mergeFolder: string | null;
-  /** Manual chapter number written to ComicInfo.Number for merged downloads. */
-  chapterNumber: number | null;
-  mergeJobId?: number | null;
-  /** Queue priority: higher values are claimed first (ties break on id ASC). */
-  priority: number;
-  phase: "resolving" | "downloading" | "packing" | null;
-  errorMessage: string | null;
-  errorCode: DownloadErrorCode | null;
-  retryAt: string | null;
-  retryCount: number;
-  attempt: number;
-  revision: number;
-  state: DownloadState;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-}
 
 /** Fields that move on every byte-level SSE tick; nothing else depends on them. */
 export const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
@@ -203,9 +162,59 @@ export const DOWNLOAD_PHASES = [
 ] as const;
 export type DownloadPhase = (typeof DOWNLOAD_PHASES)[number];
 
-export type DownloadState =
-  | { type: "retry-wait"; retryAt: string; retryCount: number }
-  | { type: Exclude<DownloadPhase, "retry-wait"> };
+const isDownloadState = anyOf(
+  objectOf({
+    type: literal("retry-wait"),
+    retryAt: isString,
+    retryCount: isNumber,
+  }),
+  objectOf({
+    type: literal(...DOWNLOAD_PHASES.filter((phase) => phase !== "retry-wait")),
+  })
+);
+export type DownloadState = Guarded<typeof isDownloadState>;
+
+export const isDownloadTask = objectOf({
+  id: isNumber,
+  source: isDoujinSource,
+  galleryId: isString,
+  /**
+   * Provider-resolved canonical gallery URL, frozen at enqueue time.
+   * Null for sources without a canonical URL and all pre-existing rows.
+   */
+  sourceUrl: nullable(isString),
+  title: nullable(isString),
+  status: literal(...DOWNLOAD_STATUSES),
+  progressCurrent: isNumber,
+  progressTotal: isNumber,
+  speed: nullable(isNumber),
+  currentFile: nullable(isString),
+  /** Total image bytes received so far this run. */
+  bytesCurrent: isNumber,
+  /** Total image bytes expected for the run (0 until known). */
+  bytesTotal: isNumber,
+  outputFormat: literal(...DOWNLOAD_OUTPUT_FORMATS),
+  outputPath: nullable(isString),
+  /** When set, the task writes into this shared folder (series merge) instead of its own per-gallery folder. */
+  mergeFolder: nullable(isString),
+  /** Manual chapter number written to ComicInfo.Number for merged downloads. */
+  chapterNumber: nullable(isNumber),
+  mergeJobId: maybe(isNumber),
+  /** Queue priority: higher values are claimed first (ties break on id ASC). */
+  priority: isNumber,
+  phase: nullable(literal("resolving", "downloading", "packing")),
+  errorMessage: nullable(isString),
+  errorCode: nullable(literal(...DOWNLOAD_ERROR_CODES)),
+  retryAt: nullable(isString),
+  retryCount: isNumber,
+  attempt: isNumber,
+  revision: isNumber,
+  state: isDownloadState,
+  createdAt: isString,
+  startedAt: nullable(isString),
+  finishedAt: nullable(isString),
+});
+export type DownloadTask = Guarded<typeof isDownloadTask>;
 
 /** A download's Download Phase, derived from its stored fields. */
 export function downloadState(task: {
@@ -314,46 +323,3 @@ export function downloadActions(
     retry: allowed.includes("retry"),
   };
 }
-
-const isDownloadState: Guard<DownloadState> = anyOf(
-  objectOf({
-    type: literal("retry-wait"),
-    retryAt: isString,
-    retryCount: isNumber,
-  }),
-  objectOf({
-    type: literal(...DOWNLOAD_PHASES.filter((phase) => phase !== "retry-wait")),
-  })
-);
-
-export const isDownloadTask: Guard<DownloadTask> = objectOf({
-  id: isNumber,
-  source: isDoujinSource,
-  galleryId: isString,
-  sourceUrl: nullable(isString),
-  title: nullable(isString),
-  status: literal(...DOWNLOAD_STATUSES),
-  progressCurrent: isNumber,
-  progressTotal: isNumber,
-  speed: nullable(isNumber),
-  currentFile: nullable(isString),
-  bytesCurrent: isNumber,
-  bytesTotal: isNumber,
-  outputFormat: literal(...DOWNLOAD_OUTPUT_FORMATS),
-  outputPath: nullable(isString),
-  mergeFolder: nullable(isString),
-  chapterNumber: nullable(isNumber),
-  mergeJobId: maybe(isNumber),
-  priority: isNumber,
-  phase: nullable(literal("resolving", "downloading", "packing")),
-  errorMessage: nullable(isString),
-  errorCode: nullable(literal(...DOWNLOAD_ERROR_CODES)),
-  retryAt: nullable(isString),
-  retryCount: isNumber,
-  attempt: isNumber,
-  revision: isNumber,
-  state: isDownloadState,
-  createdAt: isString,
-  startedAt: nullable(isString),
-  finishedAt: nullable(isString),
-});

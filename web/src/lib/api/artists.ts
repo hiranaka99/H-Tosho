@@ -8,8 +8,6 @@ import { type GetRequestOptions, requestGet } from "./core";
 export type {
   ArtistProviderId,
   ProviderArtist,
-  ArtistSearchPage,
-  ArtistWorksPage,
 } from "../../../../server/src/contracts/artists";
 
 export const providerArtists = (

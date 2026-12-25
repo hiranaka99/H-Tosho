@@ -109,10 +109,9 @@ export function syncingSeries(
   for (const job of jobs) {
     if (!SYNC_TASKS.has(job.type) || !(isActive(job) || settling.has(job.id)))
       continue;
-    const { seriesId, seriesIds } = job.payload;
-    if (typeof seriesId === "number") ids.push(seriesId);
-    if (Array.isArray(seriesIds))
-      for (const id of seriesIds) if (typeof id === "number") ids.push(id);
+    const { seriesId, seriesIds = [] } = job.payload;
+    if (seriesId !== undefined) ids.push(seriesId);
+    ids.push(...seriesIds);
   }
   return ids;
 }

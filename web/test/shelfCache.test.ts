@@ -22,7 +22,6 @@ const row = (id: number, overrides: Partial<SeriesRow> = {}): SeriesRow => ({
   providerId: "anilist",
   matchScore: 0.6,
   confirmed: false,
-  lastSyncedAt: "2026-12-01T00:00:00Z",
   artists: ["Some Artist"],
   tags: ["Romance"],
   cover: `/api/kavita/series/${id}/cover?v=old`,

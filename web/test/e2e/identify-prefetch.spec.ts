@@ -55,7 +55,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
           libraryId: 7,
           libraryName: "Manga",
           name: "First Review Series",
-          bookCount: 1,
           pageCount: 120,
           cover: "/api/kavita/series/21/cover?v=1",
           status: "matched",
@@ -63,7 +62,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
           providerSeriesId: "al-21",
           matchScore: 0.65,
           confirmed: false,
-          lastSyncedAt: null,
           artists: ["Artist One"],
           tags: [],
         },
@@ -72,7 +70,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
           libraryId: 7,
           libraryName: "Manga",
           name: "Second Review Series",
-          bookCount: 2,
           pageCount: 240,
           cover: "/api/kavita/series/22/cover?v=1",
           status: "matched",
@@ -80,7 +77,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
           providerSeriesId: "md-22",
           matchScore: 0.72,
           confirmed: false,
-          lastSyncedAt: null,
           artists: ["Artist Two"],
           tags: [],
         },
@@ -94,7 +90,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
         series: { id: 21, libraryId: 7, name: "First Review Series" },
         kavita: { summary: "Current summary 21" },
         match: {
-          kavitaSeriesId: 21,
           status: "matched",
           providerId: "anilist",
           providerSeriesId: "al-21",
@@ -111,7 +106,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
         series: { id: 22, libraryId: 7, name: "Second Review Series" },
         kavita: { summary: "Current summary 22" },
         match: {
-          kavitaSeriesId: 22,
           status: "matched",
           providerId: "mangadex",
           providerSeriesId: "md-22",
@@ -173,7 +167,6 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
     return route.fulfill({
       json: {
         matched: false,
-        searchedProviders: ["anilist"],
         candidates: [],
         best: null,
         errors: {},
@@ -266,7 +259,6 @@ test("hovering a shelf card and candidate row prefetches metadata without duplic
     route.fulfill({
       json: {
         matched: true,
-        searchedProviders: ["anilist"],
         candidates: [
           {
             providerId: "anilist",
@@ -366,7 +358,6 @@ test("manual provider URL opens comparison in one round-trip and restores Load b
     route.fulfill({
       json: {
         matched: false,
-        searchedProviders: ["anilist"],
         candidates: [],
         best: null,
         errors: {},
