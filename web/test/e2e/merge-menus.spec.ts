@@ -547,24 +547,21 @@ test("library merge waits for every source before reviewing chapter edits", asyn
   await expect(firstChapter).toHaveValue("1");
   await expect(secondChapter).toHaveValue("2");
 
-  const approval = dialog.getByRole("checkbox", {
-    name: "I reviewed current protection and lock inheritance.",
-  });
   const queue = dialog.getByRole("button", {
     name: "Queue merge",
     exact: true,
   });
-  await approval.check();
   await expect(queue).toBeEnabled();
+  // Nothing is locked, so there is nothing to show about protection.
+  await expect(
+    dialog.getByRole("region", { name: "Merge protection review" })
+  ).toHaveCount(0);
   await dialog
     .getByLabel("Merged series name", { exact: true })
     .fill("Garden Stories 01 ");
-  await expect(approval).toBeChecked();
   await secondChapter.fill("");
   await secondChapter.pressSequentially("12.5");
   await expect(secondChapter).toHaveValue("12.5");
-  await expect(approval).not.toBeChecked();
-  await expect(queue).toBeDisabled();
 
   let submission: Record<string, unknown> | undefined;
   await page.route("**/api/jobs", (route) => {
@@ -572,7 +569,6 @@ test("library merge waits for every source before reviewing chapter edits", asyn
     submission = route.request().postDataJSON();
     return route.fulfill({ json: { id: 9103 } });
   });
-  await approval.check();
   await queue.click();
   await expect(dialog).toHaveCount(0);
   expect(submission).toMatchObject({
@@ -646,9 +642,6 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
   });
   const firstChapter = dialog.getByLabel("Chapter number for Chapter 01.cbz");
   const secondChapter = dialog.getByLabel("Chapter number for Chapter 02.cbz");
-  const approval = dialog.getByRole("checkbox", {
-    name: "I reviewed current protection and lock inheritance.",
-  });
   const queue = dialog.getByRole("button", {
     name: "Queue merge",
     exact: true,
@@ -680,7 +673,6 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
   await expect(secondChapter).toHaveValue("3");
 
   await firstChapter.fill("");
-  await approval.check();
   await expect(queue).toBeEnabled();
   firstNumber = "4";
   secondNumber = "5";
@@ -689,8 +681,6 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
 
   await expect(secondChapter).toHaveValue("5");
   await expect(firstChapter).toHaveValue("");
-  await expect(approval).not.toBeChecked();
-  await expect(queue).toBeDisabled();
 });
 
 test("library merges apply the chosen name independently of a custom folder", async ({
@@ -733,11 +723,6 @@ test("library merges apply the chosen name independently of a custom folder", as
   await dialog
     .getByLabel("Target folder", { exact: true })
     .fill("/library/Custom folder");
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await expect(queue).toBeEnabled();
   expect(
     await dialog.evaluate(
@@ -1015,11 +1000,6 @@ test("switching merge targets clears chapter conflicts and submits the current d
     submission = route.request().postDataJSON();
     return route.fulfill({ json: { id: 9101 } });
   });
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await queue.click();
   await expect(dialog).toHaveCount(0);
   expect(submission).toMatchObject({
@@ -1071,11 +1051,6 @@ for (const tab of ["search", "recommend"]) {
       return route.fulfill({ json: { id: 9101 } });
     });
     await dialog
-      .getByRole("checkbox", {
-        name: "I reviewed current protection and lock inheritance.",
-      })
-      .check();
-    await dialog
       .getByRole("button", { name: "Queue merge (1 gallery)", exact: true })
       .click();
     await expect(dialog).toHaveCount(0);
@@ -1119,11 +1094,6 @@ for (const tab of ["search", "recommend"]) {
         },
       });
     });
-    await dialog
-      .getByRole("checkbox", {
-        name: "I reviewed current protection and lock inheritance.",
-      })
-      .check();
     await dialog
       .getByRole("button", { name: "Download 1 gallery", exact: true })
       .click();
@@ -1178,11 +1148,6 @@ test("three selected galleries are submitted as one merged batch with their chap
       },
     });
   });
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await dialog
     .getByRole("button", { name: "Download 3 galleries", exact: true })
     .click();
@@ -1281,11 +1246,6 @@ test("a merged batch retry keeps successful entries and the remaining chapter nu
         : [{ ...galleries[2], id: 9303 }];
     return route.fulfill({ json: { items } });
   });
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await dialog
     .getByRole("button", { name: "Download 3 galleries", exact: true })
     .click();

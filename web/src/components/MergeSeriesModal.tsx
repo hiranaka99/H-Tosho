@@ -131,7 +131,6 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
 
   const nameError = mergeSeriesNameError(seriesName);
   const canReview = !nameError && !!targetDir && files.length > 0;
-  const draftKey = React.useMemo(() => JSON.stringify(files), [files]);
   const protection = useMergeProtectionReview(
     {
       sourceSeriesIds: selected.map((series) => series.id),
@@ -139,8 +138,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       targetDir,
       seriesName: seriesName.trim(),
     },
-    canReview,
-    draftKey
+    canReview
   );
 
   const save = useMutation({

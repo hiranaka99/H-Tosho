@@ -92,8 +92,7 @@ export function MergeDownloadDialog({
       : undefined;
   const protection = useMergeProtectionReview(
     { targetDir, seriesName: folder.trim() },
-    setup.status === "ready" && !!targetDir && !folderError,
-    JSON.stringify(numbers)
+    setup.status === "ready" && !!targetDir && !folderError
   );
   return (
     <Dialog
