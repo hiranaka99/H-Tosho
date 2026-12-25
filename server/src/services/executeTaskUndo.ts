@@ -26,8 +26,6 @@ type Result = {
   reason?: string;
   fields?: string[];
   archives?: number;
-  kept?: string[];
-  keptCovers?: number;
 };
 
 async function restoreMatch(
@@ -157,10 +155,6 @@ async function restoreMatch(
       status: "restored",
       fields: result.restored,
       archives: result.restoredArchives,
-      kept: item.fields
-        .filter((f) => !selected.includes(f))
-        .map((f) => f.field),
-      keptCovers: item.keptCovers,
     };
   } catch (error) {
     if (error instanceof JobCancelled) throw error;

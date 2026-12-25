@@ -141,7 +141,7 @@ type RetainedMergeState = NonNullable<
   IncompleteMergeRows[number]["decoded"]["payload"]["mergeProtection"]
 >;
 
-/** A path's identity without touching the disk, folded like `archiveResource`. */
+/** A path's identity without touching the disk, folded like `archiveResourceAsync`. */
 const lexicalResource = (file: string) => {
   const absolute = path.resolve(file);
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;

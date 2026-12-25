@@ -126,8 +126,6 @@ export interface KavitaLibrary {
   name: string;
   path?: string;
   paths?: string[];
-  mediaFormat?: string;
-  monitor?: boolean;
 }
 
 /** Match fields common to the shelf projection and local match record. */
@@ -147,8 +145,6 @@ export interface SeriesRow extends SeriesMatchFields {
   libraryId?: number;
   libraryName?: string;
   name: string;
-  slug?: string;
-  bookCount?: number;
   /** Total page count across the series' chapters (Kavita-tracked). */
   pageCount?: number | null;
   cover?: string | null;
@@ -165,7 +161,6 @@ export interface KavitaStatus {
   baseUrl?: string;
   hasApiKey?: boolean;
   version?: string | null;
-  apiVersion?: string;
   error?: string | null;
 }
 
@@ -238,7 +233,6 @@ export interface KavitaSeriesMetadata {
   publishers?: KavitaPerson[] | null;
   /** H-Tosho writes provider "artists" into Kavita's penciller role. */
   pencillers?: KavitaPerson[] | null;
-  imprints?: KavitaPerson[] | null;
   ageRating?: number;
   releaseYear?: number;
   language?: string | null;
@@ -250,8 +244,6 @@ export interface KavitaSeriesView {
   id: number;
   libraryId: number;
   name: string;
-  slug: string;
-  bookCount: number;
   cover?: string;
 }
 
@@ -351,9 +343,7 @@ export interface ProviderInfo {
   name: string;
   color: string;
   helpUrl?: string | null;
-  supportedTypes: string[];
   requiresCredentials: boolean;
-  providesFields: string[];
   credentialFields: { key: string; label: string }[];
   enabled: boolean;
   hasCredentials: boolean;
@@ -381,7 +371,6 @@ export interface DownloaderSettings {
   maxConcurrentDownloads: number;
   maxImageConcurrency: number;
   requestDelayMs: number;
-  autoSyncKavita: boolean;
   nhentaiApiKey: string;
   /** Tag names to exclude from all nHentai searches (e.g. "loli", "big breasts"). */
   nhentaiBannedTags: string[];
@@ -490,8 +479,6 @@ export interface DoujinGallery {
   parodies?: string[];
   /** Original-language title when the source exposes one. */
   titleAlt?: string;
-  /** Legacy genres slot (Hitomi historically mapped characters here). */
-  genres?: string[];
   pageCount: number;
   /** Ordered same-origin URLs for browsing the gallery before downloading. */
   previewPages: string[];

@@ -58,7 +58,6 @@ describe("applyToKavita tag merging", () => {
   it("pushes existing + provider tags with duplicates dropped", async () => {
     const { client, captured } = stubClient(["Found Family", "User tag"]);
     await applyToKavita(client, 1, metadata, {
-      cover: null,
       title: "Test Series",
     });
 
@@ -69,26 +68,18 @@ describe("applyToKavita tag merging", () => {
     ]);
   });
 
-  it("pushes provider tags as-is when the series has no metadata row yet", async () => {
-    const captured: CapturedPush = {};
-    const client = {
-      getSeriesMetadata: async () => {
-        throw new Error("not found");
-      },
-      updateSeriesMetadata: async (
-        _seriesId: number,
-        patch: { tags?: string[] }
-      ) => {
-        captured.patch = patch;
-      },
-    } as unknown as KavitaClient;
-
-    await applyToKavita(client, 2, metadata, {
-      cover: null,
+  it("reports an error and pushes nothing when the existing tags cannot be read", async () => {
+    const { client, captured } = stubClient([]);
+    client.getSeriesMetadata = async () => {
+      throw new Error("Kavita unavailable");
+    };
+    const result = await applyToKavita(client, 2, metadata, {
       title: "Test Series",
     });
 
-    assert.deepEqual(captured.patch?.tags, ["Found family", "New tag"]);
+    assert.equal(captured.patch, undefined);
+    assert.deepEqual(result.pushed, []);
+    assert.deepEqual(result.errors, ["metadata: Kavita unavailable"]);
   });
 });
 
@@ -100,7 +91,6 @@ describe("applyToKavita field exclusions", () => {
       3,
       { ...metadata, summary: "A test." },
       {
-        cover: null,
         title: "Test Series",
         excludedFields: ["title", "tags"],
       }
@@ -113,7 +103,6 @@ describe("applyToKavita field exclusions", () => {
   it("still merges tags when only other fields are excluded", async () => {
     const { client, captured } = stubClient(["Found Family"]);
     await applyToKavita(client, 4, metadata, {
-      cover: null,
       title: "Test Series",
       excludedFields: ["title"],
     });
@@ -127,7 +116,6 @@ describe("applyToKavita name verification", () => {
   it("drops name from pushed and warns when Kavita ignored the rename", async () => {
     const { client, captured } = stubClient([], "A Fifth of Romance");
     const result = await applyToKavita(client, 1, metadata, {
-      cover: null,
       title: "Test Series",
     });
 
@@ -140,7 +128,6 @@ describe("applyToKavita name verification", () => {
   it("keeps name in pushed when Kavita applied the rename", async () => {
     const { client } = stubClient([], "Test Series");
     const result = await applyToKavita(client, 2, metadata, {
-      cover: null,
       title: "Test Series",
     });
 
@@ -154,7 +141,6 @@ describe("applyToKavita name verification", () => {
       throw new Error("Kavita unavailable");
     };
     const result = await applyToKavita(client, 2, metadata, {
-      cover: null,
       title: "Test Series",
     });
     assert.ok(!result.pushed.includes("name"));
@@ -194,9 +180,9 @@ describe("cover locking", () => {
       getSeriesMetadata: async () => ({ tags: [] }),
       getSeriesById: async () => ({ name: "Test Series" }),
       updateSeriesMetadata: async () => undefined,
-      updateSeriesCover: async (
+      updateSeriesCoverFromUrl: async (
         _seriesId: number,
-        _image: Buffer,
+        _url: string,
         lockCover: boolean
       ) => {
         locked = lockCover;
@@ -204,7 +190,7 @@ describe("cover locking", () => {
     } as unknown as KavitaClient;
 
     const result = await applyToKavita(client, 5, metadata, {
-      cover: Buffer.from("cover"),
+      coverUrl: "https://cdn.example/cover.jpg",
       title: "Test Series",
     });
 
@@ -240,7 +226,7 @@ describe("cover locking", () => {
       getSeriesMetadata: async () => ({ tags: [] }),
       getSeriesById: async () => ({ name: "Test Series" }),
       updateSeriesMetadata: async () => undefined,
-      updateSeriesCover: async () => {
+      updateSeriesCoverFromUrl: async () => {
         started.mark("series");
         await started.waitFor("volume");
       },
@@ -252,7 +238,7 @@ describe("cover locking", () => {
     } as unknown as KavitaClient;
 
     const result = await applyToKavita(client, 5, metadata, {
-      cover: Buffer.from("cover"),
+      coverUrl: "https://cdn.example/cover.jpg",
       volumeCovers: [{ number: 1, url: "https://cdn.example/vol-1.jpg" }],
       title: "Test Series",
     });

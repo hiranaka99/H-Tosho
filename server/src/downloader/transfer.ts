@@ -8,7 +8,6 @@ import { createPageTransfer } from "./pageTransfer.js";
 import {
   DownloadPausedError,
   DownloadShutdownError,
-  wakePaused,
   type RunContext,
   type LiveFields,
 } from "./runtime.js";
@@ -304,17 +303,6 @@ export async function downloadPages(
     while (true) {
       checkStop();
       if (ctx.stopped) return;
-      if (ctx.pauseSignal.paused) {
-        // Park until resume()/cancel() settles the pause gate — event-driven,
-        // so a paused run costs no polling timers and wakes the instant it
-        // is resumed or cancelled.
-        await new Promise<void>((resolve) =>
-          ctx.pauseSignal.waiters.push(resolve)
-        );
-        checkStop();
-        if (ctx.stopped) return;
-        continue;
-      }
       const i = nextIndex++;
       if (i >= total) break;
       const filePath = path.join(tmpDir, String(i));
@@ -336,7 +324,6 @@ export async function downloadPages(
     worker().catch((error: unknown) => {
       ctx.stopped = true;
       ctx.controller.abort(error);
-      wakePaused(ctx);
       throw error;
     })
   );

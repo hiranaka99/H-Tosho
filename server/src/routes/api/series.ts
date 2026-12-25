@@ -33,7 +33,11 @@ import {
 import type { KavitaClient } from "../../kavita/client.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { protectedMerge } from "../../merge/index.js";
-import { parseJobCommand, type JobPayloads } from "../../contracts/jobs.js";
+import {
+  parseJobCommand,
+  type JobPayloads,
+  type JobPayload,
+} from "../../contracts/jobs.js";
 import { Hono } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
@@ -53,7 +57,7 @@ import {
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { kavitaEntries } from "../../services/kavitaEntries.js";
 import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
-import { jobQueue, type JobPayload } from "../../jobs/queue.js";
+import { jobQueue } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
@@ -271,7 +275,6 @@ async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
     name: series.name,
     libraryId: library.id,
     libraryName: library.name,
-    bookCount: series.bookCount,
     pageCount: series.pages ?? null,
     cover: series.cover
       ? kavitaCoverUrl(series.id, series.cover, match.lastSyncedAt)

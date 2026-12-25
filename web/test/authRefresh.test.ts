@@ -85,42 +85,15 @@ test("a new tab reuses the hint and even a silent landing 401 clears it", async 
   assert.equal(readAuthSessionHint(), false);
 });
 
-test("auth session hint helpers round-trip safely and tolerate failing storage", () => {
-  const map = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      map.set(key, value);
-    },
-    removeItem: (key: string) => {
-      map.delete(key);
-    },
-  } as unknown as Storage;
-
-  assert.equal(readAuthSessionHint(storage), false);
-  writeAuthSessionHint(true, storage);
-  assert.equal(map.get(AUTH_SESSION_HINT_KEY), "1");
-  assert.equal(readAuthSessionHint(storage), true);
-
-  writeAuthSessionHint(false, storage);
-  assert.equal(map.has(AUTH_SESSION_HINT_KEY), false);
-  assert.equal(readAuthSessionHint(storage), false);
-
-  const throwingStorage = {
-    getItem: () => {
+test("blocked storage means no sign-in hint", () => {
+  Reflect.set(globalThis, "window", {
+    get localStorage(): Storage {
       throw new Error("blocked");
     },
-    setItem: () => {
-      throw new Error("blocked");
-    },
-    removeItem: () => {
-      throw new Error("blocked");
-    },
-  } as unknown as Storage;
-  assert.equal(readAuthSessionHint(throwingStorage), false);
-  assert.doesNotThrow(() => writeAuthSessionHint(true, throwingStorage));
-  assert.doesNotThrow(() => writeAuthSessionHint(false, throwingStorage));
-  assert.equal(readAuthSessionHint(null), false);
+  });
+  assert.equal(readAuthSessionHint(), false);
+  assert.doesNotThrow(() => writeAuthSessionHint(true));
+  assert.doesNotThrow(() => writeAuthSessionHint(false));
 });
 
 test("prefetchLandingRouteData prefetches primary queries per route without dispatching htosho:unauthorized on 401", async () => {

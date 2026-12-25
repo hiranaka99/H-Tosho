@@ -1,10 +1,9 @@
-export { lastSegment, pathContains } from "./paths.js";
 import { errnoCode } from "../contracts/guards.js";
 import { randomUUID, createHash } from "node:crypto";
 import { archiveMutations, archiveResourceAsync } from "./mutations.js";
 import { pathExists } from "./paths.js";
 import { mapLimit } from "./http.js";
-import { deflateRaw, inflateRaw, inflateRawSync } from "node:zlib";
+import { deflateRaw, inflateRaw } from "node:zlib";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
@@ -135,28 +134,6 @@ function parseCentralDirectory(
   return entries;
 }
 
-/** Parse the central directory of a ZIP buffer, returning entries in archive order. */
-export function readZipEntries(buf: Buffer): ZipEntryInfo[] {
-  // EOCD sits at the end, preceded by an optional comment of up to 65535 bytes.
-  const min = Math.max(0, buf.length - 22 - 0xffff);
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= min; i--) {
-    if (buf.readUInt32LE(i) === EOCD_SIG) {
-      eocd = i;
-      break;
-    }
-  }
-  if (eocd < 0)
-    throw new Error("Not a ZIP file (end of central directory not found)");
-
-  const count = buf.readUInt16LE(eocd + 10);
-  const centralStart = buf.readUInt32LE(eocd + 16);
-  if (count === ZIP64_MARKER || centralStart === ZIP64_MARKER) {
-    throw new Error("ZIP64 archives are not supported");
-  }
-  return parseCentralDirectory(buf.subarray(centralStart), count);
-}
-
 /** Read exactly buf.length bytes at `position`, throwing on early EOF. */
 async function readFull(
   fh: fs.promises.FileHandle,
@@ -213,7 +190,7 @@ function findEocdOffset(tail: Buffer): number {
   return -1;
 }
 
-async function readZipDirectoryFromDisk(
+export async function readZipDirectoryFromDisk(
   fh: fs.promises.FileHandle,
   fileSize: number,
   keepCentralRecord = true
@@ -274,37 +251,6 @@ async function payloadStartFromDisk(
   const nameLen = header.readUInt16LE(26);
   const extraLen = header.readUInt16LE(28);
   return e.localOffset + 30 + nameLen + extraLen;
-}
-
-/** Payload start offset inside the file for an entry (local header + name/extra). */
-function payloadStart(buf: Buffer, e: ZipEntryInfo): number {
-  if (
-    e.localOffset + 30 > buf.length ||
-    buf.readUInt32LE(e.localOffset) !== LOCAL_SIG
-  ) {
-    throw new Error(`Corrupt ZIP (bad local header for ${e.name})`);
-  }
-  const nameLen = buf.readUInt16LE(e.localOffset + 26);
-  const extraLen = buf.readUInt16LE(e.localOffset + 28);
-  return e.localOffset + 30 + nameLen + extraLen;
-}
-
-/** Read one entry's decompressed content, or null when the archive has no such entry. */
-export function readZipEntry(buf: Buffer, name: string): Buffer | null {
-  const e = readZipEntries(buf).find((x) => x.name === name);
-  if (!e) return null;
-  const start = payloadStart(buf, e);
-  const raw = buf.subarray(start, start + e.compressedSize);
-  switch (e.method) {
-    case 0:
-      return Buffer.from(raw);
-    case 8:
-      return inflateRawSync(raw);
-    default:
-      throw new Error(
-        `Unsupported compression method ${e.method} for entry "${name}"`
-      );
-  }
 }
 
 interface EntrySpec {
@@ -524,7 +470,6 @@ async function rewriteZipEntryUnlocked(
   srcPath: string,
   entryName: string,
   data: Buffer | null,
-  beforePublish?: () => Promise<void>,
   verifySource?: { expected: ArchiveSnapshot }
 ): Promise<RewriteVerifyResult | undefined> {
   // Encode the replacement entry up front (deflate only when it saves space).
@@ -677,7 +622,6 @@ async function rewriteZipEntryUnlocked(
   }
 
   try {
-    await beforePublish?.();
     if (verifySource) {
       const preRename = await fs.promises.stat(srcPath);
       const { expected } = verifySource;
@@ -897,7 +841,6 @@ export async function restoreComicInfoArchive(
     file,
     "ComicInfo.xml",
     xml === null ? null : Buffer.from(xml, "utf8"),
-    undefined,
     { expected }
   );
   if (!verified)
@@ -1220,17 +1163,6 @@ async function readFolderCover(
 }
 
 /** Resolve a user-supplied path to an existing absolute file (rejects dirs/missing). */
-export function resolveExistingFile(p: string): string | null {
-  if (!p || !path.isAbsolute(p)) return null;
-  const full = path.resolve(p);
-  try {
-    return fs.statSync(full).isFile() ? full : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Async resolveExistingFile for request paths: a network-drive stat never blocks the event loop. */
 export async function resolveExistingFileAsync(
   p: string
 ): Promise<string | null> {
@@ -1250,14 +1182,13 @@ export async function deleteArchive(file: string): Promise<void> {
 }
 
 /**
- * Async listCbzFiles: same traversal, depth bound and ordering, with up to
- * four directory reads in flight. `directoryErrors` names which unreadable
+ * .cbz files under dir, recursive to three levels down (series folders may nest
+ * volume subfolders), with up to four directory reads in flight. `directoryErrors` names which unreadable
  * folders throw: none (`ignore`), only `dir` itself (`root`), or any folder
  * walked (`recursive`); the others are skipped.
  */
 export async function listCbzFilesAsync(
   dir: string,
-  maxDepth = 3,
   directoryErrors: "ignore" | "root" | "recursive" = "ignore"
 ): Promise<string[]> {
   const out: string[] = [];
@@ -1279,7 +1210,7 @@ export async function listCbzFilesAsync(
       }
     });
     const nextDirectories: string[] = [];
-    const descend = depth < maxDepth;
+    const descend = depth < 3;
     for (const { directory, entries } of contents) {
       for (const entry of entries) {
         if (descend && entry.isDirectory()) {
@@ -1294,28 +1225,6 @@ export async function listCbzFilesAsync(
     }
     directories = nextDirectories;
   }
-  return out.toSorted((a, b) => a.localeCompare(b));
-}
-
-/** .cbz files under dir, recursive to a bounded depth (series folders may nest volume subfolders). */
-export function listCbzFiles(dir: string, maxDepth = 3): string[] {
-  const out: string[] = [];
-  const walk = (d: string, depth: number) => {
-    let entries;
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.isDirectory()) {
-        if (depth < maxDepth) walk(path.join(d, e.name), depth + 1);
-      } else if (e.isFile() && e.name.toLowerCase().endsWith(".cbz")) {
-        out.push(path.join(d, e.name));
-      }
-    }
-  };
-  walk(dir, 0);
   return out.toSorted((a, b) => a.localeCompare(b));
 }
 

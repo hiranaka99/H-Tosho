@@ -170,14 +170,12 @@ export function withRestoredFinds(
 function counted(
   feed: WatchedGalleryFeed,
   inbox: boolean,
-  delta: number,
-  betterDelta: number
+  delta: number
 ): WatchedGalleryFeed {
   return {
     ...feed,
     total: inbox ? Math.max(0, feed.total + delta) : feed.total,
     inboxCount: Math.max(0, feed.inboxCount + delta),
-    betterEditionCount: Math.max(0, feed.betterEditionCount + betterDelta),
   };
 }
 
@@ -197,10 +195,7 @@ function changedGroup(
       : listed.has(findKey(find)) || listedUnder(find, filters)
   );
   if (!changing.length) return;
-  const sign = change.reviewed ? -1 : 1;
-  const delta = sign * changing.length;
-  const betterDelta =
-    sign * changing.filter((find) => find.betterEditionOf).length;
+  const delta = (change.reviewed ? -1 : 1) * changing.length;
 
   if (!inbox) {
     // All finds keeps every find; only its review state changes.
@@ -221,8 +216,7 @@ function changedGroup(
             ),
           },
           false,
-          delta,
-          betterDelta
+          delta
         ),
       ]);
     return;
@@ -254,8 +248,7 @@ function changedGroup(
             items: list.slice(i * size, (i + 1) * size),
           },
           true,
-          delta,
-          betterDelta
+          delta
         ),
       ])
     );

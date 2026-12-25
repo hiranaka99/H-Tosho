@@ -1,13 +1,9 @@
+import type { JobContext, JobPayload } from "../../contracts/jobs.js";
 import type { Context } from "hono";
 import { KavitaClient } from "../../kavita/client.js";
 import { getKavitaConnection } from "../../services/settings.js";
-import {
-  jobQueue,
-  type JobContext,
-  type JobPayload,
-} from "../../jobs/queue.js";
+import { jobQueue } from "../../jobs/queue.js";
 import { mapLimit } from "../../lib/http.js";
-import { readField } from "../../contracts/guards.js";
 import { errMsg } from "../../lib/errors.js";
 
 export const CREDENTIAL_FIELDS: Record<
@@ -71,30 +67,6 @@ export function intParam(raw: string | undefined): number | null {
   if (!raw || !/^-?\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) ? n : null;
-}
-
-/**
- * Extract searchable strings from stored provider metadata, including fallback
- * tags when a series' Kavita metadata cannot be read.
- */
-export function stringsFromMatchMetadata(
-  metadataJson: string | null | undefined,
-  field: "artists" | "tags" = "artists"
-): string[] {
-  if (!metadataJson) return [];
-  try {
-    const meta: unknown = JSON.parse(metadataJson);
-    const values = readField(meta, field);
-    if (Array.isArray(values))
-      return values
-        .filter(
-          (a): a is string => typeof a === "string" && a.trim().length > 0
-        )
-        .map((value) => value.trim());
-  } catch {
-    /* corrupt metadata JSON — treat as no values */
-  }
-  return [];
 }
 
 export function kavitaCoverUrl(

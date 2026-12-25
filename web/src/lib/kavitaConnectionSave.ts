@@ -49,16 +49,14 @@ export function serverKey(baseUrl: string): string {
  * so the status is set from it rather than refetched. Kavita data is refreshed
  * in the background when only the Auth Key changed, and reset when the address
  * now points at another server. The reply names the address the save replaced,
- * which the status may not have loaded or may show out of date.
+ * because the cached status may be missing or out of date.
  */
 export async function applyKavitaConnectionSave(
   qc: QueryClient,
   {
-    previous,
     saved,
     result,
   }: {
-    previous: KavitaStatus | undefined;
     saved: { baseUrl: string; apiKey: string };
     result: SaveConnectionReply;
   }
@@ -72,13 +70,6 @@ export async function applyKavitaConnectionSave(
     baseUrl: saved.baseUrl,
     hasApiKey: true,
     version: result.version ?? null,
-    // Describes the server the status was read from, so only that one keeps it.
-    ...(!result.installationChanged &&
-    previous?.apiVersion !== undefined &&
-    previous.baseUrl !== undefined &&
-    serverKey(previous.baseUrl) === serverKey(saved.baseUrl)
-      ? { apiVersion: previous.apiVersion }
-      : {}),
     error: result.connected ? null : (result.error ?? result.test),
   });
   if (sameServer) {

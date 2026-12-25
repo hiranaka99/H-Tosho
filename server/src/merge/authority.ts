@@ -901,7 +901,6 @@ export async function resolveMergeAuthority(
     preview: {
       series,
       inheritedFields,
-      unassociatedArchives,
       canQueue: !blocked.length && indexable,
       warnings,
     },

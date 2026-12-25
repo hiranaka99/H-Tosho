@@ -16,7 +16,6 @@ test("a suggested artist's Search runs on every source and Back restores Followi
           downloads: 4,
           liked: 0,
           titles: ["A downloaded gallery"],
-          lastDownloadedAt: null,
         })),
       },
     })

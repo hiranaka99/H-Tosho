@@ -33,7 +33,6 @@ export function listDoujinProviders(ehentaiSite?: string): Array<{
   color: string;
   /** The descriptor's sorts, with their menu labels. */
   sorts: readonly DoujinSortOption[];
-  paging: "offset" | "cursor";
   site?: EhentaiSite;
   displayName?: string;
 }> {
@@ -43,7 +42,6 @@ export function listDoujinProviders(ehentaiSite?: string): Array<{
       name: p.name,
       color: p.color,
       sorts: doujinProviderDescriptors[p.id].sorts,
-      paging: p.meta.paging,
     };
     if (p.id === "ehentai") {
       const site = isEhentaiSite(ehentaiSite) ? ehentaiSite : "e-hentai";

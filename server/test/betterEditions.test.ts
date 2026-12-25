@@ -23,7 +23,7 @@ const {
   lookupLibraryMatches,
   recordGalleryIdentity,
 } = await import("../src/services/galleryDuplicates.js");
-const { censorshipEdition, withoutCensorshipLabels, unifiedTitleKey } =
+const { censorshipEdition, withoutCensorshipLabels } =
   await import("../src/services/unifiedTitle.js");
 const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
@@ -114,22 +114,12 @@ test("censorship editions come from title labels and source tags; conflicting la
     censorshipEdition(["Title [Censored]"], ["uncensored"]),
     "mixed"
   );
-  assert.equal(
-    censorshipEdition(["Uncensored Love"]),
-    "uncensored",
-    "Label detection matches unifiedTitleKey"
-  );
+  assert.equal(censorshipEdition(["Uncensored Love"]), "uncensored");
   assert.equal(
     withoutCensorshipLabels("(C99) [Circle] Title [English] [Decensored]"),
     "(C99) [Circle] Title [English]"
   );
   assert.equal(withoutCensorshipLabels("Title - Uncensored Version"), "Title");
-  assert.ok(
-    unifiedTitleKey("Title [Decensored]", ["a"], "english").startsWith(
-      "uncensored:"
-    ),
-    "Unified grouping keeps its edition key"
-  );
 });
 
 test("an uncensored or decensored edition improves on a censored or unmarked copy of the same work", () => {
@@ -367,7 +357,6 @@ test("Following records better-edition finds for Home and the feed", async () =>
   assert.equal(result.newGalleries, 2);
   assert.equal(result.betterEditions, 1);
   const feed = listGalleryFeed({ view: "inbox" });
-  assert.equal(feed.betterEditionCount, 1);
   assert.deepEqual(
     feed.items.find((item) => item.galleryId === "50")?.betterEditionOf,
     { title: "The Lantern Keeper [English]" }

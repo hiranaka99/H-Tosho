@@ -305,15 +305,9 @@ test("MAL release years are the ones written, whatever the server's time zone", 
     (await myAnimeListProvider.search("Series")).map((result) => result.year),
     [1997, 1997, 1997, 1997]
   );
-  for (const [index, releaseDate] of [
-    "1997-01-01",
-    "1997-01-01",
-    "1997-01-01",
-    "1997-06-15",
-  ].entries()) {
+  for (const [index, date] of dates.entries()) {
     const meta = await myAnimeListProvider.getSeriesMetadata(String(index + 1));
-    assert.equal(meta.year, 1997, dates[index]);
-    assert.equal(meta.releaseDate, releaseDate);
+    assert.equal(meta.year, 1997, date);
   }
 });
 

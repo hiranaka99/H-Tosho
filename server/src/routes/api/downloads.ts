@@ -192,6 +192,28 @@ const readJsonResponse = (value: unknown): Record<string, unknown> =>
 const respond = (value: unknown, status: number) =>
   Response.json(value, { status });
 
+/**
+ * Why this gallery cannot be downloaded again, or null when it can. A finished
+ * one is downloaded again with Retry in the Download Manager. The owned list
+ * outlives cleared download history.
+ */
+function existingDownload(source: DoujinSource, galleryId: string) {
+  if (downloadQueue.findCompleted(source, galleryId))
+    return "already-downloaded";
+  if (downloadQueue.findActive(source, galleryId)) return "already-queued";
+  const owned = getDb()
+    .select()
+    .from(schema.ownedGalleries)
+    .where(
+      and(
+        eq(schema.ownedGalleries.source, source),
+        eq(schema.ownedGalleries.galleryId, galleryId)
+      )
+    )
+    .get();
+  return owned ? "already-downloaded" : null;
+}
+
 type PreparedDownload =
   | Response
   | {
@@ -263,50 +285,8 @@ async function prepareDownload(
       { error: "Merged chapter numbers must be positive numbers or blank" },
       400
     );
-  // Duplicate guard: a completed task for this gallery already exists. Re-downloading
-  // is possible via the queue's Retry action, which re-runs the stored task.
-  const done = downloadQueue.findCompleted(source, galleryId);
-  if (done)
-    return respond(
-      {
-        error: "already-downloaded",
-        message:
-          "A completed task for this gallery already exists — use Retry in the Download Manager to re-download it.",
-        finishedAt: done.finishedAt ?? null,
-      },
-      409
-    );
-  // Also block duplicates that are queued/downloading/paused (retrying one of
-  // those goes through the task's own Retry action, not a new enqueue).
-  const active = downloadQueue.findActive(source, galleryId);
-  if (active)
-    return respond(
-      {
-        error: "already-queued",
-        message: "This gallery is already queued or downloading.",
-        status: active.status,
-      },
-      409
-    );
-  const owned = getDb()
-    .select()
-    .from(schema.ownedGalleries)
-    .where(
-      and(
-        eq(schema.ownedGalleries.source, source),
-        eq(schema.ownedGalleries.galleryId, galleryId)
-      )
-    )
-    .get();
-  if (owned)
-    return respond(
-      {
-        error: "already-downloaded",
-        message:
-          "This gallery is already owned, even if its download history was cleared.",
-      },
-      409
-    );
+  const existing = existingDownload(source, galleryId);
+  if (existing) return respond({ error: existing }, 409);
   if (!downloaderSettings.downloadDirectory.trim())
     return respond(
       {
@@ -334,22 +314,8 @@ async function prepareDownload(
       attach
     ) => {
       // Another request can finish its preflight while the batch is resolving.
-      if (
-        downloadQueue.findCompleted(source, galleryId) ||
-        getDb()
-          .select()
-          .from(schema.ownedGalleries)
-          .where(
-            and(
-              eq(schema.ownedGalleries.source, source),
-              eq(schema.ownedGalleries.galleryId, galleryId)
-            )
-          )
-          .get()
-      )
-        return respond({ error: "already-downloaded" }, 409);
-      if (downloadQueue.findActive(source, galleryId))
-        return respond({ error: "already-queued" }, 409);
+      const queuedMeanwhile = existingDownload(source, galleryId);
+      if (queuedMeanwhile) return respond({ error: queuedMeanwhile }, 409);
       if (allowDuplicate !== true) {
         const check = checkDuplicates(identities);
         if (check.reports.some((report) => report.matches.length))

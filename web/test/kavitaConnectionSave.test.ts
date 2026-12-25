@@ -9,7 +9,6 @@ const savedStatus: KavitaStatus = {
   baseUrl: "https://a.test",
   hasApiKey: true,
   version: "0.8.0.0",
-  apiVersion: "0.8.9",
   error: null,
 };
 
@@ -40,7 +39,6 @@ const invalidated = (qc: QueryClient, key: readonly unknown[]) =>
 test("an Auth Key change at the same address keeps Kavita data and refreshes it in the background", async () => {
   const qc = seeded();
   await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
     saved: { baseUrl: "https://a.test/", apiKey: "rotated" },
     result: connected,
   });
@@ -55,7 +53,6 @@ test("an Auth Key change at the same address keeps Kavita data and refreshes it 
 test("a change to another server address drops the old server's Kavita data but keeps local Tasks and logs", async () => {
   const qc = seeded();
   await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
     saved: { baseUrl: "https://b.test", apiKey: "other" },
     result: connected,
   });
@@ -69,7 +66,6 @@ test("a change to another server address drops the old server's Kavita data but 
 test("the save result becomes the Kavita status without refetching it", async () => {
   const qc = seeded();
   await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
     saved: { baseUrl: "https://b.test", apiKey: "other" },
     result: connected,
   });
@@ -86,7 +82,6 @@ test("the save result becomes the Kavita status without refetching it", async ()
 test("a failed save test becomes the Kavita status error", async () => {
   const qc = seeded();
   await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
     saved: { baseUrl: "https://a.test", apiKey: "" },
     result: {
       saved: true,
@@ -104,39 +99,13 @@ test("a failed save test becomes the Kavita status error", async () => {
   assert.equal(status?.hasApiKey, true);
 });
 
-test("an Auth Key change saved before the status loaded still keeps Kavita data", async () => {
-  const qc = seeded();
-  qc.removeQueries({ queryKey: ["kavita-status"] });
-  await applyKavitaConnectionSave(qc, {
-    previous: undefined,
-    saved: { baseUrl: "https://a.test", apiKey: "rotated" },
-    result: connected,
-  });
-  assert.deepEqual(qc.getQueryData(["libraries"]), [{ id: 7, name: "Manga" }]);
-  assert.equal(invalidated(qc, ["libraries"]), true);
-});
-
 test("an address the status still shows is not trusted over the one the save replaced", async () => {
   const qc = seeded();
   await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
     saved: { baseUrl: "https://a.test", apiKey: "rotated" },
     result: { ...connected, previousBaseUrl: "https://b.test" },
   });
   assert.equal(qc.getQueryData(["libraries"]), undefined);
-});
-
-test("an Auth Key change at the same address keeps the status' API version", async () => {
-  const qc = seeded();
-  await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
-    saved: { baseUrl: "https://a.test", apiKey: "rotated" },
-    result: connected,
-  });
-  assert.equal(
-    qc.getQueryData<KavitaStatus>(["kavita-status"])?.apiVersion,
-    "0.8.9"
-  );
 });
 
 test("a replacement installation at the same address drops cached Kavita records", async () => {
@@ -144,7 +113,6 @@ test("a replacement installation at the same address drops cached Kavita records
   const result = { ...connected, installationChanged: true };
   qc.setQueryData(["home-updates"], ["old"]);
   await applyKavitaConnectionSave(qc, {
-    previous: savedStatus,
     saved: { baseUrl: "https://a.test", apiKey: "other" },
     result,
   });

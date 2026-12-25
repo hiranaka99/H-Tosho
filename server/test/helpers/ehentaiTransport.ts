@@ -14,6 +14,7 @@ interface Request {
 interface Reply {
   body: string | Buffer;
   contentType?: string;
+  status?: number;
 }
 
 /** Stub the pinned transport so the real Doujin Provider and HTTP routes can run offline. */
@@ -55,7 +56,7 @@ export function stubEhentaiTransport(
           const reply = route(entry);
           const bytes = Buffer.from(reply?.body ?? "Unexpected request");
           const response = Object.assign(Readable.from([bytes]), {
-            statusCode: reply ? 200 : 404,
+            statusCode: reply ? (reply.status ?? 200) : 404,
             headers: {
               "content-type": reply?.contentType ?? "text/html; charset=utf-8",
               "content-length": String(bytes.length),

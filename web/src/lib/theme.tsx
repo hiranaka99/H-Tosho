@@ -21,8 +21,6 @@ function applyTheme(dark: boolean): void {
 interface ThemeContextValue {
   /** The user's choice; 'system' follows the OS preference. */
   theme: Theme;
-  /** What is actually rendered right now. */
-  resolved: "light" | "dark";
   setTheme: (theme: Theme) => void;
   /** system → light → dark → system, for compact icon toggles. */
   cycle: () => void;
@@ -59,14 +57,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<ThemeContextValue>(
     () => ({
       theme,
-      resolved: theme === "system" ? (systemDark ? "dark" : "light") : theme,
       setTheme,
       cycle: () =>
         setTheme((t) =>
           t === "system" ? "light" : t === "light" ? "dark" : "system"
         ),
     }),
-    [theme, systemDark]
+    [theme]
   );
 
   return (

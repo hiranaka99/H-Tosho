@@ -1,9 +1,10 @@
+import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import type { Job, JobPayload } from "../src/jobs/queue.js";
+import type { Job } from "../src/jobs/queue.js";
 import type { MatchUpdate } from "../src/contracts/matchUpdates.js";
 import type { SeriesTitleChoices } from "../src/contracts/providerResults.js";
 import { readJson } from "./helpers/json.js";

@@ -33,8 +33,6 @@ import {
 } from "./dialog";
 import {
   changedComicInfoFields,
-  comicInfoHasChanges,
-  comicInfoXml,
   createComicInfoDraft,
   editComicInfoField,
   type ComicInfoDraft,
@@ -251,16 +249,12 @@ export function ComicInfoEditor({
     }) =>
       enqueue("edit-comicinfo", {
         path,
-        ...(snapshot.rawEdited
-          ? { xml: comicInfoXml(snapshot) }
-          : {
-              fields: Object.fromEntries(
-                changedComicInfoFields(snapshot).map((key) => [
-                  key,
-                  snapshot.values[key] ?? "",
-                ])
-              ),
-            }),
+        fields: Object.fromEntries(
+          changedComicInfoFields(snapshot).map((key) => [
+            key,
+            snapshot.values[key],
+          ])
+        ),
         ...(associatedSeriesId !== undefined
           ? { seriesId: associatedSeriesId }
           : {}),
@@ -274,8 +268,7 @@ export function ComicInfoEditor({
               ...previous,
               [path]: {
                 ...previous[path],
-                originalXml: comicInfoXml(snapshot),
-                originalValues: { ...snapshot.values },
+                originalValues: snapshot.values,
               },
             }
           : previous
@@ -296,7 +289,9 @@ export function ComicInfoEditor({
   const dirtyFiles = React.useMemo(
     () =>
       new Set(
-        Object.keys(drafts).filter((path) => comicInfoHasChanges(drafts[path]))
+        Object.keys(drafts).filter(
+          (path) => changedComicInfoFields(drafts[path]).length > 0
+        )
       ),
     [drafts]
   );
@@ -324,7 +319,7 @@ export function ComicInfoEditor({
     !draft.error &&
     currentDirty;
   const extraTags =
-    draft?.scalarFields.filter((tag) => !EDITOR_FIELDS.includes(tag)) ?? [];
+    draft?.fileFields.filter((tag) => !EDITOR_FIELDS.includes(tag)) ?? [];
 
   const renderField = (field: string) => {
     const id = fieldId(field);

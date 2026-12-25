@@ -281,7 +281,7 @@ async function seriesArchives(
   if (dir === null)
     return { ...unavailableDirectory(series, mappedPath), files: [] };
   try {
-    const files = await listCbzFilesAsync(dir, undefined, depth);
+    const files = await listCbzFilesAsync(dir, depth);
     return { dir, reason: null, mappedPath, paths, files };
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;

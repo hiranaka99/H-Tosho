@@ -789,9 +789,7 @@ export function isOwnedWork(
  * library archives (`library:<path>`).
  */
 const identityKey = ({ source, galleryId }: GalleryKeyed) =>
-  isDoujinSource(source)
-    ? galleryKey(source, galleryId)
-    : `${source}:${galleryId}`;
+  galleryKey(source, galleryId);
 /** Leads the key of every archive the duplicate-library scan stored. */
 const FILE_KEY_PREFIX = "duplicate-file:";
 const storeKey = (identity: GalleryIdentity) =>
@@ -890,15 +888,6 @@ function bucketAdd(
   const bucket = map.get(key);
   if (bucket) bucket.add(identity);
   else map.set(key, new Set([identity]));
-}
-function listAdd(
-  map: Map<string, GalleryIdentity[]>,
-  key: string,
-  identity: GalleryIdentity
-): void {
-  const list = map.get(key);
-  if (list) list.push(identity);
-  else map.set(key, [identity]);
 }
 function bucketDelete(
   map: Map<string, Set<GalleryIdentity>>,
@@ -2429,24 +2418,22 @@ function buildChecker(
     // title/artist/language profiles, so no provider backfill is needed. They
     // depend on what is checked, so they are indexed per check, ahead of the
     // tag profiles as a full scan would order them.
-    const extrasByTitle = new Map<string, GalleryIdentity[]>();
-    const extrasDirect = new Map<string, GalleryIdentity[]>();
+    const extrasByTitle = new Map<string, Set<GalleryIdentity>>();
+    const extrasDirect = new Map<string, Set<GalleryIdentity>>();
     if (includeOwned)
       for (const item of incoming) {
         if (!tracked(identityKey(item)) || known(storeKey(item))) continue;
         const candidate = { ...item };
         for (const title of indexTitleKeys(candidate))
-          listAdd(extrasByTitle, title, candidate);
-        for (const key of candidate.sourceKeys ?? [])
-          listAdd(extrasDirect, key, candidate);
-        listAdd(extrasDirect, identityKey(candidate), candidate);
+          bucketAdd(extrasByTitle, title, candidate);
+        bucketAdd(extrasDirect, identityKey(candidate), candidate);
       }
     const ownedUncensored = new Set<string>();
-    const incomingByTitle = new Map<string, GalleryIdentity[]>();
+    const incomingByTitle = new Map<string, Set<GalleryIdentity>>();
     if (!includeOwned)
       for (const item of incoming)
         for (const title of indexTitleKeys(item))
-          listAdd(incomingByTitle, title, item);
+          bucketAdd(incomingByTitle, title, item);
     return {
       reports: incoming.map((item) => {
         const matches: DuplicateMatch[] = [];
@@ -2513,12 +2500,6 @@ function buildChecker(
             titleMatches.add(candidate);
         }
         for (const candidate of extrasDirect.get(itemKey) ?? [])
-          titleMatches.add(candidate);
-        for (const candidate of tagCandidates(
-          tags,
-          tags.bySourceKey.get(itemKey),
-          eligibleTag
-        ))
           titleMatches.add(candidate);
         if (includeOwned)
           for (const candidate of tagCandidates(
@@ -2813,7 +2794,6 @@ export async function searchLibraryArchives(
   options: {
     query?: string;
     item?: GalleryIdentity;
-    limit?: number;
   } = {}
 ): Promise<LibraryArchiveSearchResult> {
   await scanLibrary(true);
@@ -2940,9 +2920,8 @@ export async function searchLibraryArchives(
     return ARCHIVE_COLLATOR.compare(a.entry.fileName, b.entry.fileName);
   });
 
-  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   const archives: LibraryArchiveOption[] = filtered
-    .slice(0, limit)
+    .slice(0, 50)
     .map(({ entry }) => ({
       path: entry.path,
       fileName: entry.fileName,

@@ -52,7 +52,6 @@ const feed = (
   total,
   inboxCount: total,
   historyCount: 40,
-  betterEditionCount: 1,
   watches: WATCHES,
   ...counts,
 });
@@ -142,7 +141,6 @@ void test("filtered pages and All finds follow the find's watch", () => {
     followers: new Map(),
   });
   assert.equal(after(changed, own)?.inboxCount, 4);
-  assert.equal(after(changed, own)?.betterEditionCount, 0);
   assert.equal(after(changed, other), undefined);
   const all = after(changed, history);
   assert.equal(all?.total, 40);

@@ -53,7 +53,7 @@ import type { GalleryIdentity } from "../src/services/galleryDuplicates.js";
 import type { DoujinGallery } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
-import { kavitaLibrary, kavitaSeries } from "./helpers/kavita.js";
+import { kavitaLibrary } from "./helpers/kavita.js";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
 import { until } from "./helpers/waiting.js";
 import { mergeCbzFiles, readComicInfoAndImageCount } from "../src/lib/cbz.js";
@@ -1485,20 +1485,19 @@ test("merge execution rechecks duplicates discovered after queueing before start
           }),
         ],
         getSeries: async () => [
-          kavitaSeries({
+          {
             id: 50,
             libraryId: 7,
             name: "Target",
             folderPath: targetDir,
-          }),
+          },
         ],
-        getSeriesById: async () =>
-          kavitaSeries({
-            id: 50,
-            libraryId: 7,
-            name: "Target",
-            folderPath: targetDir,
-          }),
+        getSeriesById: async () => ({
+          id: 50,
+          libraryId: 7,
+          name: "Target",
+          folderPath: targetDir,
+        }),
         getChaptersBySeries: async () => [],
         scanLibrary: async () => {},
         scanSeries: async () => {},

@@ -98,8 +98,6 @@ export interface DownloadTasksApi {
   refetch: () => Promise<unknown>;
 }
 
-export interface DownloadsApi extends DownloadActionsApi, DownloadTasksApi {}
-
 /** Shared by every observer of ['downloads']: a refetch runs the most recently
  * attached observer's queryFn, so per-card observers must carry one too. */
 function downloadsQueryFn(qc: QueryClient) {
@@ -470,12 +468,6 @@ export function useDownloadTasks(): DownloadTasksApi {
   if (!ctx)
     throw new Error("useDownloadTasks must be used within a DownloadsProvider");
   return ctx;
-}
-
-/** Everything at once — for components that display task state (sidebar queue,
- * download manager). */
-export function useDownloads(): DownloadsApi {
-  return { ...useDownloadActions(), ...useDownloadTasks() };
 }
 
 /** Whether a control on download `id` is waiting for the server: it takes no other until then. */

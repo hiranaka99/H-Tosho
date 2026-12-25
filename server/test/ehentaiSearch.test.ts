@@ -1455,15 +1455,10 @@ test("getGallery parses the info page and exposes ordered lazy page refs", async
     "https://exhentai.org/s/eeeeeeee03/6666666-3",
   ]);
   assert.equal(gallery.coverUrl, "https://ehgt.org/w/cover.webp");
-  assert.ok(gallery.resolvePageUrl, "lazy resolution must be exposed");
-
-  const resolved = await gallery.resolvePageUrl!(1);
-  assert.equal(resolved?.url, "https://i1.hathost.com/file/abc123/image.png");
-  // The viewer page was fetched only for the one requested page.
-  const viewerFetches = requests.filter(
-    (r) => r.hostname === "exhentai.org" && r.path.startsWith("/s/")
+  assert.ok(
+    !requests.some((r) => r.path.startsWith("/s/")),
+    "page addresses are resolved only when downloading"
   );
-  assert.equal(viewerFetches.length, 1);
 
   // A bare gid-token is also accepted.
   const byId = await ehentaiProvider.getGallery("6666666-eeeeeeeeee");

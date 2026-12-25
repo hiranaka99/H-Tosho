@@ -33,7 +33,6 @@ function suggestion(artist: string) {
     downloads: 3,
     liked: 0,
     titles: [`${artist} gallery`],
-    lastDownloadedAt: null,
   };
 }
 
@@ -51,11 +50,8 @@ function watchFor(artist: string, id: number): WatchedSearch {
     revision: 1,
     coverageLimit: 25,
     lastCheckedAt: null,
-    lastResultCount: null,
-    seenCount: 0,
     lastNewCount: null,
     lastFindsAt: null,
-    lastAttemptedAt: null,
     lastFailedAt: null,
     lastError: null,
     needsAccount: false,

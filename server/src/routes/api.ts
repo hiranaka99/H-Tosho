@@ -15,7 +15,6 @@ import { api as home } from "./api/home.js";
 import { api as artists } from "./api/artists.js";
 import { api as mergeProtection } from "./api/mergeProtection.js";
 import { api as appUpdate } from "./api/appUpdate.js";
-export { kavitaCoverUrl } from "./api/helpers.js";
 
 export const api = new Hono();
 api.onError((error, c) => {

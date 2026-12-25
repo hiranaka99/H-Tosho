@@ -26,15 +26,6 @@ import type { PageSize } from "../contracts/pageSize.js";
  */
 export type { DoujinSort };
 
-/**
- * Runtime facts advertised to the UI that are not descriptor facts: `paging`
- * says which HTTP paging shape the source's search route supports. Sorts live
- * on the descriptor.
- */
-export interface DoujinProviderMeta {
-  paging: "offset" | "cursor";
-}
-
 /** A tag/artist/group autocomplete suggestion (as shown by the source's own search box). */
 export interface DoujinSuggestion {
   source: DoujinSource;
@@ -98,7 +89,12 @@ export interface DoujinSearchResult {
   coverUrl?: string;
   language?: string;
   tags: string[];
-  /** Search namespace parallel to `tags` when exposed by the provider (e.g. Hitomi `female`/`male`). */
+  /**
+   * Search namespace for each entry in `tags` (parallel array, same order and
+   * length). Hitomi tags carry a `female`/`male` area; nHentai tags carry their
+   * tag type (`tag`, `artist`, ...). Undefined where the tag is searched as a
+   * plain keyword. Serialized over JSON as null in those slots.
+   */
   tagNamespaces?: (string | undefined)[];
   artists: string[];
   /** Parody/series names when exposed by the provider during search hydration. */
@@ -155,24 +151,8 @@ export interface DoujinGallery extends DoujinGalleryMetadata {
    */
   pageFallbacks?: (string | null)[];
   series?: string;
-  groups?: string[];
-  /** Scanlation group credited by the source, when exposed. */
-  scanlator?: string;
-  /** Optional parody/series the gallery is a fan work of (all values, not just the primary). */
-  parodies?: string[];
-  /**
-   * Search namespace for each entry in `tags` (parallel array, same order and
-   * length). Hitomi tags carry a `female`/`male` area; nHentai tags carry their
-   * tag type (`tag`, `artist`, ...). Undefined where the tag is searched as a
-   * plain keyword. Serialized over JSON as null in those slots.
-   */
-  tagNamespaces?: (string | undefined)[];
-  /** Optional ComicInfo.xsd `Tags`/`Genres` already split. */
-  genres?: string[];
   /** Providers with mixed catalogs classify the gallery at download time. */
   isAdult?: boolean;
-  /** Optional Manga (Doujin) rating value (0-10). */
-  rating?: number;
   /**
    * Extra HTTP headers the engine must send when fetching `pages`/`pageFallbacks`.
    * Some CDNs (e.g. Hitomi) reject requests that lack a matching Referer.
@@ -190,8 +170,7 @@ export interface DoujinGallery extends DoujinGalleryMetadata {
     opts?: { forceRefresh?: boolean; signal?: AbortSignal }
   ) => Promise<{
     url: string;
-    fallback?: string | null;
-    fallbacks?: string[];
+    fallbacks: string[];
   } | null>;
   /**
    * Optional provider-managed page transfer. Used by sources that enforce their
@@ -210,19 +189,6 @@ export interface DoujinGallery extends DoujinGalleryMetadata {
       onProgress?: (receivedBytes: number, totalBytes: number | null) => void;
     }
   ) => Promise<{ bytes: number; ext: string }>;
-  /**
-   * When true, a resolver failure (thrown error, or a null for a known index)
-   * is a hard page failure instead of falling back to the static URL. Required
-   * for providers whose static `pages` entries are not directly downloadable
-   * (E-Hentai `/s/` viewer pages are HTML, not images) — a fallback there would
-   * publish an HTML document as an image.
-   */
-  strictPageResolver?: boolean;
-}
-
-export interface DownloadEnqueueResult {
-  id: number;
-  status: string;
 }
 
 /**
@@ -288,11 +254,6 @@ export interface DoujinDateEstimateOptions {
   waitBudgetMs?: number;
 }
 
-/**
- * The provider contract each doujin source implements. Analogous to the
- * metadata `MetadataProvider`, but focused on gallery fetch + image list
- * resolution rather than series metadata.
- */
 /** An adapter's identity (id, display name, colour), taken from its descriptor. */
 export function descriptorIdentity({
   id,
@@ -302,12 +263,16 @@ export function descriptorIdentity({
   return { id, name, color };
 }
 
+/**
+ * The provider contract each doujin source implements. Analogous to the
+ * metadata `MetadataProvider`, but focused on gallery fetch + image list
+ * resolution rather than series metadata.
+ */
 export interface DoujinProvider {
   id: DoujinSource;
   name: string;
   color: string;
   /** Verified capabilities advertised to the UI and the unified aggregator. */
-  meta: DoujinProviderMeta;
   /** Lookup by gallery id or URL string. */
   getGallery(idOrUrl: string): Promise<DoujinGallery>;
   /** Optional lookup for duplicate checks without resolving the image list. */

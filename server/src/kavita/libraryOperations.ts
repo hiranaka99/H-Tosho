@@ -174,13 +174,9 @@ export const kavitaScanTiming = {
   pollMs: 5_000,
   graceMs: 15_000,
   settleMs: DEFAULT_SCAN_SETTLE_MS,
+  /** Budget for waiting until a ComicInfo edit shows up in Kavita. Must outlive Kavita's 10-minute deferral of a series scan that arrives while another scan is still in flight, or the wait always times out before the deferred scan can run. */
+  editVerifyTimeoutMs: 20 * 60_000,
 };
-
-/** Budget for waiting until a ComicInfo edit shows up in Kavita. Must outlive Kavita's 10-minute deferral of a series scan that arrives while another scan is still in flight, or the wait always times out before the deferred scan can run. */
-function editVerifyTimeoutMs(): number {
-  const v = Number(process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS);
-  return Number.isFinite(v) && v > 0 ? v : 20 * 60_000;
-}
 
 /**
  * Poll Kavita's task queue until no scan task is running or queued. An idle
@@ -272,7 +268,7 @@ export async function rescanAndVerifyChapter(
   jobId: number
 ): Promise<void> {
   const fileName = path.basename(file).toLowerCase();
-  const timeoutMs = editVerifyTimeoutMs();
+  const timeoutMs = kavitaScanTiming.editVerifyTimeoutMs;
   const deadline = Date.now() + timeoutMs;
   const target =
     expectedNumber === null

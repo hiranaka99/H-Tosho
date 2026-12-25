@@ -9,13 +9,7 @@ import {
   SOURCE_SETTINGS_URL,
   type DownloadSetup,
 } from "./state";
-export function DownloadDestination({
-  setup,
-  compact = false,
-}: {
-  setup: DownloadSetup;
-  compact?: boolean;
-}) {
+export function DownloadDestination({ setup }: { setup: DownloadSetup }) {
   return (
     <div
       className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted"
@@ -34,7 +28,7 @@ export function DownloadDestination({
         </>
       ) : setup.status === "missing" ? (
         <>
-          {!compact && <span>Choose where downloads will be saved.</span>}
+          <span>Choose where downloads will be saved.</span>
           <Link
             className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4"
             to={DOWNLOADER_SETTINGS_URL}

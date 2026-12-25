@@ -119,12 +119,11 @@ export const startMergedDownloads = (body: {
   });
 
 export const checkDuplicates = (
-  items: { source: DoujinSource; galleryId: string; url?: string }[],
-  refreshLibrary = false
+  items: { source: DoujinSource; galleryId: string; url?: string }[]
 ) =>
   request<DuplicateCheck>("/downloads/duplicates", {
     method: "POST",
-    body: JSON.stringify({ items, refreshLibrary }),
+    body: JSON.stringify({ items }),
   });
 
 export const libraryMatches = (items: DoujinSearchResult[]) =>

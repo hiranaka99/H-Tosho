@@ -60,11 +60,8 @@ test("Characters, Publisher (circles) and SeriesGroup (parodies) map through", (
   assert.equal(fields.Series, "Blue Archive");
 });
 
-test("Genre prefers the gendered tags; an explicit genres list wins", () => {
-  const fromTags = buildComicInfoFields(gallery({}));
-  assert.equal(fromTags.Genre, "group, sole female");
-  const explicit = buildComicInfoFields(gallery({ genres: ["Vanilla"] }));
-  assert.equal(explicit.Genre, "Vanilla");
+test("Genre holds the gendered tags", () => {
+  assert.equal(buildComicInfoFields(gallery({})).Genre, "group, sole female");
 });
 
 test("generateComicInfoXml emits the new roles and they survive a round-trip", () => {

@@ -1,3 +1,7 @@
+import type {
+  AppUpdateStatus,
+  InstallMode,
+} from "../../../server/src/contracts/appUpdate";
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,12 +14,7 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import {
-  appUpdateStatus,
-  checkAppUpdate,
-  type AppUpdateStatus,
-  type InstallMode,
-} from "../lib/api/appUpdates";
+import { appUpdateStatus, checkAppUpdate } from "../lib/api/appUpdates";
 import { toast } from "../lib/toast";
 import { timeAgo } from "../lib/utils";
 import {

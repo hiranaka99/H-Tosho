@@ -16,9 +16,9 @@ import {
 } from "../../contracts/betterEditionSearch.js";
 import { isDoujinSource } from "../../contracts/doujin.js";
 import { hasFields, isOneOf } from "../../contracts/guards.js";
-import { parseJobCommand } from "../../contracts/jobs.js";
+import { parseJobCommand, type JobPayload } from "../../contracts/jobs.js";
 import { publicCover } from "../../downloader/publicCovers.js";
-import { jobQueue, type JobPayload } from "../../jobs/queue.js";
+import { jobQueue } from "../../jobs/queue.js";
 import { errMsg } from "../../lib/errors.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import {

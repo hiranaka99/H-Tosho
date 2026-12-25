@@ -13,7 +13,6 @@ import {
 import { MEDIA_TYPES } from "../contracts/providerResults.js";
 import type { SeriesMetadata, VolumeCover } from "./types.js";
 
-const READING_DIRECTIONS = ["LTR", "RTL", "TBR"] as const;
 const PUBLICATION_STATUSES = [
   "ONGOING",
   "COMPLETED",
@@ -63,7 +62,6 @@ export function parseStoredSeriesMetadata(
   const titlesByLanguage = readField(value, "titlesByLanguage");
   const appliedTitleFrom = readField(value, "appliedTitleFrom");
   const year = readField(value, "year");
-  const readingDirection = readField(value, "readingDirection");
   const status = readField(value, "status");
   const covers = volumeCovers(value);
   return {
@@ -87,9 +85,6 @@ export function parseStoredSeriesMetadata(
     tags: list(value, "tags"),
     writers: list(value, "writers"),
     artists: list(value, "artists"),
-    ...(isOneOf(READING_DIRECTIONS, readingDirection)
-      ? { readingDirection }
-      : {}),
     ...optionalText(value, "language"),
     ...(isOneOf(PUBLICATION_STATUSES, status) ? { status } : {}),
     ...optionalText(value, "url"),

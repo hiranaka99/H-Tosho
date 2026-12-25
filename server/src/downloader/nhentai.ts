@@ -222,8 +222,7 @@ async function acquireSlot(
 async function throttledFetchJson(
   cls: RateClass,
   address: string | (() => string),
-  init: RequestInit = {},
-  timeoutMs = 15_000,
+  init: RequestInit,
   maxRetries = nhentaiRateLimits.maxRetries
 ): Promise<{ status: number; data: unknown }> {
   const signal = init.signal ?? undefined;
@@ -231,7 +230,7 @@ async function throttledFetchJson(
   for (let attempt = 0; ; attempt++) {
     await acquireSlot(cls, signal);
     url ??= typeof address === "string" ? address : address();
-    const res = await fetchJson(url, init, timeoutMs, { raw: true });
+    const res = await fetchJson(url, init, 15_000);
     if (res.status === 429) {
       last429At = Date.now();
       throttleMultiplier = Math.min(
@@ -913,7 +912,6 @@ interface ApiGalleryDetail {
   };
   cover?: { path?: string } | string | null;
   thumbnail?: { path?: string } | string | null;
-  scanlator?: string | null;
   num_pages?: number;
   tags?: ApiTag[];
   pages?: ApiPage[];
@@ -1039,7 +1037,6 @@ function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
     title,
     cover,
     thumbnail,
-    scanlator,
     num_pages: numPages,
     tags,
     pages,
@@ -1067,7 +1064,6 @@ function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
       : {}),
     ...(cover !== undefined ? { cover: parseImageRef(cover) } : {}),
     ...(thumbnail !== undefined ? { thumbnail: parseImageRef(thumbnail) } : {}),
-    ...(isNullableString(scanlator) ? { scanlator } : {}),
     ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
     ...(parsedTags ? { tags: parsedTags } : {}),
     ...(pageList
@@ -1089,7 +1085,6 @@ async function fetchGalleryDetail(
     "gallery",
     `${BASE}/api/v2/galleries/${id}`,
     { headers: headers(), ...(signal ? { signal } : {}) },
-    undefined,
     maxRetries
   );
   const detail = status === 200 ? parseGalleryDetail(data) : null;
@@ -1755,7 +1750,6 @@ const imageLimit: ImageLimit = {
 
 export const nhentaiProvider: DoujinProvider = {
   ...descriptorIdentity(nhentaiDescriptor),
-  meta: { paging: "offset" },
   getSmallPages,
   getGalleryTags,
   imageLimit,
@@ -2095,7 +2089,6 @@ export const nhentaiProvider: DoujinProvider = {
       groups: split.groups,
       characters: split.characters,
       parodies: split.parodies,
-      scanlator: g.scanlator?.trim() || undefined,
       pageCount,
       pages,
       pageFallbacks,
@@ -2125,9 +2118,7 @@ export const nhentaiProvider: DoujinProvider = {
           ? joinServer(cdnNow.thumbServers[0], p.thumbnail)
           : null;
         if (!alts.length && thumbUrl && thumbUrl !== url2) alts.push(thumbUrl);
-        return alts.length > 1
-          ? { url: url2, fallback: alts[0], fallbacks: alts }
-          : { url: url2, fallback: alts[0] ?? null };
+        return { url: url2, fallbacks: alts };
       },
     };
   },

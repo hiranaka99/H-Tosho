@@ -8,18 +8,7 @@ export interface HttpResponse {
   status: number;
   /** The parsed JSON body (raw text when it is not JSON), unchecked: callers narrow it with a guard. */
   data: unknown;
-  /** Response headers (exposed so retry wrappers can read Retry-After). */
-  headers?: Headers;
-}
-
-export interface FetchJsonOptions {
-  /**
-   * Return non-2xx responses instead of throwing. Callers that build their own
-   * status-specific errors (Kavita client, metadata providers, the nhentai 429
-   * retry loop) opt in explicitly; everyone else gets a thrown Error so HTTP
-   * failures cannot be silently ignored.
-   */
-  raw?: boolean;
+  headers: Headers;
 }
 
 const GLOBAL_DISPATCHER_SYMBOLS = [
@@ -81,19 +70,22 @@ export function configureOutboundHttpDispatcher(
   }
 }
 
+/** A signal that fires after `timeoutMs` or when the caller aborts, whichever is first. */
+function withTimeout(init: RequestInit, timeoutMs: number): AbortSignal {
+  init.signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+}
+
+/** Fetch and parse a reply of any status; callers check `status` themselves. */
 export async function fetchJson(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 15_000,
-  opts: FetchJsonOptions = {}
+  timeoutMs = 15_000
 ): Promise<HttpResponse> {
-  init.signal?.throwIfAborted();
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const res = await fetch(url, {
     ...init,
-    signal: init.signal
-      ? AbortSignal.any([timeoutSignal, init.signal])
-      : timeoutSignal,
+    signal: withTimeout(init, timeoutMs),
     redirect: "follow",
   });
   const text = await res.text();
@@ -102,11 +94,6 @@ export async function fetchJson(
     data = text ? JSON.parse(text) : undefined;
   } catch {
     data = text;
-  }
-  if (!res.ok && !opts.raw) {
-    // Strip the query string from the display URL — some endpoints carry
-    // credentials in it.
-    throw new Error(`HTTP ${res.status} from ${url.split("?")[0]}`);
   }
   return { status: res.status, data, headers: res.headers };
 }
@@ -163,13 +150,9 @@ export async function fetchBuffer(
   init: RequestInit = {},
   timeoutMs = 30_000
 ): Promise<Buffer> {
-  init.signal?.throwIfAborted();
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const res = await fetch(url, {
     ...init,
-    signal: init.signal
-      ? AbortSignal.any([timeoutSignal, init.signal])
-      : timeoutSignal,
+    signal: withTimeout(init, timeoutMs),
     redirect: "follow",
   });
   if (!res.ok) {
@@ -260,47 +243,38 @@ export function parseRetryAfterMs(
     : Math.max(0, Math.min(date - Date.now(), maxMs));
 }
 
-function retryAfterFromHeaders(headers: Headers | undefined): number | null {
-  return parseRetryAfterMs(headers, 15_000);
-}
+const JSON_ATTEMPTS = 3;
 
 /**
  * fetchJson with retry on transient upstream failures: HTTP 429/502/503/504 and
  * network errors. Honors Retry-After when present, otherwise exponential
- * backoff. Non-retryable failures and exhausted attempts behave exactly like
- * fetchJson (throw unless opts.raw).
+ * backoff. The last reply is returned whatever its status.
  */
 export async function fetchJsonRetry(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 15_000,
-  opts: FetchJsonOptions = {},
-  attempts = 3
+  timeoutMs = 15_000
 ): Promise<HttpResponse> {
   for (let attempt = 1; ; attempt++) {
     let res: HttpResponse;
     try {
-      // raw:true so 429/5xx statuses reach the retry check instead of throwing.
-      res = await fetchJson(url, init, timeoutMs, { ...opts, raw: true });
+      res = await fetchJson(url, init, timeoutMs);
     } catch (e) {
       init.signal?.throwIfAborted();
-      if (attempt >= attempts) throw e;
+      if (attempt >= JSON_ATTEMPTS) throw e;
       await sleep(
         Math.min(500 * 2 ** (attempt - 1), 4000),
         init.signal ?? undefined
       );
       continue;
     }
-    if (RETRYABLE_STATUS[res.status] && attempt < attempts) {
+    if (RETRYABLE_STATUS[res.status] && attempt < JSON_ATTEMPTS) {
       await sleep(
-        retryAfterFromHeaders(res.headers) ??
+        parseRetryAfterMs(res.headers) ??
           Math.min(500 * 2 ** (attempt - 1), 4000),
         init.signal ?? undefined
       );
       continue;
-    }
-    if (!(res.status >= 200 && res.status < 300) && !opts.raw) {
-      throw new Error(`HTTP ${res.status} from ${url.split("?")[0]}`);
     }
     return res;
   }

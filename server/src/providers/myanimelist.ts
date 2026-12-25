@@ -106,17 +106,6 @@ class MyAnimeListProvider extends BaseProvider {
   helpUrl = "https://myanimelist.net/devs/api_client_id";
   supportedTypes: MediaType[] = ["MANGA", "NOVEL", "COMIC", "WEBTOON"];
   requiresCredentials = true;
-  providesFields = [
-    "title",
-    "summary",
-    "genres",
-    "tags",
-    "writers",
-    "artists",
-    "releaseDate",
-    "status",
-    "cover",
-  ];
   protected baseUrl = "https://api.myanimelist.net/v2";
   searchArtists = searchMalArtists;
   getArtist = getMalArtist;
@@ -238,13 +227,6 @@ class MyAnimeListProvider extends BaseProvider {
           throw new Error(`MyAnimeList: manga ${providerSeriesId} not found`);
         }
 
-        let releaseDate: string | undefined;
-        if (node.start_date) {
-          const d = new Date(node.start_date);
-          if (!Number.isNaN(d.getTime()))
-            releaseDate = d.toISOString().slice(0, 10);
-        }
-
         // MAL authors are {node:{id,first_name,last_name},role} with role
         // 'Story' | 'Art' | 'Story & Art' — split them across the unified model
         // (the node itself has no `name`).
@@ -280,7 +262,6 @@ class MyAnimeListProvider extends BaseProvider {
             native: node.alternative_titles?.ja,
           }),
           year: malYear(node.start_date),
-          releaseDate,
           summary: node.synopsis?.trim(),
           coverUrl: this.coverUrl(node),
           genres: (node.genres ?? [])
@@ -297,7 +278,6 @@ class MyAnimeListProvider extends BaseProvider {
             .filter((p) => p.role === "Art" || p.role === "Story & Art")
             .map((p) => p.name)
             .filter(Boolean),
-          readingDirection: "RTL",
           language: "en",
           status: mapMalStatus(node.status ?? undefined),
           url: `https://myanimelist.net/manga/${providerSeriesId}`,

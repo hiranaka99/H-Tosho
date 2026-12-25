@@ -257,20 +257,14 @@ function SectionStatus({
   draft,
   label,
   hideSaved = false,
-  hideError = false,
 }: {
   draft: Draftish;
   label: string;
   hideSaved?: boolean;
-  hideError?: boolean;
 }) {
   return (
     <>
-      <DraftFeedback
-        draft={draft}
-        hideSaved={hideSaved}
-        hideError={hideError}
-      />
+      <DraftFeedback draft={draft} hideSaved={hideSaved} />
       {draft.dirty && !draft.pending && (
         <Button
           size="sm"
@@ -1054,7 +1048,6 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
       }
       if (!result.saved) throw new Error(result.test);
       await applyKavitaConnectionSave(qc, {
-        previous: kavita.data,
         saved: value,
         result,
       });

@@ -285,7 +285,7 @@ function sameEntryCardProps(
     prev.onDownload === next.onDownload &&
     prev.downloadStatus === next.downloadStatus &&
     prev.starting === next.starting &&
-    prev.ownership.type === next.ownership.type &&
+    prev.ownership === next.ownership &&
     prev.selectMode === next.selectMode &&
     prev.selected === next.selected &&
     prev.onToggleGroup === next.onToggleGroup &&

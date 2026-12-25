@@ -16,18 +16,21 @@ import { buildZip } from "../src/downloader/zip.js";
 import {
   captureArchiveSnapshot,
   readComicInfo,
-  readZipEntries,
-  readZipEntry,
+  readZipEntryFromDisk,
   rewriteZipEntry,
   restoreComicInfoArchive,
 } from "../src/lib/cbz.js";
+import { zipEntries } from "./helpers/zip.js";
 import { spawnSync } from "node:child_process";
 import {
   comicInfoSeries,
   restoreComicInfoFields,
   restoreComicInfoSeries,
 } from "../src/lib/comicInfoRestore.js";
-import { archiveMutations, archiveResource } from "../src/lib/mutations.js";
+import {
+  archiveMutations,
+  archiveResourceAsync,
+} from "../src/lib/mutations.js";
 import { migrateSchema } from "../src/db/migrations.js";
 import { pruneMetadataHistory } from "../src/db/metadataRetention.js";
 
@@ -287,7 +290,8 @@ test("entry removal preserves original page headers, extras, attributes, comment
   const locals: Buffer[] = [],
     centrals: Buffer[] = [];
   let offset = 0;
-  for (const entry of readZipEntries(original)) {
+  fs.writeFileSync(file, original);
+  for (const entry of await zipEntries(file)) {
     const local = Buffer.from(
       original.subarray(entry.localOffset, entry.localOffset + 30)
     );
@@ -343,18 +347,18 @@ test("entry removal preserves original page headers, extras, attributes, comment
   const archive = Buffer.concat([...locals, ...centrals, end, archiveComment]);
   fs.writeFileSync(file, archive);
   const expected = await captureArchiveSnapshot(file);
-  await archiveMutations.run([archiveResource(file)], () =>
+  await archiveMutations.run([await archiveResourceAsync(file)], () =>
     restoreComicInfoArchive(file, null, expected)
   );
   const restored = fs.readFileSync(file),
-    entries = readZipEntries(restored);
+    entries = await zipEntries(file);
   assert.equal(entries.length, 1);
   assert.equal(await readComicInfo(file), null);
   assert.deepEqual(restored.subarray(0, locals[0].length), locals[0]);
   assert.deepEqual(entries[0].centralRecord, centrals[0]);
   assert.deepEqual(restored.subarray(-archiveComment.length), archiveComment);
   assert.deepEqual(
-    readZipEntry(restored, "001.jpg"),
+    await readZipEntryFromDisk(file, "001.jpg"),
     Buffer.from("immutable page")
   );
 });
@@ -399,7 +403,7 @@ test("title restoration pairs every indexed CBZ, preserves current unrelated XML
   assert.equal(restored.restoredFromOperationId, f.operationId);
   for (const file of f.files)
     assert.deepEqual(
-      readZipEntry(fs.readFileSync(file), "001.jpg"),
+      await readZipEntryFromDisk(file, "001.jpg"),
       Buffer.from("immutable page")
     );
 });
@@ -501,11 +505,11 @@ test("an explicitly selected absent ComicInfo entry is removed with every other 
   );
   assert.equal(await readComicInfo(f.files[0]), null);
   assert.deepEqual(
-    readZipEntry(fs.readFileSync(f.files[0]), "extra.bin"),
+    await readZipEntryFromDisk(f.files[0], "extra.bin"),
     Buffer.from([0, 1, 2, 3])
   );
   assert.deepEqual(
-    readZipEntry(fs.readFileSync(f.files[0]), "001.jpg"),
+    await readZipEntryFromDisk(f.files[0], "001.jpg"),
     Buffer.from("immutable page")
   );
 });
@@ -960,7 +964,7 @@ test("stale atomic publication and ZIP removal failures leave current files and 
   await rewriteZipEntry(file, "extra.bin", Buffer.from("later edit"));
   const current = fs.readFileSync(file);
   await assert.rejects(
-    archiveMutations.run([archiveResource(file)], () =>
+    archiveMutations.run([await archiveResourceAsync(file)], () =>
       restoreComicInfoArchive(file, null, expected)
     ),
     /changed after preview/

@@ -18,7 +18,6 @@ import { downloadQueue } from "../../downloader/engine.js";
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { getDb, schema } from "../../db/index.js";
 import { KavitaClient } from "../../kavita/client.js";
-import { KAVITA_OPENAPI_VERSION } from "../../kavita/types.js";
 import {
   getKavitaConnection,
   onSettingChange,
@@ -34,7 +33,6 @@ import { kavitaSeriesSearchMetadata } from "../../services/seriesArtists.js";
 import {
   getSeriesCoverEntry,
   getVolumeCoverEntry,
-  invalidateSeriesCoverCache,
   seriesCoverInflight,
   setSeriesCoverEntry,
   setVolumeCoverEntry,
@@ -55,7 +53,6 @@ import {
   kavitaCoverUrl,
   upstreamFailure,
 } from "./helpers.js";
-export { invalidateSeriesCoverCache };
 export const api = new Hono();
 
 /**
@@ -156,7 +153,6 @@ api.on(["GET", "POST"], "/kavita/status", async (c) => {
     baseUrl: conn.baseUrl,
     hasApiKey: true,
     version,
-    apiVersion: KAVITA_OPENAPI_VERSION,
     error,
   });
 });
@@ -441,8 +437,6 @@ async function buildLibrarySeriesListing(
         id: s.id,
         name: s.name,
         dateAdded: s.created ?? null,
-        slug: s.slug,
-        bookCount: s.bookCount,
         pageCount: s.pages ?? null,
         cover: s.cover ? kavitaCoverUrl(s.id, s.cover, m?.lastSyncedAt) : null,
         status: m?.status ?? "unmatched",

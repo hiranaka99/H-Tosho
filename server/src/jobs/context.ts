@@ -1,4 +1,5 @@
-import { jobQueue, JobCancelled, type Job, type JobContext } from "./queue.js";
+import type { JobContext } from "../contracts/jobs.js";
+import { jobQueue, JobCancelled, type Job } from "./queue.js";
 import type { KavitaClient } from "../kavita/client.js";
 export interface Target {
   id: number;

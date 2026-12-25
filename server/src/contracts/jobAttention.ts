@@ -31,12 +31,6 @@ export function hasWarnings(result: unknown): boolean {
   });
 }
 
-/** The only statuses a task can have while it is eligible for Needs attention. */
-export const ATTENTION_STATUSES = [
-  "failed",
-  "completed",
-] as const satisfies readonly JobStatus[];
-
 /**
  * Failed work, or work that finished but left something behind for the user
  * to look at, whether or not it was dismissed. Only these tasks can be

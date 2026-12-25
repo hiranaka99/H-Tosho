@@ -449,31 +449,9 @@ test("non-allowlisted and non-viewer family targets are rejected", async () => {
   );
 });
 
-// ---------------- strict resolver + resume naming ----------------
+// ---------------- page addresses + resume naming ----------------
 
-test("strict resolvers fail the page instead of falling back to the viewer URL", async () => {
-  const strict = {
-    pages: [
-      viewerPath("4400001", "4a4b4c4d4e4f", 1).replace(
-        /^/,
-        "https://exhentai.org"
-      ),
-    ],
-    resolvePageUrl: async () => {
-      throw new Error("E-Hentai returned HTTP 429.");
-    },
-    strictPageResolver: true,
-  } as unknown as DoujinGallery;
-  await assert.rejects(resolvePageCandidates(strict, 0), /429/);
-
-  const strictNull = {
-    pages: ["https://exhentai.org/s/4a4b4c4d4e4f/4400001-4a4b4c4d4e4f/2.jpg"],
-    resolvePageUrl: async () => null,
-    strictPageResolver: true,
-  } as unknown as DoujinGallery;
-  await assert.rejects(resolvePageCandidates(strictNull, 0));
-
-  // Non-strict providers keep the existing static-URL fallback.
+test("a page falls back to its listed address when the resolver has none", async () => {
   const loose = {
     pages: ["https://cdn.test/x.jpg"],
     resolvePageUrl: async () => null,
@@ -522,7 +500,6 @@ test("resumed runs reuse the persisted real names instead of the static URL exte
     stopped: false,
     committing: false,
     controller: new AbortController(),
-    pauseSignal: { paused: false, waiters: [] },
   };
   const settings = {
     ...getDownloaderSettings(),
@@ -569,7 +546,6 @@ test("E-Hentai downloads rate adult galleries but leave Non-H galleries unrated"
     ...getDownloaderSettings(),
     downloadDirectory: path.join(dataDir, "rated"),
     requestDelayMs: 0,
-    autoSyncKavita: false,
   }));
   for (const [gid, category, adult] of [
     ["5500010", "Doujinshi", true],
@@ -677,7 +653,6 @@ test("E-Hentai downloads use pinned H@H transport with per-page approval isolati
     stopped: false,
     committing: false,
     controller: new AbortController(),
-    pauseSignal: { paused: false, waiters: [] },
   };
   const settings = {
     ...getDownloaderSettings(),
@@ -813,7 +788,6 @@ test("E-Hentai download rejects corrupt/HTML H@H body before atomic rename and f
     stopped: false,
     committing: false,
     controller: new AbortController(),
-    pauseSignal: { paused: false, waiters: [] },
   };
   await assert.rejects(
     downloadPages(
@@ -876,7 +850,6 @@ test("a ban notice in place of a gallery or image page is reported as the ban, o
     stopped: false,
     committing: false,
     controller: new AbortController(),
-    pauseSignal: { paused: false, waiters: [] },
   };
   await assert.rejects(
     downloadPages(

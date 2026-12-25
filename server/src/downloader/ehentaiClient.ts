@@ -751,39 +751,33 @@ export interface EhentaiFetchOptions {
   /** The session to use. null = anonymous/public. */
   session?: EhentaiSessionInput | null;
   signal?: AbortSignal;
-  timeoutMs?: number;
   /** Extra per-hop headers (e.g. Referer) — never use this to send cookies. */
   headers?: Record<string, string>;
   /** A page someone is looking at (see `GateLane.acquire`). */
   preview?: boolean;
 }
 
-/** Fetch a family-host HTML/JSON page through the pacing gate. The target
- *  must be on the authorized family host (or the metadata API for `lane:
- *  'api'`). Cookies are rebuilt for the final target host only. */
+/** Fetch a family-host page through the pacing gate. The target, and every
+ *  redirect, must stay on the authorized family host. Cookies are rebuilt for
+ *  the final target host only. */
 export async function ehentaiFetchText(
   url: string,
-  lane: "html" | "api",
   options: EhentaiFetchOptions
 ): Promise<EhentaiTextResponse> {
-  const gate = getEhentaiGate();
-  const release = await gate[lane].acquire(options.signal, {
+  const gate = getEhentaiGate().html;
+  const release = await gate.acquire(options.signal, {
     preview: options.preview,
   });
   try {
     const parsed = new URL(url);
-    const authorizedHost =
-      lane === "api" ? API_HOST : ehentaiHost(options.site);
+    const authorizedHost = ehentaiHost(options.site);
     if (parsed.hostname.toLowerCase() !== authorizedHost) {
       throw new EhentaiUpstreamError(
         "Blocked: target host is not an authorized E-Hentai endpoint.",
         "blocked"
       );
     }
-    const cookieHeader =
-      lane === "api"
-        ? null
-        : buildEhentaiCookies(options.session, options.site);
+    const cookieHeader = buildEhentaiCookies(options.session, options.site);
     const headers: Record<string, string> = {
       "User-Agent": UA,
       Accept:
@@ -793,19 +787,14 @@ export async function ehentaiFetchText(
       ...options.headers,
     };
     if (cookieHeader) headers.Cookie = cookieHeader;
-    // Per-hop re-validation: the html lane may only stay on the family host;
-    // the api lane has no redirects at all.
     const res = await pinnedGet(
       url,
-      (hostname) =>
-        lane === "api"
-          ? hostname.toLowerCase() === API_HOST
-          : hostname.toLowerCase() === authorizedHost,
+      (hostname) => hostname.toLowerCase() === authorizedHost,
       {
         headers,
         signal: options.signal,
-        timeoutMs: options.timeoutMs ?? 30_000,
-        maxBytes: lane === "api" ? API_BODY_CAP : HTML_BODY_CAP,
+        timeoutMs: 30_000,
+        maxBytes: HTML_BODY_CAP,
       }
     );
     const body = res.body?.toString("utf8") ?? "";
@@ -820,8 +809,8 @@ export async function ehentaiFetchText(
       error instanceof EhentaiUpstreamError &&
       error.kind === "rate-limited"
     ) {
-      const cooldownMs = error.retryAfterMs ?? gate[lane].minGapMs * 5;
-      if (cooldownMs > 0) gate[lane].setCooldown(Date.now() + cooldownMs);
+      const cooldownMs = error.retryAfterMs ?? gate.minGapMs * 5;
+      if (cooldownMs > 0) gate.setCooldown(Date.now() + cooldownMs);
     }
     throw error;
   } finally {
@@ -832,7 +821,7 @@ export async function ehentaiFetchText(
 /** POST JSON to the E-Hentai metadata API (no session cookies). */
 export async function ehentaiApiPost(
   payload: { method: "gdata"; gidlist: Array<[number, string]>; namespace: 1 },
-  options: { signal?: AbortSignal; timeoutMs?: number } = {}
+  options: { signal?: AbortSignal } = {}
 ): Promise<EhentaiTextResponse> {
   const gate = getEhentaiGate();
   const release = await gate.api.acquire(options.signal);
@@ -840,7 +829,7 @@ export async function ehentaiApiPost(
     const url = `https://${API_HOST}/api.php`;
     const res = await pinnedGetPost(url, JSON.stringify(payload), {
       signal: options.signal,
-      timeoutMs: options.timeoutMs ?? 30_000,
+      timeoutMs: 30_000,
       maxBytes: API_BODY_CAP,
     });
     return {
@@ -890,7 +879,7 @@ export async function ehentaiTagSuggestions(
           Referer: `https://${ehentaiHost(options.site)}/`,
         },
         signal: options.signal,
-        timeoutMs: options.timeoutMs ?? 15_000,
+        timeoutMs: 15_000,
         maxBytes: API_BODY_CAP,
       }
     );
@@ -1130,35 +1119,11 @@ export function detectImageFormat(head: Buffer): ImageFormat | null {
 const MIN_IMAGE_BYTES = 1024;
 
 /**
- * Validate a downloaded image before its final name is published. Rejects
- * HTML/login pages, empty bodies, and sub-threshold placeholders even on
- * HTTP 200. Returns the detected format (drives the persisted page
- * extension).
+ * Validate an image by its leading bytes and total size before its final name
+ * is published. Rejects HTML/login pages, empty bodies, and sub-threshold
+ * placeholders even on HTTP 200. Returns the detected format (drives the
+ * persisted page extension).
  */
-export function validateImageFile(
-  filePath: string,
-  contentType: string | null
-): Promise<ImageFormat> {
-  return fs.open(filePath, "r").then(async (fh) => {
-    try {
-      const stat = await fh.stat();
-      const head = Buffer.alloc(SNIFF_BYTES);
-      const { bytesRead } =
-        stat.size >= MIN_IMAGE_BYTES
-          ? await fh.read(head, 0, SNIFF_BYTES, 0)
-          : { bytesRead: 0 };
-      return validateImageHead(
-        head.subarray(0, bytesRead),
-        stat.size,
-        contentType
-      );
-    } finally {
-      await fh.close();
-    }
-  });
-}
-
-/** {@link validateImageFile} over bytes already in memory (leading bytes + total size). */
 export function validateImageHead(
   head: Buffer,
   size: number,
@@ -1216,7 +1181,8 @@ export async function fetchEhentaiImage(
   const gate = getEhentaiGate();
   const release = await gate.image.acquire(options.signal);
   try {
-    let detectedFormat: ImageFormat | null = null;
+    // Set by validatePart, which always runs before the file is published.
+    let format!: ImageFormat;
     // No cookies for image hosts; the Referer identifies the gallery page.
     const res = await pinnedGet(
       url,
@@ -1236,16 +1202,11 @@ export async function fetchEhentaiImage(
         onAttemptStart: options.onAttemptStart,
         onBytes: options.onBytes,
         validatePart: (head, size, contentType) => {
-          detectedFormat = validateImageHead(head, size, contentType);
+          format = validateImageHead(head, size, contentType);
         },
       }
     );
-    return {
-      format:
-        detectedFormat ??
-        (await validateImageFile(options.destPath, res.contentType)),
-      bytes: res.bytesWritten ?? 0,
-    };
+    return { format, bytes: res.bytesWritten ?? 0 };
   } catch (error) {
     if (
       error instanceof EhentaiUpstreamError &&
@@ -1366,11 +1327,11 @@ export interface EhentaiAccessEvidence {
   detail?: string;
 }
 
-/** Classify a fetched family page as access evidence. A positive marker is
+/** Classify a successfully fetched family page as access evidence. A positive marker is
  *  required for 'verified'; HTTP success alone never verifies. */
 export function classifyAccessEvidence(
   site: EhentaiSite,
-  response: { status: number; finalUrl: string; body: string }
+  response: { finalUrl: string; body: string }
 ): EhentaiAccessEvidence {
   const final = (() => {
     try {
@@ -1383,37 +1344,6 @@ export function classifyAccessEvidence(
   const bodyLower = response.body.toLowerCase();
   const memberPage = bodyLower.includes(FAVORITES_PAGE_MARKER);
 
-  if (response.status === 429) {
-    return {
-      state: "rate-limited",
-      message:
-        "The E-Hentai host is rate-limiting requests. Try again in a few minutes.",
-      detail: "http-429",
-    };
-  }
-  if (response.status === 509) {
-    return {
-      state: "quota-limited",
-      message:
-        "The E-Hentai image/gallery quota is exhausted for this account.",
-      detail: "http-509",
-    };
-  }
-  if (response.status === 401 || response.status === 403) {
-    return {
-      state: "denied",
-      message:
-        "The site refused this session. Re-test or re-save the account in Settings → Sources.",
-      detail: `http-${response.status}`,
-    };
-  }
-  if (response.status >= 500) {
-    return {
-      state: "unavailable",
-      message: "The E-Hentai host is temporarily unavailable.",
-      detail: `http-${response.status}`,
-    };
-  }
   if (
     (finalHost !== null && finalHost !== ehentaiHost(site)) ||
     final?.pathname === "/login.php"
@@ -1496,7 +1426,6 @@ export async function testEhentaiAccess(
     try {
       const response = await ehentaiFetchText(
         `https://${ehentaiHost(site)}/favorites.php`,
-        "html",
         { site, session, signal: options.signal }
       );
       return classifyAccessEvidence(site, response);

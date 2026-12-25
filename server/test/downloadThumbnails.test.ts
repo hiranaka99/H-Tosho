@@ -33,7 +33,6 @@ function makeSettings() {
     maxConcurrentDownloads: 1,
     maxImageConcurrency: 1,
     requestDelayMs: 0,
-    autoSyncKavita: false,
   };
 }
 setDownloaderSettings(makeSettings());

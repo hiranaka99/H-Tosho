@@ -1,4 +1,4 @@
-import type { MetadataProvider, MediaType } from "./types.js";
+import type { MetadataProvider } from "./types.js";
 import { anilistProvider } from "./anilist.js";
 import { mangaDexProvider } from "./mangadex.js";
 import { myAnimeListProvider } from "./myanimelist.js";
@@ -22,5 +22,3 @@ export function getProvider(id: string): MetadataProvider | undefined {
 export function allProviderIds(): string[] {
   return PROVIDERS.map((p) => p.id);
 }
-
-export { type MetadataProvider, type MediaType };

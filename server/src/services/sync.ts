@@ -20,7 +20,6 @@ import {
   type ProtectedField,
   type SyncField,
 } from "../contracts/metadata.js";
-export { mergeTagLists } from "../contracts/metadata.js";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient, kavitaSeriesFromDto } from "../kavita/client.js";
@@ -28,7 +27,6 @@ import type { SeriesMetadata, VolumeCover } from "../providers/types.js";
 import type {
   KavitaVolume,
   KavitaSeries,
-  KavitaSeriesMetadataDto,
   SeriesMetadataPayload,
 } from "../kavita/types.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
@@ -106,21 +104,15 @@ export async function applyToKavita(
   opts: {
     /** Provider cover URL. Kavita is asked to fetch it server-side first; falls back to a local download + base64 apply. */
     coverUrl?: string;
-    /** Pre-downloaded cover image. Optional; used as fallback and by callers that only have bytes. */
-    cover?: Buffer | null;
     volumeCovers?: VolumeCover[];
     title: string;
     /** Fields the user deselected in the identify dialog (EXCLUDABLE_FIELDS keys). */
     excludedFields?: string[];
-    /** CBZ chapters whose ComicInfo.Series the caller rewrote to the applied title. */
-    titleFiles?: number;
     journal?: MetadataJournal;
     /** Protected fields the caller already read under its series mutation boundary. */
     protectedFields?: readonly string[];
     /** The volumes whose cover this apply must leave alone. */
     lockedVolumes?: UserLocks["volumeCovers"];
-    /** Current Kavita metadata already captured for this operation (skips redundant GET /Series/metadata). */
-    currentMetadata?: KavitaSeriesMetadataDto;
     /** The link of the match this one replaces, which makes way for the new one. */
     replacedLink?: string;
   }
@@ -139,37 +131,30 @@ export async function applyToKavita(
     ...(opts.excludedFields ?? []),
     ...protectedFields,
   ]);
-  // Merge the provider's tags and link with the series' existing ones instead
-  // of replacing them (Kavita's metadata update is a full-field write).
-  let currentMetadata: KavitaSeriesMetadataDto | undefined =
-    opts.currentMetadata ?? opts.journal?.beforeMetadata;
-  if (payload.tags || payload.webLinks) {
-    try {
-      if (!currentMetadata || currentMetadata.seriesId !== seriesId) {
-        currentMetadata = await client.getSeriesMetadata(seriesId);
-      }
-      if (payload.tags)
-        payload.tags = mergeTagLists(
-          (currentMetadata.tags ?? [])
-            .map((t) => t.title)
-            .filter((t): t is string => Boolean(t)),
-          payload.tags
-        );
-      if (payload.webLinks)
-        payload.webLinks = mergeWebLinks(
-          currentMetadata.webLinks,
-          payload.webLinks,
-          opts.replacedLink
-        );
-    } catch {
-      /* series without a metadata row yet — push the provider's as-is */
-    }
-  }
   const fields = Object.keys(payload).filter(
     (k) => readField(payload, k) !== undefined
   );
   if (fields.length) {
     try {
+      let currentMetadata = opts.journal?.beforeMetadata;
+      // Merge the provider's tags and link with the series' existing ones instead
+      // of replacing them (Kavita's metadata update is a full-field write).
+      if (payload.tags || payload.webLinks) {
+        currentMetadata ??= await client.getSeriesMetadata(seriesId);
+        if (payload.tags)
+          payload.tags = mergeTagLists(
+            (currentMetadata.tags ?? [])
+              .map((t) => t.title)
+              .filter((t): t is string => Boolean(t)),
+            payload.tags
+          );
+        if (payload.webLinks)
+          payload.webLinks = mergeWebLinks(
+            currentMetadata.webLinks,
+            payload.webLinks,
+            opts.replacedLink
+          );
+      }
       await client.updateSeriesMetadata(seriesId, payload, {
         metadata: currentMetadata,
       });
@@ -205,32 +190,24 @@ export async function applyToKavita(
 
   // The series cover and volume covers are independent writes, so they run
   // together; results are reported series-first as before.
-  const coverImage = opts.cover;
   const coversProtected = protectedFields.includes("cover");
   const applySeriesCover = async (): Promise<
     { updated: boolean; error?: undefined } | { error: string }
   > => {
-    if (coversProtected || !(opts.coverUrl || coverImage?.length))
-      return { updated: false };
+    if (coversProtected || !opts.coverUrl) return { updated: false };
     try {
-      if (opts.coverUrl) {
-        await applyCover(
-          client,
-          opts.coverUrl,
-          (url) =>
-            client.updateSeriesCoverFromUrl(seriesId, url, true, async () => {
-              opts.journal?.beginCoverWrite({ kind: "series" }, true);
-            }),
-          async (image) => {
+      await applyCover(
+        client,
+        opts.coverUrl,
+        (url) =>
+          client.updateSeriesCoverFromUrl(seriesId, url, true, async () => {
             opts.journal?.beginCoverWrite({ kind: "series" }, true);
-            await client.updateSeriesCover(seriesId, image, true);
-          },
-          opts.cover
-        );
-      } else if (coverImage) {
-        opts.journal?.beginCoverWrite({ kind: "series" }, true);
-        await client.updateSeriesCover(seriesId, coverImage, true);
-      }
+          }),
+        async (image) => {
+          opts.journal?.beginCoverWrite({ kind: "series" }, true);
+          await client.updateSeriesCover(seriesId, image, true);
+        }
+      );
       opts.journal?.acknowledgeCoverWrite({ kind: "series" });
       return { updated: true };
     } catch (err) {
@@ -300,24 +277,19 @@ async function fetchCover(
  * works for provider CDNs that block H-Tosho's host. The fallback to a local
  * download + base64 apply must stay: some provider CDNs require a Referer
  * header Kavita cannot send, so only H-Tosho's own fetch can retrieve them.
- * `localImage` (an already-downloaded buffer) short-circuits that re-download.
  */
 async function applyCover(
   client: KavitaClient,
   url: string,
   applyFromUrl: (url: string) => Promise<void>,
-  applyBuffer: (image: Buffer) => Promise<void>,
-  localImage?: Buffer | null
+  applyBuffer: (image: Buffer) => Promise<void>
 ): Promise<void> {
   try {
     await applyFromUrl(url);
     return;
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    const image =
-      localImage && localImage.length > 0
-        ? localImage
-        : await fetchCover(client, url);
+    const image = await fetchCover(client, url);
     if (!image) {
       throw new Error(
         `cover fetch by Kavita failed (${reason}) and local download failed`,
@@ -736,7 +708,6 @@ async function applyResolvedSeriesMatchRecorded(
     protectedFields,
     lockedVolumes,
     title: meta.title,
-    titleFiles: titleFilesUpdated || undefined,
     replacedLink: parseStoredSeriesMetadata(replaced?.metadataJson)?.url,
   });
   if (result.volumeCoversKept > 0) keptProtected.push("cover");

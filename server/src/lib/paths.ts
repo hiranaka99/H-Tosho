@@ -43,33 +43,11 @@ export function isPathUnreachable(error: unknown): boolean {
   return code !== undefined && unreachablePathCodes.has(code);
 }
 
-export function safeRealpath(value: string): string {
-  try {
-    return fs.realpathSync(value);
-  } catch {
-    return value;
-  }
-}
-
 /**
- * The path as the filesystem spells it: links resolved and, on Windows, letter
- * case and short names replaced by the folder names on disk. Two spellings of
- * one folder compare equal, so a containment check is not fooled by Kavita
- * reporting `Z:MANGA` for `Z:Manga`. Falls back to the path as given.
- */
-export function canonicalPath(value: string): string {
-  try {
-    return fs.realpathSync.native(value);
-  } catch {
-    return safeRealpath(value);
-  }
-}
-
-/**
- * The JS realpath resolver (callback `fs.realpath`, as `fs.realpathSync` and
- * `safeRealpath` use), promisified. `fs.promises.realpath` is the native
- * resolver (`realpathSync.native`) and can spell Windows paths differently
- * from identities stored so far, so the two are never mixed for one identity.
+ * The JS realpath resolver (callback `fs.realpath`), promisified.
+ * `fs.promises.realpath` is the native resolver and can spell Windows paths
+ * differently from identities stored so far, so the two are never mixed for one
+ * identity.
  */
 export const realpathJs = promisify(fs.realpath);
 
@@ -88,10 +66,12 @@ export const pathExists = (file: string): Promise<boolean> =>
     () => false
   );
 
-// canonicalPathAsync: each fallback step mirrors canonicalPath so both
-// variants spell paths identically.
-
-/** Non-blocking canonicalPath: a network-drive realpath never blocks the event loop. */
+/**
+ * The path as the filesystem spells it: links resolved and, on Windows, letter
+ * case and short names replaced by the folder names on disk. Two spellings of
+ * one folder compare equal, so a containment check is not fooled by Kavita
+ * reporting `Z:MANGA` for `Z:Manga`. Falls back to the path as given.
+ */
 export async function canonicalPathAsync(value: string): Promise<string> {
   try {
     return await fs.promises.realpath(value);

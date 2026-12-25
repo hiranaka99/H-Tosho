@@ -405,6 +405,7 @@ const GROUPING_RULES: Record<string, GroupingCase[]> = {
       true,
     ],
     ["uncensored and unmarked", { tags: ["uncensored"] }, {}, false],
+    ["censored and unmarked", { title: "Title h [Censored]" }, {}, false],
     [
       "uncensored and censored",
       { title: "Title h (Uncensored)" },

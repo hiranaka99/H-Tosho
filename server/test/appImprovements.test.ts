@@ -46,8 +46,6 @@ const series = {
   id: 1,
   libraryId: 7,
   name: "A precise title",
-  slug: "1",
-  bookCount: 1,
   pages: 20,
 };
 const metadata = (patch: Partial<KavitaSeriesMetadataDto> = {}) =>
@@ -75,7 +73,6 @@ function mockLibraries() {
       {
         id: 7,
         name: "External downloads",
-        monitor: true,
         mediaFormat: "manga",
       },
     ];
@@ -101,7 +98,6 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
     id: "hitomi",
     name: "Hitomi",
     color: "#000",
-    meta: { paging: "offset" },
     search: async () => [],
     async searchPage() {
       return { items: [item()], total: 1 };
@@ -415,7 +411,6 @@ test("more-like-this adds query signals even for a cold-start profile without re
     id: "hitomi",
     name: "Hitomi",
     color: "#000",
-    meta: { paging: "offset" },
     searchPage: async () => ({ items: [], total: 0 }),
     async search(query) {
       queries.push(query);
@@ -657,8 +652,8 @@ test("the library picker lists libraries without downloading their series", asyn
   });
   let seriesCalls = 0;
   KavitaClient.prototype.getLibraries = async () => [
-    { id: 7, name: "Manga", monitor: true, mediaFormat: "manga" },
-    { id: 8, name: "Doujinshi", monitor: true, mediaFormat: "manga" },
+    { id: 7, name: "Manga", mediaFormat: "manga" },
+    { id: 8, name: "Doujinshi", mediaFormat: "manga" },
   ];
   KavitaClient.prototype.getSeries = async () => {
     seriesCalls++;

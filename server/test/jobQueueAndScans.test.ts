@@ -16,6 +16,7 @@ const { jobQueue } = await import("../src/jobs/queue.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { waitForScan } = await import("../src/kavita/scans.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 
 initDb();
@@ -238,7 +239,8 @@ test("edit-comicinfo retries a deferred scan until Kavita indexes the new chapte
 });
 
 test("edit-comicinfo fails with manual-scan guidance when Kavita never picks up the new number", async (t) => {
-  process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS = "1000";
+  const { editVerifyTimeoutMs } = kavitaScanTiming;
+  kavitaScanTiming.editVerifyTimeoutMs = 1000;
   try {
     const dir = path.join(dataDir, "renumber-stuck");
     fs.mkdirSync(dir, { recursive: true });
@@ -285,7 +287,7 @@ test("edit-comicinfo fails with manual-scan guidance when Kavita never picks up 
       /ComicInfo\.xml was saved.*manual scan/
     );
   } finally {
-    delete process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS;
+    kavitaScanTiming.editVerifyTimeoutMs = editVerifyTimeoutMs;
   }
 });
 

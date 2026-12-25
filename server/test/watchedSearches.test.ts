@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { readJson } from "./helpers/json.js";
 
 // Point the DB at a throwaway directory before the service loads (it imports
-// db/index.js at module level); diffSeenResults itself is pure.
+// db/index.js at module level).
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-ws-"));
 
 // Start with a pre-page-count feed to exercise the upgrade without losing old finds.
@@ -28,12 +28,10 @@ legacy.close();
 
 // Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const {
-  diffSeenResults,
   addWatchedSearch,
   checkWatchedSearches,
   listWatchedSearches,
   listWatchedSearchSummaries,
-  getWatchedSearch,
   isStaleUpload,
 } = await import("../src/services/watchedSearches.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -65,7 +63,6 @@ doujinProviders.hitomi = {
   id: "hitomi",
   name: "Hitomi.la",
   color: "#ff5722",
-  meta: { paging: "offset" },
   async getGallery() {
     throw new Error("not used");
   },
@@ -79,24 +76,6 @@ const log = () => {};
 after(() => {
   doujinProviders.hitomi = originalHitomi;
 });
-describe("diffSeenResults", () => {
-  it("seeds silently on the first run (no backlog ping)", () => {
-    assert.deepEqual(diffSeenResults(true, ["a", "b", "c"], new Set()), []);
-  });
-
-  it("reports only ids not seen before", () => {
-    const seen = new Set(["a", "b"]);
-    assert.deepEqual(diffSeenResults(false, ["a", "b", "c", "d"], seen), [
-      "c",
-      "d",
-    ]);
-  });
-
-  it("reports everything when a later run has no prior seen rows", () => {
-    assert.deepEqual(diffSeenResults(false, ["a", "b"], new Set()), ["a", "b"]);
-  });
-});
-
 describe("lastResults persistence", () => {
   it("seeds an empty list on the first check and stores new results on later checks", async () => {
     const watch = addWatchedSearch("hitomi", "artist:lastresults");
@@ -900,7 +879,7 @@ describe("watched inbox and history", () => {
       assert.ok(failed.failed > 0);
       const state = listWatchedSearches().find((item) => item.id === watch.id)!;
       assert.equal(state.lastError, "Provider unavailable");
-      assert.ok(state.lastAttemptedAt);
+      assert.ok(state.lastFailedAt);
       assert.equal(state.lastCheckedAt, lastChecked);
     } finally {
       doujinProviders.hitomi.search = search;
@@ -1132,18 +1111,14 @@ it("History and Recently added stream distinct galleries in index order and Inbo
       .map((row) => row.detail)
       .join("\n");
   }
-  // Cold counts only touch unreviewed finds for review and Better Edition state.
+  // A write empties the cached counts. Cold counts only touch unreviewed finds.
   db.update(schema.watchedSearchNew)
-    .set({ betterEditionJson: '{"title":"Older"}' })
+    .set({ foundAt: "2099-01-02" })
     .where(eq(schema.watchedSearchNew.searchId, 92001))
     .run();
   const cold = plan(() => listGalleryFeed({ view: "history", limit: 2 }));
   assert.match(cold, /idx_watched_search_new_unreviewed/);
   assert.doesNotMatch(cold, /TEMP B-TREE|MATERIALIZE/);
-  assert.equal(
-    listGalleryFeed({ view: "history" }).betterEditionCount,
-    first.betterEditionCount + 2
-  );
   // The totals and watch choices are already warm. A page only needs winners.
   for (const read of [
     () => listGalleryFeed({ view: "history", limit: 2 }),
@@ -1176,28 +1151,24 @@ const seenRows = (searchId: number) =>
     .get()!.n;
 const check = (watchId: number) =>
   checkWatchedSearches(log, undefined, undefined, { watchIds: [watchId] });
-const listedSeenCount = (watchId: number) =>
-  listWatchedSearches().find((w) => w.id === watchId)!.seenCount;
 
-describe("seen counts", () => {
-  it("matches the seen galleries after seeding, new finds, repeats, and pruning", async () => {
+describe("seen galleries", () => {
+  it("are kept once each through repeats, and pruned at the retention cap", async () => {
     const watch = addWatchedSearch("hitomi", "artist:seencount");
-    assert.equal(listedSeenCount(watch.id), 0);
 
     searchResults = hits("seed", 3);
     await check(watch.id);
-    assert.equal(listedSeenCount(watch.id), 3);
+    assert.equal(seenRows(watch.id), 3);
 
     // Two new galleries alongside one already seen.
     searchResults = [...hits("seed", 1), ...hits("fresh", 2)];
     const found = await check(watch.id);
     assert.equal(found.newGalleries, 2);
-    assert.equal(listedSeenCount(watch.id), 5);
     assert.equal(seenRows(watch.id), 5);
 
-    // Nothing new: the count holds.
+    // Nothing new.
     await check(watch.id);
-    assert.equal(listedSeenCount(watch.id), 5);
+    assert.equal(seenRows(watch.id), 5);
 
     // A check reads 50 results; 40 checks of unseen ones pass the 2,000
     // retention cap (5 + 2,000), which prunes the oldest down to 1,500. Old
@@ -1207,8 +1178,6 @@ describe("seen counts", () => {
       await check(watch.id);
     }
     assert.equal(seenRows(watch.id), 1500);
-    assert.equal(listedSeenCount(watch.id), 1500);
-    assert.equal(getWatchedSearch(watch.id)!.seenCount, 1500);
   });
 
   it("are listed without reading the seen galleries", () => {

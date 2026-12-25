@@ -165,9 +165,7 @@ behaviour is documented in the [README](../README.md) and the
   one scores by the share it covers; one that is the whole title or subtitle
   around a separator is always worth suggesting. The result also carries the
   score of the titles as written and whether their part numbers agree.
-  `autoMatch()` orders equal scores by the titles as written, and returns that
-  comparison for the best candidate (`bestTitles`) and the candidates still tied
-  with it (`equallyGood`).
+  `autoMatch()` orders equal scores by the titles as written.
 - `matchingLibrary()` in `services/settings.ts` resolves the type for matching
   Tasks, Home suggestions (including download discovery) and Identify.
   The library's `contentType` setting in `library_overrides.content_type`
@@ -268,7 +266,7 @@ behaviour is documented in the [README](../README.md) and the
   `GET /cbz/series/:id/deletable-archives` for "Delete one file") both ask it, so
   a dialog never offers what its Task refuses. The folder comes from
   `resolveSeriesArchives()` and must lie strictly inside a trusted root by
-  canonical path (`canonicalPath()`), so a folder Kavita reports in other letter
+  canonical path (`canonicalPathAsync()`), so a folder Kavita reports in other letter
   case still passes on Windows. Several series can share a folder, so a file must
   also be one Kavita records for the series (`chapters-by-series`).
   - "Delete files": `planSeriesFilesDeletion()` applies that test to the whole
@@ -2025,8 +2023,8 @@ behaviour is documented in the [README](../README.md) and the
   `/downloader?tab=better-editions` and left out at zero. The query has no
   polling: it sits under the `queryKeys.betterEditions()` prefix, so the
   refreshes above (a settled search, a dismissal or restore, a download that is
-  queued, fails, is cancelled, is removed or completes) cover it. It is a separate number from Following's
-  `betterEditionCount`, and it does not decide whether Home is caught up.
+  queued, fails, is cancelled, is removed or completes) cover it. It does not decide
+  whether Home is caught up.
 
 ## Checks
 

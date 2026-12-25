@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { moveKavitaServer, switchKavitaState } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
-import { allProviderIds, getProvider } from "../providers/registry.js";
+import { allProviderIds } from "../providers/registry.js";
 import type { MediaType, ProviderCredentials } from "../providers/types.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import type { LibraryContentType } from "../contracts/libraryContentType.js";
@@ -426,23 +426,6 @@ export function providerOrderFor(
   return base.filter((id) => enabled.includes(id));
 }
 
-export function getAllLibraryOverrides(): LibraryOverride[] {
-  const db = getDb();
-  const out: LibraryOverride[] = [];
-  for (const r of db.select().from(schema.libraryOverrides).all()) {
-    const priority = libraryPriority(r.priorityJson);
-    if (!isStringArray(priority)) continue; // skip malformed rows rather than crashing the settings page
-    out.push({
-      libraryId: r.libraryId,
-      priority,
-      autoMatch: r.autoMatch,
-      titleLanguage: isTitleLanguage(r.titleLanguage) ? r.titleLanguage : null,
-      contentType: r.contentType,
-    });
-  }
-  return out;
-}
-
 const titleLanguageSetting = settingCache<TitleLanguage>(
   (v) => v,
   () => {
@@ -583,7 +566,6 @@ export function setMatchRefreshIntervalDays(days: number): void {
     })
     .run();
   matchRefreshIntervalSetting.clear();
-  notifySettingChange("match-refresh-interval");
 }
 
 const DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES = 15;
@@ -759,8 +741,6 @@ function notifySettingChange(key: string): void {
   for (const listener of settingListeners.get(key) ?? []) listener();
 }
 
-export type { NotificationSettings } from "../contracts/notifications.js";
-
 export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
   discord: { enabled: false, webhookUrl: "" },
   revision: 0,
@@ -848,7 +828,6 @@ export function setNotificationSettings(
     })
     .run();
   notificationsSetting.clear();
-  notifySettingChange("notifications");
   return settings;
 }
 
@@ -870,7 +849,6 @@ export interface DownloaderSettings {
   /** Delay (ms) between individual image requests to avoid rate limits. */
   requestDelayMs: number;
   /** Legacy preference retained for stored-settings compatibility; downloads now always discover review candidates. */
-  autoSyncKavita: boolean;
   /** Optional nhentai.net API key for higher rate limits. Falls back to the NHENTAI_API_KEY env var when empty. */
   nhentaiApiKey: string;
   /** Tag names to exclude from all NHentai searches (e.g. "loli", "big breasts"). */
@@ -888,7 +866,6 @@ export const DEFAULT_DOWNLOADER: DownloaderSettings = {
   maxConcurrentDownloads: 2,
   maxImageConcurrency: 4,
   requestDelayMs: 150,
-  autoSyncKavita: false,
   nhentaiApiKey: "",
   nhentaiBannedTags: [],
   hitomiBannedTags: [],
@@ -955,7 +932,6 @@ export function parseDownloaderSettings(
     !Number.isFinite(s.requestDelayMs) ||
     Number(s.requestDelayMs) < 0 ||
     Number(s.requestDelayMs) > 60_000 ||
-    typeof s.autoSyncKavita !== "boolean" ||
     typeof s.nhentaiApiKey !== "string" ||
     !isStringArray(s.nhentaiBannedTags) ||
     !isStringArray(s.hitomiBannedTags) ||
@@ -969,7 +945,6 @@ export function parseDownloaderSettings(
     maxConcurrentDownloads: Number(s.maxConcurrentDownloads),
     maxImageConcurrency: Number(s.maxImageConcurrency),
     requestDelayMs: Number(s.requestDelayMs),
-    autoSyncKavita: s.autoSyncKavita,
     nhentaiApiKey: s.nhentaiApiKey,
     nhentaiBannedTags: s.nhentaiBannedTags,
     hitomiBannedTags: s.hitomiBannedTags,
@@ -1060,5 +1035,3 @@ export function setRecommendationSettings(s: RecommendationSettings): void {
     .run();
   recommendationsSetting.clear();
 }
-
-export { getProvider };

@@ -5,7 +5,6 @@ import { downloadPages } from "./transfer.js";
 import {
   DownloadPausedError,
   DownloadShutdownError,
-  wakePaused,
   type RunContext,
   type LiveFields,
 } from "./runtime.js";
@@ -22,9 +21,7 @@ import {
   parseDownloadStatus,
   storedDownloadErrorCode,
   type DownloadTask,
-  type DownloadStatus,
 } from "../contracts/downloads.js";
-export type { DownloadTask, DownloadStatus } from "../contracts/downloads.js";
 import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import { invalidateBetterEditionFinds } from "../services/betterEditionFindsCache.js";
 import {
@@ -156,10 +153,7 @@ async function stageFolderPage(source: string, staged: string): Promise<void> {
 }
 
 /** Live task subscriber; `serialized()` is the shared, memoized JSON of `task`. */
-export type TaskListener = (
-  task: DownloadTask,
-  serialized: () => string
-) => void;
+type TaskListener = (task: DownloadTask, serialized: () => string) => void;
 
 interface DownloadRow {
   id: number;
@@ -343,7 +337,6 @@ export class DownloadQueue {
       run.shuttingDown = true;
       run.stopped = true;
       run.controller.abort(new DownloadShutdownError());
-      wakePaused(run);
     }
     if (this.runPromises.size === 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -535,16 +528,6 @@ export class DownloadQueue {
     return base ? this.overlayLive(base) : null;
   }
 
-  list(limit = 100): DownloadTask[] {
-    const rows = getDb()
-      .select()
-      .from(schema.downloadQueue)
-      .orderBy(desc(schema.downloadQueue.id))
-      .limit(limit)
-      .all();
-    return rows.map((row) => this.overlayLive(rowToTask(row)));
-  }
-
   /**
    * The manager's working set: every unsettled or failed task (they need the
    * user or are still moving, so a history cap must never hide them) plus the
@@ -646,32 +629,14 @@ export class DownloadQueue {
 
   private setStatus(
     id: number,
-    status: Exclude<DownloadStatus, "completed">,
-    knownAttempt?: number,
+    status: "queued" | "paused" | "failed",
     extraSet: Partial<typeof schema.downloadQueue.$inferInsert> = {}
   ): DownloadTask | null {
     const db = getDb();
     const rev = this.revisionExpr(id);
-    const progress =
-      status !== "downloading" ? this.snapshotProgress(id) : undefined;
+    const progress = this.snapshotProgress(id);
     let updatedRow: DownloadRow | undefined;
-    if (status === "downloading") {
-      const currentAttempt = knownAttempt ?? this.get(id)?.attempt ?? 0;
-      updatedRow = db
-        .update(schema.downloadQueue)
-        .set({
-          status,
-          startedAt: new Date().toISOString(),
-          attempt: this.activeRuns.has(id)
-            ? currentAttempt
-            : currentAttempt + 1,
-          ...extraSet,
-          revision: rev,
-        })
-        .where(eq(schema.downloadQueue.id, id))
-        .returning()
-        .get();
-    } else if (status === "failed") {
+    if (status === "failed") {
       updatedRow = db
         .update(schema.downloadQueue)
         .set({
@@ -705,37 +670,14 @@ export class DownloadQueue {
     }
     const task = updatedRow ? rowToTask(updatedRow) : null;
     // The worker publishes failures after releasing its active-run state.
-    if (status !== "failed") this.syncLive(id, status === "downloading", task);
+    if (status !== "failed") this.settleTask(id, task);
     return task;
   }
 
-  /** Reload a task from the DB, update the in-memory cache only for active runs, and broadcast it. */
-  private syncLive(
-    id: number,
-    keepLive = false,
-    preloadedTask?: DownloadTask | null
-  ): void {
-    const t = preloadedTask !== undefined ? preloadedTask : this.readRow(id);
-    if (t) {
-      if (keepLive) {
-        const previous = this.live.get(id);
-        if (previous) {
-          Object.assign(t, pickLiveFields(previous), {
-            revision: Math.max(t.revision, previous.revision + 1),
-          });
-          this.persistProgress(id, t);
-        }
-        t.state = downloadState(t);
-        this.live.set(id, t);
-        this.lastWrite.set(id, Date.now());
-        this.broadcastProgress(id, t, Date.now());
-      } else {
-        this.forgetTask(id);
-        this.broadcast(t);
-      }
-    } else {
-      this.forgetTask(id);
-    }
+  /** Drop a task's in-memory snapshot and broadcast the row just written. */
+  private settleTask(id: number, task: DownloadTask | null): void {
+    this.forgetTask(id);
+    if (task) this.broadcast(task);
   }
 
   /**
@@ -851,9 +793,7 @@ export class DownloadQueue {
       if (run) {
         run.paused = true;
         run.stopped = true;
-        run.pauseSignal.paused = true;
         run.controller.abort(new DownloadPausedError());
-        wakePaused(run);
       }
       this.setStatus(id, "paused");
       return true;
@@ -1107,7 +1047,7 @@ export class DownloadQueue {
         .returning()
         .get();
       const updatedTask = updated ? rowToTask(updated) : null;
-      this.syncLive(id, false, updatedTask);
+      this.settleTask(id, updatedTask);
       this.discoverCompletedDownload(id, undefined, updatedTask);
       return true;
     }
@@ -1123,8 +1063,6 @@ export class DownloadQueue {
         run.paused = false;
         run.stopped = true;
         run.controller.abort(new Error("Cancelled by user"));
-        // A worker parked on the pause gate must exit promptly.
-        wakePaused(run);
       }
       const progress = this.snapshotProgress(id);
       const updated = getDb()
@@ -1148,7 +1086,7 @@ export class DownloadQueue {
       if (run) {
         this.forgetTask(id);
       } else {
-        this.syncLive(id, false, updatedTask);
+        this.settleTask(id, updatedTask);
         this.discoverCompletedDownload(id, undefined, updatedTask);
       }
       return true;
@@ -1170,7 +1108,7 @@ export class DownloadQueue {
   ): DownloadTask | null {
     const nextRetryCount = (this.get(id)?.retryCount ?? 0) + 1;
     if (nextRetryCount > MAX_AUTO_RETRIES) {
-      return this.setStatus(id, "failed", undefined, {
+      return this.setStatus(id, "failed", {
         errorMessage: message,
         retryAt: null,
         ...extraSet,
@@ -1232,7 +1170,7 @@ export class DownloadQueue {
         .where(eq(schema.downloadQueue.id, id))
         .returning()
         .get();
-      this.syncLive(id, false, updated ? rowToTask(updated) : null);
+      this.settleTask(id, updated ? rowToTask(updated) : null);
       void this.pump();
     }, delay);
     timer.unref();
@@ -1470,7 +1408,22 @@ export class DownloadQueue {
       .limit(1)
       .get();
     if (!row) return null;
-    this.setStatus(row.id, "downloading", row.attempt);
+    const claimed = db
+      .update(schema.downloadQueue)
+      .set({
+        status: "downloading",
+        startedAt: new Date().toISOString(),
+        attempt: row.attempt + 1,
+        revision: this.revisionExpr(row.id),
+      })
+      .where(eq(schema.downloadQueue.id, row.id))
+      .returning()
+      .get();
+    const task = rowToTask(claimed);
+    const now = Date.now();
+    this.live.set(row.id, task);
+    this.lastWrite.set(row.id, now);
+    this.broadcastProgress(row.id, task, now);
     return row;
   }
 
@@ -1558,7 +1511,6 @@ export class DownloadQueue {
       controller: new AbortController(),
       stopped: false,
       committing: false,
-      pauseSignal: { paused: false, waiters: [] },
     };
     this.activeRuns.set(row.id, ctx);
     // Per-task scratch space: pages stream to disk here so only the in-flight
@@ -1733,26 +1685,8 @@ export class DownloadQueue {
       await perform(null);
     } catch (e) {
       ctx.stopped = true;
-      wakePaused(ctx);
       if (ctx.paused || e instanceof DownloadPausedError) {
-        // Pause already set DB status to 'paused' (or a rapid resume flipped it to 'queued').
-        // Persist any final progress counts while preserving partial files for resume.
-        const progress = this.snapshotProgress(row.id);
-        if (progress) {
-          const pausedRow = getDb()
-            .update(schema.downloadQueue)
-            .set({
-              ...progress,
-              speed: 0,
-              currentFile: null,
-              phase: null,
-              revision: this.revisionExpr(row.id),
-            })
-            .where(eq(schema.downloadQueue.id, row.id))
-            .returning()
-            .get();
-          finalTask = pausedRow ? rowToTask(pausedRow) : null;
-        }
+        // Pausing already wrote the row; the saved pages stay for a resume.
       } else if (ctx.shuttingDown || e instanceof DownloadShutdownError) {
         // Server shutdown: return to 'queued' so the next startup resumes from saved pages.
         const progress = this.snapshotProgress(row.id);
@@ -1773,7 +1707,7 @@ export class DownloadQueue {
         finalTask = shutdownRow ? rowToTask(shutdownRow) : null;
       } else if (!ctx.cancelled) {
         const message = e instanceof Error ? e.message : String(e);
-        const errorCode = classifyDownloadError(e, false);
+        const errorCode = classifyDownloadError(e);
         const progress = this.snapshotProgress(row.id);
         if (isTransientError(e)) {
           finalTask = this.scheduleAutoRetry(
@@ -1786,7 +1720,7 @@ export class DownloadQueue {
             }
           );
         } else {
-          finalTask = this.setStatus(row.id, "failed", undefined, {
+          finalTask = this.setStatus(row.id, "failed", {
             errorMessage: message,
             errorCode,
             retryAt: null,
@@ -1799,8 +1733,6 @@ export class DownloadQueue {
       // it is removed here only implicitly by success above or by an explicit remove().
       // Drop the in-memory snapshot so subsequent reads reflect the authoritative DB state.
       this.forgetTask(row.id);
-      // Defensive: no worker may stay parked on the pause gate after the run ends.
-      wakePaused(ctx);
       this.activeRuns.delete(row.id);
       if (!ctx.paused && !ctx.shuttingDown)
         this.discoverCompletedDownload(row.id, discoverySeriesName, finalTask);

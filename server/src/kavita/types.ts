@@ -25,9 +25,6 @@ export { KavitaPublicationStatus };
 /** Minimum Kavita *server* version H-Tosho can talk to (the v0.9 REST API). */
 export const KAVITA_MIN_SERVER_VERSION = "0.9.0";
 
-/** Reference OpenAPI contract the DTOs were generated from (not a server version). */
-export const KAVITA_OPENAPI_VERSION = "0.9.0.22";
-
 export const KavitaLibraryType = {
   Manga: 0,
   Comic: 1,
@@ -40,35 +37,10 @@ export const KavitaLibraryType = {
 export type KavitaLibraryType =
   (typeof KavitaLibraryType)[keyof typeof KavitaLibraryType];
 
-export const KavitaAgeRating = {
-  NotApplicable: -1,
-  Unknown: 0,
-  RatingPending: 1,
-  EarlyChildhood: 2,
-  Everyone: 3,
-  G: 4,
-  Everyone10Plus: 5,
-  PG: 6,
-  KidsToAdults: 7,
-  Teen: 8,
-  Mature15Plus: 9,
-  Mature17Plus: 10,
-  Mature: 11,
-  R18Plus: 12,
-  AdultsOnly: 13,
-  X18Plus: 14,
-} as const;
-
-export type KavitaAgeRating =
-  (typeof KavitaAgeRating)[keyof typeof KavitaAgeRating];
-
 export interface KavitaServerInfoDto {
   /** Checked by the caller, which names the missing version in its error. */
   kavitaVersion?: string | null;
   installId?: string | null;
-  isDocker?: boolean | null;
-  firstInstallDate?: string | null;
-  firstInstallVersion?: string | null;
 }
 
 export interface KavitaUserDto {
@@ -83,7 +55,6 @@ export interface KavitaLibraryDto {
   /** Absent on some replies; such a library reads as media format "other". */
   type?: number;
   folders?: string[] | null;
-  folderWatching?: boolean;
   lastScanned?: string;
 }
 
@@ -239,9 +210,6 @@ export type MediaFormat =
 export interface KavitaServerInfo {
   version: string;
   installId?: string;
-  isDocker?: boolean;
-  firstInstallDate?: string;
-  firstInstallVersion?: string;
 }
 
 export interface KavitaLibrary {
@@ -249,7 +217,6 @@ export interface KavitaLibrary {
   name: string;
   path?: string;
   paths?: string[];
-  monitor: boolean;
   mediaFormat: MediaFormat;
   lastModified?: string;
 }
@@ -258,15 +225,12 @@ export interface KavitaSeries {
   id: number;
   libraryId: number;
   name: string;
-  slug: string;
-  bookCount: number;
   /** Total page count across the series' chapters, as tracked by Kavita. */
   pages?: number;
   pagesRead?: number;
   totalReads?: number;
   userRating?: number;
   hasUserRated?: boolean;
-  totalChapterCount?: number;
   lastAdded?: string;
   /** When the series was added to Kavita (series creation date). */
   created?: string;
@@ -312,9 +276,6 @@ export interface KavitaCoverImage {
 export const isKavitaServerInfoDto: Guard<KavitaServerInfoDto> = objectOf({
   kavitaVersion: maybe(isString),
   installId: maybe(isString),
-  isDocker: maybe(isBoolean),
-  firstInstallDate: maybe(isString),
-  firstInstallVersion: maybe(isString),
 });
 
 export const isKavitaUserDto: Guard<KavitaUserDto> = objectOf({
@@ -328,7 +289,6 @@ export const isKavitaLibraryDto: Guard<KavitaLibraryDto> = objectOf({
   name: maybe(isString),
   type: optional(isNumber),
   folders: maybe(arrayOf(isString)),
-  folderWatching: optional(isBoolean),
   lastScanned: optional(isString),
 });
 

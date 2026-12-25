@@ -6,7 +6,6 @@ import { readField } from "../contracts/guards.js";
 export interface EmbedField {
   name: string;
   value: string;
-  inline?: boolean;
 }
 
 export interface Notification {
@@ -67,8 +66,7 @@ export function formatPushedFields(pushed: string[]): string {
     .join(", ");
 }
 
-export type NotificationOutcome =
-  { status: "disabled" } | { status: "delivered"; receiptId: string | null };
+export type NotificationOutcome = { status: "disabled" | "delivered" };
 export class NotificationFailure extends Error {
   readonly outcome: "failed" | "unknown";
   /** Set only when Discord refused the message with a 429: the wait it asked for. */
@@ -135,14 +133,8 @@ async function notifyOnce(
       "Notification settings changed before sending.",
       "failed"
     );
-  return {
-    status: "delivered",
-    receiptId: await sendDiscord(
-      n,
-      settings.discord.webhookUrl,
-      expected !== undefined
-    ),
-  };
+  await sendDiscord(n, settings.discord.webhookUrl, expected !== undefined);
+  return { status: "delivered" };
 }
 
 /** Most background sends that may wait behind a slow webhook before new ones are dropped. */
@@ -192,7 +184,7 @@ async function postDiscord(
   webhookUrl: string,
   embed: Record<string, unknown>,
   acknowledged: boolean
-): Promise<string | null> {
+): Promise<void> {
   let url: URL;
   try {
     url = new URL(webhookUrl);
@@ -238,7 +230,7 @@ async function postDiscord(
         : undefined
     );
   }
-  if (!acknowledged) return null;
+  if (!acknowledged) return;
   const receipt: unknown = await res.json().catch(() => null);
   const id = readField(receipt, "id");
   if (typeof id !== "string" || !id)
@@ -246,14 +238,13 @@ async function postDiscord(
       "Discord returned no message receipt; delivery is uncertain.",
       "unknown"
     );
-  return id;
 }
 
 async function sendDiscord(
   n: Notification,
   webhookUrl: string,
   acknowledged = false
-): Promise<string | null> {
+): Promise<void> {
   const embed: Record<string, unknown> = {
     title: truncate(n.title, DISCORD_TITLE_MAX),
     color: n.success ? EMBED_COLOR_OK : EMBED_COLOR_ERR,
@@ -265,17 +256,13 @@ async function sendDiscord(
   const fields = (n.fields ?? [])
     .filter((f) => f.value.trim() !== "")
     .slice(0, DISCORD_FIELDS_MAX)
-    .map((f) => {
-      const out: Record<string, unknown> = {
-        name: truncate(f.name, DISCORD_FIELD_NAME_MAX),
-        value: truncate(f.value, DISCORD_FIELD_VALUE_MAX),
-      };
-      if (f.inline) out.inline = true;
-      return out;
-    });
+    .map((f) => ({
+      name: truncate(f.name, DISCORD_FIELD_NAME_MAX),
+      value: truncate(f.value, DISCORD_FIELD_VALUE_MAX),
+    }));
   if (fields.length) embed.fields = fields;
   if (n.coverUrl) embed.thumbnail = { url: n.coverUrl };
-  return postDiscord(webhookUrl, embed, acknowledged);
+  await postDiscord(webhookUrl, embed, acknowledged);
 }
 
 export async function testNotification(

@@ -1577,37 +1577,28 @@ function writeCached(set: CachedRecommendationSet): void {
     .run();
 }
 
-/** Serialize generation; invalidated profile inputs trigger a fresh pass before commit. */
-let inflight: {
-  date: string;
-  promise: Promise<CachedRecommendationSet>;
-} | null = null;
-
-function generateFor(
+/**
+ * Generate and commit `date`'s set, again from the start when the profile's
+ * inputs changed meanwhile. Callers hold the displayed-set lock.
+ */
+async function generateFor(
   date: string,
   nonce: number,
   signal?: AbortSignal
 ): Promise<CachedRecommendationSet> {
-  if (inflight && inflight.date === date) return inflight.promise;
-  const promise = (async () => {
-    let generationNonce = nonce;
-    for (;;) {
-      const revision = profileRevision;
-      const set = await doGenerate(date, generationNonce, signal);
-      // A set cut short would otherwise be kept as the whole day's.
-      signal?.throwIfAborted();
-      if (revision !== profileRevision) {
-        generationNonce += 1;
-        continue;
-      }
-      commitDisplayedSet(set, set.items);
-      return set;
+  let generationNonce = nonce;
+  for (;;) {
+    const revision = profileRevision;
+    const set = await doGenerate(date, generationNonce, signal);
+    // A set cut short would otherwise be kept as the whole day's.
+    signal?.throwIfAborted();
+    if (revision !== profileRevision) {
+      generationNonce += 1;
+      continue;
     }
-  })().finally(() => {
-    if (inflight?.date === date) inflight = null;
-  });
-  inflight = { date, promise };
-  return promise;
+    commitDisplayedSet(set, set.items);
+    return set;
+  }
 }
 
 /** Daily set plus fresh ownership state for the UI (owned picks filtered out). */
@@ -1619,12 +1610,11 @@ export interface RecommendationResponse extends RecommendationSet {
 
 async function withOwned(
   set: RecommendationSet,
-  context?: EligibilityContext,
   options?: EligibilityOptions
 ): Promise<RecommendationResponse> {
   // Ownership keys stay complete: the UI badges arbitrary search results with
   // them, not just these picks. Other exclusions are looked up per pick.
-  const eligibility = context ?? buildEligibilityContext(set.items);
+  const eligibility = buildEligibilityContext(set.items);
   const eligible = await eligibleRecommendations(
     set.items,
     eligibility,
@@ -1680,14 +1670,14 @@ export async function getRecommendations({
   // another tab replaces it atomically, so the read needn't wait for the lock.
   const cached = readCached(localDate());
   // Completed downloads leave gaps, not a new roll. Refresh explicitly to refill.
-  if (cached) return withOwned(cached, undefined, SERVED_ELIGIBILITY);
+  if (cached) return withOwned(cached, SERVED_ELIGIBILITY);
   // Generating a set also commits its serve history. GET only reads today's picks.
   if (!generate) return displayedRecommendations(null);
   return recommendationMutations.run(["displayed-set"], async () => {
     const date = localDate();
     const current = readCached(date);
-    if (current) return withOwned(current, undefined, SERVED_ELIGIBILITY);
-    return withOwned(await generateFor(date, 0), undefined, SERVED_ELIGIBILITY);
+    if (current) return withOwned(current, SERVED_ELIGIBILITY);
+    return withOwned(await generateFor(date, 0), SERVED_ELIGIBILITY);
   });
 }
 
@@ -1798,16 +1788,11 @@ let refreshNonce = 0;
 export async function refreshRecommendations(): Promise<RecommendationResponse> {
   return recommendationMutations.run(["displayed-set"], async () => {
     const date = localDate();
-    // If a generation is already running (the day's first pass, another tab),
-    // wait for it and then roll anyway: joining its promise would silently
-    // discard this click's fresh seed and hand back whatever was in flight.
-    if (inflight?.date === date) await inflight.promise.catch(() => {});
     // No cache pre-delete: a successful generation overwrites today's row, and
     // keeping the last good set means a failed refresh degrades to stale picks
     // instead of forcing every request into a full regeneration.
     return withOwned(
       await generateFor(date, ++refreshNonce),
-      undefined,
       SERVED_ELIGIBILITY
     );
   });

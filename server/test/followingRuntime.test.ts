@@ -33,6 +33,12 @@ const { setWatchedSearchIntervalMinutes, setNotificationSettings } =
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { JobCancelled, jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api/watched.js");
+const seenRows = (searchId: number) =>
+  getDb()
+    .select()
+    .from(schema.watchedSearchSeen)
+    .where(eq(schema.watchedSearchSeen.searchId, searchId))
+    .all().length;
 const original = doujinProviders.hitomi;
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
 let now = NOW;
@@ -100,7 +106,6 @@ beforeEach((context) => {
     id: "hitomi",
     name: "Hitomi.la",
     color: "#ff5722",
-    meta: { paging: "offset" },
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
@@ -389,7 +394,7 @@ test("in-flight due work cannot commit after global-off or rescheduling", async 
     gate.resolve([gallery("obsolete")]);
     assert.equal((await pending).checked, 0);
     assert.deepEqual(getWatchedSearch(watch.id), afterEdit);
-    assert.equal(getWatchedSearch(watch.id)!.seenCount, 0);
+    assert.equal(seenRows(watch.id), 0);
   }
 });
 
@@ -455,7 +460,6 @@ test("provider failures schedule one next attempt and retain last failure throug
   assert.equal(result.failed, 1);
   assert.equal(failed.lastCheckedAt, lastSuccess);
   assert.equal(failed.lastFailedAt, new Date(now).toISOString());
-  assert.equal(failed.lastAttemptedAt, failed.lastFailedAt);
   assert.equal(failed.nextCheckAt, new Date(now + 15 * 60_000).toISOString());
   assert.equal(searches.length, 2, "no provider retry loop");
   now += 60_000;
@@ -597,7 +601,6 @@ test("the slim watch listing leaves out latest finds and keeps every other field
     slim,
     full.map(({ lastResults: _, ...watch }: { lastResults: unknown }) => watch)
   );
-  assert.equal(slim[1].seenCount, 2);
   assert.equal(slim[1].lastNewCount, 1);
 
   assert.equal(
@@ -795,7 +798,6 @@ test("Hitomi watches check up to three at a time while other providers stay seri
     id: "nhentai",
     name: "nhentai",
     color: "#000",
-    meta: { paging: "offset" },
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
@@ -869,7 +871,7 @@ test("concurrent Hitomi checks record the same finds, seen rows and notification
   assert.match(messages[1], /Gallery own-1/);
   assert.match(messages[2], /Gallery own-3/);
   assert.deepEqual(
-    watches.map((watch) => getWatchedSearch(watch.id)!.seenCount),
+    watches.map((watch) => seenRows(watch.id)),
     [2, 1, 2, 1]
   );
   assert.equal(listGalleryFeed({ view: "inbox" }).total, 3);
@@ -1001,12 +1003,6 @@ test("inbox pages, counts and winners match the all-time history for every filte
       assert.equal(inbox.total, unreviewed.length, label);
       assert.equal(inbox.inboxCount, unreviewed.length, label);
       assert.equal(inbox.inboxCount, history.inboxCount, label);
-      assert.equal(
-        inbox.betterEditionCount,
-        unreviewed.filter((item) => item.betterEditionOf).length,
-        label
-      );
-      assert.equal(inbox.betterEditionCount, history.betterEditionCount, label);
       assert.equal(inbox.historyCount, history.total, label);
       assert.deepEqual(inbox.watches, history.watches, label);
     }
@@ -1018,7 +1014,6 @@ test("inbox pages, counts and winners match the all-time history for every filte
     19,
     "galleries 1,4,7,...,28 and 14 are reviewed"
   );
-  assert.equal(all.betterEditionCount, 5, "galleries 0, 8, 12, 20, 24");
   assert.equal(
     new Set(all.items.map((item) => `${item.source}:${item.galleryId}`)).size,
     all.items.length,

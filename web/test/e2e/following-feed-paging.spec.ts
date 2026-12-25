@@ -32,7 +32,6 @@ function feedResponse(url: URL): WatchedGalleryFeed {
     total,
     inboxCount: TOTALS.inbox,
     historyCount: TOTALS.history,
-    betterEditionCount: 0,
     watches: [],
   };
 }

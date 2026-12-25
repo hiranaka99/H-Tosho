@@ -82,7 +82,7 @@ test("mirrors get five rounds per route and only one forced refresh", async (t) 
       ...gallery,
       async resolvePageUrl(index, options) {
         routes.push(!!options?.forceRefresh);
-        return { url: gallery.pages[index] };
+        return { url: gallery.pages[index], fallbacks: [] };
       },
     },
     new AbortController().signal

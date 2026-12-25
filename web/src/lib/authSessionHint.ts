@@ -1,35 +1,21 @@
 export const AUTH_SESSION_HINT_KEY = "h-tosho:auth-hint";
 
-function defaultHintStorage(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
+/** Storage that is blocked throws, which each caller treats as no hint. */
+const hintStorage = (): Storage | null =>
+  typeof window === "undefined" ? null : window.localStorage;
 
-export function readAuthSessionHint(
-  storage: Storage | null = defaultHintStorage()
-): boolean {
-  if (!storage) return false;
+export function readAuthSessionHint(): boolean {
   try {
-    return storage.getItem(AUTH_SESSION_HINT_KEY) === "1";
+    return hintStorage()?.getItem(AUTH_SESSION_HINT_KEY) === "1";
   } catch {
     return false;
   }
 }
 
-export function writeAuthSessionHint(
-  authenticated: boolean,
-  storage: Storage | null = defaultHintStorage()
-): void {
-  if (!storage) return;
+export function writeAuthSessionHint(authenticated: boolean): void {
   try {
-    if (authenticated) {
-      storage.setItem(AUTH_SESSION_HINT_KEY, "1");
-    } else {
-      storage.removeItem(AUTH_SESSION_HINT_KEY);
-    }
+    if (authenticated) hintStorage()?.setItem(AUTH_SESSION_HINT_KEY, "1");
+    else hintStorage()?.removeItem(AUTH_SESSION_HINT_KEY);
   } catch {
     /* ignore quota or storage-restricted environments */
   }

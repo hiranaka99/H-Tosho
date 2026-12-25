@@ -1,5 +1,10 @@
-import { isJobType, type JobPayload, type JobType } from "../contracts/jobs.js";
-import type { Job, JobStatus } from "./queue.js";
+import {
+  isJobType,
+  type JobPayload,
+  type JobType,
+  type JobStatus,
+} from "../contracts/jobs.js";
+import type { Job } from "./queue.js";
 import type { JobStateHydrator } from "./storage.js";
 
 export type JobStopReason = "cancelled" | "failed" | "interrupted";

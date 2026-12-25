@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
-  KavitaAgeRating,
   KavitaPublicationStatus,
   type KavitaSeriesMetadataDto,
 } from "../src/kavita/types.js";
@@ -45,7 +44,7 @@ function currentMetadata(): KavitaSeriesMetadataDto {
     translators: [],
     teams: [],
     locations: [],
-    ageRating: KavitaAgeRating.Unknown,
+    ageRating: 0,
     releaseYear: 2020,
     language: "en",
     maxCount: 12,
@@ -88,8 +87,6 @@ describe("KavitaClient", () => {
       return Response.json({
         kavitaVersion: "0.9.0.2",
         installId: "install-1",
-        isDocker: true,
-        firstInstallVersion: "0.8.4",
       });
     };
 
@@ -105,9 +102,6 @@ describe("KavitaClient", () => {
     assert.deepEqual(info, {
       version: "0.9.0.2",
       installId: "install-1",
-      isDocker: true,
-      firstInstallDate: undefined,
-      firstInstallVersion: "0.8.4",
     });
   });
 
@@ -149,7 +143,7 @@ describe("KavitaClient", () => {
     globalThis.fetch = async () =>
       Response.json([
         { id: 2, type: 0, name: null, folders: null },
-        { id: 3, type: 1, folderWatching: false },
+        { id: 3, type: 1 },
       ]);
     const client = new KavitaClient("https://kavita.example", "secret");
     const [library] = await client.getLibraries();
@@ -178,7 +172,6 @@ describe("KavitaClient", () => {
             name: "Manga",
             type: 0,
             folders: ["/media/manga"],
-            folderWatching: true,
           },
           { id: 3, name: "Novels", type: 4, folders: ["/media/novels"] },
           { id: 4, name: "Comics", type: 5, folders: ["/media/comics"] },

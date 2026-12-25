@@ -277,7 +277,6 @@ describe("review queue", () => {
       name: "Current title 2",
       libraryId: 2,
       libraryName: "Novels",
-      bookCount: 0,
       pageCount: 100,
       cover: "/api/kavita/series/2/cover?v=cover.jpg",
       status: "matched",

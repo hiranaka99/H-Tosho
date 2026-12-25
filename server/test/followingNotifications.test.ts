@@ -231,7 +231,7 @@ test("Discord enablement, draft testing and settings revisions remain available 
 });
 
 test("disabled Discord never replays finds when it is enabled again", async () => {
-  const watch = addWatchedSearch("hitomi", "artist:disabled");
+  addWatchedSearch("hitomi", "artist:disabled");
   await check();
   setNotificationSettings({ discord: { enabled: false, webhookUrl: "" } });
   galleries = [gallery("while-disabled")];
@@ -246,7 +246,6 @@ test("disabled Discord never replays finds when it is enabled again", async () =
   galleries.push(gallery("after-enabled"));
   assert.equal((await check()).notified, 1);
   assert.equal(requests.length, 1);
-  assert.equal(getWatchedSearch(watch.id)!.seenCount, 2);
 });
 
 test("a failed Discord webhook call cancels its unread response body", async () => {

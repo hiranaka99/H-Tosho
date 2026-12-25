@@ -202,33 +202,18 @@ export function MediaTypeBadge({ type }: { type?: string }) {
   }
 }
 
-export function ProviderBadge({
-  id,
-  className,
-  solid = false,
-}: {
-  id: string;
-  className?: string;
-  solid?: boolean;
-}) {
+export function ProviderBadge({ id }: { id: string }) {
   const color = PROVIDER_COLORS[id] ?? "#888";
   // The provider hue tints the chip and its dot; the label is the hue mixed into
   // the theme foreground so it stays readable on its own tint in both themes
   // (raw provider yellow/green on a pale tint measured 1.6–2.3:1).
   return (
     <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
-        className
-      )}
-      style={
-        solid
-          ? { backgroundColor: "var(--cover-scrim)", color }
-          : {
-              backgroundColor: `color-mix(in srgb, ${color} 16%, var(--surface))`,
-              color: `color-mix(in srgb, ${color} 38%, var(--foreground))`,
-            }
-      }
+      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+      style={{
+        backgroundColor: `color-mix(in srgb, ${color} 16%, var(--surface))`,
+        color: `color-mix(in srgb, ${color} 38%, var(--foreground))`,
+      }}
     >
       <span
         className="h-1.5 w-1.5 rounded-full"
@@ -247,22 +232,10 @@ const STATUS_TONE: Record<string, "success" | "muted" | "warning" | "danger"> =
     failed: "danger",
   };
 
-export function StatusBadge({
-  status,
-  className,
-  title,
-}: {
-  status: string;
-  className?: string;
-  title?: string;
-}) {
+export function StatusBadge({ status }: { status: string }) {
   const label = status.charAt(0).toUpperCase() + status.slice(1);
   return (
-    <Badge
-      tone={STATUS_TONE[status] ?? "default"}
-      className={className}
-      title={title}
-    >
+    <Badge tone={STATUS_TONE[status] ?? "default"}>
       {status === "syncing" && <Loader2 className="h-3 w-3 animate-spin" />}
       {label}
     </Badge>

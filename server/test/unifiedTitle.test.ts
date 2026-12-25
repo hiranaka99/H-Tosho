@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unifiedTitleKey } from "../src/services/unifiedTitle.js";
+import { readWorkTitles } from "../src/services/unifiedTitle.js";
 
-const key = (title: string) =>
-  unifiedTitleKey(title, ["Sample Artist"], "english");
+/** The key of the title as a whole, or undefined when it names no work. */
+const key = (title: string, artist = "Sample Artist") =>
+  readWorkTitles({ title, credits: [artist], language: "english", tags: [] })
+    .keys.values()
+    .next().value;
 
 test("catalogue prefixes match within the same censorship edition", () => {
   const expected = key("Sample Story 2 [Uncensored]");
@@ -25,63 +28,9 @@ test("catalogue prefixes match within the same censorship edition", () => {
   );
 });
 
-test("unmarked, censored, and uncensored or decensored editions cannot mix", () => {
-  const unmarked = key("Sample Story 2");
-  const censored = key("Sample Story 2 [Censored]");
-  const uncensored = key("Sample Story 2 [Uncensored]");
-  const decensored = key("Sample Story 2 [Decensored]");
-  assert.notEqual(unmarked, censored);
-  assert.notEqual(unmarked, uncensored);
-  assert.notEqual(unmarked, decensored);
-  assert.notEqual(censored, uncensored);
-  assert.notEqual(censored, decensored);
-  assert.equal(uncensored, decensored);
-  assert.notEqual(key("Sample Story 2 [Censored] [Uncensored]"), uncensored);
-  assert.notEqual(key("Sample Story 2 [Censored] [Uncensored]"), censored);
-});
-
-const artistKey = (title: string) =>
-  unifiedTitleKey(title, ["mmchair"], "english");
-
-test("author credits do not change edition identity", () => {
-  for (const title of [
-    "Gurabiuaidoru to ecchina koto suru | Doing sexual things with a gravure idol",
-    "Ecchi na Omise ni Ittara, Mukashi no Doukyuusei ga Ita Hanashi Sono 8",
-    "Yuutousei ni Onanie o Miseru Hanashi",
-    "A Bodyguard Without Protection -- Bodyguard ha Mamorenai",
-  ]) {
-    assert.equal(artistKey(`[MM] ${title} [English]`), artistKey(title), title);
-    assert.equal(
-      artistKey(`(C103) [mm] ${title} [Digital]`),
-      artistKey(title),
-      title
-    );
-    assert.equal(
-      artistKey(`[MM] ${title} [Decensored]`),
-      artistKey(`${title} [Uncensored]`),
-      title
-    );
-    assert.notEqual(
-      artistKey(`[MM] ${title} [Uncensored]`),
-      artistKey(title),
-      title
-    );
-    assert.notEqual(
-      artistKey(`[MM] ${title} [Censored]`),
-      artistKey(`${title} [Uncensored]`),
-      title
-    );
-  }
-  assert.equal(
-    key("[MM] Sample Story 2"),
-    key("Sample Story 2"),
-    "credit normalization does not depend on artist spelling"
-  );
-  assert.equal(
-    artistKey("[MM 2] Sample Story 2"),
-    artistKey("Sample Story 2"),
-    "credit names may contain numbers"
-  );
+test("credits may contain numbers and need not match the artist", () => {
+  assert.equal(key("[MM] Sample Story 2"), key("Sample Story 2"));
+  assert.equal(key("[MM 2] Sample Story 2", "mmchair"), key("Sample Story 2"));
 });
 
 test("leading artist, circle and nested credits are independent of length and artist aliases", () => {
@@ -111,7 +60,7 @@ test("leading artist, circle and nested credits are independent of length and ar
   );
   assert.equal(
     key("[Long Studio Name (Another Pen Name)] [English]"),
-    "",
+    undefined,
     "credit-only titles cannot identify a work"
   );
   assert.notEqual(
@@ -125,18 +74,15 @@ test("leading artist, circle and nested credits are independent of length and ar
 });
 
 test("circle credits and bilingual separator punctuation normalize within the same edition", () => {
-  const artist = ["shimanto shisakugata"];
+  const artist = "shimanto shisakugata";
   const hitomi =
     "Saten-san Onsen Report o Suru Natsu - Saten-san; A Hot Spring Report (decensored)";
   const other =
     "[40010 1-GO (Shimanto Shisakugata)] Saten-san Onsen Report o Suru Natsu | Saten-san; A Hot Spring Report [English] [Uncensored]";
-  assert.equal(
-    unifiedTitleKey(hitomi, artist, "english"),
-    unifiedTitleKey(other, artist, "english")
-  );
+  assert.equal(key(hitomi, artist), key(other, artist));
   assert.notEqual(
-    unifiedTitleKey(hitomi, artist, "english"),
-    unifiedTitleKey(other.replace(" [Uncensored]", ""), artist, "english")
+    key(hitomi, artist),
+    key(other.replace(" [Uncensored]", ""), artist)
   );
 });
 
@@ -161,7 +107,7 @@ test("meaningful titles, chapters, and other editions are preserved", () => {
   assert.notEqual(key("Café"), key("Caf"));
   assert.equal(
     key("[Uncensored] [English]"),
-    "",
+    undefined,
     "annotation-only titles cannot identify a work"
   );
 });

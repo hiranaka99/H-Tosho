@@ -142,29 +142,6 @@ describe("Kavita server info shared across requests", () => {
     assert.equal(asked, 2);
   });
 
-  it("stops waiting when the caller's signal aborts without failing other callers", async () => {
-    const origin = newServer();
-    let asked = 0;
-    let answer!: () => void;
-    globalThis.fetch = async () => {
-      asked += 1;
-      await new Promise<void>((resolve) => (answer = resolve));
-      return Response.json({ kavitaVersion: "0.9.1.0", installId: "install" });
-    };
-    const controller = new AbortController();
-
-    const aborted = new KavitaClient(origin, "key").getServerInfo(
-      controller.signal
-    );
-    const other = new KavitaClient(origin, "key").getServerInfo();
-    controller.abort();
-    await assert.rejects(aborted);
-    answer();
-
-    assert.equal((await other).installId, "install");
-    assert.equal(asked, 1);
-  });
-
   it("is always asked of Kavita by a connection test", async () => {
     const origin = newServer();
     let asked = 0;

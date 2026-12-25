@@ -35,7 +35,7 @@ import { useFindDismissal } from "./useFindDismissal";
 
 const PAGE_SIZE = 12;
 /** Every find is a Better Edition by construction: the search stored nothing else. */
-const BETTER_EDITION: GalleryOwnership = { type: "better-edition" };
+const BETTER_EDITION: GalleryOwnership = "better-edition";
 
 /** The two lists of finds, as the filter names them. */
 const VIEWS = [

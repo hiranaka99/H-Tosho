@@ -213,19 +213,10 @@ export async function resolvePageCandidates(
     try {
       const r = await gallery.resolvePageUrl(i, { forceRefresh, signal });
       if (r && hasUrl(r.url)) {
-        const extras = Array.isArray(r.fallbacks) ? r.fallbacks : [r.fallback];
-        return [...new Set([r.url, ...extras.filter(hasUrl)])];
-      }
-      // The index is known to the resolver but it returned nothing. For strict
-      // providers the static URL is not downloadable (it is HTML), so a null
-      // must fail the page rather than publish a non-image.
-      if (gallery.strictPageResolver && typeof gallery.pages[i] === "string") {
-        throw new Error(
-          `Page ${i + 1} could not be resolved to a downloadable URL.`
-        );
+        return [...new Set([r.url, ...r.fallbacks.filter(hasUrl)])];
       }
     } catch (error) {
-      if (signal?.aborted || gallery.strictPageResolver) throw error;
+      if (signal?.aborted) throw error;
       /* fall through to the static URLs */
     }
   }
@@ -235,11 +226,7 @@ export async function resolvePageCandidates(
 }
 
 /** Classify external errors once for persisted state and client guidance. */
-export function classifyDownloadError(
-  error: unknown,
-  cancelled = false
-): DownloadErrorCode {
-  if (cancelled) return "cancelled";
+export function classifyDownloadError(error: unknown): DownloadErrorCode {
   if (error instanceof EhentaiUpstreamError) {
     if (error.kind === "quota") return "quota";
     if (error.kind === "denied") return "access-denied";

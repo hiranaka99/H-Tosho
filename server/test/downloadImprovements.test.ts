@@ -59,7 +59,6 @@ function makeSettings(overrides: Partial<typeof DEFAULT_DOWNLOADER> = {}) {
     maxConcurrentDownloads: 1,
     maxImageConcurrency: 1,
     requestDelayMs: 0,
-    autoSyncKavita: false,
     ...overrides,
   };
 }
@@ -72,7 +71,6 @@ function makeCtx(): RunContext {
     stopped: false,
     committing: false,
     controller: new AbortController(),
-    pauseSignal: { paused: false, waiters: [] },
   };
 }
 
@@ -330,7 +328,6 @@ test("error classification and transience separate quota, disk-full, pause, shut
     classifyDownloadError(new EhentaiUpstreamError("banned", "banned")),
     "rate-limit"
   );
-  assert.equal(classifyDownloadError(new Error("anything"), true), "cancelled");
 });
 
 test("a failure is classified by the status it states, not by digits in an id or address", () => {
@@ -471,8 +468,8 @@ test("the last failed mirror decides whether a page gets a route refresh", async
       pages: ["https://cdn.test/static.jpg"],
       async resolvePageUrl(_index, opts) {
         return opts?.forceRefresh
-          ? { url: "https://cdn.test/fresh.webp" }
-          : { url: "https://cdn.test/a", fallback: "https://cdn.test/b" };
+          ? { url: "https://cdn.test/fresh.webp", fallbacks: [] }
+          : { url: "https://cdn.test/a", fallbacks: ["https://cdn.test/b"] };
       },
     };
     const result = downloadPages(
@@ -506,9 +503,9 @@ test("transfer refreshes immediately on HTTP 404, skips refresh on 403, fails ov
     async resolvePageUrl(_index, opts) {
       if (opts?.forceRefresh) {
         forceCalls++;
-        return { url: "https://fresh.cdn.test/0.jpg" };
+        return { url: "https://fresh.cdn.test/0.jpg", fallbacks: [] };
       }
-      return { url: "https://old.cdn.test/0.jpg" };
+      return { url: "https://old.cdn.test/0.jpg", fallbacks: [] };
     },
   };
   globalThis.fetch = (async (input: string | URL | Request) => {
@@ -548,7 +545,7 @@ test("transfer refreshes immediately on HTTP 404, skips refresh on 403, fails ov
     pages: ["https://cdn.test/403.jpg"],
     async resolvePageUrl(_index, opts) {
       if (opts?.forceRefresh) forbiddenRefreshCalls++;
-      return { url: "https://cdn.test/403.jpg" };
+      return { url: "https://cdn.test/403.jpg", fallbacks: [] };
     },
   };
   globalThis.fetch = (async () =>
@@ -578,7 +575,6 @@ test("transfer refreshes immediately on HTTP 404, skips refresh on 403, fails ov
     async resolvePageUrl() {
       return {
         url: "https://i1.nhentai.net/galleries/1/1.jpg",
-        fallback: "https://i2.nhentai.net/galleries/1/1.jpg",
         fallbacks: [
           "https://i2.nhentai.net/galleries/1/1.jpg",
           "https://i3.nhentai.net/galleries/1/1.jpg",
