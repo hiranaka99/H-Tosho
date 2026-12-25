@@ -140,7 +140,6 @@ export function NativeSearchSection({
         </Card>
       )}
 
-      {/* Results grid */}
       {!showEhentaiSetup && searchKey !== null && (
         <div>
           <SearchResultsHeader

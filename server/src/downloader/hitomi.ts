@@ -94,10 +94,9 @@ function galleryIdFromInput(input: string): string | null {
 
 const MAX_NODE_SIZE = 464;
 const B = 16;
-// gg.js rotates its base path (gg.b) and routing table every few minutes, so keep
-// the cache short to avoid building URLs against a stale prefix mid-download. The
-// CDN answers 404 for any base path older than the current one, so this must be
-// well under the rotation cadence (~1-2 min observed).
+// gg.js rotates its base path (gg.b) and routing table every minute or two, and
+// the CDN answers 404 for any base path older than the current one, so the
+// cache must be well shorter than that.
 const GG_CACHE_TTL_MS = 20 * 1000;
 // A table fetched this recently is as fresh as a forced reload would get, so a
 // cover 404 against it does not reload gg.js again (see refreshHitomiImageUrl).
@@ -111,9 +110,7 @@ function headers(): Record<string, string> {
   };
 }
 
-// ---------------------------------------------------------------------------
-// gg.js (CDN routing table) — loaded live and cached
-// ---------------------------------------------------------------------------
+// ---- gg.js (CDN routing table): loaded live and cached ----
 
 interface GG {
   m: (g: number) => number;
@@ -188,9 +185,7 @@ async function fetchText(url: string): Promise<string> {
   return buf.toString("utf8");
 }
 
-// ---------------------------------------------------------------------------
-// Image URL construction (mirrors live common.js)
-// ---------------------------------------------------------------------------
+// ---- Image URL construction (mirrors live common.js) ----
 
 /** The routing bucket number for a hash: 1 + gg.m(g), where g is the last 3 hex chars. */
 function subdomainNumber(gg: GG, hash: string): number | null {
@@ -268,12 +263,10 @@ function smallCoverUrl(url: string): string | null {
 }
 
 /**
- * Route a stored Hitomi image URL before fetching it. Stored URLs (cached
- * Recommendations, Following, Better Editions) embed a gg.js base path that
- * rotates every few minutes, so while the routing table is warm the URL is
- * rebuilt against it, saving a guaranteed 404. A cold table gives null, as
- * does a URL that is not a Hitomi image: loading gg.js here would cost as much
- * as the 404 it might save.
+ * Rebuild a stored Hitomi image URL against the routing table while that is
+ * warm, saving a guaranteed 404. A cold table gives null, as does a URL that
+ * is not a Hitomi image: loading gg.js here would cost as much as the 404 it
+ * might save.
  */
 export function routeHitomiImageUrl(url: string): string | null {
   const ref = hitomiImageRef(url);
@@ -301,9 +294,7 @@ export async function refreshHitomiImageUrl(
   return imageUrl(await loadGG(true), ref.hash, ref.ext);
 }
 
-// ---------------------------------------------------------------------------
-// Gallery metadata
-// ---------------------------------------------------------------------------
+// ---- Gallery metadata ----
 
 interface HitomiFile {
   name: string;
@@ -486,9 +477,7 @@ function coverUrlFor(gg: GG, [first]: HitomiFile[]): string | undefined {
   return ext ? imageUrl(gg, first.hash, ext) : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// B-tree keyword search (mirrors live search.js get_galleryids_for_query)
-// ---------------------------------------------------------------------------
+// ---- B-tree keyword search (mirrors search.js get_galleryids_for_query) ----
 
 function hashTerm(term: string): Uint8Array {
   return new Uint8Array(
@@ -641,16 +630,12 @@ async function loadBTreeNode(
 }
 
 /**
- * Keyword id lists already read from the galleries index, keyed
- * `${indexVersion}:${term}`. A list never changes within an index version,
- * and a run of searches can repeat a keyword many times: a Better Edition
- * Search asks for the same two words with every artist, and each list is
- * hundreds of kilobytes. A read is therefore kept for a while, and concurrent
- * searches share the one in flight. A new index version misses every entry.
- * Empty and failed reads are not kept, so a transient failure is retried. The
- * lists are shared: callers must never change them. An entry builds its
- * membership `set` the first time a search probes it, and drops it with the
- * entry.
+ * Keyword id lists read from the galleries index, keyed
+ * `${indexVersion}:${term}`; a list never changes within an index version.
+ * Kept because a Better Edition Search repeats the same words with every
+ * artist and each list is hundreds of kilobytes. Empty and failed reads are
+ * not kept, so a transient failure is retried. The lists are shared: callers
+ * must never change them.
  */
 interface KeywordIdsEntry {
   ids: Promise<Int32Array>;
@@ -685,7 +670,6 @@ async function getGalleryIdSetForTerm(
   return (entry.set ??= idLookup([ids]));
 }
 
-/** The cached read of a keyword term's ids, started when missing. */
 function keywordIdsEntry(term: string, version: string): KeywordIdsEntry {
   const cacheKey = `${version}:${term}`;
   const cached = keywordIdsCache.get(cacheKey);
@@ -709,7 +693,6 @@ function keywordIdsEntry(term: string, version: string): KeywordIdsEntry {
   return entry;
 }
 
-/** Read a keyword term's gallery ids from the galleries index. */
 async function readGalleryIdsForTerm(
   term: string,
   version: string
@@ -755,9 +738,7 @@ async function readGalleryIdsForTerm(
   return new Int32Array();
 }
 
-// ---------------------------------------------------------------------------
-// Nozomi-based filtered search (namespaced queries, e.g. artist:charu language:english)
-// ---------------------------------------------------------------------------
+// ---- Nozomi filtered search (e.g. artist:charu language:english) ----
 
 /** The `.nozomi` index a search state reads. */
 const nozomiUrl = (state: HitomiSearchState) =>
@@ -945,22 +926,12 @@ function excludeFromRanking(ids: Int32Array, excluded: IdLookup): Int32Array {
 }
 
 /**
- * Search gallery ids for a query. Plain keywords use the B-tree index; any
- * namespaced/filtered term (`ns:tag`) is resolved via the nozomi endpoint. When
- * the query mixes terms (e.g. `artist:charu language:english`), each term is
- * resolved independently and the id sets are AND-intersected, mirroring how the
- * live site combines filters. A term that matches nothing yields zero results.
- * Results are restricted to English by default (unless the query names an
- * explicit `language:`), so searches don't surface non-English galleries.
- *
- * Resolve date/popularity ordering through the same first positive namespace
- * and scoped ranking indexes as the live site. OR groups form unions; separate
- * groups and positive terms intersect, then negative terms subtract.
- *
- * Configured banned tags are subtracted from the final id set on both paths.
- * A query that names a banned tag verbatim is an explicit request and skips
- * that tag's exclusion, so searching a banned tag still returns results (a
- * bare gallery-id lookup never reaches this function at all).
+ * Search gallery ids for a query. Plain keywords use the B-tree index and
+ * `ns:tag` terms the nozomi endpoint. OR groups form unions; separate groups
+ * and positive terms intersect, then negative terms and banned tags subtract.
+ * Only `defaultLanguage` galleries match unless the query names a `language:`.
+ * Ordering follows the live site: the first positive namespace and the scoped
+ * ranking indexes. A banned tag the query names verbatim is not excluded.
  */
 async function searchGalleryIds(
   query: string,
@@ -1037,9 +1008,7 @@ async function searchGalleryIds(
   return kept;
 }
 
-// ---------------------------------------------------------------------------
-// Banned-tag exclusion (mirrors the nHentai provider's buildBannedExclusions)
-// ---------------------------------------------------------------------------
+// ---- Banned-tag exclusion ----
 
 /**
  * Resolve one configured banned tag into the gallery ids carrying it. The
@@ -1071,15 +1040,9 @@ async function resolveBannedEntry(
 }
 
 /**
- * The gallery ids carrying any configured banned tag, or null when nothing is
- * banned for this query. A banned entry whose terms all appear verbatim in the
- * query was explicitly requested and is skipped, so searching a banned tag
- * still returns results.
- *
- * Resolved entries are immutable for a given galleriesindex version, so they
- * are cached under it. An empty resolution is not cached: a transient CDN
- * failure must fail open on the next search instead of silently disabling a
- * ban until the index changes.
+ * Resolved entries, kept per galleriesindex version. Empty resolutions are not
+ * cached: a transient CDN failure must fail open on the next search instead of
+ * silently disabling a ban until the index changes.
  */
 const BANNED_CACHE_MAX_IDS = 2_000_000;
 const bannedCache = new BoundedTtlCache<Int32Array>({
@@ -1092,6 +1055,11 @@ const bannedMerged = new BoundedTtlCache<IdLookup>({
   maxEntries: 2,
 });
 
+/**
+ * The gallery ids carrying any configured banned tag, or null when nothing is
+ * banned for this query. A banned entry whose terms all appear verbatim in the
+ * query was explicitly requested and is skipped.
+ */
 async function bannedIdSet(
   query: string,
   version: string,
@@ -1128,9 +1096,7 @@ async function bannedIdSet(
   return banned;
 }
 
-// ---------------------------------------------------------------------------
-// Tag suggestions (mirrors live search.js get_suggestions_for_query)
-// ---------------------------------------------------------------------------
+// ---- Tag suggestions (mirrors search.js get_suggestions_for_query) ----
 
 interface TagSuggestion {
   name: string;
@@ -1205,9 +1171,7 @@ async function readTagSuggestions(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
+// ---- Provider ----
 
 let imageSetIndex: { version: string; ids: Promise<IdLookup> } | null = null;
 async function imageSetIds(version: string): Promise<IdLookup> {
@@ -1337,9 +1301,7 @@ const checkGalleryInfo = (
       : error;
   });
 
-// ---------------------------------------------------------------------------
-// Search-detail cache
-// ---------------------------------------------------------------------------
+// ---- Search-detail cache ----
 // Searches, search pages, Following checks, recommendations and All sources
 // lanes re-rank the same galleries constantly, so the details a search result
 // needs are remembered per gallery id. Entries hold no settings-dependent state
@@ -1762,9 +1724,6 @@ export const hitomiProvider: DoujinProvider = {
       // The image CDN rejects requests that lack a hitomi.la Referer.
       requestHeaders: { Referer: `${BASE}/` },
       url: galleryUrlFor(info, id),
-      // Re-resolve a page's URL against the *current* gg.js routing table so the
-      // engine can build it moments before the request (and force-refresh after a
-      // 404, in case the CDN base path rotated mid-download).
       resolvePageUrl: async (index, opts) => {
         const file = files[index];
         return file ? pageUrls(await loadGG(opts?.forceRefresh), file) : [];

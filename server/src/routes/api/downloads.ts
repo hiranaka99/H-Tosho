@@ -347,7 +347,6 @@ function registerMergedDownloads(
   });
 }
 
-/** Enqueue a gallery download. */
 api.post("/downloads", async (c) => {
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "source and galleryId are required" }, 400);
@@ -797,5 +796,3 @@ api.post("/downloads/clear-cancelled", (c) => {
   const removed = downloadQueue.clearCancelled();
   return c.json<ClearDownloadsReply>({ ok: true, removed });
 });
-
-// ---------------- Library overrides ----------------

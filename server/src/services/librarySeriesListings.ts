@@ -12,15 +12,11 @@ import { jobQueue } from "../jobs/queue.js";
 import { onSettingChange } from "./settings.js";
 
 /**
- * Library series listings and the Review Queue are kept for a few
- * seconds, so reopening Libraries or coming back from a dialog or another tab
- * skips the Kavita fan-out, the serialization and the compression.
- *
- * A listing holds its JSON body, its ETag and each compressed form once a
- * client asked for it. Writes that change what a listing shows drop it at
- * once: match writes and metadata or cover invalidations drop the listings
- * holding that series; a Task that settles (unless it cannot change a listing,
- * see `LISTING_NEUTRAL_TASKS`) or a Kavita connection change drops all.
+ * Library series listings and the Review Queue are kept for a few seconds, so
+ * reopening Libraries skips the Kavita fan-out, serialization and compression.
+ * Writes that change a listing drop it at once: match writes and metadata or
+ * cover invalidations drop those holding the series; a Task that settles
+ * (except `LISTING_NEUTRAL_TASKS`) or a connection change drops all.
  */
 const TTL_MS = 8_000;
 /** A listing of thousands of series is a few MB with its compressed forms. */

@@ -162,18 +162,11 @@ const BULK: Record<
 };
 
 /**
- * App-wide download state. Lifts the downloads query + SSE subscription out of
- * the Downloader page so progress is live on every screen, and surfaces
- * completion/failure toasts as downloads settle.
- *
- * The context surfaces are split on update frequency: actions and each
- * gallery's Download Phase only update on phase changes, while live tasks are
- * read through `useDownloadsSelector`, so progress ticks never re-render
- * `DownloadsProvider` or unrelated gallery grids.
- *
- * Every queue and history control is optimistic (see `createOptimisticDownloads`):
- * its result shows on the next frame and is undone, with the error, if the
- * server refuses.
+ * App-wide download state, live on every screen. Actions and each gallery's
+ * Download Phase only update on phase changes, while live tasks are read
+ * through `useDownloadsSelector`, so progress ticks never re-render
+ * `DownloadsProvider` or gallery grids. Every queue and history control is
+ * optimistic (see `createOptimisticDownloads`).
  */
 export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();

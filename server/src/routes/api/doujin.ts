@@ -353,5 +353,3 @@ api.post("/doujin/gallery", async (c) => {
     return upstreamFailure(c, e);
   }
 });
-
-/** Resolve authoritative metadata and compare against ownership, active work, and local CBZ files. */

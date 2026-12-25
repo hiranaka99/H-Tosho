@@ -36,7 +36,6 @@ export interface SearchResult {
   colored?: boolean;
 }
 
-/** A single cover image for one volume of a series. */
 export interface VolumeCover {
   /** 1-based volume number as published by the provider. */
   number: number;
@@ -80,22 +79,17 @@ export interface SeriesMetadata {
 /** Credentials a provider may need (all optional strings). */
 export type ProviderCredentials = Record<string, string>;
 
-/** Optional controls for provider metadata reads. */
 export interface MetadataFetchOptions {
   /** Skip short-lived provider response caches (used by scheduled match refreshes). */
   bypassCache?: boolean;
 }
 
-/** The contract every metadata provider must implement. */
 export interface MetadataProvider {
   id: string;
   name: string;
-  /** Human friendly accent color used in UI badges. */
   color: string;
-  /** Docs/help URL shown in settings. */
   helpUrl?: string;
   supportedTypes: MediaType[];
-  /** Whether this provider requires credentials to search. */
   requiresCredentials: boolean;
 
   /** Inject credentials before search/metadata calls. */

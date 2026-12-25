@@ -104,7 +104,7 @@ const apply = (status: Job["status"]) =>
   task(1275, "apply-series", status, { seriesId: 195 });
 
 // Applying from a provider-update review queues a Task and closes the dialog
-// at once. Only the Settle refresh can show the applied tags (25a2af5).
+// at once. Only the Settle refresh can show the applied tags.
 test("a settled apply refreshes provider updates and only its own series", async () => {
   const { poll, stale } = await harness([apply("queued")]);
   await poll([apply("completed")]);

@@ -1,14 +1,9 @@
 /**
- * Better Edition Search: starts from the Owned Copies in a scope, asks each
- * Doujin Provider once per artist and language for that artist's
- * uncensored-marked galleries, and stores the results the Better Edition
- * check accepts (docs/adr/0001-better-edition-search-queries-by-artist.md).
- *
- * The module owns candidate selection, grouping by artist, querying, the
- * memory of what was searched and the stored finds. The job executor, the
- * routes and the tests reach it only through the functions exported here. It
- * downloads, replaces and deletes nothing. Between calls it holds only the
- * brief cache of the finds lists (`betterEditionFindsCache.ts`).
+ * Better Edition Search: asks each Doujin Provider once per artist and language
+ * of the Owned Copies in a scope for uncensored-marked galleries, and stores
+ * the results the Better Edition check accepts
+ * (docs/adr/0001-better-edition-search-queries-by-artist.md). It downloads,
+ * replaces and deletes nothing.
  */
 import path from "node:path";
 import { countOf } from "../contracts/counts.js";
@@ -485,7 +480,6 @@ function recentlySearched(
   );
 }
 
-/** Record that a completed query covered its copies. */
 function rememberSearched(
   tx: Tx,
   source: DoujinSource,
@@ -582,7 +576,6 @@ function plannedProgress(
       };
 }
 
-/** What comparing one result's images said. */
 interface ComparedResult {
   /** The verdict on each Owned Copy it was compared with, by archive path. */
   verdicts: ReadonlyMap<string, ImageVerdict>;
@@ -999,24 +992,13 @@ async function measureCopies(
 }
 
 /**
- * Commit one accepted query: compare the images of its results where they can
- * matter, read the page sizes of the copies its finds improve on, put the
- * results through the Better Edition check against the search's library
- * snapshot, then store the finds (Better Editions of at least one Owned Copy in
- * scope, by that check or by their images) and remember the copies the query
- * covered, in one transaction. A query with no finds is remembered all the
- * same; when any write fails, nothing of the query is kept, so the next search
- * sends it again. It also sends again a query whose images were being compared
- * or measured when the search was cancelled: its finds are kept, but not
- * remembered as searched, and this throws once they are stored. Likewise a
- * query whose image requests all failed, or one with an image the Doujin
- * Provider refused for having too many requests: its images were unavailable,
- * which says nothing about the query itself. Resolves to how many finds were
- * not stored before.
- *
- * The archives the check asks about are looked up on disk first, without
- * blocking; from the check to the commit it is synchronous, so lanes, or
- * queries of one lane, that run side by side never interleave their writes.
+ * Put one accepted query's results through the Better Edition check and the
+ * image comparison, then store its finds and remember the copies it covered in
+ * one transaction, so a failed write makes the next search send it again. A
+ * query cut short by cancellation (this then throws) or whose images were
+ * unavailable keeps its finds but is not remembered. Resolves to how many finds
+ * are new. From the check to the commit it is synchronous, so queries that run
+ * side by side never interleave their writes.
  */
 async function commitQuery(
   source: DoujinSource,
@@ -1098,7 +1080,6 @@ function storeQuery(
   return added.length;
 }
 
-/** What one search shares between its lanes. */
 interface SharedSearch {
   inScope: InScope;
   /** Better Edition verdicts against the library as the search found it when it started (`LibrarySnapshot`). */
@@ -1164,10 +1145,8 @@ function endLane(
   search.reportProgress();
 }
 
-/** A Doujin Provider's paged search, ready to call. */
 type PagedSearch = DoujinProvider["searchPage"];
 
-/** How a query sent to a Doujin Provider ended. */
 type QueryAnswer =
   | { ok: true; page: { items: DoujinSearchResult[]; total: number } }
   | { ok: false; error: unknown };
@@ -1281,23 +1260,15 @@ async function sendJointly(
 }
 
 /**
- * One Doujin Provider's lane: its queries sent in planned order, up to
- * `QUERIES_AT_ONCE` waiting for an answer at a time; whichever of them is
- * answered, the next is sent, so a slow query holds up no other. Answers may
- * arrive in any order, but the lane accepts them in planned order: only then
- * is a query stored, remembered, counted as a failure in a row, and reported.
- * A query answered past the point where the lane stopped is never accepted,
- * so the next search sends it again, and no query is sent past a point the
- * answers already show the lane will stop at.
+ * One Doujin Provider's lane: queries sent in planned order, `QUERIES_AT_ONCE`
+ * waiting at a time. Answers may arrive in any order but are accepted in
+ * planned order: only then is a query stored, remembered, counted as a failure
+ * in a row, and reported. One answered past the point where the lane stopped
+ * is never accepted, so the next search sends it again.
  *
- * Where one search can ask for several artists, it covers as many of the next
- * queries as fit and counts as one of those waiting. Each of them is then
- * accepted by itself. Should the search fail or find too much, they are sent
- * again one by one, before anything else, so failures count as they always do.
- *
- * A failed query is a warning and the lane goes on; a lane that stops early
- * says so in its summary and leaves the other lanes running. The lane throws
- * only for cancellation and for faults that are not the Doujin Provider's,
+ * A joint search counts as one of those waiting; when it fails or finds too
+ * much, its queries are sent again one by one, before anything else. The lane
+ * throws only for cancellation and faults that are not the Doujin Provider's,
  * and never before every query it sent has been answered.
  */
 async function runLane(
@@ -1323,11 +1294,8 @@ async function runLane(
     search.reportProgress();
   };
 
-  // The queries sent and not yet accepted, by planned index. They are sent in
-  // planned order, and no more are waiting for an answer at once than the
-  // lane allows: whichever of them is answered, the next is sent, however
-  // long an earlier one takes.
-  // A null answer means that the query is sent again by itself.
+  // The queries sent and not yet accepted, by planned index. A null answer
+  // means that the query is sent again by itself.
   const waiting = new Map<number, Promise<QueryAnswer | null>>();
   const sendAlone: number[] = [];
   const atOnce = QUERIES_AT_ONCE[source] ?? 1;
@@ -1398,7 +1366,6 @@ async function runLane(
         );
     }
   };
-  // An answer frees its search's place: the next one is sent at once.
   const answered = (
     from: number,
     count: number,
@@ -1706,22 +1673,14 @@ interface StoredFind {
 }
 
 /**
- * The finds in a view on the current Kavita server, each with the Owned
- * Copies it improves on that still exist: those waiting to be reviewed, newest
- * first, or those the user dismissed, latest dismissal first. In either view a
- * find is left out once its gallery is owned or downloaded, once none of the
- * archives it improves on exist any more, once one of them is known to be
- * uncensored itself, while another copy of its work is held in the same or an
- * uncensored edition, as its title (`heldEditionKeys()`) or a search's image
- * comparison says, and while each of those archives has another find that is owned, downloaded or
- * queued (`archivesTaken()`), which needs no matching title: the same work
- * found on a second Doujin Provider is no Better Edition any more
- * once the first one is downloaded.
- *
- * The rules are applied when the finds are read, so a find stops being listed
- * the moment a rule hides it, without its row being touched. The archives are
- * looked up on disk asynchronously, each once, so a slow share holds up only
- * this list.
+ * The finds in a view on the current Kavita server that still improve on an
+ * archive on disk: those waiting, newest first, or those dismissed, latest
+ * dismissal first. A find is left out while its gallery is owned or
+ * downloaded, one of its archives is known to be uncensored, another copy of
+ * its work is held in the same or an uncensored edition (`heldEditionKeys()`
+ * or a search's image comparison), or each archive has another find taken
+ * (`archivesTaken()`, which needs no matching title). The rules apply on read;
+ * no row is touched.
  */
 export async function listBetterEditionFinds(
   view: BetterEditionFindView = "waiting"

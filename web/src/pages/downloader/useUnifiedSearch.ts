@@ -1,17 +1,10 @@
 /**
- * Client state for the unified search tab.
- *
- * Isolated from the native per-source search state: draft + committed query
- * live here, results/cursor/lanes live in memory, and sessionStorage holds
- * only non-sensitive text. A restored committed query shows the page 1 it
- * finished minutes ago (kept in the query cache, so Back is instant), else it
- * starts a fresh server session; a restored page whose session has since
- * expired starts again when continued.
- * Responses carry their request sequence; a superseded or aborted response
- * can never replace a newer search. A new search streams: each provider's
- * cards are appended as it answers, and the final page fills in the rest.
- * Cards can arrive before their artists and tags (`detailsPending`); those
- * follow on the same stream, which outlives its page and any continuation.
+ * Client state for the unified search tab. sessionStorage holds only
+ * non-sensitive text; a restored query shows its cached page 1, else starts a
+ * fresh server session, as does continuing a page whose session has expired.
+ * A superseded or aborted response can never replace a newer search. Cards can
+ * arrive before their artists and tags (`detailsPending`); those follow on the
+ * same stream, which outlives its page and any continuation.
  */
 import * as React from "react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -415,12 +408,9 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     return () => window.clearTimeout(t);
   }, [state.draft, state.committed, state.sort]);
 
-  // Unmounting aborts the request in flight and forgets that a restored
-  // query was started. React StrictMode unmounts and remounts every component
-  // once in development: without the reset, the restored search was aborted
-  // and never restarted, leaving the tab on its loading skeleton forever.
-  // A write still debouncing lands now, so leaving right after a search
-  // still comes Back to it.
+  // `startedRef` is reset because StrictMode remounts every component once in
+  // development: the restored search would be aborted and never restarted.
+  // A write still debouncing lands now, so Back finds the latest search.
   React.useEffect(
     () => () => {
       abortAll(requestsRef.current);

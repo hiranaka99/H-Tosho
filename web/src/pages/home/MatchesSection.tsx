@@ -377,7 +377,6 @@ export const MatchesSection = React.memo(function MatchesSection({
   );
 });
 
-/** One suggestion: current and proposed covers, confidence, and the two decisions. */
 const MatchRow = React.memo(function MatchRow({
   item,
   index,

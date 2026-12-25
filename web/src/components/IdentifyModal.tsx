@@ -158,7 +158,6 @@ interface DiffRow {
   field: SyncField;
   current: string;
   candidate: string;
-  /** Render the description with more breathing room. */
   multiline?: boolean;
   /** Candidate is empty and syncing will clear the current value. */
   clearing?: boolean;
@@ -166,7 +165,6 @@ interface DiffRow {
   tagMerge?: { existing: string[]; incoming: string[] };
   /** Comma-joined values compared as sets — order differences are not drift. */
   list?: boolean;
-  /** Render the value as clickable links (URL row). */
   link?: boolean;
 }
 

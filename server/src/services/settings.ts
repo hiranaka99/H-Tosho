@@ -78,13 +78,9 @@ function parseCredentials(json: string): ProviderCredentials {
 }
 
 /*
- * Write-invalidated read-through caches for the settings getters. Only
- * tables/keys this module exclusively writes are cached (grep-verified):
- * foreign key_value_store keys ('app-auth' in auth.ts, the recommendation
- * rows in recommendations.ts) stay uncached.
- *
- * Read-through: load on a miss, clone on a hit so a caller can never mutate
- * the cached value (every getter used to return a fresh parse per call).
+ * Read-through caches for the settings getters, which return clones so a caller
+ * can never mutate the cached value. Every writer must clear its cache:
+ * kavitaState.ts also rewrites library_overrides, so setKavitaConnection does.
  */
 function settingCache<T>(clone: (v: T) => T, load: () => T) {
   let cached: { value: T } | undefined;
@@ -137,7 +133,6 @@ const providerPrioritiesSetting = settingCache<string[]>(
   }
 );
 
-/** Ordered global provider priorities. */
 export function getProviderPriorities(): string[] {
   return providerPrioritiesSetting.get();
 }
@@ -398,7 +393,6 @@ const titleLanguageSetting = settingCache<TitleLanguage>(
   }
 );
 
-/** The title language the user chose in Settings. */
 export function getTitleLanguage(): TitleLanguage {
   return titleLanguageSetting.get();
 }
@@ -575,7 +569,6 @@ export function onSettingChange(
   return () => settingListeners.get(key)?.delete(listener);
 }
 
-/** Notify the runtime schedulers immediately when a configured cadence changes. */
 function notifySettingChange(key: string): void {
   for (const listener of settingListeners.get(key) ?? []) listener();
 }
@@ -648,10 +641,8 @@ export function setNotificationSettings(
   return settings;
 }
 
-/** Output format for downloaded galleries. */
 export type DownloadFormat = "cbz" | "folder";
 
-/** Doujinshi downloader configuration. */
 export interface DownloaderSettings {
   /** Directory galleries are written to (absolute path). */
   downloadDirectory: string;

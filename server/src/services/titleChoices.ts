@@ -16,7 +16,6 @@ import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 import { editionLabels, labelProviderTitle } from "./unifiedTitle.js";
 
 export function seriesTitleChoices(input: {
-  /** The series' current Kavita title. */
   currentTitle: string;
   /** The series' current Kavita tags (from the Doujin Provider), never the provider's proposed tags. */
   currentTags?: readonly string[];
@@ -127,7 +126,6 @@ export function appliedTitleFrom(
 export function proposedTitle(
   applied: SeriesMetadata,
   latest: SeriesMetadata,
-  /** The series' current Kavita title. */
   currentTitle: string,
   titleLanguage: TitleLanguage
 ): ProposedTitle {

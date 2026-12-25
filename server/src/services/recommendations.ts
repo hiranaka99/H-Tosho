@@ -93,41 +93,24 @@ import {
 } from "../contracts/guards.js";
 
 /**
- * Daily doujinshi recommendations based on the user's downloaded library.
+ * Daily doujinshi recommendations from the tags and artists of downloaded
+ * galleries (`gallery_tags`) and of the user's Kavita series. Both become a
+ * profile, a handful of its terms become Hitomi queries, and a daily set is
+ * drawn from the results.
  *
- * Signal: the tag/artist profile of downloaded galleries (the `gallery_tags`
- * table, written after a successful download), plus the user's existing Kavita library: each series'
- * title feeds parody/series searches, and the genres/tags/writers Kavita has
- * already indexed from the archives join the artist/tag profile. The engine
- * builds a handful of artist/tag/series queries from the profile terms and
- * searches Hitomi with them (the popularity horizon is a seeded per-roll
- * choice, so the candidate pool itself rotates), drops galleries already in the
- * library or shown recently, and picks a daily set.
- *
- * Scoring asks how unusual the user's taste is, not how often a tag appears: a
- * tag counts for the difference between its share of the library and its share
- * of Hitomi. Tags nearly every gallery has add nothing, and tags the user has
- * little of count against a gallery.
- *
- * Daily rotation: selection is seeded with the local date, so a day always
- * yields the same picks (cached in `key_value_store` under
- * `recommendations-v2:<date>`). Refresh resamples a bounded hydrated pool with a
- * fresh nonce, fetching more only when its fresh candidates run low or expire.
- * Every served pick enters rolling cross-day history. Tag/series overlap reduces
- * selection weight; actual artists and reliably identified editions never repeat.
- * When fresh pools cannot fill twelve slots, history returns least-recently-shown first,
- * including same-day picks as the final fallback. Downloaded, owned, dismissed,
- * banned, invalid, and duplicate galleries remain hard exclusions on every path.
+ * Selection is seeded with the local date, so a day always yields the same
+ * picks (cached under `recommendations-v2:<date>`). Refresh resamples the
+ * hydrated pool with a fresh nonce, fetching more only when it runs low or
+ * expires. Every served pick enters the cross-day history, which is reused,
+ * least recently shown first, only when fresh pools cannot fill the set.
+ * Downloaded, owned, dismissed, banned, invalid and duplicate galleries are
+ * excluded on every path.
  */
 
 /**
- * Doujin Providers the daily picks are drawn from: those whose descriptor
- * declares `recommend` (today Hitomi only). nHentai stays fully available in
- * search, watched searches and downloads; it just no longer feeds the
- * recommender, whose roll of ~9 rate-limited nHentai searches took 30+
- * seconds per refresh. The taste profile still learns from nHentai galleries
- * downloaded through the engine (recordGalleryTags at download time). Query
- * fragments and tag resolution below use Hitomi's search syntax.
+ * Doujin Providers the daily picks are drawn from (`recommend` descriptors,
+ * today Hitomi only: nHentai's rate limits make a roll take 30+ seconds).
+ * Query fragments and tag resolution below use Hitomi's search syntax.
  */
 const SOURCES = RECOMMENDING_DOUJIN_SOURCES;
 
@@ -224,9 +207,7 @@ let candidatePool: {
   tagCounts: Map<string, number>;
 } | null = null;
 
-// ---------------------------------------------------------------------------
-// gallery_tags persistence
-// ---------------------------------------------------------------------------
+// ---- gallery_tags persistence ----
 
 let profileRevision = 0;
 onSettingChange("downloader", invalidateTasteInputs);
@@ -291,13 +272,8 @@ export function recordGalleryTags(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Taste profile
-// ---------------------------------------------------------------------------
+// ---- Candidate queries ----
 
-// ---------------------------------------------------------------------------
-// Candidate queries
-// ---------------------------------------------------------------------------
 /**
  * Gallery types recommendations never surface. Image sets are already dropped
  * by the hitomi provider itself; artist CGs appear in plain search results but
@@ -558,9 +534,7 @@ function buildQuerySpecs(
   ];
 }
 
-// ---------------------------------------------------------------------------
-// Scoring + daily selection
-// ---------------------------------------------------------------------------
+// ---- Scoring + daily selection ----
 
 const keyOf = (r: { source: string; galleryId: string }) =>
   `${r.source}:${r.galleryId}`;
@@ -610,7 +584,7 @@ function numericHitomiIds(keys: Set<string>): Set<number> {
   return out;
 }
 
-/** Search every spec and merge candidates by gallery (a gallery hit by several queries sums their weights). */
+/** Search every spec and merge candidates by gallery. */
 async function gatherCandidates(
   specs: QuerySpec[],
   downloaded: Set<string>,
@@ -654,9 +628,8 @@ async function gatherCandidates(
   // CDN answers with 429s (these direct calls bypass the downloader's
   // requestDelayMs throttle) — cap concurrency at 4.
   const resultsBySpec = await mapLimit(specs, 4, runSpec);
-  // Merge in spec order (not completion order): the candidate map's insertion
-  // order feeds the weighted sampler, and a completion-order map would make
-  // per-term cap outcomes nondeterministic across runs.
+  // Merge in spec order, not completion order: the candidate map's insertion
+  // order feeds the seeded sampler.
   for (const [specIndex, spec] of specs.entries()) {
     for (const r of resultsBySpec[specIndex] ?? []) {
       const key = keyOf(r);
@@ -675,9 +648,7 @@ async function gatherCandidates(
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Cold-start popularity fallback
-// ---------------------------------------------------------------------------
+// ---- Cold-start popularity fallback ----
 
 const POPULAR_FALLBACK: Partial<
   Record<DoujinSource, { query: string; sort: DoujinSort }>
@@ -725,9 +696,7 @@ async function gatherPopular(
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic daily seed
-// ---------------------------------------------------------------------------
+// ---- Deterministic daily seed ----
 
 function hashSeed(s: string): number {
   let h = 1779033703 ^ s.length;
@@ -754,9 +723,7 @@ function localDate(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// ---------------------------------------------------------------------------
-// Generation + daily cache
-// ---------------------------------------------------------------------------
+// ---- Generation + daily cache ----
 
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 1200;
@@ -1484,7 +1451,6 @@ export function startRecommendationPreloading(
 /** Monotonic nonce so each refresh draws differently (deterministic, unlike Math.random). */
 let refreshNonce = 0;
 
-/** Re-roll today's picks with a fresh seed (manual refresh). */
 export async function refreshRecommendations(): Promise<RecommendationResponse> {
   return recommendationMutations.run(["displayed-set"], async () => {
     const date = localDate();
@@ -1522,7 +1488,6 @@ function servedItem(
   return item;
 }
 
-/** The picks after a dismissal. */
 export interface DismissResponse extends RecommendationResponse {
   /** For a gallery the user already has: the title of the closest owned copy, or null. */
   closestCopy?: string | null;

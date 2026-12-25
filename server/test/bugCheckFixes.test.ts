@@ -38,8 +38,8 @@ function json(method: string, body: unknown, session?: string): RequestInit {
   };
 }
 
-// Concurrent first-run setup: the hash is async, so both requests used to pass
-// the "no account yet" check and the later one silently replaced the first.
+// Concurrent first-run setup: the hash is async, so both requests could pass
+// the "no account yet" check and the later one silently replace the first.
 const [first, second] = await Promise.all([
   app.request(
     "/api/auth/setup",

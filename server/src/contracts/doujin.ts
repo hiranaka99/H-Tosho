@@ -1,13 +1,7 @@
 /**
- * Shared JSON-safe doujinshi contracts.
- *
- * Single definition of the registered Doujin Providers, the E-Hentai family
- * sites, and the public search / unified-search DTOs. Pure module:
- * no settings, HTTP, DB, or provider imports — every value here is
- * serializable and deterministic so routes, queue rows, and the (mirrored)
- * web DTOs validate the same shapes. Server-only request machinery (cookies,
- * live page resolvers, provider closures) lives in the downloader
- * implementation, never here.
+ * Doujinshi contracts the server and web share: the registered Doujin
+ * Providers, the E-Hentai sites and the search DTOs. Pure and serializable:
+ * no settings, HTTP, DB or provider imports.
  */
 import { isOneOf, oneOf } from "./guards.js";
 

@@ -167,7 +167,6 @@ const badgeVariants = cva(
   }
 );
 
-/** A Badge colour. */
 export type BadgeTone = NonNullable<VariantProps<typeof badgeVariants>["tone"]>;
 
 export function Badge({
@@ -938,7 +937,6 @@ export function EmptyState({
   );
 }
 
-/** Shimmering placeholder block for loading content. */
 export function Skeleton({ className }: { className?: string }) {
   return <div className={cn("skeleton", className)} />;
 }

@@ -74,18 +74,8 @@ import { recordGalleryTags } from "../services/recommendations.js";
 import { guardDownloadPublication } from "./publishGuard.js";
 
 /**
- * Doujinshi download queue engine.
- *
- * Manages gallery download jobs with a small state machine
- * (queued -> downloading -> completed | failed | paused), bounded concurrency,
- * per-request rate limiting, and live progress tracking at both the page and
- * byte level (streaming each image so speed/bytes update in real time). Output
- * is written into a per-doujin subfolder of the configured download location —
- * either a `.cbz` archive or a raw image folder + ComicInfo.xml.
- *
- * Live updates are fanned out to in-process subscribers (used by the SSE
- * endpoint) while being persisted to SQLite on a throttled cadence so REST
- * polling clients stay fresh without hammering the database.
+ * Doujinshi download queue engine. Live progress goes to in-process
+ * subscribers (the SSE endpoint); SQLite gets it on a throttled cadence.
  */
 
 /** Progressive task-level auto-retry delays (ms) for transient failures. */
@@ -99,9 +89,8 @@ const PROGRESS_BROADCAST_MS = 200;
 
 /**
  * Replace a published file with a staged file without relying on POSIX rename
- * semantics. Windows refuses `rename(staged, destination)` when destination
- * already exists, which made retries and re-downloads fail at the final
- * publish step. Keep the previous file until the staged replacement has been
+ * semantics: Windows refuses `rename(staged, destination)` when destination
+ * already exists. Keep the previous file until the staged replacement has been
  * put in place, and restore it if that step fails. The backup name does not
  * derive from the destination's, which may already use the whole name limit.
  */
@@ -995,7 +984,6 @@ export class DownloadQueue {
     return true;
   }
 
-  /** Delete all completed tasks. */
   clearCompleted(): number {
     const db = getDb();
     const removed = db

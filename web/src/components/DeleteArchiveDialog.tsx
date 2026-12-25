@@ -15,13 +15,11 @@ export interface DeleteArchiveTarget {
   files: { path: string; name: string }[];
   /** Archives in the folder that Kavita does not list under this series. */
   unlisted: number;
-  /** Whether the series is left without files. */
   onlyFile: boolean;
 }
 
 const readingOrder = new Intl.Collator(undefined, { numeric: true });
 
-/** Pick one .cbz of a series and queue its deletion. */
 export function DeleteArchiveDialog({
   target,
   onClose,

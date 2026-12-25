@@ -462,7 +462,6 @@ export function ComicInfoEditor({
           </div>
         )}
 
-        {/* Document editor */}
         {doc.isFetching && file && !draft && (
           <Loading className="py-6">Reading ComicInfo.xml…</Loading>
         )}

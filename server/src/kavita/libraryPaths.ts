@@ -19,9 +19,7 @@ import type { KavitaLibrary } from "./types.js";
 
 /** One Library Path Mapping: a library folder as Kavita and H-Tosho each see it. */
 export interface LibraryPathMapping {
-  /** Absolute folder path as seen by Kavita. */
   kavitaPath: string;
-  /** The same folder as mounted into H-Tosho. */
   localPath: string;
 }
 

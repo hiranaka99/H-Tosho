@@ -771,11 +771,3 @@ export function WatchedManagerDrawer({
     </Dialog>
   );
 }
-
-// ---------------- Download manager tab ----------------
-
-/**
- * The manager tab is the only consumer of live task state; subscribing here
- * (rather than at the page top) keeps SSE progress ticks from re-rendering the
- * whole page. Task-mutating actions come from the same stable actions API.
- */

@@ -10,15 +10,10 @@ import {
 import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /**
- * How every cached Following feed changes the moment finds are dismissed or
- * restored, before the server confirms: the Following tab's pages (current,
- * prefetched or visited, under any filters), Home's inbox and the Inbox count.
- *
- * An Inbox page that loses a find fills up from the cached page after it, and
- * a restored find goes back where it was, so stepping pages afterwards shows
- * neither a gap nor a dismissed find. Finds that fall on pages nobody has
- * fetched only change the counts; the refetch once the server answers settles
- * the rest.
+ * How every cached Following feed (the tab's pages, Home's inbox and the Inbox
+ * count) changes when finds are dismissed or restored, before the server
+ * confirms. An Inbox page fills up from the cached page after it; finds that
+ * fall on pages nobody has fetched only change the counts.
  */
 
 export const FEED_PAGE_SIZE = 12;

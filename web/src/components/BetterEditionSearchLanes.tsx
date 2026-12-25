@@ -7,10 +7,8 @@ import { cn } from "../lib/utils";
 import { ProgressBar } from "./ui";
 
 /**
- * A Better Edition Search's progress, one line per Doujin Provider: artists
- * done out of artists to search, in words and as a bar. One that is
- * skipped says so and has no bar, so it never reads as zero progress. The
- * Better editions tab and the Task's details show the same lines.
+ * A Better Edition Search's progress, one line per Doujin Provider. A skipped
+ * one has no bar, so it never reads as zero progress.
  */
 export function BetterEditionSearchLanes({
   progress,

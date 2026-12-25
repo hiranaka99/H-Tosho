@@ -107,7 +107,6 @@ export function showUsageNotice(): boolean {
   );
 }
 
-/** Rows of `table` matching `where`. */
 function countRows(table: SQLiteTable, where?: SQL): number {
   const row = getDb()
     .select({ count: sql<number>`count(*)` })

@@ -169,7 +169,6 @@ interface FollowingSectionProps {
   dismissed: RecentTriage<WatchedNewGallery>;
 }
 
-/** The newest unreviewed finds from followed searches. */
 export const FollowingSection = React.memo(function FollowingSection({
   items,
   labels,

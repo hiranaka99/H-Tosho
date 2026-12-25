@@ -442,11 +442,11 @@ export const jobs = sqliteTable(
   "jobs",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    /** scan-new | match-unmatched | match-series | sync-series | apply-series | check-watched-searches | edit-comicinfo | merge-series (see src/jobs/queue.ts JOB_TYPES) */
+    /** A `JobType` (contracts/jobs.ts). */
     type: text("type").notNull(),
     payloadJson: text("payload_json").notNull().default("{}"),
     stateJson: text("state_json").notNull().default("{}"),
-    /** queued | running | completed | failed */
+    /** A `JobStatus` (contracts/jobStatus.ts). */
     status: text("status").notNull().default("queued"),
     progressCurrent: integer("progress_current").notNull().default(0),
     progressTotal: integer("progress_total").notNull().default(0),
@@ -544,7 +544,6 @@ export const downloadQueue = sqliteTable(
     progressTotal: integer("progress_total").notNull().default(0),
     speed: real("speed"),
     currentFile: text("current_file"),
-    /** Total image bytes received so far this run. */
     bytesCurrent: integer("bytes_current").notNull().default(0),
     /** Total image bytes expected for the run (0 until known). */
     bytesTotal: integer("bytes_total").notNull().default(0),
@@ -557,7 +556,6 @@ export const downloadQueue = sqliteTable(
     chapterNumber: integer("chapter_number"),
     /** A merge job owns this download and performs the final Kavita scan. */
     mergeJobId: integer("merge_job_id"),
-    /** Queue priority: claimNext picks higher values first (ties break on id ASC). */
     priority: integer("priority").notNull().default(0),
     errorMessage: text("error_message"),
     phase: text("phase"),
@@ -863,7 +861,7 @@ export const imageFingerprints = sqliteTable(
 export const galleryTags = sqliteTable(
   "gallery_tags",
   {
-    /** hitomi | nhentai */
+    /** A `DoujinSource`. */
     source: text("source").notNull(),
     galleryId: text("gallery_id").notNull(),
     title: text("title"),

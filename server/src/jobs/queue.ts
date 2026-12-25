@@ -113,7 +113,7 @@ const isPlaceholderTarget = (target: { id: number; name: string }) =>
   !target.name.trim() || target.name === `Series #${target.id}`;
 /**
  * Affected series a Task records for display. Library-wide Tasks can affect
- * thousands, which made every Task list read and decode a large blob.
+ * thousands, which every Task list would have to read and decode.
  */
 const CONTEXT_SERIES_SAMPLE = 50;
 

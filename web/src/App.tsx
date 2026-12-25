@@ -108,7 +108,6 @@ function LowConfidenceBadge({ enabled }: { enabled: boolean }) {
   );
 }
 
-/** Quiet sidebar notice when a newer H-Tosho release is available. */
 function UpdateIndicator() {
   // Load the update contract well after the landing queries.
   const enabled = useDeferredStartup(1500);

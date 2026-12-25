@@ -192,7 +192,3 @@ api.post("/recommendations/settings", async (c) => {
   setExcludedLibraries(excludedLibraryIds);
   return c.json(getRecommendationSettings());
 });
-
-// ---------------- ComicInfo editor ----------------
-
-/** Browse roots for the file picker: the configured download directory plus Kavita library paths. */

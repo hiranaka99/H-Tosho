@@ -25,11 +25,9 @@ export const betterEditionFinds = (
     options
   );
 
-/** Dismiss finds: they leave the waiting list and are listed as dismissed. */
 export const dismissBetterEditionFinds = (items: BetterEditionFindRef[]) =>
   send<OkReply>("POST", "/doujin/better-editions/dismiss", { items });
 
-/** Restore dismissed finds to the waiting list. */
 export const restoreBetterEditionFinds = (items: BetterEditionFindRef[]) =>
   send<OkReply>("POST", "/doujin/better-editions/restore", { items });
 

@@ -316,4 +316,3 @@ api.get("/cbz/series/:id", async (c) => {
     ...(includeFirstImages ? { firstImages } : {}),
   });
 });
-// ---------------- Jobs ----------------

@@ -1,19 +1,15 @@
 /**
  * Persistent E-Hentai account storage.
  *
- * The session cookies are encrypted with a provider-specific AES-256-GCM
- * envelope and kept in their own key/value record — never in the ordinary
- * `downloader` settings JSON, which GET /settings/downloader returns verbatim.
- * A random 256-bit key lives in a dedicated restricted file under DATA_DIR
- * (not derived from the session, not in SQLite). Encryption protects against
- * a database-only disclosure; it does not protect against compromise of the
- * whole data volume or server.
+ * The session cookies are encrypted (AES-256-GCM) in their own key/value
+ * record, never in the `downloader` settings JSON, which GET
+ * /settings/downloader returns verbatim. The random key lives in a restricted
+ * file under DATA_DIR: that protects against a database-only disclosure, not
+ * against compromise of the data volume or server.
  *
- * The `revision` is the account identity (site + session) used for save
- * conflict detection (409) and for invalidating account-scoped runtime state
- * (preflight caches, protected media, unified search sessions). Recording
- * test access evidence does not bump it: evidence is a timestamped hint, not
- * an authorization change.
+ * `revision` identifies the account (site + session) for save conflicts (409)
+ * and for invalidating account-scoped runtime state. Recording test access
+ * evidence does not bump it.
  */
 
 import crypto from "node:crypto";

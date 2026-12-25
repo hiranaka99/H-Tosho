@@ -43,7 +43,6 @@ export const SHARED_FILTERS = [
 ] as const;
 type SharedFilter = (typeof SHARED_FILTERS)[number];
 
-/** Plural/alias spellings mapped onto the shared filter names. */
 const FILTER_ALIASES_TO_CANONICAL: Record<string, SharedFilter> = {
   artists: "artist",
   groups: "group",

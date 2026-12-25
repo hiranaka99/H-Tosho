@@ -73,7 +73,6 @@ async function askSource(
   return restored;
 }
 
-/** One pass. */
 export async function restoreCutOffEditions(
   signal?: AbortSignal
 ): Promise<void> {

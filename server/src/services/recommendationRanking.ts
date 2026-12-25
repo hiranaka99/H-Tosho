@@ -204,7 +204,6 @@ export function rankCandidates(
       score += 1.5;
     }
 
-    // Gentle recency and length alignment nudges.
     if (candidate.result.uploadedAt) {
       const age = nowMs - Date.parse(candidate.result.uploadedAt);
       if (age >= 0 && age <= 90 * 86_400_000) score += 0.25;

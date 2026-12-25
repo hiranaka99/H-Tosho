@@ -13,7 +13,6 @@ import { fetchCover, isDoujinMedia } from "../downloader/coverFetch.js";
  *   GET /media?u=<base64url(https://a2.gold-usergeneratedcontent.net/...avif)>
  */
 
-/** Decode a base64url query value back to a string. */
 function decodeUrlParam(value: string | undefined): string | null {
   return Buffer.from(value ?? "", "base64url").toString("utf8") || null;
 }

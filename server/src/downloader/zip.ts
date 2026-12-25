@@ -17,18 +17,9 @@ const MAX_ZIP32_OFFSET = 0xffffffff;
 const ZIP_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 
 /**
- * Minimal, dependency-free ZIP (CBZ) writer.
- *
- * Uses DEFLATE compression (method 8) where it actually saves space — XML and
- * other text — while already-compressed image payloads are stored (method 0),
- * so galleries stay small on disk while remaining fully readable by Kavita and
- * any other CBZ consumer. All entries are written in "local file header +
- * central directory" order per the PKZIP spec. Offsets are computed as we
- * append, then the central directory and End-Of-Central-Directory record are
- * finalized at the end.
- *
- * Two entry points: `buildZip` (in-memory, for small payloads) and
- * `buildZipFromFiles`, which uses bounded page read-ahead and buffered writes.
+ * Minimal ZIP (CBZ) writer. Text is deflated where that saves space; images,
+ * already compressed, are stored. `buildZip` works in memory for small
+ * payloads, `buildZipFromFiles` with bounded read-ahead.
  */
 
 interface Entry {
@@ -127,7 +118,6 @@ const STORE_EXTENSIONS: Record<string, true> = {
   heif: true,
 };
 
-/** Build a ZIP archive (Buffer) from the given named entries. */
 export function buildZip(entries: Entry[]): Buffer {
   const parts: Buffer[] = [];
   const central: Buffer[] = [];

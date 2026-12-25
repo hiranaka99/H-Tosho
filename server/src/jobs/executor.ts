@@ -422,8 +422,8 @@ async function learnKavitaInstallId(): Promise<void> {
  * apply-series job: push one user-selected candidate onto a single series.
  * applySeriesMatch owns the flow and the match-row update; this wrapper adds
  * history and the job summary. Hard failures (missing folder,
- * provider down, rejected title) fail the job with that message — the match
- * row is left as-is, mirroring the old synchronous route's behavior.
+ * provider down, rejected title) fail the job with that message; the match
+ * row is left as-is.
  */
 async function runApplySeries(
   client: KavitaClient,
@@ -667,9 +667,6 @@ async function runMatchingJob(
       // Refresh Kavita's database first: folders only become series once
       // Kavita itself has scanned them.
       const scan = await runKavitaLibraryScan(client, libs, job.id, log);
-      // Full-table scans used to drag every metadataJson blob out of
-      // seriesMatches just to build id/status sets — project only the columns
-      // actually used.
       const known = new Set(
         getDb()
           .select({ kavitaSeriesId: schema.seriesMatches.kavitaSeriesId })
@@ -793,7 +790,7 @@ async function runMatchingJob(
   const force = job.type === "sync-series";
   // Progress counts completions, so it stays monotonic even when series finish
   // out of order. A cancel request stops new work at the next slot; already-
-  // running series run to completion (same checkpoint semantics as before).
+  // running series run to completion.
   let done = 0;
   const kept = new Set<ProtectedField>();
   await mapLimit(targets, MATCH_CONCURRENCY, async (t) => {
@@ -930,9 +927,7 @@ async function runEditComicInfoJob(
         log("info", `Updated Kavita series name to "${editedSeriesName}"`);
       }
       // A bare scan request is not enough: Kavita defers it by 10 minutes while
-      // another scan is in flight, and a job that reports success while Kavita
-      // still shows the old chapter number is how renumbered archives end up
-      // merged into their neighbor's chapter.
+      // another scan is in flight.
       await rescanAndVerifyChapter(
         client,
         series.libraryId,

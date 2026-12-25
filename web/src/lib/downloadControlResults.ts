@@ -13,7 +13,6 @@ import {
 } from "../../../server/src/contracts/downloads";
 import { readField } from "../../../server/src/contracts/guards";
 
-/** The single-download controls the Download Manager offers. */
 export type DownloadControl = DownloadAction | "prioritize";
 
 export type DownloadHistoryData = InfiniteData<DownloadHistoryPage, number>;

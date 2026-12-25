@@ -43,7 +43,6 @@ export type ComparedGallery = Pick<
 /** The Doujin Provider lists no such image, so nothing was asked for and nothing failed. */
 export type NotOffered = "not-offered";
 
-/** One gallery's images. */
 export interface GalleryImages {
   cover(): Promise<Fingerprint | NotOffered | null>;
   pages(): Promise<ComparedPages | NotOffered | null>;
@@ -60,7 +59,6 @@ export interface ComparedPages {
   page(position: number): Promise<Fingerprint | null>;
 }
 
-/** One Owned Copy's images. */
 export interface CopyImages {
   cover(): Promise<Fingerprint | null>;
   /** Its sampled pages (`sampledPositions()`), and how many it has in all. */

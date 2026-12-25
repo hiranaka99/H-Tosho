@@ -803,7 +803,6 @@ interface ApiSearchResponse {
   num_pages: number;
   /** Fixed page size as served by the API (25 live-observed; the search endpoint has no `limit` parameter). */
   per_page?: number;
-  /** Total matching galleries. */
   total?: number;
   /** Result rows dropped because they were not gallery rows with a numeric id. */
   rejectedRows: number;
@@ -1824,7 +1823,7 @@ export const nhentaiProvider: DoujinProvider = {
 
     const apiPages = g.pages ?? [];
     // Index the page list once: a per-page find() is O(n²) across a gallery.
-    // First entry wins so duplicate `number` fields keep the old find() match.
+    // The first entry wins when `number` repeats.
     const pageByNumber = new Map<number, ApiPage>();
     for (const ap of apiPages) {
       if (!pageByNumber.has(ap.number)) pageByNumber.set(ap.number, ap);

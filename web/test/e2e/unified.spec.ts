@@ -158,7 +158,7 @@ test("autocomplete keeps the previous suggestions while typing and answers backs
   await page.waitForTimeout(500);
   expect(requests).toEqual(["artist:sam", "artist:samp"]);
 
-  // Cached suggestions select from the keyboard as before.
+  // Cached suggestions select from the keyboard.
   await input.press("ArrowDown");
   await input.press("Enter");
   await expect(input).toHaveValue('artist:"Sam Early" ');

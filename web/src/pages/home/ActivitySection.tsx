@@ -44,7 +44,6 @@ const activityToneClass: Record<ActivityTone, string> = {
 };
 const fallbackMeta = { label: "", icon: Link2, tone: "muted" as const };
 
-/** How many recent events Home lists. */
 const VISIBLE = 6;
 
 interface ActivitySectionProps {
@@ -59,7 +58,6 @@ interface ActivitySectionProps {
   onRetrySync: (seriesId: number, title: string) => void;
 }
 
-/** The latest matches, syncs and completed downloads. */
 export const ActivitySection = React.memo(function ActivitySection({
   items,
   loading,
