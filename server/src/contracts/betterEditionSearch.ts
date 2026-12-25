@@ -13,11 +13,11 @@ import {
   isBoolean,
   isNonNegativeInteger,
   isNumber,
-  isOneOf,
   isPositiveId,
   isRecord,
   isString,
   isStringArray,
+  literal,
   objectOf,
   optional,
   type Guard,
@@ -155,16 +155,13 @@ export interface BetterEditionFindPage {
   total: number;
 }
 
-const isEditionMatch: Guard<EditionMatch> = (value): value is EditionMatch =>
-  isOneOf(EDITION_MATCHES, value);
-
 export const isImprovedCopies: Guard<ImprovedCopy[]> = arrayOf(
   objectOf({
     title: isString,
     source: isString,
     galleryId: isString,
     path: optional(isString),
-    match: optional(isEditionMatch),
+    match: optional(literal(...EDITION_MATCHES)),
     pageCount: optional(isNumber),
     pageSize: optional(isPageSize),
   })

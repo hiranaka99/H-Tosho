@@ -6,7 +6,7 @@ import { mapLimit, sleep } from "../lib/http.js";
 import { extFromUrl, padPage } from "./util.js";
 import { createPageTransfer } from "./pageTransfer.js";
 import { throwIfStopped, type RunContext, type LiveFields } from "./runtime.js";
-import { isRecord } from "../contracts/guards.js";
+import { parseJsonRecord } from "../contracts/guards.js";
 export async function downloadPages(
   gallery: DoujinGallery,
   taskId: number,
@@ -31,24 +31,16 @@ export async function downloadPages(
   // reference — E-Hentai viewer URLs end in .jpg even when the H@H image they
   // resolve to is a different format.
   const namesPath = path.join(tmpDir, "page-names.json");
-  const readNames = async (): Promise<Record<string, string>> => {
-    try {
-      const parsed: unknown = JSON.parse(
-        await fs.promises.readFile(namesPath, "utf8")
-      );
-      if (isRecord(parsed)) {
-        const names: Record<string, string> = {};
-        for (const [key, value] of Object.entries(parsed)) {
-          if (typeof value === "string" && value.length > 0) names[key] = value;
-        }
-        return names;
-      }
-    } catch {
-      /* no sidecar yet (or corrupt) — URL-derived names below */
-    }
-    return {};
-  };
-  const savedNames = await readNames();
+  // A missing or corrupt sidecar leaves the URL-derived names below.
+  const storedNames = parseJsonRecord(
+    await fs.promises.readFile(namesPath, "utf8").catch(() => undefined)
+  );
+  const savedNames = Object.fromEntries(
+    Object.entries(storedNames ?? {}).filter(
+      (entry): entry is [string, string] =>
+        typeof entry[1] === "string" && entry[1].length > 0
+    )
+  );
   let namesDirty = false;
   let namesFlushTimer: ReturnType<typeof setTimeout> | null = null;
   let namesWriteChain: Promise<void> = Promise.resolve();

@@ -1,3 +1,4 @@
+import { parseJson } from "../contracts/guards.js";
 import { queryTerms } from "../contracts/doujinProviders/index.js";
 import { NHENTAI_DEFAULT_LANGUAGE } from "../contracts/doujinProviders/nhentai.js";
 
@@ -50,13 +51,9 @@ export function nhentaiArtistSearch(
     if (!field) return null;
     let value = field[2];
     if (value.startsWith('"')) {
-      try {
-        const parsed: unknown = JSON.parse(value);
-        if (typeof parsed !== "string") return null;
-        value = parsed;
-      } catch {
-        return null;
-      }
+      const parsed = parseJson(value);
+      if (typeof parsed !== "string") return null;
+      value = parsed;
     }
     if (typeof value !== "string" || !value.trim() || /[*?]/.test(value))
       return null;

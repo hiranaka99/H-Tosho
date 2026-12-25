@@ -106,13 +106,12 @@ import {
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import {
   isNotCompared,
-  noImageRequests,
   openImageComparison,
   type ImageAnswer,
   type ImageComparison,
-  type ImageRequests,
   type ImageVerdict,
 } from "./imageComparison.js";
+import { noImageRequests, type ImageRequests } from "./comparedImages.js";
 import { requireKavitaClient } from "./kavitaClient.js";
 import { listOwnSeriesArchives } from "./seriesFiles.js";
 import { pruneStoredFingerprints } from "./storedFingerprints.js";

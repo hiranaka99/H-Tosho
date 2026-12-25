@@ -839,9 +839,9 @@ test("metadata and recommendation preference changes preserve the daily set unti
     .from(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, `recommendations-v2:${today}`))
     .get()!.valueJson;
-  const { invalidateRecommendationSeries } =
-    await import("../src/services/recommendationSignals.js");
-  invalidateRecommendationSeries(42);
+  const { invalidateSeriesArtists } =
+    await import("../src/services/seriesArtists.js");
+  invalidateSeriesArtists(42);
   setDownloaderSettings(DEFAULT_DOWNLOADER);
   recs.setExcludedLibraries([7]);
   const second = await recs.getRecommendations();

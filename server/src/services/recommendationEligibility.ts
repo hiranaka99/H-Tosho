@@ -9,12 +9,12 @@ import {
 } from "../contracts/doujinProviders/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { batches } from "../lib/collections.js";
+import { getRecommendationFeedback } from "./recommendationFeedback.js";
 import {
-  getRecommendationFeedback,
+  foldArtist,
   normalizeArtist,
   normalizeTag,
-  foldArtist,
-} from "./recommendationFeedback.js";
+} from "../contracts/recommendationFeedback.js";
 import { findOwnedWorkKeys, ownedGalleryKeys } from "./galleryDuplicates.js";
 
 type GalleryKey = { source: string; galleryId: string };

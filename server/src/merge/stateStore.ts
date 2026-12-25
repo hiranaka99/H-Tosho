@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { JobExecutionState, JobPayload } from "../contracts/jobs.js";
 import type { MergeProtectionState } from "../contracts/mergeProtection.js";
-import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
+import { isProtectedField } from "../contracts/metadata.js";
 import { getDb, schema } from "../db/index.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import type { Job } from "../jobs/queue.js";
@@ -10,14 +10,25 @@ import {
   readStateObject,
   type JobStateHydration,
 } from "../jobs/storage.js";
-import { isPositiveId, isRecord, isStringRecord } from "../contracts/guards.js";
+import {
+  arrayOf,
+  isNonNegativeInteger,
+  isNumber,
+  isPositiveId,
+  isRecord,
+  isString,
+  isStringArray,
+  isStringRecord,
+  literal,
+  objectOf,
+  optional,
+  recordOf,
+  type Guard,
+} from "../contracts/guards.js";
 
-const validFields = (value: unknown): boolean =>
-  Array.isArray(value) &&
-  (value as unknown[]).every(
-    (field) =>
-      typeof field === "string" && PROTECTABLE_FIELDS.some((f) => f === field)
-  );
+const protectedFields = arrayOf(isProtectedField);
+const isSha256: Guard<string> = (value): value is string =>
+  isString(value) && /^[a-f0-9]{64}$/.test(value);
 
 export type MergeStateUpdate = Pick<
   JobPayload,
@@ -25,75 +36,50 @@ export type MergeStateUpdate = Pick<
 >;
 
 /** Retained Protected Merge evidence, with every field the merge relies on checked. */
-function isMergeProtectionState(
-  protection: unknown
-): protection is MergeProtectionState {
-  return !(
-    !isRecord(protection) ||
-    typeof protection.connectionKey !== "string" ||
-    !protection.connectionKey ||
-    typeof protection.targetDir !== "string" ||
-    typeof protection.seriesName !== "string" ||
-    !Array.isArray(protection.sourceSeriesIds) ||
-    !protection.sourceSeriesIds.every(isPositiveId) ||
-    (protection.targetSeriesId !== undefined &&
-      !isPositiveId(protection.targetSeriesId)) ||
-    (protection.completedTargetSeriesId !== undefined &&
-      !isPositiveId(protection.completedTargetSeriesId)) ||
-    (protection.coverCheckedSeriesId !== undefined &&
-      !isPositiveId(protection.coverCheckedSeriesId)) ||
-    (protection.seriesIdCeiling !== undefined &&
-      !Number.isSafeInteger(protection.seriesIdCeiling)) ||
-    (protection.rootJobId !== undefined &&
-      !isPositiveId(protection.rootJobId)) ||
-    (protection.sourceAliases !== undefined &&
-      (!isRecord(protection.sourceAliases) ||
-        !Object.values(protection.sourceAliases).every(
-          (aliases) =>
-            Array.isArray(aliases) &&
-            aliases.every((alias) => typeof alias === "string")
-        ))) ||
-    (protection.moves !== undefined &&
-      (!Array.isArray(protection.moves) ||
-        !protection.moves.every(
-          (move) =>
-            isRecord(move) &&
-            typeof move.source === "string" &&
-            typeof move.destination === "string" &&
-            typeof move.sha256 === "string" &&
-            /^[a-f0-9]{64}$/.test(move.sha256) &&
-            (move.status === "pending" || move.status === "published")
-        ))) ||
-    !validFields(protection.inheritedFields) ||
-    !Array.isArray(protection.policies) ||
-    !protection.policies.every(
-      (policy) =>
-        isRecord(policy) &&
-        isPositiveId(policy.seriesId) &&
-        Number.isSafeInteger(policy.revision) &&
-        Number(policy.revision) >= 0 &&
-        validFields(policy.lockedFields)
-    ) ||
-    !Array.isArray(protection.identities) ||
-    !protection.identities.every(
-      (identity) =>
-        isRecord(identity) &&
-        isPositiveId(identity.seriesId) &&
-        isPositiveId(identity.libraryId) &&
-        (identity.folderPath === undefined ||
-          typeof identity.folderPath === "string")
-    ) ||
-    !Array.isArray(protection.archives) ||
-    !protection.archives.every(
-      (archive) =>
-        isRecord(archive) &&
-        typeof archive.path === "string" &&
-        (archive.seriesId === undefined || isPositiveId(archive.seriesId))
-    ) ||
-    (protection.libraryId !== undefined &&
-      typeof protection.libraryId !== "number")
-  );
-}
+const isMergeProtectionState: Guard<MergeProtectionState> = objectOf({
+  connectionKey: (value): value is string => isString(value) && !!value,
+  targetDir: isString,
+  seriesName: isString,
+  libraryId: optional(isNumber),
+  sourceSeriesIds: arrayOf(isPositiveId),
+  targetSeriesId: optional(isPositiveId),
+  completedTargetSeriesId: optional(isPositiveId),
+  coverCheckedSeriesId: optional(isPositiveId),
+  // Any safe integer: zero when Kavita had no series yet.
+  seriesIdCeiling: optional((value): value is number =>
+    Number.isSafeInteger(value)
+  ),
+  rootJobId: optional(isPositiveId),
+  sourceAliases: optional(recordOf(isStringArray)),
+  moves: optional(
+    arrayOf(
+      objectOf({
+        source: isString,
+        destination: isString,
+        sha256: isSha256,
+        status: literal("pending", "published"),
+      })
+    )
+  ),
+  inheritedFields: protectedFields,
+  policies: arrayOf(
+    objectOf({
+      seriesId: isPositiveId,
+      revision: isNonNegativeInteger,
+      lockedFields: protectedFields,
+    })
+  ),
+  identities: arrayOf(
+    objectOf({
+      seriesId: isPositiveId,
+      libraryId: isPositiveId,
+      folderPath: optional(isString),
+    })
+  ),
+  archives: arrayOf(
+    objectOf({ path: isString, seriesId: optional(isPositiveId) })
+  ),
+});
 
 /** Hydrate merge-owned execution state from `jobs.state_json` (client payloads can never forge mergeProtection). */
 export function hydrateMergeState(
@@ -110,12 +96,8 @@ export function hydrateMergeState(
     );
   }
   if (isStringRecord(combined.chapters)) state.chapters = combined.chapters;
-  if (
-    Array.isArray(combined.sourceFiles) &&
-    combined.sourceFiles.every((value) => typeof value === "string")
-  ) {
+  if (isStringArray(combined.sourceFiles))
     state.sourceFiles = combined.sourceFiles;
-  }
   let validationError: string | undefined;
   // Only the server state column can authorize retained Protected Merge evidence.
   if (persistedState.mergeProtection !== undefined) {

@@ -9,7 +9,7 @@ import { EXCLUDABLE_FIELDS } from "../contracts/metadata.js";
 import { withMetadataHistory } from "./metadataHistory.js";
 import { protectedMerge } from "../merge/index.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
-import { isRecord } from "../contracts/guards.js";
+import { parseJsonRecord } from "../contracts/guards.js";
 import type { UnmatchResult } from "../contracts/unmatch.js";
 import { repairMissingCoverWithinLock } from "./coverRepairWithinLock.js";
 
@@ -56,7 +56,7 @@ export function removeSeriesMatch(
           );
           const recent = (
             boundary < 0 ? history : history.slice(0, boundary)
-          ).map((entry) => parseHistoryDetails(entry.detailsJson));
+          ).map((entry) => parseJsonRecord(entry.detailsJson));
           // The event stays visible in history, but a reverted replacement
           // can no longer authorize clearing the previous match's fields.
           const undone = new Set(
@@ -184,17 +184,4 @@ export function removeSeriesMatch(
     );
     return { removed, coverRepair };
   });
-}
-
-export function parseHistoryDetails(
-  json: string | null
-): Record<string, unknown> | null {
-  if (!json) return null;
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (isRecord(parsed)) return parsed;
-  } catch {
-    /* corrupt details — surface the action only */
-  }
-  return null;
 }

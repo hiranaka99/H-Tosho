@@ -26,9 +26,16 @@ import {
   type DoujinSource,
 } from "../contracts/doujin.js";
 import {
+  hasFields,
+  hasOnlyKeys,
   isNonNegativeInteger,
   isOneOf,
   isRecord,
+  isString,
+  parseJsonArray,
+  parseJsonRecord,
+  pickValid,
+  readField,
 } from "../contracts/guards.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import {
@@ -38,7 +45,8 @@ import {
   watchNeedsAccount,
   watchRulesFor,
 } from "../contracts/watchRules.js";
-import { JobCancelled, type LogFn } from "../jobs/queue.js";
+import { type LogFn } from "../jobs/queue.js";
+import { JobCancelled } from "../jobs/lifecycle.js";
 import {
   isAccountConfigured,
   onEhentaiAccountChange,
@@ -91,31 +99,21 @@ const SEEN_PRUNE_TO = 1500;
 const LAST_RESULTS_MAX = 50;
 
 /** Decode the persisted new-results JSON; malformed payloads degrade to []. */
-function decodeLastResults(json: string | null): WatchedSearchResultItem[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const out: WatchedSearchResultItem[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      if (!isRecord(item)) continue;
-      const r = item;
-      if (typeof r.galleryId !== "string" || typeof r.title !== "string")
-        continue;
-      out.push({
-        galleryId: r.galleryId,
-        title: r.title,
-        ...(typeof r.url === "string" ? { url: r.url } : {}),
-        ...(typeof r.coverUrl === "string" ? { coverUrl: r.coverUrl } : {}),
-        ...pageCountMetadata(r.pageCount),
-      });
-    }
-    return out.slice(0, LAST_RESULTS_MAX);
-  } catch {
-    return [];
-  }
-}
+const decodeLastResults = (json: string | null): WatchedSearchResultItem[] =>
+  parseJsonArray(json)
+    .flatMap((item) =>
+      hasFields(item, { galleryId: "string", title: "string" })
+        ? [
+            {
+              galleryId: item.galleryId,
+              title: item.title,
+              ...pickValid(item, { url: isString, coverUrl: isString }),
+              ...pageCountMetadata(readField(item, "pageCount")),
+            },
+          ]
+        : []
+    )
+    .slice(0, LAST_RESULTS_MAX);
 
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type WatchRow = typeof schema.watchedSearches.$inferSelect;
@@ -331,16 +329,13 @@ export function addWatchedSearch(
 function parseWatchedSearchPatch(value: unknown): WatchedSearchPatch {
   if (
     !isRecord(value) ||
-    Object.keys(value).some(
-      (key) =>
-        ![
-          "expectedRevision",
-          "displayName",
-          "paused",
-          "intervalMinutes",
-          "notificationMode",
-        ].includes(key)
-    ) ||
+    !hasOnlyKeys(value, [
+      "expectedRevision",
+      "displayName",
+      "paused",
+      "intervalMinutes",
+      "notificationMode",
+    ]) ||
     !isNonNegativeInteger(value.expectedRevision)
   )
     throw new FollowingError(
@@ -1184,15 +1179,8 @@ type FeedRow = Pick<
 function betterEditionOf(
   json: string | null
 ): WatchedNewGallery["betterEditionOf"] {
-  if (!json) return undefined;
-  try {
-    const value: unknown = JSON.parse(json);
-    return isRecord(value) && typeof value.title === "string"
-      ? { title: value.title }
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  const title = parseJsonRecord(json)?.title;
+  return typeof title === "string" ? { title } : undefined;
 }
 
 /** Read current labels/membership when possible and snapshots after watch removal. */
@@ -1200,16 +1188,6 @@ function feedItem(
   r: FeedRow,
   watch: Pick<WatchRow, "displayName" | "query"> | undefined
 ): WatchedNewGallery {
-  let artists: string[] = [];
-  try {
-    const values: unknown = JSON.parse(r.artistsJson);
-    if (Array.isArray(values))
-      artists = values.filter(
-        (artist): artist is string => typeof artist === "string"
-      );
-  } catch {
-    /* Old metadata may be incomplete. */
-  }
   const better = betterEditionOf(r.betterEditionJson);
   return {
     source: parseDoujinSource(r.source),
@@ -1225,7 +1203,7 @@ function feedItem(
     watchRemoved: !watch,
     foundAt: r.foundAt,
     searchId: r.searchId,
-    artists,
+    artists: parseJsonArray(r.artistsJson).filter(isString),
     ...(r.language ? { language: r.language } : {}),
     reviewedAt: r.reviewedAt,
     ...(better ? { betterEditionOf: better } : {}),

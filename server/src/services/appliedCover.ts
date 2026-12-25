@@ -1,21 +1,11 @@
 import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { currentConnectionKey } from "./settings.js";
-import { isRecord, readField } from "../contracts/guards.js";
+import { parseJsonRecord, readField } from "../contracts/guards.js";
 
 const APPLY_ORIGINS = new Set(["provider-apply", "automatic-sync"]);
 const APPLY_ACTIONS = new Set(["matched", "updated", "failed"]);
 const HISTORY_PAGE_SIZE = 10;
-
-function parseObject(json: string | null): Record<string, unknown> | null {
-  if (!json) return null;
-  try {
-    const value: unknown = JSON.parse(json);
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
 
 export interface AppliedCovers {
   /** Provider URL of the series cover H-Tosho pushed. */
@@ -89,7 +79,7 @@ export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
     for (const entry of history) {
       if (entry.action === "unmatched") return null;
       if (!APPLY_ACTIONS.has(entry.action)) continue;
-      const details = parseObject(entry.detailsJson);
+      const details = parseJsonRecord(entry.detailsJson);
       if (details?.coverUpdated === true) {
         if (typeof details.coverUrl === "string" && details.coverUrl)
           return {
@@ -104,7 +94,7 @@ export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
           .from(schema.seriesMatches)
           .where(eq(schema.seriesMatches.id, match.id))
           .get();
-        const metadata = parseObject(stored?.metadataJson ?? null);
+        const metadata = parseJsonRecord(stored?.metadataJson);
         const coverUrl = metadata?.coverUrl;
         const volumeCovers = Array.isArray(metadata?.volumeCovers)
           ? metadata.volumeCovers.map((cover: unknown) =>

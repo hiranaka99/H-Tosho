@@ -12,12 +12,12 @@ import {
   getExcludedKavitaLibraryPaths,
   type KavitaSeriesSignal,
 } from "./recommendationSignals.js";
+import { getRecommendationFeedback } from "./recommendationFeedback.js";
 import {
-  getRecommendationFeedback,
   normalizeArtist,
   normalizeTag,
-} from "./recommendationFeedback.js";
-import { readField, textList } from "../contracts/guards.js";
+} from "../contracts/recommendationFeedback.js";
+import { parseJsonArray, readField, textList } from "../contracts/guards.js";
 import { distinctNames } from "../contracts/metadata.js";
 import { remoteRootKey } from "../contracts/remoteRoots.js";
 
@@ -260,16 +260,6 @@ function joinTagAreas(terms: Terms): Terms {
     }
   }
   return joined;
-}
-
-function parseEntries(json: string | null | undefined): unknown[] {
-  if (!json) return [];
-  try {
-    const v: unknown = JSON.parse(json);
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
 }
 
 /** Mild recency decay bucketed by whole days: <=7 days = 1.0, 6 months ≈ 0.69, 2 years ≈ 0.51. */
@@ -537,11 +527,11 @@ function dismissalVotes(countedKeys: Set<string>): {
     .all()) {
     const vote = {
       source: parseDoujinSource(row.source),
-      artists: distinctText(parseEntries(row.artistsJson)),
+      artists: distinctText(parseJsonArray(row.artistsJson)),
       groups: [],
       parodies: [],
       characters: [],
-      tags: tagEntries(parseEntries(row.tagsJson)),
+      tags: tagEntries(parseJsonArray(row.tagsJson)),
     };
     if (row.reason === "owned") {
       // A copy the owned-copy check missed: a mild sign of taste.
@@ -601,11 +591,11 @@ export function buildLocalProfile() {
     downloads.set(rowKey, {
       source: parseDoujinSource(row.source),
       weight: recencyWeight(downloadedAt),
-      artists: distinctText(parseEntries(row.artistsJson)),
-      groups: distinctText(parseEntries(row.groupsJson)),
-      parodies: franchises(parseEntries(row.parodiesJson)),
-      characters: distinctText(parseEntries(row.charactersJson)),
-      tags: tagEntries(parseEntries(row.tagsJson)),
+      artists: distinctText(parseJsonArray(row.artistsJson)),
+      groups: distinctText(parseJsonArray(row.groupsJson)),
+      parodies: franchises(parseJsonArray(row.parodiesJson)),
+      characters: distinctText(parseJsonArray(row.charactersJson)),
+      tags: tagEntries(parseJsonArray(row.tagsJson)),
     });
     const lang = row.language?.trim().toLowerCase();
     if (lang) {

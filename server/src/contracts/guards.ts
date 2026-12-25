@@ -2,6 +2,10 @@
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
+/** True when an object holds no keys outside the list, so a request cannot carry unknown fields. */
+export const hasOnlyKeys = (value: object, keys: readonly string[]): boolean =>
+  Object.keys(value).every((key) => keys.includes(key));
+
 /** A database row id: a safe positive integer. */
 export const isPositiveId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -40,82 +44,11 @@ export function parseJsonRecord(
   return isRecord(value) ? value : undefined;
 }
 
-const FIELD_CHECKS = {
-  string: (value: unknown) => typeof value === "string",
-  number: (value: unknown) => typeof value === "number",
-  boolean: (value: unknown) => typeof value === "boolean",
-  "string | null": (value: unknown) =>
-    value === null || typeof value === "string",
-  "number | null": (value: unknown) =>
-    value === null || typeof value === "number",
-} as const;
-
-type FieldKind = keyof typeof FIELD_CHECKS;
-interface FieldTypes {
-  string: string;
-  number: number;
-  boolean: boolean;
-  "string | null": string | null;
-  "number | null": number | null;
+/** Parse JSON text that should hold a list; anything else gives an empty one. */
+export function parseJsonArray(text: string | null | undefined): unknown[] {
+  const value = parseJson(text);
+  return Array.isArray(value) ? value : [];
 }
-/** The declared shape of a row: each field name mapped to the name of its type. */
-export type FieldShape = Readonly<Record<string, FieldKind>>;
-export type Fields<S extends FieldShape> = { [K in keyof S]: FieldTypes[S[K]] };
-
-/** True when `value` is an object whose declared fields all hold the declared types. */
-export function hasFields<const S extends FieldShape>(
-  value: unknown,
-  shape: S
-): value is Fields<S> {
-  return (
-    isRecord(value) &&
-    Object.entries(shape).every(([key, kind]) => FIELD_CHECKS[kind](value[key]))
-  );
-}
-
-function shapeMismatch(row: unknown, shape: FieldShape): Error {
-  const record = isRecord(row) ? row : {};
-  const fields = Object.entries(shape)
-    .filter(([key, kind]) => !FIELD_CHECKS[kind](record[key]))
-    .map(([key, kind]) => `${key} (${kind})`);
-  return new Error(
-    `Query row does not match its expected shape: ${fields.join(", ")}`
-  );
-}
-
-/**
- * Narrow raw SQL rows to the fields their query selects. A row that does not
- * match is a schema or query bug, so it throws instead of being skipped.
- */
-export function rowsOf<const S extends FieldShape>(
-  rows: unknown[],
-  shape: S
-): Fields<S>[] {
-  return rows.map((row) => {
-    if (!hasFields(row, shape)) throw shapeMismatch(row, shape);
-    return row;
-  });
-}
-
-/** `rowsOf` for a single-row query, where no row gives `undefined`. */
-export function rowOf<const S extends FieldShape>(
-  row: unknown,
-  shape: S
-): Fields<S> | undefined {
-  if (row === undefined) return undefined;
-  if (!hasFields(row, shape)) throw shapeMismatch(row, shape);
-  return row;
-}
-
-/** An array whose items are all strings. */
-export const isStringArray = (value: unknown): value is string[] => {
-  if (!Array.isArray(value)) return false;
-  const items: unknown[] = value;
-  for (let i = 0; i < items.length; i++) {
-    if (typeof items[i] !== "string") return false;
-  }
-  return true;
-};
 
 /** Narrow a stored value to its literal list, throwing when it is outside it. */
 export function oneOf<const T extends readonly unknown[]>(
@@ -151,22 +84,6 @@ export function textList(value: unknown): string[] {
     )
     .filter(Boolean);
 }
-
-/** An object whose values are all strings, such as a field-to-text map. */
-export const isStringRecord = (
-  value: unknown
-): value is Record<string, string> => {
-  if (!isRecord(value)) return false;
-  for (const key in value) {
-    if (!Object.hasOwn(value, key)) continue;
-    if (typeof value[key] !== "string") return false;
-  }
-  return true;
-};
-
-/** A string or null, such as an optional text column. */
-export const isNullableString = (value: unknown): value is string | null =>
-  value === null || typeof value === "string";
 
 /**
  * A type guard. Guards built by the combinators below also take a `trail`:
@@ -264,6 +181,26 @@ export function objectOf<const S extends GuardShape>(
   };
 }
 
+/**
+ * The listed fields of an untrusted value that pass their guards. A badly
+ * typed field is left out instead of costing the whole value.
+ */
+export function pickValid<const S extends GuardShape>(
+  value: unknown,
+  shape: S
+): { -readonly [K in keyof S]?: Guarded<S[K]> };
+export function pickValid(
+  value: unknown,
+  shape: GuardShape
+): Record<string, unknown> {
+  const picked: Record<string, unknown> = {};
+  for (const key in shape) {
+    const field = readField(value, key);
+    if (shape[key](field)) picked[key] = field;
+  }
+  return picked;
+}
+
 /** An object used as a map: every value passes `guard`. */
 export function recordOf<T>(guard: Guard<T>): Guard<Record<string, T>> {
   return (value, trail): value is Record<string, T> => {
@@ -285,6 +222,73 @@ export function anyOf<const G extends readonly Guard<unknown>[]>(
 ): Guard<Guarded<G[number]>> {
   return (value): value is Guarded<G[number]> =>
     guards.some((guard) => guard(value));
+}
+
+/** A string or null, such as an optional text column. */
+export const isNullableString = nullable(isString);
+/** An array whose items are all strings. */
+export const isStringArray = arrayOf(isString);
+/** An object whose values are all strings, such as a field-to-text map. */
+export const isStringRecord = recordOf(isString);
+
+const FIELD_CHECKS = {
+  string: isString,
+  number: isNumber,
+  boolean: isBoolean,
+  "string | null": isNullableString,
+  "number | null": nullable(isNumber),
+} as const;
+
+type FieldKind = keyof typeof FIELD_CHECKS;
+/** The declared shape of a row: each field name mapped to the name of its type. */
+export type FieldShape = Readonly<Record<string, FieldKind>>;
+export type Fields<S extends FieldShape> = {
+  [K in keyof S]: Guarded<(typeof FIELD_CHECKS)[S[K]]>;
+};
+
+/** True when `value` is an object whose declared fields all hold the declared types. */
+export function hasFields<const S extends FieldShape>(
+  value: unknown,
+  shape: S
+): value is Fields<S> {
+  return (
+    isRecord(value) &&
+    Object.entries(shape).every(([key, kind]) => FIELD_CHECKS[kind](value[key]))
+  );
+}
+
+function shapeMismatch(row: unknown, shape: FieldShape): Error {
+  const record = isRecord(row) ? row : {};
+  const fields = Object.entries(shape)
+    .filter(([key, kind]) => !FIELD_CHECKS[kind](record[key]))
+    .map(([key, kind]) => `${key} (${kind})`);
+  return new Error(
+    `Query row does not match its expected shape: ${fields.join(", ")}`
+  );
+}
+
+/**
+ * Narrow raw SQL rows to the fields their query selects. A row that does not
+ * match is a schema or query bug, so it throws instead of being skipped.
+ */
+export function rowsOf<const S extends FieldShape>(
+  rows: unknown[],
+  shape: S
+): Fields<S>[] {
+  return rows.map((row) => {
+    if (!hasFields(row, shape)) throw shapeMismatch(row, shape);
+    return row;
+  });
+}
+
+/** `rowsOf` for a single-row query, where no row gives `undefined`. */
+export function rowOf<const S extends FieldShape>(
+  row: unknown,
+  shape: S
+): Fields<S> | undefined {
+  if (row === undefined) return undefined;
+  if (!hasFields(row, shape)) throw shapeMismatch(row, shape);
+  return row;
 }
 
 /** Where `value` fails `guard`, as a field path (`items[1].title`); `undefined` when it passes. */

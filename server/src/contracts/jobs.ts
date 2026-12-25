@@ -1,6 +1,7 @@
 import { BETTER_EDITION_LIBRARY_LIMIT } from "./betterEditionSearch.js";
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import {
+  hasOnlyKeys,
   isPositiveId,
   isRecord,
   isStringArray,
@@ -49,8 +50,6 @@ export function needsDoujinFeatures(type: string, downloads: unknown): boolean {
       downloads.length > 0)
   );
 }
-
-export { JOB_STATUSES, type JobStatus } from "./jobStatus.js";
 
 export function isJobType(value: unknown): value is JobType {
   return typeof value === "string" && JOB_TYPES.some((type) => type === value);
@@ -280,11 +279,12 @@ export function parseJobCommand(type: unknown, value: unknown): JobCommand {
   const raw = value;
   if (
     type === "check-watched-searches" &&
-    Object.keys(raw).some(
-      (key) =>
-        !["type", "context", "contextPendingSeriesIds"].includes(key) &&
-        !fieldsByType[type].includes(key)
-    )
+    !hasOnlyKeys(raw, [
+      "type",
+      "context",
+      "contextPendingSeriesIds",
+      ...fieldsByType[type],
+    ])
   )
     throw new Error("Unknown Following check field");
   const payload: Record<string, unknown> = {};

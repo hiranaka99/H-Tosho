@@ -3,23 +3,12 @@ import {
   type MetadataSnapshot,
   type RecordedValue,
 } from "./metadataHistory.js";
-import { isRecord, parseJson, readField } from "./guards.js";
+import { SYNC_FIELDS, type SyncField } from "./metadata.js";
+import { arrayOf, isOneOf, isRecord, parseJson, readField } from "./guards.js";
 
 /** Title requires complete accessible archive inventory. */
-export const RESTORABLE_METADATA_FIELDS = [
-  "title",
-  "summary",
-  "genres",
-  "tags",
-  "writers",
-  "artists",
-  "releaseDate",
-  "language",
-  "status",
-  "url",
-] as const;
-export type RestorableMetadataField =
-  (typeof RESTORABLE_METADATA_FIELDS)[number];
+export const RESTORABLE_METADATA_FIELDS = SYNC_FIELDS;
+export type RestorableMetadataField = SyncField;
 export type RestoreSnapshotSide = "before" | "after";
 export const RESTORE_FIELD_MAPPINGS = {
   title: { key: "name", lock: "nameLocked" },
@@ -37,10 +26,7 @@ export const RESTORE_FIELD_MAPPINGS = {
 export function isRestorableMetadataField(
   value: unknown
 ): value is RestorableMetadataField {
-  return (
-    typeof value === "string" &&
-    RESTORABLE_METADATA_FIELDS.some((field) => field === value)
-  );
+  return isOneOf(RESTORABLE_METADATA_FIELDS, value);
 }
 
 /** Compare list contents, not transient Kavita IDs or ordering; retain null/absence/text distinctions. */
@@ -300,10 +286,7 @@ export function parseExactRestoreValues(
 }
 
 /** A list of restorable metadata fields, such as a plan's native-lock fields. */
-export const isRestorableFieldList = (
-  value: unknown
-): value is RestorableMetadataField[] =>
-  Array.isArray(value) && value.every(isRestorableMetadataField);
+export const isRestorableFieldList = arrayOf(isRestorableMetadataField);
 
 /** Read a stored list of restorable fields; a malformed list throws. */
 export function parseRestorableFieldList(

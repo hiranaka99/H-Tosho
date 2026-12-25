@@ -35,11 +35,18 @@ import {
 } from "../lib/comicInfoRestore.js";
 
 import {
+  arrayOf,
   hasFields,
-  isOneOf,
+  isNullableString,
+  isNumber,
+  isString,
   isStringArray,
+  literal,
+  nullable,
+  objectOf,
   parseJson,
   readField,
+  type Guard,
 } from "../contracts/guards.js";
 
 export interface ApprovedArchiveRestore {
@@ -50,43 +57,34 @@ export interface ApprovedArchiveRestore {
   mode: "fields" | "document" | "title";
   fields: string[];
 }
-export function isArchiveSnapshot(value: unknown): value is ArchiveSnapshot {
-  return hasFields(value, {
-    xml: "string | null",
-    size: "number",
-    mtimeMs: "number",
-    hash: "string",
-    fileHash: "string",
-    contentHash: "string",
-    device: "number",
-    inode: "number",
-  });
-}
+export const isArchiveSnapshot: Guard<ArchiveSnapshot> = objectOf({
+  xml: isNullableString,
+  size: isNumber,
+  mtimeMs: isNumber,
+  hash: isString,
+  fileHash: isString,
+  contentHash: isString,
+  device: isNumber,
+  inode: isNumber,
+});
 
-function isApprovedArchiveRestore(
-  value: unknown
-): value is ApprovedArchiveRestore {
-  return (
-    hasFields(value, {
-      sourceId: "number | null",
-      target: "string",
-      desiredXml: "string | null",
-    }) &&
-    isArchiveSnapshot(readField(value, "expected")) &&
-    isOneOf(
-      ["fields", "document", "title"] as const,
-      readField(value, "mode")
-    ) &&
-    isStringArray(readField(value, "fields"))
-  );
-}
+const isApprovedArchiveRestores: Guard<ApprovedArchiveRestore[]> = arrayOf(
+  objectOf({
+    sourceId: nullable(isNumber),
+    target: isString,
+    expected: isArchiveSnapshot,
+    desiredXml: isNullableString,
+    mode: literal("fields", "document", "title"),
+    fields: isStringArray,
+  })
+);
 
 /** Read the archive restores a stored preview or plan approved; a malformed record throws. */
 export function parseApprovedArchiveRestores(
   json: string
 ): ApprovedArchiveRestore[] {
   const value = parseJson(json);
-  if (!Array.isArray(value) || !value.every(isApprovedArchiveRestore))
+  if (!isApprovedArchiveRestores(value))
     throw new Error("Approved archive restore evidence is malformed");
   return value;
 }
@@ -95,7 +93,7 @@ export function parseApprovedArchiveRestores(
  * The parts of a stored archive snapshot a restore reads. Older snapshots
  * predate the content identity, so `contentHash` may be missing.
  */
-function parseSavedArchive(json: string): {
+export function parseSavedArchive(json: string): {
   xml: string | null;
   contentHash?: string;
 } {

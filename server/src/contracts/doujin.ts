@@ -41,10 +41,7 @@ export const EHENTAI_SITES = ["e-hentai", "exhentai"] as const;
 export type EhentaiSite = (typeof EHENTAI_SITES)[number];
 
 export function isEhentaiSite(value: unknown): value is EhentaiSite {
-  return (
-    typeof value === "string" &&
-    (EHENTAI_SITES as readonly string[]).includes(value)
-  );
+  return isOneOf(EHENTAI_SITES, value);
 }
 
 const EHENTAI_HOSTS: Record<EhentaiSite, string> = {

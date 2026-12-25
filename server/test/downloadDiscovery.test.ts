@@ -25,7 +25,8 @@ const { queueDownloadedMatchDiscovery } =
 const { listMatchSuggestions, rejectMatchCandidate } =
   await import("../src/services/matchSuggestions.js");
 const { runJob } = await import("../src/jobs/executor.js");
-const { jobQueue, JobCancelled } = await import("../src/jobs/queue.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { JobCancelled } = await import("../src/jobs/lifecycle.js");
 const { DownloadQueue, downloadQueue } =
   await import("../src/downloader/engine.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");

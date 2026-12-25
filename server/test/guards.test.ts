@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   errnoCode,
   hasFields,
+  hasOnlyKeys,
   anyOf,
   arrayOf,
   isNumber,
@@ -21,7 +22,9 @@ import {
   isStringRecord,
   oneOf,
   parseJson,
+  parseJsonArray,
   parseJsonRecord,
+  pickValid,
   readField,
   rowOf,
   rowsOf,
@@ -231,4 +234,26 @@ test("a union accepts any of its members, and a map checks every value", () => {
     true,
     "inherited properties are ignored"
   );
+});
+
+test("picking keeps the fields that pass and leaves the others out", () => {
+  const shape = { name: isString, note: isNullableString, count: isNumber };
+  const picked = pickValid(
+    { count: "3", note: null, name: "a", extra: true },
+    shape
+  );
+  assert.deepEqual(picked, { name: "a", note: null });
+  assert.deepEqual(Object.keys(picked), ["name", "note"], "the shape's order");
+  assert.deepEqual(pickValid(null, shape), {});
+});
+
+test("stored text that is not a list reads as an empty one", () => {
+  assert.deepEqual(parseJsonArray('["a", 1]'), ["a", 1]);
+  for (const text of ['{"a":1}', "null", "[", "", null, undefined])
+    assert.deepEqual(parseJsonArray(text), []);
+});
+
+test("a key outside the list is noticed", () => {
+  assert.equal(hasOnlyKeys({ a: 1 }, ["a", "b"]), true);
+  assert.equal(hasOnlyKeys({ a: 1, c: undefined }, ["a", "b"]), false);
 });

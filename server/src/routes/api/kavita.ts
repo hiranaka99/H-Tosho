@@ -10,7 +10,7 @@ import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.
 import { Hono, type Context } from "hono";
 import { inArray } from "drizzle-orm";
 import { libraryMutations } from "../../lib/mutations.js";
-import { isRecord } from "../../contracts/guards.js";
+import { parseJsonRecord } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { downloadQueue } from "../../downloader/engine.js";
@@ -24,9 +24,9 @@ import { KavitaClient } from "../../kavita/client.js";
 import {
   getKavitaConnection,
   onSettingChange,
+  parseKavitaConnection,
   rememberKavitaInstallId,
   setKavitaConnection,
-  type KavitaConnection,
   currentConnectionKey,
 } from "../../services/settings.js";
 import {
@@ -300,30 +300,8 @@ api.post("/kavita/connection/restore", (c) => {
   const stored = readStoredValue(KAVITA_PREVIOUS_KEY);
   if (!stored)
     return c.json({ error: "No previous connection to restore." }, 409);
-  let snapshot: KavitaConnection | null = null;
-  let recordsMoved = false;
-  try {
-    const parsed: unknown = JSON.parse(stored);
-    if (
-      isRecord(parsed) &&
-      typeof parsed.baseUrl === "string" &&
-      parsed.baseUrl &&
-      typeof parsed.apiKey === "string" &&
-      parsed.apiKey
-    ) {
-      snapshot = {
-        baseUrl: parsed.baseUrl,
-        apiKey: parsed.apiKey,
-        ...(typeof parsed.installId === "string"
-          ? { installId: parsed.installId }
-          : {}),
-      };
-      recordsMoved = parsed.recordsMoved === true;
-    }
-  } catch {
-    /* handled below */
-  }
-  if (!snapshot) {
+  const snapshot = parseKavitaConnection(stored);
+  if (!snapshot.baseUrl || !snapshot.apiKey) {
     deleteStoredValue(KAVITA_PREVIOUS_KEY);
     return c.json(
       {
@@ -339,7 +317,7 @@ api.post("/kavita/connection/restore", (c) => {
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
   deleteStoredValue(KAVITA_PREVIOUS_KEY);
   // Undo what the save did: records it moved come back, others were left there.
-  setKavitaConnection(snapshot, recordsMoved);
+  setKavitaConnection(snapshot, parseJsonRecord(stored)?.recordsMoved === true);
   return c.json<RestoreConnectionReply>({
     restored: true,
     baseUrl: snapshot.baseUrl,

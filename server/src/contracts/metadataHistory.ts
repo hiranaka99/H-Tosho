@@ -1,12 +1,17 @@
 import type { RestoreFieldAvailability } from "./metadataRestore.js";
 import {
   isBoolean,
-  isString,
   isNullableString,
-  isRecord,
+  isNumber,
+  isString,
   isStringArray,
+  maybe,
+  objectOf,
+  optional,
   parseJson,
   readField,
+  recordOf,
+  type Guard,
 } from "./guards.js";
 
 export interface RecordedValue {
@@ -33,16 +38,10 @@ export interface MetadataSnapshot {
   };
   fields: Record<string, RecordedValue>;
 }
-const absentOr = (value: unknown, check: (item: unknown) => boolean) =>
-  value === undefined || check(value);
-
-export function isRecordedValue(value: unknown): value is RecordedValue {
-  return (
-    isRecord(value) &&
-    typeof value.present === "boolean" &&
-    absentOr(value.nativeLocked, isBoolean)
-  );
-}
+export const isRecordedValue: Guard<RecordedValue> = objectOf({
+  present: isBoolean,
+  nativeLocked: optional(isBoolean),
+});
 
 /** Whether `source` has `key`, its value, and its native lock when it reports one. */
 export function recordedCell(
@@ -59,27 +58,26 @@ export function recordedCell(
 }
 
 /** A metadata snapshot as this app records it in history and restore plans. */
-export function isMetadataSnapshot(value: unknown): value is MetadataSnapshot {
-  if (!isRecord(value) || !isRecord(value.series) || !isRecord(value.fields))
-    return false;
-  const { series, titleContext } = value;
-  return (
-    typeof series.id === "number" &&
-    typeof series.libraryId === "number" &&
-    isNullableString(series.name) &&
-    absentOr(series.folderPath, isNullableString) &&
-    absentOr(value.installationId, (id) => typeof id === "string") &&
-    (titleContext === undefined ||
-      (isRecord(titleContext) &&
-        absentOr(titleContext.sortName, isNullableString) &&
-        absentOr(titleContext.sortNameLocked, isBoolean) &&
-        absentOr(titleContext.localizedName, isNullableString) &&
-        absentOr(titleContext.localizedNameLocked, isBoolean) &&
-        absentOr(titleContext.coverFingerprint, isString) &&
-        absentOr(titleContext.coverImageLocked, isBoolean))) &&
-    Object.values(value.fields).every(isRecordedValue)
-  );
-}
+export const isMetadataSnapshot: Guard<MetadataSnapshot> = objectOf({
+  series: objectOf({
+    id: isNumber,
+    libraryId: isNumber,
+    name: isNullableString,
+    folderPath: maybe(isString),
+  }),
+  installationId: optional(isString),
+  titleContext: optional(
+    objectOf({
+      sortName: maybe(isString),
+      sortNameLocked: optional(isBoolean),
+      localizedName: maybe(isString),
+      localizedNameLocked: optional(isBoolean),
+      coverFingerprint: optional(isString),
+      coverImageLocked: optional(isBoolean),
+    })
+  ),
+  fields: recordOf(isRecordedValue),
+});
 
 /** Read a stored snapshot. These rows are written only by this app, so a malformed one throws. */
 export function parseMetadataSnapshot(json: string): MetadataSnapshot {

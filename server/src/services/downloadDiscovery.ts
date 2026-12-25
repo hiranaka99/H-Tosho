@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { DownloadDiscoveryCommand } from "../contracts/jobs.js";
-import { jobQueue, JobCancelled, type Job, type LogFn } from "../jobs/queue.js";
+import { jobQueue, type Job, type LogFn } from "../jobs/queue.js";
+import { JobCancelled } from "../jobs/lifecycle.js";
 import {
   rememberLibraries,
   rememberTargets,

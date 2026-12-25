@@ -1,9 +1,12 @@
 import {
   hasFields,
-  isOneOf,
+  isNumber,
   isRecord,
+  isString,
   isStringArray,
+  literal,
   parseJson,
+  pickValid,
   readField,
 } from "../contracts/guards.js";
 import {
@@ -15,15 +18,6 @@ import {
   PUBLICATION_STATUSES,
 } from "../contracts/providerResults.js";
 import type { SeriesMetadata, VolumeCover } from "./types.js";
-
-const optionalText = (value: unknown, key: string) => {
-  const field = readField(value, key);
-  return typeof field === "string" ? { [key]: field } : {};
-};
-const list = (value: unknown, key: string): string[] => {
-  const field = readField(value, key);
-  return isStringArray(field) ? field : [];
-};
 
 function volumeCovers(value: unknown): VolumeCover[] | undefined {
   const field = readField(value, "volumeCovers");
@@ -48,41 +42,39 @@ export function parseStoredSeriesMetadata(
 ): SeriesMetadata | null {
   const value = parseJson(json);
   if (!isRecord(value)) return null;
-  const providerId = readField(value, "providerId");
-  if (requireProvider && typeof providerId !== "string") return null;
-  const seriesId = readField(value, "providerSeriesId");
-  const title = readField(value, "title");
-  const type = readField(value, "type");
-  const titleOptions = readField(value, "titleOptions");
-  const titlesByLanguage = readField(value, "titlesByLanguage");
-  const appliedTitleFrom = readField(value, "appliedTitleFrom");
-  const year = readField(value, "year");
-  const status = readField(value, "status");
+  if (requireProvider && typeof value.providerId !== "string") return null;
+  const seriesId = value.providerSeriesId;
   const covers = volumeCovers(value);
   return {
-    providerId: typeof providerId === "string" ? providerId : "",
+    providerId: "",
     providerSeriesId:
       typeof seriesId === "string" || typeof seriesId === "number"
         ? String(seriesId)
         : "",
-    title: typeof title === "string" ? title : "",
-    ...(isOneOf(MEDIA_TYPES, type) ? { type } : {}),
-    ...(isStringArray(titleOptions) ? { titleOptions } : {}),
-    ...(isLanguageTitles(titlesByLanguage) ? { titlesByLanguage } : {}),
-    ...(isOneOf([...TITLE_LANGUAGES, "picked"], appliedTitleFrom)
-      ? { appliedTitleFrom }
-      : {}),
-    ...(typeof year === "number" ? { year } : {}),
-    ...optionalText(value, "releaseDate"),
-    ...optionalText(value, "summary"),
-    ...optionalText(value, "coverUrl"),
-    genres: list(value, "genres"),
-    tags: list(value, "tags"),
-    writers: list(value, "writers"),
-    artists: list(value, "artists"),
-    ...optionalText(value, "language"),
-    ...(isOneOf(PUBLICATION_STATUSES, status) ? { status } : {}),
-    ...optionalText(value, "url"),
+    title: "",
+    genres: [],
+    tags: [],
+    writers: [],
+    artists: [],
+    ...pickValid(value, {
+      providerId: isString,
+      title: isString,
+      type: literal(...MEDIA_TYPES),
+      titleOptions: isStringArray,
+      titlesByLanguage: isLanguageTitles,
+      appliedTitleFrom: literal(...TITLE_LANGUAGES, "picked"),
+      year: isNumber,
+      releaseDate: isString,
+      summary: isString,
+      coverUrl: isString,
+      genres: isStringArray,
+      tags: isStringArray,
+      writers: isStringArray,
+      artists: isStringArray,
+      language: isString,
+      status: literal(...PUBLICATION_STATUSES),
+      url: isString,
+    }),
     ...(covers ? { volumeCovers: covers } : {}),
   };
 }

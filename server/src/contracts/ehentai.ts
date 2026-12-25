@@ -82,14 +82,16 @@ export function parseEhentaiSession(input: unknown): {
 /** Classified access evidence for one family site. `testedAt` is when the
  *  evidence was last established — it is a timestamped hint, not permanent
  *  authorization. */
-export type EhentaiAccessState =
-  | "untested" // no successful check recorded yet
-  | "verified" // last check confirmed usable access
-  | "denied" // upstream refused access (invalid session, no ExHentai right, or denial page)
-  | "content-warning" // age/content gate; needs the user's own confirmation upstream
-  | "quota-limited" // image/gallery quota exhausted (HTTP 509 class)
-  | "unavailable" // upstream unreachable or unexpected response
-  | "rate-limited"; // paced out; retry later
+const EHENTAI_ACCESS_STATES = [
+  "untested", // no successful check recorded yet
+  "verified", // last check confirmed usable access
+  "denied", // upstream refused access (invalid session, no ExHentai right, or denial page)
+  "content-warning", // age/content gate; needs the user's own confirmation upstream
+  "quota-limited", // image/gallery quota exhausted (HTTP 509 class)
+  "unavailable", // upstream unreachable or unexpected response
+  "rate-limited", // paced out; retry later
+] as const;
+export type EhentaiAccessState = (typeof EHENTAI_ACCESS_STATES)[number];
 
 export interface EhentaiSiteAccess {
   state: EhentaiAccessState;
@@ -97,16 +99,6 @@ export interface EhentaiSiteAccess {
   /** Sanitized, user-facing guidance. Never upstream bodies or headers. */
   message?: string;
 }
-
-export const EHENTAI_ACCESS_STATES: EhentaiAccessState[] = [
-  "untested",
-  "verified",
-  "denied",
-  "content-warning",
-  "quota-limited",
-  "unavailable",
-  "rate-limited",
-];
 
 export function isEhentaiAccessState(
   value: unknown

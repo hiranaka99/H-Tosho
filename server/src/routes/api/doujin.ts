@@ -34,19 +34,12 @@ import {
 import { errMsg } from "../../lib/errors.js";
 import { upstreamFailure } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
-import { isStringArray } from "../../contracts/guards.js";
+import { isNonNegativeInteger, isStringArray } from "../../contracts/guards.js";
 export const api = new Hono();
 
 /** Search a doujinshi source by keyword/tag/artist/id-or-url. */
 api.post("/doujin/search", async (c) => {
-  const body = await c.req.json<{
-    source: string;
-    query: string;
-    sort?: unknown;
-    offset?: number;
-    limit?: number;
-    deferDetails?: boolean;
-  } | null>();
+  const body = await readJsonObject(c);
   if (
     !body ||
     typeof body.source !== "string" ||
@@ -63,9 +56,8 @@ api.post("/doujin/search", async (c) => {
   const sort = offeredSort(provider.id, body.sort);
   const { offset = 0, limit = 25 } = body;
   if (
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    !Number.isSafeInteger(limit) ||
+    !isNonNegativeInteger(offset) ||
+    !isNonNegativeInteger(limit) ||
     limit < 1 ||
     limit > 100
   ) {
@@ -294,11 +286,7 @@ api.post("/doujin/search/unified", async (c) => {
 
 /** Autocomplete tag/artist suggestions for a doujinshi source search box. */
 api.post("/doujin/suggestions", async (c) => {
-  const body = await c.req.json<{
-    source: string;
-    query: string;
-    context?: string;
-  } | null>();
+  const body = await readJsonObject(c);
   if (
     !body ||
     typeof body.source !== "string" ||

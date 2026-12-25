@@ -25,7 +25,8 @@ const {
 const { setWatchedSearchIntervalMinutes, setNotificationSettings } =
   await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { JobCancelled, jobQueue } = await import("../src/jobs/queue.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { JobCancelled } = await import("../src/jobs/lifecycle.js");
 const { api } = await import("../src/routes/api/watched.js");
 const seenRows = (searchId: number) =>
   getDb()

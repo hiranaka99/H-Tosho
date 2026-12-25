@@ -38,6 +38,7 @@ import {
 import { intParam } from "./helpers.js";
 import {
   hasFields,
+  hasOnlyKeys,
   isNonNegativeInteger,
   isOneOf,
   isPositiveId,
@@ -90,7 +91,7 @@ api.post("/watched-searches/suggestions/follow", async (c) => {
   const body = await readJsonObject(c);
   if (
     !body ||
-    Object.keys(body).some((key) => !["artist", "source"].includes(key)) ||
+    !hasOnlyKeys(body, ["artist", "source"]) ||
     typeof body.artist !== "string" ||
     !isDoujinSource(body.source)
   )
@@ -105,7 +106,7 @@ api.post("/watched-searches/suggestions/dismiss", async (c) => {
   const body = await readJsonObject(c);
   if (
     !body ||
-    Object.keys(body).some((key) => !["artist", "dismissed"].includes(key)) ||
+    !hasOnlyKeys(body, ["artist", "dismissed"]) ||
     typeof body.artist !== "string" ||
     typeof body.dismissed !== "boolean"
   )
@@ -178,10 +179,7 @@ api.post("/watched-searches/review", async (c) => {
 
 api.post("/watched-searches", async (c) => {
   const body = await readJsonObject(c);
-  if (
-    !body ||
-    Object.keys(body).some((key) => !["source", "query"].includes(key))
-  )
+  if (!body || !hasOnlyKeys(body, ["source", "query"]))
     return c.json({ error: "Provide source and query." }, 400);
   const { source } = body;
   if (!isDoujinSource(source))

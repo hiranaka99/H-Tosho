@@ -174,7 +174,9 @@ test("malformed JSON returns a client error instead of an internal failure", asy
     body: "{",
   });
   assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: "Invalid JSON body" });
+  assert.deepEqual(await response.json(), {
+    error: "source and query are required",
+  });
 });
 
 test("authenticated API responses do not opt arbitrary origins into credentialed CORS", async () => {

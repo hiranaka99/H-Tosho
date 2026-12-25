@@ -225,15 +225,8 @@ export function loadSavedSignalMetadata(
 
 /** A saved JSON list of names, or `undefined` when it is not one. */
 function parseStrings(json: string): string[] | undefined {
-  try {
-    const value: unknown = JSON.parse(json);
-    return Array.isArray(value) &&
-      value.every((item) => typeof item === "string")
-      ? value
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  const value = parseJson(json);
+  return isStringArray(value) ? value : undefined;
 }
 
 /**

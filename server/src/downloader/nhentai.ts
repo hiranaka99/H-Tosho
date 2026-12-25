@@ -36,12 +36,16 @@ import { awaitWithSignal } from "../lib/abort.js";
 import { boundedSet, deleteOldest } from "../lib/collections.js";
 import { createSlots } from "../lib/slots.js";
 import {
+  arrayOf,
   hasFields,
   isNonNegativeInteger,
   isNullableString,
+  isNumber,
   isPositiveId,
   isRecord,
+  isString,
   isStringArray,
+  pickValid,
   readField,
 } from "../contracts/guards.js";
 
@@ -851,24 +855,20 @@ type ArtistRow = ApiGalleryListItem & { tag_ids: number[] };
 // nHentai responses are external data: each field is kept only when it has the
 // documented type, so a changed or broken response cannot pass as a valid one.
 
-const isNumberList = (value: unknown): value is number[] =>
-  Array.isArray(value) && value.every((item) => typeof item === "number");
 const isMediaId = (value: unknown): value is string | number =>
   typeof value === "string" || typeof value === "number";
 
 function parseTag(value: unknown): ApiTag | null {
   if (!hasFields(value, { type: "string", name: "string" })) return null;
-  const id = readField(value, "id");
-  const slug = readField(value, "slug");
-  const url = readField(value, "url");
-  const count = readField(value, "count");
   return {
     type: value.type,
     name: value.name,
-    ...(typeof id === "number" ? { id } : {}),
-    ...(typeof slug === "string" ? { slug } : {}),
-    ...(typeof url === "string" ? { url } : {}),
-    ...(typeof count === "number" ? { count } : {}),
+    ...pickValid(value, {
+      id: isNumber,
+      slug: isString,
+      url: isString,
+      count: isNumber,
+    }),
   };
 }
 
@@ -890,24 +890,16 @@ function parseTagSearch(value: unknown, limit: number): TagSearchAnswer | null {
 
 function parseListItem(value: unknown): ApiGalleryListItem | null {
   if (!isRecord(value) || typeof value.id !== "number") return null;
-  const {
-    media_id: mediaId,
-    english_title: englishTitle,
-    japanese_title: japaneseTitle,
-    thumbnail,
-    num_pages: numPages,
-    tag_ids: tagIds,
-  } = value;
   return {
     id: value.id,
-    ...(isMediaId(mediaId) ? { media_id: mediaId } : {}),
-    ...(isNullableString(englishTitle) ? { english_title: englishTitle } : {}),
-    ...(isNullableString(japaneseTitle)
-      ? { japanese_title: japaneseTitle }
-      : {}),
-    ...(isNullableString(thumbnail) ? { thumbnail } : {}),
-    ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
-    ...(isNumberList(tagIds) ? { tag_ids: tagIds } : {}),
+    ...pickValid(value, {
+      media_id: isMediaId,
+      english_title: isNullableString,
+      japanese_title: isNullableString,
+      thumbnail: isNullableString,
+      num_pages: isNumber,
+      tag_ids: arrayOf(isNumber),
+    }),
   };
 }
 
@@ -952,19 +944,7 @@ function parsePage(value: unknown): ApiPage | null {
 /** A gallery's detail, keeping only the fields that have their documented types. */
 function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
   if (!isRecord(value)) return null;
-  const {
-    media_id: mediaId,
-    title,
-    cover,
-    thumbnail,
-    num_pages: numPages,
-    tags,
-    pages,
-    upload_date: uploadDate,
-  } = value;
-  const english = readField(title, "english");
-  const japanese = readField(title, "japanese");
-  const pretty = readField(title, "pretty");
+  const { title, cover, thumbnail, tags, pages } = value;
   const parsedTags = parseTagList(tags);
   const pageList = Array.isArray(pages)
     ? (pages as unknown[]).map(parsePage)
@@ -972,26 +952,28 @@ function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
   // A page entry that is not an object would leave a hole in the page count.
   if (pageList?.includes(null)) return null;
   return {
-    ...(isMediaId(mediaId) ? { media_id: mediaId } : {}),
+    ...pickValid(value, {
+      media_id: isMediaId,
+      num_pages: isNumber,
+      upload_date: isNumber,
+    }),
     ...(isRecord(title)
       ? {
-          title: {
-            ...(isNullableString(english) ? { english } : {}),
-            ...(isNullableString(japanese) ? { japanese } : {}),
-            ...(isNullableString(pretty) ? { pretty } : {}),
-          },
+          title: pickValid(title, {
+            english: isNullableString,
+            japanese: isNullableString,
+            pretty: isNullableString,
+          }),
         }
       : {}),
     ...(cover !== undefined ? { cover: parseImageRef(cover) } : {}),
     ...(thumbnail !== undefined ? { thumbnail: parseImageRef(thumbnail) } : {}),
-    ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
     ...(parsedTags ? { tags: parsedTags } : {}),
     ...(pageList
       ? {
           pages: pageList.filter((page): page is ApiPage => page !== null),
         }
       : {}),
-    ...(typeof uploadDate === "number" ? { upload_date: uploadDate } : {}),
   };
 }
 
