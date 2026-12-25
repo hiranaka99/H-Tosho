@@ -139,14 +139,7 @@ test("search returns proxied covers for declared hosts and leaves others untouch
         coverUrl: PUBLIC[`${g.source}:${g.galleryId}`],
       }))
     );
-    assert.deepEqual(covers(await readJson(response)), expected);
-    const paged = await post("/doujin/search", {
-      source,
-      query: "x",
-      offset: 0,
-      limit: 10,
-    });
-    assert.deepEqual(covers((await readJson(paged)).items), expected);
+    assert.deepEqual(covers((await readJson(response)).items), expected);
   }
 });
 
@@ -299,11 +292,6 @@ test("Following returns proxied covers on watches, the feed and recently added, 
 
   const feed = await readJson(await api.request("/watched-searches/feed"));
   assert.deepEqual(covers(feed.items), {
-    "hitomi:101": proxied(HITOMI_COVER),
-    "nhentai:202": NHENTAI_COVER,
-  });
-  const recent = await readJson(await api.request("/watched-searches/new"));
-  assert.deepEqual(covers(recent), {
     "hitomi:101": proxied(HITOMI_COVER),
     "nhentai:202": NHENTAI_COVER,
   });

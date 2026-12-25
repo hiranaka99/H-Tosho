@@ -50,10 +50,6 @@ function recordingProvider(id: "hitomi" | "nhentai") {
   const received: Array<DoujinSort | undefined> = [];
   const provider = {
     ...originals[id],
-    async search(_query: string, _limit?: number, sort?: DoujinSort) {
-      received.push(sort);
-      return [];
-    },
     async searchPage(
       _query: string,
       _offset: number,
@@ -68,7 +64,7 @@ function recordingProvider(id: "hitomi" | "nhentai") {
   return received;
 }
 
-async function search(source: string, sort: unknown, paged = false) {
+async function search(source: string, sort: unknown) {
   const response = await api.request("/doujin/search", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -76,7 +72,6 @@ async function search(source: string, sort: unknown, paged = false) {
       source,
       query: "sample",
       sort,
-      ...(paged ? { offset: 0, limit: 25 } : {}),
     }),
   });
   assert.equal(response.status, 200, `${source} ${String(sort)}`);
@@ -85,24 +80,12 @@ async function search(source: string, sort: unknown, paged = false) {
 test("a search passes every advertised sort through to the provider", async () => {
   const hitomi = recordingProvider("hitomi");
   const nhentai = recordingProvider("nhentai");
-  for (const paged of [false, true]) {
-    await search("hitomi", "popular-month", paged);
-    await search("hitomi", "date-published", paged);
-    await search("nhentai", "popular-month", paged);
-    await search("nhentai", "popular", paged);
-  }
-  assert.deepEqual(hitomi, [
-    "popular-month",
-    "date-published",
-    "popular-month",
-    "date-published",
-  ]);
-  assert.deepEqual(nhentai, [
-    "popular-month",
-    "popular",
-    "popular-month",
-    "popular",
-  ]);
+  await search("hitomi", "popular-month");
+  await search("hitomi", "date-published");
+  await search("nhentai", "popular-month");
+  await search("nhentai", "popular");
+  assert.deepEqual(hitomi, ["popular-month", "date-published"]);
+  assert.deepEqual(nhentai, ["popular-month", "popular"]);
 });
 
 test("a sort the provider does not offer falls back to the default without an error", async () => {
@@ -112,9 +95,9 @@ test("a sort the provider does not offer falls back to the default without an er
   // nHentai has no publication-date or random order.
   await search("hitomi", "popular");
   await search("hitomi", "bogus");
-  await search("hitomi", 7, true);
+  await search("hitomi", 7);
   await search("nhentai", "date-published");
-  await search("nhentai", "random", true);
+  await search("nhentai", "random");
   assert.deepEqual(hitomi, ["default", "default", "default"]);
   assert.deepEqual(nhentai, ["default", "default"]);
 });

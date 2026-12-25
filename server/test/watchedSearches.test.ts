@@ -38,9 +38,8 @@ const {
 } = await import("../src/services/watchedSearches.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const {
-  listNewGalleries,
+  listGalleryPage,
   removeWatchedSearch,
-  backfillNewGalleries,
   listGalleryFeed,
   setGalleriesReviewed,
 } = await import("../src/services/watchedSearches.js");
@@ -70,6 +69,7 @@ doujinProviders.hitomi = {
   async getGallery() {
     throw new Error("not used");
   },
+  searchPage: async () => ({ items: [], total: 0 }),
   async search() {
     return searchResults as never;
   },
@@ -236,10 +236,14 @@ describe("recently added feed", () => {
   const FEED_QUERY = "artist:feedtest";
   /** Feed rows for this describe's watch only — earlier tests leave their own rows behind. */
   const myFeed = (limit = 500) =>
-    listNewGalleries(limit).filter((g) => g.query === FEED_QUERY);
+    listGalleryPage({ limit: limit }).items.filter(
+      (g) => g.query === FEED_QUERY
+    );
 
   it("keeps legacy feed entries readable after adding the page-count column", () => {
-    const old = listNewGalleries(500).find((g) => g.galleryId === "old-find");
+    const old = listGalleryPage({ limit: 500 }).items.find(
+      (g) => g.galleryId === "old-find"
+    );
     assert.ok(old);
     assert.equal(old.title, "Old Find");
     assert.equal(old.pageCount, undefined);
@@ -355,7 +359,7 @@ describe("recently added feed", () => {
       "expected one row per discovering watch"
     );
 
-    const feed = listNewGalleries(500);
+    const feed = listGalleryPage({ limit: 500 }).items;
     assert.equal(
       feed.filter((g) => g.galleryId === "f-4").length,
       1,
@@ -363,7 +367,7 @@ describe("recently added feed", () => {
     );
     assert.equal(feed[0].galleryId, "f-4", "newest find comes first");
     assert.deepEqual(
-      listNewGalleries(1).map((g) => g.galleryId),
+      listGalleryPage({ limit: 1 }).items.map((g) => g.galleryId),
       ["f-4"],
       "limit caps the feed"
     );
@@ -376,52 +380,6 @@ describe("recently added feed", () => {
       .where(eq(schema.watchedSearchNew.searchId, watchB.id))
       .get();
     assert.ok((rowsForB?.n ?? 0) > 0, "Stopping a watch preserves history");
-  });
-
-  it("backfills lastResults written by older builds into the feed exactly once", async () => {
-    const watch = addWatchedSearch("hitomi", "artist:legacy-backfill");
-    // Simulate a pre-feature build: the "N new" list is persisted, but no
-    // watched_search_new rows exist for it.
-    getDb()
-      .update(schema.watchedSearches)
-      .set({
-        lastCheckedAt: "2026-08-30T09:00:00.000Z",
-        lastResultCount: 1,
-        lastResultsJson: JSON.stringify([
-          {
-            galleryId: "legacy-7",
-            title: "Legacy Seven",
-            url: "https://hitomi.la/g/7",
-            pageCount: 18,
-          },
-        ]),
-      })
-      .where(eq(schema.watchedSearches.id, watch.id))
-      .run();
-
-    const inserted = backfillNewGalleries();
-    assert.ok(inserted >= 1, "expected the legacy find to be replayed");
-    const feed = listNewGalleries(500).filter(
-      (g) => g.query === "artist:legacy-backfill"
-    );
-    assert.equal(feed.length, 1);
-    assert.equal(feed[0].galleryId, "legacy-7");
-    assert.equal(feed[0].title, "Legacy Seven");
-    assert.equal(feed[0].pageCount, 18);
-    assert.equal(
-      feed[0].foundAt,
-      "2026-08-30T09:00:00.000Z",
-      "backfilled rows keep the reporting check's timestamp"
-    );
-
-    // Re-running (every startup) is a no-op — the unique index dedupes.
-    backfillNewGalleries();
-    const count = getDb()
-      .select({ n: sql<number>`count(*)` })
-      .from(schema.watchedSearchNew)
-      .where(eq(schema.watchedSearchNew.galleryId, "legacy-7"))
-      .get();
-    assert.equal(count?.n ?? 0, 1);
   });
 });
 
@@ -568,7 +526,9 @@ describe("stale upload suppression (provider index hiccup)", () => {
     );
 
     // The Recently added feed gets no rows for the stale galleries.
-    const feed = listNewGalleries(500).filter((g) => g.query === STALE_QUERY);
+    const feed = listGalleryPage({ limit: 500 }).items.filter(
+      (g) => g.query === STALE_QUERY
+    );
     assert.deepEqual(
       feed.map((g) => g.galleryId),
       ["s-fresh"]
@@ -616,8 +576,8 @@ describe("stale upload suppression (provider index hiccup)", () => {
       ["s-fresh"]
     );
     assert.deepEqual(
-      listNewGalleries(500)
-        .filter((g) => g.query === STALE_QUERY)
+      listGalleryPage({ limit: 500 })
+        .items.filter((g) => g.query === STALE_QUERY)
         .map((g) => g.galleryId),
       ["s-fresh"]
     );
@@ -675,8 +635,8 @@ describe("stale upload suppression (provider index hiccup)", () => {
       searchResults.map((r) => r.galleryId)
     );
     assert.deepEqual(
-      listNewGalleries(500)
-        .filter((g) => g.query === query)
+      listGalleryPage({ limit: 500 })
+        .items.filter((g) => g.query === query)
         .map((g) => g.galleryId)
         .toSorted(),
       searchResults.map((r) => r.galleryId).toSorted()
@@ -687,7 +647,7 @@ describe("stale upload suppression (provider index hiccup)", () => {
 
 describe("watched inbox and history", () => {
   it("upgrades old discoveries with empty metadata and an unreviewed state", () => {
-    const old = listNewGalleries(1000).find(
+    const old = listGalleryPage({ limit: 1000 }).items.find(
       (item) => item.galleryId === "old-find"
     )!;
     assert.deepEqual(old.artists, []);
@@ -1150,7 +1110,7 @@ it("History and Recently added stream distinct galleries in index order and Inbo
       .galleryId,
     "oldest"
   );
-  assert.deepEqual(listNewGalleries(2), first.items);
+  assert.deepEqual(listGalleryPage({ limit: 2 }).items, first.items);
 
   const sqlite = new Database(
     path.join(process.env.HTOSHO_DATA_DIR!, "htosho.db"),
@@ -1187,7 +1147,7 @@ it("History and Recently added stream distinct galleries in index order and Inbo
   // The totals and watch choices are already warm. A page only needs winners.
   for (const read of [
     () => listGalleryFeed({ view: "history", limit: 2 }),
-    () => listNewGalleries(2),
+    () => listGalleryPage({ limit: 2 }).items,
   ]) {
     const steps = plan(read);
     assert.match(steps, /idx_watched_search_new_history/);

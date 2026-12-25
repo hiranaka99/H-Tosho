@@ -25,7 +25,7 @@ function insertTask(status: string, extra: { resultJson?: string } = {}) {
     getDb()
       .insert(schema.jobs)
       .values({
-        type: "match-library",
+        type: "match-unmatched",
         payloadJson: JSON.stringify({ libraryId: 1 }),
         status,
         ...extra,
@@ -120,7 +120,7 @@ test("retrying and clearing failed Tasks invalidate the Task list", async () => 
 test("enqueueing and cancelling a queued Task invalidate the Task list", async () => {
   let id = 0;
   await assertInvalidates("enqueue", () => {
-    id = jobQueue.enqueue("match-library", { libraryId: 3 });
+    id = jobQueue.enqueue("match-unmatched", { libraryId: 3 });
   });
   await assertInvalidates("cancel", () => send("POST", `/jobs/${id}/cancel`));
 });
@@ -158,7 +158,7 @@ test("progress and Settle of a running Task invalidate the Task list", async () 
     await gate.promise;
     return { ok: true };
   });
-  const id = jobQueue.enqueue("match-library", { libraryId: 9 });
+  const id = jobQueue.enqueue("match-unmatched", { libraryId: 9 });
   await running.promise;
   await assertInvalidates("progress", () => jobQueue.setProgress(id, 1, 4));
   await assertInvalidates("Settle", async () => {

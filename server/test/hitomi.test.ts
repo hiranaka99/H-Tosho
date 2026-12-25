@@ -425,7 +425,7 @@ test("a search result states the typical size of its pages from the details it a
     page(400, 300),
     page(),
   ];
-  const { items } = await hitomiProvider.searchPage!("cat", 0, 1);
+  const { items } = await hitomiProvider.searchPage("cat", 0, 1);
   assert.deepEqual(items[0].pageSize, { width: 1280, height: 1810 });
   // Each gallery's details are read once, as any search does.
   const details = fetchedUrls.filter((url) => url.includes("/galleries/"));
@@ -437,7 +437,7 @@ test("a search result states no page size when Hitomi states none", async () => 
     { name: "1.jpg", hash: "ab".repeat(32), haswebp: 1 },
     { name: "2.jpg", hash: "ab".repeat(32), haswebp: 1, width: 0, height: 0 },
   ];
-  const { items } = await hitomiProvider.searchPage!("cat", 0, 1);
+  const { items } = await hitomiProvider.searchPage("cat", 0, 1);
   assert.ok(!("pageSize" in items[0]));
 });
 
@@ -510,14 +510,14 @@ for (const input of [
       results.map((item) => item.galleryId),
       ["101"]
     );
-    const page = await hitomiProvider.searchPage!(input, 0, 25);
+    const page = await hitomiProvider.searchPage(input, 0, 25);
     assert.equal(page.total, 1);
     assert.deepEqual(
       page.items.map((item) => item.galleryId),
       ["101"]
     );
     assert.deepEqual(
-      (await hitomiProvider.searchPage!(input, 25, 25)).items,
+      (await hitomiProvider.searchPage(input, 25, 25)).items,
       []
     );
     assert.ok(
@@ -833,7 +833,7 @@ test("a search page gives every title, tag and name on request, beyond the short
     groups: [{ group: "night press" }],
   });
   const query = "artist:sample_group blue_sky";
-  const { items } = await hitomiProvider.searchPage!(query, 0, 25, "default", {
+  const { items } = await hitomiProvider.searchPage(query, 0, 25, "default", {
     searchText: true,
   });
   assert.equal(items[0].tags.length, 24, "the card's own tags stay short");
@@ -847,7 +847,7 @@ test("a search page gives every title, tag and name on request, beyond the short
     "night press",
   ]);
 
-  const plain = await hitomiProvider.searchPage!(query, 0, 25);
+  const plain = await hitomiProvider.searchPage(query, 0, 25);
   assert.equal(plain.items[0].searchText, undefined);
 });
 
@@ -950,8 +950,8 @@ test("ranking indexes and the keyword index version are reused for 3 minutes and
 });
 
 test("search pages count and skip image sets before slicing the ranking", async () => {
-  const first = await hitomiProvider.searchPage!("cat", 0, 3);
-  const second = await hitomiProvider.searchPage!("cat", 3, 3);
+  const first = await hitomiProvider.searchPage("cat", 0, 3);
+  const second = await hitomiProvider.searchPage("cat", 3, 3);
   assert.equal(first.total, 6);
   assert.equal(second.total, 6);
   assert.deepEqual(
@@ -968,11 +968,7 @@ test("search pages count and skip image sets before slicing the ranking", async 
 });
 
 test("search pages can browse beyond 1000 matches and hydrate only the requested page", async () => {
-  const result = await hitomiProvider.searchPage!(
-    "many language:all",
-    1100,
-    25
-  );
+  const result = await hitomiProvider.searchPage("many language:all", 1100, 25);
   const expected = MANY_IDS.filter((id) => id !== 40_026).slice(1100, 1125);
   assert.equal(result.total, 1300);
   assert.deepEqual(
@@ -987,15 +983,15 @@ test("search pages can browse beyond 1000 matches and hydrate only the requested
 
 test("paged totals retain configured bans and out-of-range pages stay empty", async () => {
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, hitomiBannedTags: ["loli"] });
-  const result = await hitomiProvider.searchPage!("cat", 99, 25);
+  const result = await hitomiProvider.searchPage("cat", 99, 25);
   assert.equal(result.total, 4);
   assert.deepEqual(result.items, []);
 });
 
 test("random search pages share one ranking snapshot without duplicates or gaps", async () => {
-  const first = await hitomiProvider.searchPage!("cat", 0, 2, "random");
-  const second = await hitomiProvider.searchPage!("cat", 2, 4, "random");
-  const again = await hitomiProvider.searchPage!("cat", 0, 2, "random");
+  const first = await hitomiProvider.searchPage("cat", 0, 2, "random");
+  const second = await hitomiProvider.searchPage("cat", 2, 4, "random");
+  const again = await hitomiProvider.searchPage("cat", 0, 2, "random");
   assert.deepEqual(
     again.items.map((item) => item.galleryId),
     first.items.map((item) => item.galleryId)
@@ -1094,8 +1090,8 @@ test("large keyword and tag intersections preserve ranked pages across OR, exclu
   });
   const query =
     "tag:ranked broad tag:sparse cat or many -artist:evil language:english";
-  const first = await hitomiProvider.searchPage!(query, 0, 2);
-  const last = await hitomiProvider.searchPage!(query, 2, 2);
+  const first = await hitomiProvider.searchPage(query, 0, 2);
+  const last = await hitomiProvider.searchPage(query, 2, 2);
   assert.equal(first.total, 3);
   assert.deepEqual(
     first.items.map((row) => row.galleryId),
@@ -1216,9 +1212,9 @@ test("a repeat or overlapping search fetches no gallery details already seen", a
 
   fetchedUrls = [];
   const pages = [
-    await hitomiProvider.searchPage!("cat", 0, 3),
-    await hitomiProvider.searchPage!("cat", 3, 3),
-    await hitomiProvider.searchPage!("cat", 0, 3),
+    await hitomiProvider.searchPage("cat", 0, 3),
+    await hitomiProvider.searchPage("cat", 3, 3),
+    await hitomiProvider.searchPage("cat", 0, 3),
   ];
   assert.deepEqual(
     pages.flatMap((page) => page.items.map((item) => item.galleryId)),
@@ -1287,7 +1283,7 @@ test("a newly banned tag or excluded gallery type excludes remembered galleries"
     banned.map((r) => r.galleryId),
     ["101", "103", "104", "108"]
   );
-  const bannedPage = await hitomiProvider.searchPage!("cat", 0, 25);
+  const bannedPage = await hitomiProvider.searchPage("cat", 0, 25);
   assert.deepEqual(
     bannedPage.items.map((r) => r.galleryId),
     ["101", "103", "104", "108"]
@@ -1372,7 +1368,7 @@ test("the query for an artist's uncensored-marked galleries finds those marked b
     "Lantern Keeper",
     "Korean"
   );
-  const { items, total } = await hitomiProvider.searchPage!(query, 0, 100);
+  const { items, total } = await hitomiProvider.searchPage(query, 0, 100);
 
   // 504 carries no marking; 505 is the artist's Japanese edition.
   assert.equal(total, 3);
@@ -1573,7 +1569,7 @@ const dataReads = () =>
   fetchedUrls.filter((url) => url.endsWith(".data")).length;
 /** The search a Better Edition Search sends for one artist. */
 const askForUncensored = (artist: string) =>
-  hitomiProvider.searchPage!(
+  hitomiProvider.searchPage(
     hitomiDescriptor.uncensoredArtistQuery(artist, "Korean"),
     0,
     100
@@ -1618,12 +1614,12 @@ test("a paged search that requires metadata fails when a result's details cannot
   failingGalleries.add(502);
 
   await assert.rejects(
-    hitomiProvider.searchPage!(query, 0, 100, undefined, {
+    hitomiProvider.searchPage(query, 0, 100, undefined, {
       requireMetadata: true,
     })
   );
 
-  const page = await hitomiProvider.searchPage!(query, 0, 100);
+  const page = await hitomiProvider.searchPage(query, 0, 100);
   assert.deepEqual(
     page.items.map((item) => item.galleryId),
     ["501", "503"]
@@ -1636,7 +1632,7 @@ const manyPage = (size: number) =>
 
 test("a slow gallery lookup does not hold back the rest of a page, and results keep the ranking order", async () => {
   const release = holdGalleryDetails((id) => id === 40_001);
-  const page = hitomiProvider.searchPage!("many language:all", 0, 30);
+  const page = hitomiProvider.searchPage("many language:all", 0, 30);
   try {
     assert.equal(
       await untilDetailRequests(30),
@@ -1667,7 +1663,7 @@ test("search stops looking up galleries once it has enough results", async () =>
 
 test("image routing starts loading as soon as hydration starts", async () => {
   const release = holdGalleryDetails();
-  const page = hitomiProvider.searchPage!("cat", 0, 3);
+  const page = hitomiProvider.searchPage("cat", 0, 3);
   try {
     await untilDetailRequests(1);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1689,7 +1685,7 @@ test("image routing starts loading as soon as hydration starts", async () => {
 test("aborting a search page stops it from starting more gallery lookups", async () => {
   const release = holdGalleryDetails();
   const controller = new AbortController();
-  const page = hitomiProvider.searchPage!(
+  const page = hitomiProvider.searchPage(
     "many language:all",
     0,
     50,
@@ -1715,7 +1711,7 @@ test("a search page read that fails after its request was given up is read again
   let fail!: () => void;
   keywordListFailure = new Promise<void>((resolve) => (fail = resolve));
   const controller = new AbortController();
-  const givenUp = hitomiProvider.searchPage!("cat", 0, 3, undefined, {
+  const givenUp = hitomiProvider.searchPage("cat", 0, 3, undefined, {
     signal: controller.signal,
   });
   // The keyword list is being read when the request is given up; the read
@@ -1732,7 +1728,7 @@ test("a search page read that fails after its request was given up is read again
   await new Promise((resolve) => setTimeout(resolve, 20));
   keywordListFailure = null;
 
-  const page = await hitomiProvider.searchPage!("cat", 0, 3);
+  const page = await hitomiProvider.searchPage("cat", 0, 3);
   assert.deepEqual(
     page.items.map((item) => Number(item.galleryId)),
     [101, 103, 104]
@@ -1748,10 +1744,10 @@ for (const { name, status } of [
     failingIndexes.set("/n/artist/sample group-english.nozomi", status);
     await assert.rejects(hitomiProvider.search("artist:sample_group", 10));
     await assert.rejects(
-      hitomiProvider.searchPage!("artist:sample_group", 0, 10)
+      hitomiProvider.searchPage("artist:sample_group", 0, 10)
     );
     failingIndexes.clear();
-    const page = await hitomiProvider.searchPage!("artist:sample_group", 0, 10);
+    const page = await hitomiProvider.searchPage("artist:sample_group", 0, 10);
     assert.deepEqual(
       page.items.map((item) => Number(item.galleryId)),
       [104, 101, 108]

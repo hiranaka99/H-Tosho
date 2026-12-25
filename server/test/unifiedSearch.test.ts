@@ -32,8 +32,6 @@ initDb();
 const hitomi = doujinProviders.hitomi;
 const nhentai = doujinProviders.nhentai;
 const ehentai = doujinProviders.ehentai;
-if (!hitomi.searchPage || !nhentai.searchPage)
-  throw new Error("stubbed lanes need searchPage");
 const realNhentaiSearchPage = nhentai.searchPage;
 
 function item(
@@ -1467,7 +1465,7 @@ test("a phrase search stops asking Hitomi once it has a full page", async () => 
 
 /** Hold Hitomi requests from `offset` on until the returned release. */
 function holdHitomiFrom(offset: number): () => void {
-  const answer = hitomi.searchPage!;
+  const answer = hitomi.searchPage;
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
   hitomi.searchPage = async (query, from, ...rest) => {

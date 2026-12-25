@@ -102,8 +102,9 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
     name: "Hitomi",
     color: "#000",
     meta: { paging: "offset" },
-    async search() {
-      return [item()];
+    search: async () => [],
+    async searchPage() {
+      return { items: [item()], total: 1 };
     },
     async getGallery() {
       return {
@@ -119,7 +120,7 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
   });
   assert.equal(response.status, 200);
   assert.equal(
-    Object.hasOwn((await readJson(response))[0], "libraryMatch"),
+    Object.hasOwn((await readJson(response)).items[0], "libraryMatch"),
     false
   );
   const gallery = await api.request("/doujin/gallery", {
@@ -415,6 +416,7 @@ test("more-like-this adds query signals even for a cold-start profile without re
     name: "Hitomi",
     color: "#000",
     meta: { paging: "offset" },
+    searchPage: async () => ({ items: [], total: 0 }),
     async search(query) {
       queries.push(query);
       return Array.from({ length: 40 }, (_, i) => ({

@@ -58,6 +58,7 @@ doujinProviders.hitomi = {
   name: "Hitomi",
   color: "#000",
   meta: { paging: "offset" },
+  searchPage: async () => ({ items: [], total: 0 }),
   async search() {
     return [];
   },

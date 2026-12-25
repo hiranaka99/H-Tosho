@@ -644,7 +644,6 @@ test("a candidate the user rejected is not suggested again", async () => {
 
 for (const [name, type, payload] of [
   ...TASKS,
-  ["Matching the whole library", "match-library", { libraryId: 1 }],
   ["Matching the series again", "match-series", { seriesId: 1 }],
 ] as const)
   test(`${name} leaves a match in Needs review as it is`, async () => {

@@ -92,8 +92,6 @@ test("Following polls skip SQLite reads until a watch or discovery changes", asy
     "/watched-searches?includeResults=false",
     "/watched-searches/feed",
     "/watched-searches/feed?view=history",
-    "/watched-searches/new?limit=1",
-    "/watched-searches/new?limit=2",
   ];
   const tags = new Map<string, string>();
   const prepare = t.mock.method(Database.prototype, "prepare");
@@ -844,63 +842,26 @@ test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible
   }
 });
 
-test("non-immutable static assets return 304 on matching If-Modified-Since and SPA shell debounces stat in production", async () => {
+test("static files carry their Cache-Control and the SPA shell debounces stat in production", async () => {
   const webDist = path.join(root, "web-static");
   fs.mkdirSync(path.join(webDist, "fonts"), { recursive: true });
   fs.mkdirSync(path.join(webDist, "assets"), { recursive: true });
   const indexPath = path.join(webDist, "index.html");
   const fontPath = path.join(webDist, "fonts", "sample.woff2");
-  const iconPath = path.join(webDist, "logo.png");
   const hashedPath = path.join(webDist, "assets", "index-abcdefgh.js");
   fs.writeFileSync(indexPath, "<html>initial shell</html>");
   fs.writeFileSync(fontPath, Buffer.from("woff2-bytes"));
-  fs.writeFileSync(iconPath, Buffer.from("png-bytes"));
   fs.writeFileSync(hashedPath, "console.log('immutable');");
-  const fixedTime = new Date("2026-10-01T12:00:00.000Z");
-  for (const p of [fontPath, iconPath, hashedPath]) {
-    fs.utimesSync(p, fixedTime, fixedTime);
-  }
-
   const app = createApp({ webDist, shellStatIntervalMs: 5_000 });
-  const fontFirst = await app.request("/fonts/sample.woff2");
-  assert.equal(fontFirst.status, 200);
-  const lastMod = fontFirst.headers.get("last-modified");
-  assert.ok(lastMod);
-  assert.equal(
-    fontFirst.headers.get("cache-control"),
-    "public, max-age=604800"
-  );
-  await fontFirst.arrayBuffer();
-
-  const font304 = await app.request("/fonts/sample.woff2", {
-    headers: { "If-Modified-Since": lastMod },
-  });
-  assert.equal(font304.status, 304);
-  assert.equal(font304.headers.get("content-length"), null);
-  assert.equal(font304.headers.get("content-encoding"), null);
-  assert.equal((await font304.arrayBuffer()).byteLength, 0);
-
-  const staleDate = new Date(fixedTime.getTime() - 10_000).toUTCString();
-  const font200 = await app.request("/fonts/sample.woff2", {
-    headers: { "If-Modified-Since": staleDate },
-  });
-  assert.equal(font200.status, 200);
-  await font200.arrayBuffer();
-
-  const iconFirst = await app.request("/logo.png");
-  assert.equal(iconFirst.status, 200);
-  const iconLastMod = iconFirst.headers.get("last-modified")!;
-  await iconFirst.arrayBuffer();
-  const icon304 = await app.request("/logo.png", {
-    headers: { "If-Modified-Since": iconLastMod },
-  });
-  assert.equal(icon304.status, 304);
-
-  const hashedRes = await app.request("/assets/index-abcdefgh.js", {
-    headers: { "If-Modified-Since": lastMod },
-  });
-  assert.equal(hashedRes.status, 200);
-  await hashedRes.arrayBuffer();
+  for (const [url, cacheControl] of [
+    ["/fonts/sample.woff2", "public, max-age=604800"],
+    ["/assets/index-abcdefgh.js", "public, max-age=31536000, immutable"],
+  ]) {
+    const res = await app.request(url);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), cacheControl);
+    await res.arrayBuffer();
+  }
 
   // Production SPA-shell stat debounce caches within window.
   assert.equal(

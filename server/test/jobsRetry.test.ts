@@ -74,7 +74,7 @@ const insert = (status: string, payload: Record<string, unknown>): number => {
   const res = getDb()
     .insert(schema.jobs)
     .values({
-      type: "match-library",
+      type: "match-unmatched",
       payloadJson: JSON.stringify(payload),
       status,
     })

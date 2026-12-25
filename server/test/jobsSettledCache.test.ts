@@ -206,7 +206,7 @@ async function taskDetail(id: number): Promise<TaskDetail["job"]> {
 
 test("a large discovered target list is recorded as a sample with its full count", async () => {
   const id = insertTask("running", {
-    type: "match-library",
+    type: "match-unmatched",
     payload: { libraryId: 3 },
   });
   jobQueue.updateContext(id, { series: manySeries(120), libraryId: 3 });
@@ -251,7 +251,7 @@ test("a Task enqueued for many series keeps every target it runs on", async () =
 
 test("a later discovery on a sampled Task keeps the full count", async () => {
   const id = insertTask("running", {
-    type: "match-library",
+    type: "match-unmatched",
     payload: { libraryId: 3 },
   });
   jobQueue.updateContext(id, { series: manySeries(120), libraryId: 3 });
@@ -266,7 +266,7 @@ test("a later discovery on a sampled Task keeps the full count", async () => {
 
 test("existing history with a full target list stays readable", async () => {
   const id = insertTask("completed", {
-    type: "match-library",
+    type: "match-unmatched",
     payload: { libraryId: 3 },
     state: { context: { series: manySeries(120), libraryId: 3 } },
   });

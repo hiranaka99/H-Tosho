@@ -101,7 +101,9 @@ async function match(ids: number[], sync = false) {
   });
   const id = sync
     ? jobQueue.enqueue("sync-series", { seriesIds: ids })
-    : jobQueue.enqueue("match-library", { libraryId: 1 });
+    : ids.length
+      ? jobQueue.enqueue("match-series", { seriesIds: ids })
+      : jobQueue.enqueue("match-unmatched", { libraryId: 1 });
   await settled.promise;
   assert.equal(jobQueue.get(id)?.status, "completed");
   return { kavita, image, route: `/jobs/${id}` };

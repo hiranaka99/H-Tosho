@@ -797,7 +797,7 @@ test("language:all alone is an empty search, like an empty query, with or withou
     nhentaiBannedTags: ["blocked tag"],
   });
   assert.deepEqual(
-    await nhentaiProvider.searchPage!(' Language:"All" ', 0, 25),
+    await nhentaiProvider.searchPage(' Language:"All" ', 0, 25),
     { items: [], total: 0 }
   );
   assert.ok(!requests.some((r) => r.url.includes("/api/v2/search")));
@@ -813,7 +813,7 @@ test("language:all is stripped from paged searches and banned tags still apply",
     nhentaiBannedTags: ["blocked tag"],
   });
   try {
-    await nhentaiProvider.searchPage!("sample language:all", 0, 25);
+    await nhentaiProvider.searchPage("sample language:all", 0, 25);
   } finally {
     setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: [] });
   }
@@ -863,7 +863,7 @@ test("artist searches with language:all use the artist listing unfiltered by lan
       });
     throw new Error(`Unexpected request: ${url.pathname}`);
   };
-  const result = await nhentaiProvider.searchPage!(
+  const result = await nhentaiProvider.searchPage(
     "artist:polyglot language:all",
     0,
     25,
@@ -968,7 +968,7 @@ test("artist searches use exact artist listings with English filtering, bans, an
     ...DEFAULT_DOWNLOADER,
     nhentaiBannedTags: ["blocked tag"],
   });
-  const first = await nhentaiProvider.searchPage!(
+  const first = await nhentaiProvider.searchPage(
     'artist:"mana"',
     0,
     1,
@@ -980,7 +980,7 @@ test("artist searches use exact artist listings with English filtering, bans, an
     ["9001"]
   );
   assert.deepEqual(first.items[0].artists, ["mana"]);
-  const next = await nhentaiProvider.searchPage!(
+  const next = await nhentaiProvider.searchPage(
     "artist:mana",
     1,
     1,
@@ -1006,7 +1006,7 @@ test("artist searches use exact artist listings with English filtering, bans, an
     ).map((row) => row.galleryId),
     ["9001", "9004"]
   );
-  const explicit = await nhentaiProvider.searchPage!(
+  const explicit = await nhentaiProvider.searchPage(
     'language:japanese artist:"mana"',
     0,
     25,
@@ -1018,7 +1018,7 @@ test("artist searches use exact artist listings with English filtering, bans, an
   );
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: [] });
   assert.equal(
-    (await nhentaiProvider.searchPage!("artist:mana", 0, 25, "popular-week"))
+    (await nhentaiProvider.searchPage("artist:mana", 0, 25, "popular-week"))
       .total,
     3,
     "changed bans apply to the cached index"
@@ -1057,7 +1057,7 @@ test("an artist whose slug does not resolve falls back to the normal search", as
       .filter((r) => new URL(r.url).pathname === "/api/v2/search")
       .map((r) => new URL(r.url).searchParams.get("query"));
 
-  const paged = await nhentaiProvider.searchPage!(
+  const paged = await nhentaiProvider.searchPage(
     'artist:"unslugged artist"',
     0,
     25
@@ -1120,7 +1120,7 @@ test("a resolved artist whose language does not resolve falls back to the normal
       .filter((r) => new URL(r.url).pathname === "/api/v2/search")
       .map((r) => new URL(r.url).searchParams.get("query"));
 
-  const paged = await nhentaiProvider.searchPage!(
+  const paged = await nhentaiProvider.searchPage(
     "artist:linguist language:klingon",
     0,
     25
@@ -1165,7 +1165,7 @@ test("a resolved artist with an empty listing returns nothing without a normal s
     throw new Error(`Unexpected request: ${url.pathname}`);
   };
   assert.deepEqual(
-    await nhentaiProvider.searchPage!('artist:"empty artist"', 0, 25),
+    await nhentaiProvider.searchPage('artist:"empty artist"', 0, 25),
     { items: [], total: 0 }
   );
   assert.deepEqual(await nhentaiProvider.search('artist:"empty artist"'), []);
@@ -1220,14 +1220,14 @@ test("a bare ban drops artist galleries with that exact tag or title word, not s
     [ntr, ntrLike]
   );
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: ["ntr"] });
-  const paged = await nhentaiProvider.searchPage!('artist:"ban a"', 0, 1);
+  const paged = await nhentaiProvider.searchPage('artist:"ban a"', 0, 1);
   assert.equal(paged.total, 2, "the total counts only surviving galleries");
   assert.deepEqual(
     paged.items.map((row) => row.galleryId),
     ["9211"]
   );
   assert.deepEqual(
-    (await nhentaiProvider.searchPage!('artist:"ban a"', 1, 1)).items.map(
+    (await nhentaiProvider.searchPage('artist:"ban a"', 1, 1)).items.map(
       (row) => row.galleryId
     ),
     ["9214"]
@@ -1274,7 +1274,7 @@ test("a namespaced ban drops only artist galleries with exactly that tag in that
     ...DEFAULT_DOWNLOADER,
     nhentaiBannedTags: ["tag:Big Breasts"],
   });
-  const paged = await nhentaiProvider.searchPage!('artist:"ban b"', 0, 25);
+  const paged = await nhentaiProvider.searchPage('artist:"ban b"', 0, 25);
   assert.equal(paged.total, 3);
   assert.deepEqual(
     paged.items.map((row) => row.galleryId),
@@ -1379,7 +1379,7 @@ test("paged searches access matches beyond the old 250-result ceiling with one s
           pagePayload(Number(new URL(url).searchParams.get("page")), 1301)
         )
       : jsonResponse(CDN);
-  const result = await nhentaiProvider.searchPage!(
+  const result = await nhentaiProvider.searchPage(
     "sample",
     1100,
     25,
@@ -1408,7 +1408,7 @@ test("unaligned search windows slice adjacent API pages without duplicates", asy
           pagePayload(Number(new URL(url).searchParams.get("page")), 60)
         )
       : jsonResponse(CDN);
-  const result = await nhentaiProvider.searchPage!("sample", 24, 3);
+  const result = await nhentaiProvider.searchPage("sample", 24, 3);
   assert.equal(result.total, 60);
   assert.deepEqual(
     result.items.map((item) => Number(item.galleryId)),
@@ -1428,7 +1428,7 @@ test("nullable totals use the last native page for an exact count", async () => 
           total: null,
         })
       : jsonResponse(CDN);
-  const result = await nhentaiProvider.searchPage!("sample", 0, 25);
+  const result = await nhentaiProvider.searchPage("sample", 0, 25);
   assert.equal(result.total, 52);
   assert.equal(result.items.length, 25);
   assert.deepEqual(
@@ -1446,7 +1446,7 @@ test("a changed API page size is honored when resolving an offset", async () => 
           pagePayload(Number(new URL(url).searchParams.get("page")), 63, 10)
         )
       : jsonResponse(CDN);
-  const result = await nhentaiProvider.searchPage!("sample", 20, 5);
+  const result = await nhentaiProvider.searchPage("sample", 20, 5);
   assert.equal(result.total, 63);
   assert.deepEqual(
     result.items.map((item) => Number(item.galleryId)),
@@ -1470,7 +1470,7 @@ test("gallery URLs and #IDs resolve directly without adding search filters", asy
       ? jsonResponse(galleryDetailPayload())
       : jsonResponse(CDN);
   for (const query of ["https://nhentai.net/g/123/", "#123"]) {
-    const result = await nhentaiProvider.searchPage!(query, 0, 25);
+    const result = await nhentaiProvider.searchPage(query, 0, 25);
     assert.equal(result.total, 1);
     assert.equal(result.items[0].galleryId, "123");
   }
@@ -1549,7 +1549,7 @@ test("a capped artist search reads only the listing pages it needs", async () =>
     ["1"],
     "two results need only the first listing page"
   );
-  const paged = await nhentaiProvider.searchPage!('artist:"lazy artist"', 0, 2);
+  const paged = await nhentaiProvider.searchPage('artist:"lazy artist"', 0, 2);
   assert.equal(paged.total, 12, "exact totals still read the whole listing");
   assert.deepEqual(
     pages,
@@ -1641,7 +1641,7 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
       .filter(({ url }) => url.includes("/api/v2/search"))
       .map(({ url }) => new URL(url).searchParams.get("query") ?? "");
 
-  const { items, total } = await nhentaiProvider.searchPage!(
+  const { items, total } = await nhentaiProvider.searchPage(
     nhentaiDescriptor.uncensoredArtistQuery("Artist A"),
     0,
     100
@@ -1684,7 +1684,7 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
   assert.deepEqual(defaultQuery.match(/language:\S+/g), ['language:"english"']);
 
   requests = [];
-  await nhentaiProvider.searchPage!(
+  await nhentaiProvider.searchPage(
     nhentaiDescriptor.uncensoredArtistQuery("Artist A", "Japanese"),
     0,
     100
@@ -1798,7 +1798,7 @@ async function searchTakenFor(ms: number, name: string): Promise<void> {
 const askedFor = (endpoint: string) =>
   requests.filter(({ url }) => new URL(url).pathname.endsWith(endpoint)).length;
 const uncensoredBy = (name: string) =>
-  nhentaiProvider.searchPage!(
+  nhentaiProvider.searchPage(
     `artist:"${name}" uncensored language:"vietnamese"`,
     0,
     100,
@@ -1871,7 +1871,7 @@ test("an artist search whose listing states more pages than nHentai shows ends a
     });
   };
 
-  const { items, total } = await nhentaiProvider.searchPage!(
+  const { items, total } = await nhentaiProvider.searchPage(
     'artist:"partly hidden" language:all',
     0,
     48
@@ -1902,7 +1902,7 @@ test("artists read off their nHentai listings at the same time look up the langu
 
   const answers = await Promise.all(
     ["a", "b"].map((letter) =>
-      nhentaiProvider.searchPage!(
+      nhentaiProvider.searchPage(
         `artist:"Shared Artist ${letter}" uncensored language:"polish"`,
         0,
         100
@@ -2018,9 +2018,9 @@ function overlappingLookups(first: number[], second = first) {
 
 test("overlapping tag IDs are fetched once and returned in each search's own order", async () => {
   const lookup = overlappingLookups([9501, 9502], [9503, 9502]);
-  const first = nhentaiProvider.searchPage!("first", 0, 1);
+  const first = nhentaiProvider.searchPage("first", 0, 1);
   await lookup.started;
-  const second = nhentaiProvider.searchPage!("second", 0, 1);
+  const second = nhentaiProvider.searchPage("second", 0, 1);
   await new Promise((resolve) => setImmediate(resolve));
   lookup.release();
   assert.deepEqual((await first).items[0].tags, ["tag 9501", "tag 9502"]);
@@ -2031,11 +2031,11 @@ test("overlapping tag IDs are fetched once and returned in each search's own ord
 test("aborting the first search leaves its shared tag lookup available to the second", async () => {
   const lookup = overlappingLookups([9504]);
   const controller = new AbortController();
-  const first = nhentaiProvider.searchPage!("first", 0, 1, undefined, {
+  const first = nhentaiProvider.searchPage("first", 0, 1, undefined, {
     signal: controller.signal,
   });
   await lookup.started;
-  const second = nhentaiProvider.searchPage!("second", 0, 1);
+  const second = nhentaiProvider.searchPage("second", 0, 1);
   await new Promise((resolve) => setImmediate(resolve));
   controller.abort(new Error("Search cancelled"));
   await assert.rejects(first, /Search cancelled/);
@@ -2047,7 +2047,7 @@ test("aborting the first search leaves its shared tag lookup available to the se
 test("the last tag waiter cancels the upstream read and a retry starts a fresh batch", async () => {
   const lookup = overlappingLookups([9506]);
   const controller = new AbortController();
-  const first = nhentaiProvider.searchPage!("first", 0, 1, undefined, {
+  const first = nhentaiProvider.searchPage("first", 0, 1, undefined, {
     signal: controller.signal,
   });
   await lookup.started;
@@ -2055,7 +2055,7 @@ test("the last tag waiter cancels the upstream read and a retry starts a fresh b
   await assert.rejects(first, { name: "AbortError" });
   const upstream = requests.find(({ url }) => url.includes("/api/v2/tags/ids"));
   assert.ok(upstream?.init?.signal?.aborted);
-  const retry = nhentaiProvider.searchPage!("second", 0, 1);
+  const retry = nhentaiProvider.searchPage("second", 0, 1);
   await new Promise((resolve) => setImmediate(resolve));
   lookup.release();
   assert.deepEqual((await retry).items[0].tags, ["tag 9506"]);
@@ -2065,9 +2065,9 @@ test("the last tag waiter cancels the upstream read and a retry starts a fresh b
 test("a shared tag failure only rejects callers requiring metadata and can be retried", async () => {
   const lookup = overlappingLookups([9505]);
   lookup.setStatus(403);
-  const optional = nhentaiProvider.searchPage!("first", 0, 1);
+  const optional = nhentaiProvider.searchPage("first", 0, 1);
   await lookup.started;
-  const required = nhentaiProvider.searchPage!("second", 0, 1, undefined, {
+  const required = nhentaiProvider.searchPage("second", 0, 1, undefined, {
     requireMetadata: true,
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -2076,7 +2076,7 @@ test("a shared tag failure only rejects callers requiring metadata and can be re
   assert.deepEqual((await optional).items[0].tags, []);
   assert.deepEqual(lookup.batches, [[9505]]);
   lookup.setStatus(200);
-  const retry = await nhentaiProvider.searchPage!("second", 0, 1);
+  const retry = await nhentaiProvider.searchPage("second", 0, 1);
   assert.deepEqual(retry.items[0].tags, ["tag 9505"]);
 });
 
@@ -2095,12 +2095,12 @@ test("a paged search that requires metadata fails when the tags of its results c
   };
 
   await assert.rejects(
-    nhentaiProvider.searchPage!("harbour required", 0, 100, undefined, {
+    nhentaiProvider.searchPage("harbour required", 0, 100, undefined, {
       requireMetadata: true,
     })
   );
 
-  const page = await nhentaiProvider.searchPage!("harbour", 0, 100);
+  const page = await nhentaiProvider.searchPage("harbour", 0, 100);
   assert.deepEqual(
     page.items.map(({ galleryId, artists, tags }) => ({
       galleryId,

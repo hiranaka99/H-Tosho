@@ -18,7 +18,7 @@ const {
   checkWatchedSearches,
   getWatchedSearch,
   listWatchedSearches,
-  listNewGalleries,
+  listGalleryPage,
   dueWatchedSearchIds,
   nextWatchedSearchDueAt,
   onWatchedScheduleChange,
@@ -183,7 +183,7 @@ test("waiting E-Hentai watches stay due but don't hold up the sweep, and run onc
   assert.equal(checked.needsAccount, false);
   assert.equal(checked.lastNewCount, 0);
   assert.equal(checked.seenCount, 2);
-  assert.deepEqual(listNewGalleries(), []);
+  assert.deepEqual(listGalleryPage().items, []);
 });
 
 test("Hitomi and nHentai watches are checked as usual while E-Hentai waits", async () => {

@@ -27,7 +27,6 @@ const {
   checkWatchedSearches,
   listGalleryFeed,
   setGalleriesReviewed,
-  backfillNewGalleries,
 } = await import("../src/services/watchedSearches.js");
 const { setWatchedSearchIntervalMinutes, setNotificationSettings } =
   await import("../src/services/settings.js");
@@ -105,6 +104,7 @@ beforeEach((context) => {
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
+    searchPage: async () => ({ items: [], total: 0 }),
     async search(query, limit) {
       searches.push({ query, limit });
       return respond(query, limit);
@@ -770,46 +770,6 @@ test("restart preserves persisted future schedule, name, seen IDs, finds and gal
   assert.ok(persisted.feed.items[0].reviewedAt);
 });
 
-test("legacy last-results replay preserves shared gallery review and the original finds timestamp", () => {
-  const originalWatch = addWatchedSearch("hitomi", "artist:reviewed-origin");
-  const legacyWatch = addWatchedSearch("hitomi", "artist:legacy-replay");
-  const foundAt = "2026-10-01T00:00:00.000Z";
-  getDb()
-    .insert(schema.watchedSearchNew)
-    .values({
-      searchId: originalWatch.id,
-      source: "hitomi",
-      query: originalWatch.query,
-      watchLabel: originalWatch.query,
-      galleryId: "replayed",
-      title: "Retained",
-      reviewedAt: "2026-10-02T00:00:00.000Z",
-      foundAt,
-    })
-    .run();
-  getDb()
-    .update(schema.watchedSearches)
-    .set({
-      lastFindsAt: foundAt,
-      lastCheckedAt: "2026-11-01T00:00:00.000Z",
-      lastResultsJson: JSON.stringify([
-        { galleryId: "replayed", title: "Retained", pageCount: 24 },
-      ]),
-    })
-    .where(eq(schema.watchedSearches.id, legacyWatch.id))
-    .run();
-  assert.equal(backfillNewGalleries(), 1);
-  const feed = listGalleryFeed({ searchId: legacyWatch.id });
-  assert.equal(feed.items[0].foundAt, foundAt);
-  assert.equal(feed.items[0].reviewedAt, "2026-10-02T00:00:00.000Z");
-  assert.equal(feed.items[0].pageCount, 24);
-  assert.equal(
-    listGalleryFeed({ searchId: legacyWatch.id, view: "inbox" }).total,
-    0
-  );
-  assert.equal(backfillNewGalleries(), 0);
-});
-
 test("Hitomi watches check up to three at a time while other providers stay serial", async (t) => {
   const originalNhentai = doujinProviders.nhentai;
   t.after(() => {
@@ -839,6 +799,7 @@ test("Hitomi watches check up to three at a time while other providers stay seri
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
+    searchPage: async () => ({ items: [], total: 0 }),
     async search() {
       return track("nhentai");
     },

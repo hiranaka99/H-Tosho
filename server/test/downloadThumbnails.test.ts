@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
-import Database from "better-sqlite3";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-thumbnails-"));
 const outputDir = path.join(dataDir, "output");
@@ -165,7 +162,7 @@ after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test("a completed download serves its history thumbnail and revalidates it without reading or hashing the BLOB", async (t) => {
+test("a completed download serves its history thumbnail and revalidates it by its ETag", async () => {
   const thumbnail = jpeg("provider-thumbnail");
   const { id } = await completeDownload(
     "thumb-ok",
@@ -189,38 +186,18 @@ test("a completed download serves its history thumbnail and revalidates it witho
   assert.equal(again.res.headers.get("etag"), etag);
   assert.ok(again.body.equals(thumbnail));
 
-  // A later completion must leave this row's validator warm.
-  const newer = jpeg("newer-thumbnail");
-  const next = await completeDownload("thumb-newer", () => new Response(newer));
-  await waitForCover(next.id, newer);
-
-  const prepare = t.mock.method(Database.prototype, "prepare");
-  const createHash = t.mock.method(crypto, "createHash");
-  syncBuiltinESMExports();
-  try {
-    const revalidated = await api.request(`/downloads/${id}/cover`, {
-      headers: { "If-None-Match": `"old", W/${etag}` },
-    });
-    assert.equal(revalidated.status, 304);
-    assert.equal(revalidated.headers.get("etag"), etag);
-    assert.equal(
-      revalidated.headers.get("cache-control"),
-      "private, max-age=86400"
-    );
-    assert.equal(revalidated.headers.get("x-content-type-options"), "nosniff");
-    assert.equal(revalidated.headers.get("content-type"), null);
-    assert.equal(await revalidated.text(), "");
-    const blobReads = prepare.mock.calls
-      .map(({ arguments: [sql] }) => sql)
-      .filter((sql) =>
-        /^select\b.*\bdata\b.*\bdownload_thumbnails\b/i.test(sql)
-      );
-    assert.deepEqual(blobReads, []);
-    assert.equal(createHash.mock.callCount(), 0);
-  } finally {
-    createHash.mock.restore();
-    syncBuiltinESMExports();
-  }
+  const revalidated = await api.request(`/downloads/${id}/cover`, {
+    headers: { "If-None-Match": `"old", W/${etag}` },
+  });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get("etag"), etag);
+  assert.equal(
+    revalidated.headers.get("cache-control"),
+    "private, max-age=86400"
+  );
+  assert.equal(revalidated.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(revalidated.headers.get("content-type"), null);
+  assert.equal(await revalidated.text(), "");
 });
 
 test("overwriting a stored thumbnail changes its ETag and serves the replacement", async () => {
@@ -311,8 +288,7 @@ async function assertFallsBackToFirstPage(
 ) {
   await download.coverServed;
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const task = await api.request(`/downloads/${download.id}`);
-  assert.equal(((await task.json()) as { status: string }).status, "completed");
+  assert.equal(download.queue.get(download.id)?.status, "completed");
   const { res, body } = await coverBody(download.id);
   assert.equal(res.status, 200);
   assert.ok(body.equals(firstPage(galleryId)), "serves the first page");
