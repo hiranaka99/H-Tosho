@@ -13,7 +13,6 @@ export interface CachedCover {
   etag: string;
 }
 
-
 const COVER_CACHE_LIMITS = {
   maxEntries: 200,
   maxWeight: 32 * 1024 * 1024,

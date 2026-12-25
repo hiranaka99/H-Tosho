@@ -469,7 +469,8 @@ async function coverReply(
           const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;
           const built = { id, ...cover, etag };
           // A load that was cleared meanwhile may hold the old cover.
-          if (covers.inflight.get(key) === pending) covers.cache.set(key, built);
+          if (covers.inflight.get(key) === pending)
+            covers.cache.set(key, built);
           return built;
         })
         .finally(() => {
