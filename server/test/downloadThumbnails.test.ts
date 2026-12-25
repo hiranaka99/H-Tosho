@@ -44,6 +44,8 @@ const jpeg = (marker: string, size = 0) =>
     Buffer.from(marker),
     Buffer.alloc(size),
   ]);
+const jpegResponse = (bytes: Buffer) =>
+  new Response(bytes, { headers: { "content-type": "image/jpeg" } });
 
 type CoverReply = () => Response | Promise<Response>;
 
@@ -163,13 +165,8 @@ after(() => {
 
 test("a completed download serves its history thumbnail and revalidates it by its ETag", async () => {
   const thumbnail = jpeg("provider-thumbnail");
-  const { id } = await completeDownload(
-    "thumb-ok",
-    () =>
-      new Response(thumbnail, {
-        status: 200,
-        headers: { "content-type": "image/jpeg" },
-      })
+  const { id } = await completeDownload("thumb-ok", () =>
+    jpegResponse(thumbnail)
   );
 
   const first = await waitForCover(id, thumbnail);
@@ -201,9 +198,8 @@ test("a completed download serves its history thumbnail and revalidates it by it
 
 test("overwriting a stored thumbnail changes its ETag and serves the replacement", async () => {
   let thumbnail = jpeg("original-thumbnail");
-  const { id } = await completeDownload(
-    "thumb-overwrite",
-    () => new Response(thumbnail, { headers: { "content-type": "image/jpeg" } })
+  const { id } = await completeDownload("thumb-overwrite", () =>
+    jpegResponse(thumbnail)
   );
   const first = await waitForCover(id, thumbnail);
   const firstTag = first.headers.get("etag")!;
@@ -303,10 +299,7 @@ test("a thumbnail that arrives after completion replaces the first page on the n
   const answer = Promise.withResolvers<void>();
   const download = await completeDownload("thumb-late", async () => {
     await answer.promise;
-    return new Response(thumbnail, {
-      status: 200,
-      headers: { "content-type": "image/jpeg" },
-    });
+    return jpegResponse(thumbnail);
   });
   const fallback = await coverBody(download.id);
   assert.ok(fallback.body.equals(firstPage("thumb-late")));
@@ -345,37 +338,30 @@ test("a download that completed long ago without a thumbnail caches its first pa
   assert.equal(res.headers.get("cache-control"), "private, max-age=86400");
 });
 
-test("a failing cover fetch leaves the download completed and history falls back to the first page", async () => {
-  const download = await completeDownload(
-    "thumb-fail",
-    () => new Response("upstream down", { status: 500 })
-  );
-  await assertFallsBackToFirstPage("thumb-fail", download);
-});
-
-test("a cover over 1 MB is not stored and history falls back to the first page", async () => {
-  const download = await completeDownload(
-    "thumb-large",
-    () =>
-      new Response(jpeg("huge", 1024 * 1024), {
-        status: 200,
-        headers: { "content-type": "image/jpeg" },
-      })
-  );
-  await assertFallsBackToFirstPage("thumb-large", download);
-});
-
-test("a non-raster cover is not stored and history falls back to the first page", async () => {
-  const download = await completeDownload(
-    "thumb-svg",
-    () =>
+for (const { name, galleryId, cover } of [
+  {
+    name: "a failing cover fetch leaves the download completed",
+    galleryId: "thumb-fail",
+    cover: () => new Response("upstream down", { status: 500 }),
+  },
+  {
+    name: "a cover over 1 MB is not stored",
+    galleryId: "thumb-large",
+    cover: () => jpegResponse(jpeg("huge", 1024 * 1024)),
+  },
+  {
+    name: "a non-raster cover is not stored",
+    galleryId: "thumb-svg",
+    cover: () =>
       new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
-        status: 200,
         headers: { "content-type": "image/svg+xml" },
-      })
-  );
-  await assertFallsBackToFirstPage("thumb-svg", download);
-});
+      }),
+  },
+])
+  test(`${name} and history falls back to the first page`, async () => {
+    const download = await completeDownload(galleryId, cover);
+    await assertFallsBackToFirstPage(galleryId, download);
+  });
 
 test(
   "a cover that never answers does not hold up the download or the next queued one",
@@ -406,22 +392,12 @@ test(
 );
 
 test("removing a download from history removes its thumbnail, as does clearing completed downloads", async () => {
-  const removed = await completeDownload(
-    "thumb-remove",
-    () =>
-      new Response(jpeg("remove-me"), {
-        status: 200,
-        headers: { "content-type": "image/jpeg" },
-      })
+  const removed = await completeDownload("thumb-remove", () =>
+    jpegResponse(jpeg("remove-me"))
   );
   const removedCover = await waitForCover(removed.id, jpeg("remove-me"));
-  const cleared = await completeDownload(
-    "thumb-clear",
-    () =>
-      new Response(jpeg("clear-me"), {
-        status: 200,
-        headers: { "content-type": "image/jpeg" },
-      })
+  const cleared = await completeDownload("thumb-clear", () =>
+    jpegResponse(jpeg("clear-me"))
   );
   const clearedCover = await waitForCover(cleared.id, jpeg("clear-me"));
   assert.equal(thumbnailRows(), 2);

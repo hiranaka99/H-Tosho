@@ -42,13 +42,10 @@ const fetchCounts = new Map<string, number>();
 /** gallery ids in the order their metadata was resolved (claim order). */
 const claimed: string[] = [];
 
-function stubFetch(
-  behavior: (url: string) => "ok" | "fail" = () => "ok"
-): void {
+function stubFetch(): void {
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input);
     fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
-    if (behavior(url) === "fail") throw new Error("Download failed: HTTP 404");
     return new Response(Buffer.from(`image-${url}`));
   }) as typeof fetch;
 }
@@ -75,15 +72,11 @@ doujinProviders.hitomi = {
 };
 
 const settings = () => ({
+  ...DEFAULT_DOWNLOADER,
   downloadDirectory: outputDir,
-  format: "cbz" as const,
   maxConcurrentDownloads: 1,
   maxImageConcurrency: 1,
   requestDelayMs: 0,
-  nhentaiApiKey: "",
-  nhentaiBannedTags: [],
-  hitomiBannedTags: [],
-  ehentaiBannedTags: [],
 });
 
 function insertRow(
@@ -159,31 +152,6 @@ test("claimNext claims queued tasks by priority DESC then id ASC", async () => {
   ]);
 
   assert.deepEqual(claimed, ["high", "mid", "low"]);
-});
-
-test("enqueue persists an explicit priority", async () => {
-  // No download directory: the pump fails these rows immediately without any
-  // network activity, so nothing here can leak into the counting tests below.
-  const queue = new DownloadQueue(() => ({
-    ...settings(),
-    downloadDirectory: "",
-  }));
-  const id = queue.enqueue(
-    "hitomi",
-    "prio-arg",
-    null,
-    "cbz",
-    undefined,
-    undefined,
-    7
-  );
-  assert.equal(queue.get(id)!.priority, 7);
-  await waitForTerminal(queue, id);
-  queue.remove(id);
-  const fallback = queue.enqueue("hitomi", "prio-default", null, "cbz");
-  assert.equal(queue.get(fallback)!.priority, 0);
-  await waitForTerminal(queue, fallback);
-  queue.remove(fallback);
 });
 
 test("POST /downloads blocks duplicates in flight and already owned, with distinct codes", async () => {

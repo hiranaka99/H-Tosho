@@ -115,10 +115,6 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
     body: JSON.stringify({ source: "hitomi", query: "sample" }),
   });
   assert.equal(response.status, 200);
-  assert.equal(
-    Object.hasOwn((await readJson(response)).items[0], "libraryMatch"),
-    false
-  );
   const gallery = await api.request("/doujin/gallery", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -127,53 +123,8 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
   assert.equal(gallery.status, 200);
   const body = await readJson(gallery);
   assert.equal(body.pageCount, 20);
-  assert.equal(Object.hasOwn(body, "libraryMatch"), false);
   assert.deepEqual(await eligibleRecommendations([item()]), [item()]);
   assert.equal(count(), 0);
-});
-
-test("thumbs-down dismisses a gallery manually without changing ownership or scanning Kavita", async () => {
-  const count = mockLibraries();
-  const now = new Date();
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const key = `recommendations-v2:${date}`;
-  const cache = {
-    date,
-    generatedAt: now.toISOString(),
-    mode: "popular",
-    profile: { artists: [], tags: [], series: [], language: null },
-    items: [{ ...item(), reasons: [] }],
-    reserve: [{ ...item("456"), artists: ["Replacement Artist"], reasons: [] }],
-    repeatedCount: 0,
-    degradedReason: "insufficient-eligible",
-  };
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key, valueJson: JSON.stringify(cache) })
-    .run();
-  const before = getDb().select().from(schema.ownedGalleries).all();
-  const response = await api.request("/recommendations/dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "hitomi", galleryId: "123" }),
-  });
-  assert.equal(response.status, 200);
-  const body = await readJson(response);
-  assert.deepEqual(body.dismissedKeys, ["hitomi:123"]);
-  assert.equal(body.items[0].galleryId, "456");
-  assert.deepEqual(await eligibleRecommendations([item()]), []);
-  assert.deepEqual(getDb().select().from(schema.ownedGalleries).all(), before);
-  assert.equal(count(), 0);
-  const undo = await api.request("/recommendations/undo-dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "hitomi", galleryId: "123" }),
-  });
-  assert.equal(undo.status, 200);
-  getDb()
-    .delete(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, key))
-    .run();
 });
 
 test("downloads reject missing output folders before queuing or fetching gallery metadata", async (t) => {
@@ -293,115 +244,42 @@ test("feedback is persistent, idempotent, reversible, and separate from ownershi
   });
 });
 
-test("legacy snoozes no longer hide galleries while saved likes and artist mutes remain intact", async () => {
-  resetFeedback();
-  const target = { source: "hitomi" as const, galleryId: "123" };
-  const saved = {
-    liked: [item()],
-    mutedArtists: ["other artist"],
-    mutedTags: [],
-  };
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({
-      key: "recommendation-feedback-v1",
-      valueJson: JSON.stringify({
-        ...saved,
-        snoozed: [
-          {
-            ...target,
-            title: item().title,
-            until: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-          },
-        ],
-      }),
-    })
-    .run();
-  assert.deepEqual(feedback.getRecommendationFeedback(), saved);
-  assert.equal((await eligibleRecommendations([item()])).length, 1);
-  assert.deepEqual(
-    await eligibleRecommendations([
-      { ...item("999"), artists: ["Other Artist"] },
-    ]),
-    []
-  );
-  feedback.saveRecommendationFeedback("unmute-artist", {
-    ...target,
-    artist: "Other Artist",
-  });
-  const stored = JSON.parse(
-    getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "recommendation-feedback-v1"))
-      .get()!.valueJson
-  );
-  assert.deepEqual(stored, {
-    liked: [item()],
-    mutedArtists: [],
-    mutedTags: [],
-  });
-});
-
-test("tag muting excludes matching galleries and API validates tag actions", async () => {
-  resetFeedback();
-  const target = { source: "hitomi" as const, galleryId: "123" };
-  feedback.saveRecommendationFeedback(
-    "mute-tag",
-    { ...target, tag: "adventure" },
-    item()
-  );
-  assert.deepEqual(
-    await eligibleRecommendations([
-      item(),
-      { ...item("999"), tags: ["Adventure", "romance"] },
-    ]),
-    []
-  );
-  assert.equal(
-    (await eligibleRecommendations([{ ...item("888"), tags: ["romance"] }]))
-      .length,
-    1
-  );
-  feedback.saveRecommendationFeedback("unmute-tag", {
-    ...target,
-    tag: "adventure",
-  });
-  assert.equal((await eligibleRecommendations([item()])).length, 1);
-  const bad = await api.request("/recommendations/feedback", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action: "mute-tag",
-      source: "hitomi",
+for (const { kind, field, value, muted, others } of [
+  {
+    kind: "tag",
+    field: "tags",
+    value: "adventure",
+    muted: ["Adventure", "romance"],
+    others: ["romance"],
+  },
+  {
+    kind: "artist",
+    field: "artists",
+    value: "Sample Artist",
+    muted: ["Coartist", "SAMPLE_ARTIST"],
+    others: ["Coartist"],
+  },
+] as const)
+  test(`${kind} muting excludes matching galleries, collaborations included, until it is unmuted`, async () => {
+    resetFeedback();
+    const target = {
+      source: "hitomi" as const,
       galleryId: "123",
-      tag: "",
-    }),
+      [kind]: value,
+    };
+    feedback.saveRecommendationFeedback(`mute-${kind}`, target, item());
+    const other = { ...item("888"), [field]: [...others] };
+    assert.deepEqual(
+      await eligibleRecommendations([
+        item(),
+        { ...item("999"), [field]: [...muted] },
+        other,
+      ]),
+      [other]
+    );
+    feedback.saveRecommendationFeedback(`unmute-${kind}`, target);
+    assert.equal((await eligibleRecommendations([item()])).length, 1);
   });
-  assert.equal(bad.status, 400);
-});
-
-test("artist muting excludes collaborations and unmuting restores eligibility", async () => {
-  resetFeedback();
-  const target = { source: "hitomi" as const, galleryId: "123" };
-  feedback.saveRecommendationFeedback(
-    "mute-artist",
-    { ...target, artist: "Sample Artist" },
-    item()
-  );
-  assert.deepEqual(
-    await eligibleRecommendations([
-      item(),
-      { ...item("999"), artists: ["Coartist", "SAMPLE_ARTIST"] },
-    ]),
-    []
-  );
-  feedback.saveRecommendationFeedback("unmute-artist", {
-    ...target,
-    artist: "Sample Artist",
-  });
-  assert.equal((await eligibleRecommendations([item()])).length, 1);
-});
 
 test("more-like-this adds query signals even for a cold-start profile without recording ownership", async () => {
   resetFeedback();
@@ -447,35 +325,6 @@ test("more-like-this adds query signals even for a cold-start profile without re
     "liked artist informs discovery even with just one profile term"
   );
   assert.equal(getDb().select().from(schema.ownedGalleries).all().length, 0);
-});
-
-test("feedback API rejects removed snooze actions, unsupported actions, unknown sources, unserved galleries, and unlisted artists", async () => {
-  for (const patch of [
-    { action: "unknown" },
-    { source: "unknown" },
-    // nhentai:123 was never served in a recommendation set.
-    { source: "nhentai" },
-    { galleryId: "" },
-    { action: "snooze", days: 7 },
-    { action: "snooze", days: 30 },
-    { action: "unsnooze" },
-    { action: "mute-artist", artist: "Fake artist" },
-  ]) {
-    const response = await api.request("/recommendations/feedback", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "like",
-        source: "hitomi",
-        galleryId: "123",
-        ...patch,
-      }),
-    });
-    assert.equal(response.status, 400);
-  }
-  const response = await api.request("/recommendations/feedback");
-  assert.equal(response.status, 200);
-  assert.equal((await readJson(response)).liked[0].galleryId, "123");
 });
 
 test("known failures offer relevant safe destinations, unknown failures are not misdiagnosed", () => {

@@ -728,6 +728,22 @@ function makeFixture(
   };
 }
 
+test("a merge refuses a download that became a duplicate after it was queued", async () => {
+  const f = makeFixture("late-duplicate");
+  f.setDuplicateKeys(["nhentai:2"]);
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    downloads: [
+      { source: "nhentai", galleryId: "2", title: "Incoming", chapter: "1" },
+    ],
+  });
+  await assert.rejects(
+    f.merge.executeMergeJob(jobQueue.get(id)!, () => {}),
+    /Possible duplicate/
+  );
+  assert.deepEqual(f.downloads.enqueued, []);
+});
+
 // =========================================================================
 // 1. Preview & Authority Resolution
 // =========================================================================

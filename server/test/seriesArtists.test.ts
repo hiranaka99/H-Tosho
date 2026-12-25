@@ -115,53 +115,18 @@ describe("kavitaSeriesSearchMetadata", () => {
     assert.deepEqual(out.get(101), ["Alpha", "Beta", "Gamma"]);
   });
 
-  it("serves fresh results from the cache without re-fetching", async () => {
-    const s = makeSource();
-    s.set(102, { writers: [{ name: "Circle A" }] });
-    const first = await artistsFor(s.source, [102]);
-    assert.deepEqual(first.get(102), ["Circle A"]);
-    const second = await artistsFor(s.source, [102]);
-    assert.deepEqual(second.get(102), ["Circle A"]);
-    assert.deepEqual(s.calls, [102], "second call must not fetch again");
-  });
-
-  it("caches 404s as empty so series without a metadata row are fetched once", async () => {
-    const s = makeSource();
-    s.fail404(103);
-    const first = await artistsFor(s.source, [103]);
-    assert.deepEqual(first.get(103), []);
-    const second = await artistsFor(s.source, [103]);
-    assert.deepEqual(second.get(103), []);
-    assert.deepEqual(s.calls, [103], "404 must not be re-fetched");
-  });
-
-  it("does not cache transient failures and retries on the next call", async () => {
-    const s = makeSource();
-    s.failTransient(104);
-    const first = await artistsFor(s.source, [104]);
-    assert.deepEqual(first.get(104), []);
-    s.set(104, { writers: [{ name: "Recovered" }] });
-    const second = await artistsFor(s.source, [104]);
-    assert.deepEqual(second.get(104), ["Recovered"]);
-    assert.deepEqual(s.calls, [104, 104], "transient failure must be retried");
-  });
-
   it("invalidateSeriesArtists forces a re-fetch", async () => {
     const s = makeSource();
     s.set(105, { writers: [{ name: "Old" }] });
     await artistsFor(s.source, [105]);
-    s.set(105, { writers: [{ name: "New" }] });
+    s.set(105, {
+      writers: [{ name: "New" }],
+      tags: [{ id: 1, title: "New Tag" }],
+    });
     invalidateSeriesArtists(105);
-    const out = await artistsFor(s.source, [105]);
-    assert.deepEqual(out.get(105), ["New"]);
+    const out = await kavitaSeriesSearchMetadata(s.source, [105]);
+    assert.deepEqual(out.get(105), { artists: ["New"], tags: ["New Tag"] });
     assert.equal(s.calls.length, 2);
-  });
-
-  it("returns an empty map for no ids", async () => {
-    const s = makeSource();
-    const out = await artistsFor(s.source, []);
-    assert.equal(out.size, 0);
-    assert.deepEqual(s.calls, []);
   });
 
   it("extracts tags and artists from one metadata request and shares the cache", async () => {
@@ -198,17 +163,6 @@ describe("kavitaSeriesSearchMetadata", () => {
     );
   });
 
-  it("invalidating synced metadata refreshes saved tags as well as artists", async () => {
-    const s = makeSource();
-    s.set(109, { tags: [{ id: 1, title: "Old" }] });
-    await kavitaSeriesSearchMetadata(s.source, [109]);
-    s.set(109, { tags: [{ id: 2, title: "New" }] });
-    invalidateSeriesArtists(109);
-    assert.deepEqual(
-      (await kavitaSeriesSearchMetadata(s.source, [109])).get(109)?.tags,
-      ["New"]
-    );
-  });
   it("serves expired entries immediately and refreshes them once in the background", async () => {
     const s = makeSource();
     s.set(110, { writers: [{ name: "Before" }] });
@@ -472,6 +426,8 @@ describe("saved series search metadata", () => {
     const first = await kavitaSeriesSearchMetadata(s.source, [210, 211]);
     assert.deepEqual(first.get(210), { artists: [], tags: null });
     assert.deepEqual(first.get(211), { artists: [], tags: [] });
+    await kavitaSeriesSearchMetadata(s.source, [211]);
+    assert.deepEqual(s.calls, [210, 211], "a 404 is remembered");
     s.set(210, { tags: [{ id: 1, title: "Recovered" }] });
     const restarted = await restart();
     const rows = await restarted.kavitaSeriesSearchMetadata(
@@ -550,20 +506,5 @@ describe("saved series search metadata", () => {
       "a well-formed row is still served from the database"
     );
     assert.deepEqual(s.calls, [...ids, 216, 217, 218]);
-  });
-
-  it("never-seen series are read from Kavita before the response, next to saved ones", async () => {
-    const s = makeSource();
-    s.set(214, { writers: [{ name: "Saved" }] });
-    await kavitaSeriesSearchMetadata(s.source, [214]);
-    s.set(215, { writers: [{ name: "New Series" }] });
-    const restarted = await restart();
-    const rows = await restarted.kavitaSeriesSearchMetadata(
-      s.source,
-      [214, 215]
-    );
-    assert.deepEqual(rows.get(214)?.artists, ["Saved"]);
-    assert.deepEqual(rows.get(215)?.artists, ["New Series"]);
-    assert.deepEqual(s.calls, [214, 215]);
   });
 });

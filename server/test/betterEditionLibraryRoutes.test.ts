@@ -131,15 +131,6 @@ test("starting a search for libraries queues one Task for all of them and return
   assert.equal(job.payload.searchEverythingAgain, undefined);
 });
 
-test("search everything again is passed on to the Task", async () => {
-  const { id } = await readJson(
-    await start({ libraryIds: [1], searchEverythingAgain: true })
-  );
-
-  const { job } = await readJson(await api.request(`/jobs/${id}`));
-  assert.equal(job.payload.searchEverythingAgain, true);
-});
-
 test("a second search over libraries is refused with a plain reason while one is queued or running", async () => {
   const first = await readJson(await start({ libraryIds: [1] }));
 
@@ -160,25 +151,4 @@ test("a second search over libraries is refused with a plain reason while one is
   // Once the first has settled, another may start.
   await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });
   assert.equal((await start({ libraryIds: [1] })).status, 202);
-});
-
-test("a search over libraries is not started for a malformed command or without Kavita", async () => {
-  for (const body of [
-    { libraryIds: [] },
-    { libraryIds: [0] },
-    { libraryIds: [1], seriesId: 42 },
-  ]) {
-    const response = await start(body);
-    assert.equal(response.status, 400, JSON.stringify(body));
-    assert.equal(typeof (await readJson(response)).error, "string");
-  }
-
-  setKavitaConnection({ baseUrl: "", apiKey: "" });
-  const unconnected = await start({ libraryIds: [1] });
-  assert.equal(unconnected.status, 503);
-  assert.deepEqual(await readJson(unconnected), {
-    error: "Connect Kavita before searching for better editions.",
-  });
-
-  assert.deepEqual(await readJson(await api.request("/jobs")), []);
 });

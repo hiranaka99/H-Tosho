@@ -491,17 +491,6 @@ test("a cover that fails once is fetched again, and one that keeps failing leave
   );
 });
 
-test("an Owned Copy whose cover cannot be read keeps its title match", async () => {
-  archive("lantern.cbz", Buffer.from("not an image"));
-  const { coverUrl, small } = hitomiCover();
-  images.set(small, await picture(1, { format: "webp", width: 100 }));
-  answers.hitomi = () => [gallery("hitomi", "501", { coverUrl })];
-
-  assert.equal((await run()).newFinds, 1);
-
-  assert.deepEqual(await evidence(), { "hitomi:501": ["title"] });
-});
-
 let hugeJpegCache: Promise<Buffer> | null = null;
 const hugeJpeg = () =>
   (hugeJpegCache ??= sharp({
@@ -1265,6 +1254,7 @@ test("a gallery is counted when the copy's own images cannot be read, and a sear
   answers.hitomi = () => [gallery("hitomi", "501", { coverUrl })];
   const file = archive("lantern.cbz", Buffer.from("not an image"));
   assert.equal((await run()).galleriesNotCompared, 1);
+  assert.deepEqual(await evidence(), { "hitomi:501": ["title"] });
 
   fs.rmSync(file);
   archive("readable.cbz", await picture(1));
@@ -2424,26 +2414,6 @@ test("a gallery compared with several copies and an uncensored one is fetched on
   assert.deepEqual(await evidence(), { "hitomi:501": ["pages", "pages"] });
   assert.deepEqual(requested, []);
   assert.deepEqual(opened, []);
-});
-
-test("a find under another title states page sizes and page counts too", async () => {
-  await retitledGalleries({
-    "501": { pages: seeds(100, 19) },
-    "502": { cover: 2, pages: seeds(200, 20) },
-  });
-  const answer = answers.hitomi!;
-  answers.hitomi = (query) =>
-    answer(query).map((result) => ({
-      ...result,
-      pageSize: { width: 1280, height: 1810 },
-    }));
-
-  await run();
-
-  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
-  assert.deepEqual(await sizes(), {
-    "hitomi:501": ["1280x1810, 19 pages", "360x509, 20 pages"],
-  });
 });
 
 test("a result whose cover is not the copy's has none of the copy's pages read to measure it", async () => {

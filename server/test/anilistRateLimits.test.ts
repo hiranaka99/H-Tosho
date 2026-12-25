@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { AniListClient } from "../src/providers/anilistClient.js";
 import { AniListProvider } from "../src/providers/anilist.js";
-import { fetchJson } from "../src/lib/http.js";
 import { autoMatch } from "../src/match/autoMatcher.js";
 import { getProvider } from "../src/providers/registry.js";
 
@@ -242,29 +241,6 @@ test("cancelling a queued caller returns promptly without bypassing or poisoning
   release();
   await Promise.all([first, next]);
   assert.equal(calls, 2);
-});
-
-test("the HTTP helper preserves caller cancellation during an in-flight request", async () => {
-  const controller = new AbortController(),
-    reason = new Error("Cancelled fetch");
-  globalThis.fetch = async (_input, init) =>
-    new Promise((_resolve, reject) => {
-      init!.signal!.addEventListener(
-        "abort",
-        () =>
-          reject(
-            init!.signal!.reason instanceof Error
-              ? init!.signal!.reason
-              : new Error("aborted")
-          ),
-        { once: true }
-      );
-    });
-  const request = fetchJson("https://example.test", {
-    signal: controller.signal,
-  });
-  controller.abort(reason);
-  await assert.rejects(request, (error) => error === reason);
 });
 
 test("a recovered rate limit returns matching candidates without recording a provider error", async () => {

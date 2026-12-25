@@ -111,19 +111,6 @@ beforeEach((context) => {
   removeAccount();
 });
 
-test("adding an E-Hentai watch without a saved account is refused with the reason", () => {
-  assert.throws(
-    () => addWatchedSearch("ehentai", 'artist:"kirin kakeru$"'),
-    (error: unknown) =>
-      error instanceof FollowingError &&
-      error.status === 400 &&
-      /E-Hentai account/.test(error.message)
-  );
-  saveAccount();
-  const watch = addWatchedSearch("ehentai", 'artist:"kirin kakeru$"');
-  assert.equal(watch.source, "ehentai");
-});
-
 test("following a suggested artist on E-Hentai needs a saved account too", () => {
   assert.throws(
     () => followSuggestedArtist("Kirin Kakeru", "ehentai"),

@@ -412,32 +412,6 @@ test("cancelling sends nothing more, aborts the queries waiting, and settles onl
   ]);
 });
 
-test("an answer that arrives early is stored and reported once the queries planned before it are", async () => {
-  copiesByArtists(3);
-
-  const run = search();
-  await until(() => hitomiQueries.length === 3, "three Hitomi queries");
-  queryFor("C").succeed();
-  queryFor("B").succeed();
-  await settle();
-  assert.deepEqual(await found(), []);
-  assert.equal(hitomiProgress(run)?.artistsDone, 0);
-  assert.equal(run.progress.at(-1)?.newFinds, 0);
-  queryFor("A").succeed();
-  await run.outcome;
-
-  assert.deepEqual(await found(), ["hitomi:A", "hitomi:B", "hitomi:C"]);
-  assert.deepEqual(
-    run.progress
-      .map((report) => report.lanes.find((lane) => lane.source === "hitomi"))
-      .map((lane) => `${lane?.state} ${lane?.artistsDone}`)
-      // nHentai's reports repeat where Hitomi stands.
-      .filter((step, index, steps) => step !== steps[index - 1]),
-    ["searching 0", "searching 1", "searching 2", "searching 3", "done 3"],
-    "Hitomi's artists are reported done one by one, in planned order"
-  );
-});
-
 test("a slow query holds up no other: whenever one of the three is answered the next is sent, and answers are still accepted in planned order", async () => {
   copiesByArtists(5);
 
@@ -470,6 +444,15 @@ test("a slow query holds up no other: whenever one of the three is answered the 
     "hitomi:D",
     "hitomi:E",
   ]);
+  assert.deepEqual(
+    run.progress
+      .map((report) => report.lanes.find((lane) => lane.source === "hitomi"))
+      .map((lane) => `${lane?.state} ${lane?.artistsDone}`)
+      // nHentai's reports repeat where Hitomi stands.
+      .filter((step, index, steps) => step !== steps[index - 1]),
+    [...[0, 1, 2, 3, 4, 5].map((done) => `searching ${done}`), "done 5"],
+    "Hitomi's artists are reported done one by one, in planned order"
+  );
 });
 
 test("while a slow query holds up Hitomi, nothing is sent past three later queries that failed in a row", async () => {

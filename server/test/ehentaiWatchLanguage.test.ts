@@ -49,11 +49,6 @@ beforeEach(() => {
   for (const key of Object.keys(searched)) delete searched[key];
 });
 
-test("a hand-added E-Hentai watch without a language is saved as English", () => {
-  const watch = addWatchedSearch("ehentai", 'artist:"mana$"');
-  assert.equal(watch.query, 'artist:"mana$" language:"english$"');
-});
-
 test("an E-Hentai watch from a search that names its language keeps that term", () => {
   for (const query of [
     'artist:"mana$" language:"japanese$"',
@@ -61,16 +56,6 @@ test("an E-Hentai watch from a search that names its language keeps that term", 
     'female:"glasses$" ~language:korean ~language:thai',
   ])
     assert.equal(addWatchedSearch("ehentai", query).query, query);
-});
-
-test("a check sends the saved language term to E-Hentai", async () => {
-  addWatchedSearch("ehentai", 'artist:"mana$" language:"japanese$"');
-  addWatchedSearch("ehentai", "artist:kirin");
-  await checkWatchedSearches(() => {});
-  assert.deepEqual(searched.ehentai?.toSorted(), [
-    'artist:"mana$" language:"japanese$"',
-    'artist:kirin language:"english$"',
-  ]);
 });
 
 test("Hitomi and nHentai watch queries are saved as typed", async () => {

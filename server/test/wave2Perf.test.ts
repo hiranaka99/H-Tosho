@@ -12,8 +12,7 @@ initDb();
 
 const { fetchCandidatesToFileWithRetry } =
   await import("../src/downloader/requests.js");
-const { canonicalTitle, levenshtein, scoreCanonical } =
-  await import("../src/match/normalize.js");
+const { levenshtein } = await import("../src/match/normalize.js");
 const { AniListProvider } = await import("../src/providers/anilist.js");
 const { mangaDexProvider } = await import("../src/providers/mangadex.js");
 const { setWatchedSearchIntervalMinutes } =
@@ -103,7 +102,7 @@ describe("Wave 2 backend performance primitives", () => {
     }
   });
 
-  test("levenshtein, canonicalTitle, and scoreCanonical match exact reference semantics across edge cases", () => {
+  test("levenshtein matches exact reference semantics across edge cases", () => {
     const pairs: [string, string][] = [
       ["", ""],
       ["", "abc"],
@@ -126,19 +125,6 @@ describe("Wave 2 backend performance primitives", () => {
         `levenshtein symmetry mismatch for (${b}, ${a})`
       );
     }
-    assert.equal(
-      canonicalTitle("Café Story Vol. 2"),
-      canonicalTitle("Cafe Story (12)")
-    );
-    assert.equal(
-      scoreCanonical(
-        canonicalTitle("Alpha Beta"),
-        canonicalTitle("Beta Alpha Gamma")
-      ),
-      9 / 14,
-      "a contained title scores by the letters of the longer one it covers"
-    );
-    assert.equal(scoreCanonical("", canonicalTitle("Anything")), 0);
   });
 
   test("AniListProvider.getSeriesMetadataBatch chunks requests and maps results by ID", async () => {

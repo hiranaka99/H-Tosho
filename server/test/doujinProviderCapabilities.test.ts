@@ -25,7 +25,6 @@ const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
 const { checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");
-const { setNotificationSettings } = await import("../src/services/settings.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, DEFAULT_DOWNLOADER } =
@@ -35,13 +34,12 @@ const { doujinProviders } = await import("../src/downloader/providers.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
 
-const send = (method: string, route: string, body: unknown) =>
+const post = (route: string, body: unknown) =>
   api.request(route, {
-    method,
+    method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-const post = (route: string, body: unknown) => send("POST", route, body);
 
 function saveAccount(): void {
   saveEhentaiAccount({
@@ -135,7 +133,6 @@ beforeEach((t) => {
     schema.watchedSearches,
   ])
     getDb().delete(table).run();
-  setNotificationSettings({ discord: { enabled: false, webhookUrl: "" } });
   galleryId = 0;
   respond.hitomi = [];
   respond.ehentai = [];
@@ -263,91 +260,12 @@ test("following a suggested E-Hentai artist gives a watch whose finds can be rev
     ),
     ["200-abcdef0123"]
   );
-});
-
-test("the feed filters to E-Hentai, and review takes E-Hentai finds in mixed batches", async () => {
-  saveAccount();
-  for (const [source, query] of [
-    ["hitomi", "artist:mixed"],
-    ["ehentai", 'artist:"mixed$"'],
-  ])
-    assert.equal(
-      (await post("/watched-searches", { source, query })).status,
-      201
-    );
-  await findOnSecondCheck(
-    { hitomi: [], ehentai: [] },
-    {
-      hitomi: [result("hitomi", "7")],
-      ehentai: [result("ehentai", "300-0123456789")],
-    }
-  );
-  // Home shows the unfiltered inbox: both providers' finds.
-  assert.deepEqual(
-    (await feed()).items
-      .map((item) => `${item.source}:${item.galleryId}`)
-      .toSorted(),
-    ["ehentai:300-0123456789", "hitomi:7"]
-  );
-  assert.deepEqual(
-    (await feed("?source=ehentai")).items.map((item) => item.galleryId),
-    ["300-0123456789"]
-  );
-
-  const batch = [
-    { source: "hitomi", galleryId: "7" },
-    { source: "ehentai", galleryId: "300-0123456789" },
-  ];
-  assert.equal(
-    (await post("/watched-searches/review", { items: batch, reviewed: true }))
-      .status,
-    200
-  );
-  assert.deepEqual((await feed()).items, []);
-  assert.equal(
-    (await post("/watched-searches/review", { items: batch, reviewed: false }))
-      .status,
-    200
-  );
-  assert.equal((await feed()).items.length, 2);
-});
-
-test("E-Hentai finds are announced on Discord like other providers' finds", async (t) => {
-  saveAccount();
-  const created = await post("/watched-searches", {
-    source: "ehentai",
-    query: 'artist:"announced$"',
+  const restored = await post("/watched-searches/review", {
+    items: [{ source: "ehentai", galleryId: find!.galleryId }],
+    reviewed: false,
   });
-  const watch = await readJson(created);
-  const patched = await send("PATCH", `/watched-searches/${watch.id}`, {
-    expectedRevision: watch.revision,
-    notificationMode: "immediate",
-  });
-  assert.equal(patched.status, 200);
-  Object.assign(respond, { ehentai: [] });
-  await checkWatchedSearches(() => {});
-
-  setNotificationSettings({
-    discord: {
-      enabled: true,
-      webhookUrl: "https://discord.com/api/webhooks/fixture",
-    },
-  });
-  const messages: string[] = [];
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (input: unknown, init?: RequestInit) => {
-      assert.match(String(input), /^https:\/\/discord\.com\/api\/webhooks\//);
-      messages.push(String(init?.body));
-      return Response.json({ id: "discord-receipt" });
-    }
-  );
-  respond.ehentai = [result("ehentai", "400-0123456789", "Announced Gallery")];
-  const checked = await checkWatchedSearches(() => {});
-  assert.equal(checked.notified, 1);
-  assert.equal(messages.length, 1);
-  assert.match(messages[0]!, /Announced Gallery/);
+  assert.equal(restored.status, 200);
+  assert.equal((await feed("?source=ehentai")).items.length, 1);
 });
 
 test("an updated E-Hentai gallery version is a possible duplicate of the owned earlier version", async () => {

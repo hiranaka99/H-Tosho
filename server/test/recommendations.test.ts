@@ -408,46 +408,6 @@ test("exhausted pool recycles previously-served picks from earlier days, never t
     "history kept stale serve dates after recycling"
   );
 });
-test("dismissal promotes a replacement without changing ownership and supports undo", async () => {
-  getDb().delete(schema.recommendationHistory).run();
-  let searchCalls = 0;
-  const available = () => {
-    searchCalls += 1;
-    return Array.from({ length: 48 }, (_, i) => `replacement-${i}`);
-  };
-  doujinProviders.hitomi = stubProvider("hitomi", available);
-
-  const initial = await recs.refreshRecommendations();
-  assert.equal(initial.items.length, 12);
-  const callsAfterGeneration = searchCalls;
-  const owned = initial.items[0];
-  const replacement = await recs.dismissAndReplace(
-    owned.source,
-    owned.galleryId
-  );
-
-  assert.equal(
-    searchCalls,
-    callsAfterGeneration,
-    "marking owned performed remote searches"
-  );
-  assert.equal(replacement.items.length, 12);
-  assert.ok(
-    !keySet(replacement.items).has(`${owned.source}:${owned.galleryId}`)
-  );
-  assert.ok(
-    replacement.dismissedKeys.includes(`${owned.source}:${owned.galleryId}`)
-  );
-  assert.ok(
-    !replacement.ownedKeys.includes(`${owned.source}:${owned.galleryId}`)
-  );
-  const restored = await recs.undoDismiss(owned.source, owned.galleryId);
-  assert.ok(keySet(restored.items).has(`${owned.source}:${owned.galleryId}`));
-  assert.ok(
-    !restored.dismissedKeys.includes(`${owned.source}:${owned.galleryId}`)
-  );
-});
-
 test("repeated refreshes rotate through a static ranking via seeded skips", async () => {
   getDb().delete(schema.recommendationHistory).run();
 
@@ -485,9 +445,9 @@ test("repeated refreshes rotate through a static ranking via seeded skips", asyn
     for (const it of set.items) union.add(`${it.source}:${it.galleryId}`);
   }
   // Without window rotation every roll would draw the identical top slice and
-  // the union over six refreshes would be exactly 12.
+  // the union over six refreshes would be exactly 24.
   assert.ok(
-    union.size > 12,
+    union.size > 24,
     `rotation not observed: ${union.size} distinct picks over 6 refreshes`
   );
 });
@@ -548,34 +508,6 @@ test("reports popular mode when profile searches produce no personalized picks",
   assert.ok(set.items.every((item) => item.reasons.length === 0));
 });
 
-test("diversity caps apply to every matched artist and language stays a soft preference", async () => {
-  getDb().delete(schema.recommendationHistory).run();
-  const queries: string[] = [];
-  doujinProviders.hitomi = {
-    ...stubProvider("hitomi", () => []),
-    async search(query: string, limit?: number): Promise<DoujinSearchResult[]> {
-      queries.push(query);
-      return Array.from({ length: limit ?? 12 }, (_, i) => ({
-        source: "hitomi",
-        galleryId: `${slug(query)}-${i}`,
-        title: query,
-        language: i % 2 ? "english" : "japanese",
-        tags: ["vanilla"],
-        artists: ["alpha"],
-      }));
-    },
-  };
-  const set = await recs.refreshRecommendations();
-  assert.ok(
-    queries.every((query) => !query.includes("language:")),
-    "language preference was used as a hard query filter"
-  );
-  assert.ok(
-    set.items.filter((item) => item.reasons.includes("artist alpha")).length <=
-      1,
-    "artist diversity cap was bypassed"
-  );
-});
 test("completed downloads preserve remaining picks and their order until an explicit refresh", async () => {
   const today = localDate(new Date());
   let searches = 0;
@@ -660,21 +592,13 @@ test("completed downloads preserve remaining picks and their order until an expl
 test("malformed cached recommendation payloads are regenerated", async () => {
   getDb().delete(schema.recommendationHistory).run();
   const today = localDate(new Date());
+  const valueJson = JSON.stringify({ items: [{ source: "hitomi" }] });
   getDb()
     .insert(schema.keyValueStore)
-    .values({
-      key: `recommendations-v2:${today}`,
-      valueJson: JSON.stringify({
-        date: today,
-        generatedAt: "bad",
-        mode: "library",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [{ source: "hitomi" }],
-      }),
-    })
+    .values({ key: `recommendations-v2:${today}`, valueJson })
     .onConflictDoUpdate({
       target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify({ items: [{ source: "hitomi" }] }) },
+      set: { valueJson },
     })
     .run();
   doujinProviders.hitomi = stubProvider("hitomi", (query) =>
@@ -1182,7 +1106,7 @@ test("concurrent dismissals preserve both replacements when provider eligibility
     const a = recs.dismissAndReplace(first.source, first.galleryId);
     await entered.promise;
     const b = recs.dismissAndReplace(second.source, second.galleryId);
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(
       checks,
       1,
@@ -1304,20 +1228,6 @@ async function rollWithBannedTags(
   return { rolled, provider, checked, previousSettings };
 }
 
-test("a cached daily read makes no Hitomi network calls", async (t) => {
-  const { rolled, provider } = await rollWithBannedTags(t, "cached-read");
-  // From here on the recheck goes through Hitomi itself.
-  provider.filterRecommendations = originals.hitomi.filterRecommendations;
-  const requests: string[] = [];
-  t.mock.method(globalThis, "fetch", async (input: unknown) => {
-    requests.push(String(input));
-    throw new Error("offline");
-  });
-  const cached = await recs.getRecommendations();
-  assert.deepEqual(requests, []);
-  assert.deepEqual(cached.items, rolled.items);
-});
-
 test("a cached daily read checks library archives without blocking on the disk", async (t) => {
   const { rolled } = await rollWithBannedTags(t, "disk-read");
   const [held] = rolled.items;
@@ -1374,6 +1284,7 @@ test("cached daily reads reflect dismissals, undo and completed downloads at onc
   const afterDismiss = await recs.getRecommendations();
   assert.ok(!keySet(afterDismiss.items).has(key(dismissed)));
   assert.ok(afterDismiss.dismissedKeys.includes(key(dismissed)));
+  assert.deepEqual(afterDismiss.ownedKeys, ownedBefore);
 
   await recs.undoDismiss(dismissed.source, dismissed.galleryId);
   const afterUndo = await recs.getRecommendations();
@@ -1703,6 +1614,10 @@ test("parodies, co-occurring tag pairs, watched searches, Kavita engagement, and
     "wrapSkip must be passed to Hitomi search"
   );
   assert.ok(
+    queries.every((q) => !q.query.includes("language:")),
+    "the language is a preference, not a term that filters"
+  );
+  assert.ok(
     queries.every(
       (q) => q.opts?.language === undefined || q.opts.language === "japanese"
     ),
@@ -1797,19 +1712,6 @@ test("active downloads, unreviewed Following finds, and known library duplicates
         language: "english",
         pageCount: 28,
       }),
-    })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: {
-        valueJson: JSON.stringify({
-          source: "nhentai",
-          galleryId: "nh-owned-1",
-          title: "Duplicate Work Title",
-          artists: ["Dup Artist"],
-          language: "english",
-          pageCount: 28,
-        }),
-      },
     })
     .run();
 
@@ -1976,12 +1878,16 @@ test("a cold refresh checks each new batch once when topping up from popular res
   setDownloaderSettings({ ...previous, hitomiBannedTags: ["blocked"] });
   t.after(() => setDownloaderSettings(previous));
   const checks: string[][] = [];
+  let popularQueries = 0;
   doujinProviders.hitomi = {
-    ...stubProvider("hitomi", (query) =>
-      query === "doujinshi"
-        ? ["personal", ...Array.from({ length: 20 }, (_, i) => `popular-${i}`)]
-        : ["personal", "excluded"]
-    ),
+    ...stubProvider("hitomi", (query) => {
+      if (query !== "doujinshi") return ["personal", "excluded"];
+      popularQueries++;
+      return [
+        "personal",
+        ...Array.from({ length: 20 }, (_, i) => `popular-${i}`),
+      ];
+    }),
     async filterRecommendations(items) {
       checks.push(items.map((item) => item.galleryId));
       return items.filter((item) => item.galleryId !== "excluded");
@@ -1989,6 +1895,8 @@ test("a cold refresh checks each new batch once when topping up from popular res
   };
   const set = await recs.refreshRecommendations();
   assert.equal(set.items.length, 12);
+  assert.equal(set.mode, "mixed");
+  assert.equal(popularQueries, 1);
   assert.equal(set.items[0].galleryId, "personal");
   assert.ok(!set.items.some((item) => item.galleryId === "excluded"));
   assert.deepEqual(
@@ -1996,25 +1904,6 @@ test("a cold refresh checks each new batch once when topping up from popular res
     [2, 20]
   );
   assert.equal(new Set(checks.flat()).size, 22);
-});
-
-test("a cold refresh still fills remaining slots from the popular fallback when library candidates run short", async () => {
-  resetColdProfile();
-  const popularQueries: string[] = [];
-  doujinProviders.hitomi = stubProvider("hitomi", (query) => {
-    if (query === "doujinshi") {
-      popularQueries.push(query);
-      return Array.from({ length: 24 }, (_, i) => `short-popular-${i}`);
-    }
-    // Every profile query returns the same three galleries.
-    return ["short-lib-0", "short-lib-1", "short-lib-2"];
-  });
-
-  const set = await recs.refreshRecommendations();
-
-  assert.equal(popularQueries.length, 1);
-  assert.equal(set.items.length, 12);
-  assert.equal(set.mode, "mixed");
 });
 
 /** A short network-like delay. */

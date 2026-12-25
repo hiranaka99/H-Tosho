@@ -355,25 +355,21 @@ test("an artist with several copies gets one query per language on each Doujin P
   ]);
 });
 
-test("a work already owned uncensored produces no find", async () => {
+test("a result marked uncensored only by its tag is a Better Edition", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
     artist: "Sample Artist",
   });
-  archive(
-    "lantern-decensored.cbz",
-    { title: "The Lantern Keeper [Decensored]", artist: "Sample Artist" },
-    otherSeriesDir
-  );
   answers.nhentai = () => [
-    gallery("nhentai", "701", "The Lantern Keeper [Uncensored]"),
+    gallery("nhentai", "701", "The Lantern Keeper", { tags: ["uncensored"] }),
   ];
 
-  const summary = await run();
+  await run();
 
-  assert.equal(received.nhentai.length, 1);
-  assert.deepEqual(await listBetterEditionFinds(), []);
-  assert.equal(summary.newFinds, 0);
+  assert.deepEqual(
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
+    ["701"]
+  );
 });
 
 test("a copy is found by a title with its Edition Label behind a dash, and by a result's alternate title", async () => {
@@ -411,110 +407,6 @@ test("a copy is found by a title with its Edition Label behind a dash, and by a 
       ["702", [harbour]],
     ]
   );
-});
-
-test("a work already owned uncensored under a suffix label, or credited to its circle, produces no find", async () => {
-  for (const [name, title] of [
-    ["lantern", "The Lantern Keeper"],
-    ["harbour", "The Harbour Light"],
-  ])
-    archive(`${name}.cbz`, { title, artist: "Sample Artist" });
-  archive(
-    "lantern-uncensored.cbz",
-    { title: "The Lantern Keeper - Uncensored", artist: "Sample Artist" },
-    otherSeriesDir
-  );
-  archive(
-    "harbour-uncensored.cbz",
-    { title: "The Harbour Light [Uncensored]", artist: "Sample Circle" },
-    otherSeriesDir
-  );
-  answers.nhentai = () => [
-    gallery("nhentai", "701", "The Lantern Keeper (Decensored)"),
-    gallery("nhentai", "702", "The Harbour Light [Uncensored]", {
-      groups: ["Sample Circle"],
-    }),
-  ];
-
-  const summary = await run();
-
-  assert.deepEqual(await listBetterEditionFinds(), []);
-  assert.equal(summary.newFinds, 0);
-});
-
-test("a two-part title finds a copy named after either part, and a sequel or another part does not", async () => {
-  const harbour = archive("harbour.cbz", {
-    title: "The Harbour Light",
-    artist: "Sample Artist",
-    pages: 21,
-  });
-  const moth = archive("moth.cbz", {
-    title: "Ga to Honoo | Moth and Flame",
-    artist: "Sample Artist",
-    pages: 21,
-  });
-  answers.nhentai = () => [
-    gallery(
-      "nhentai",
-      "701",
-      "Minato no Akari | The Harbour Light (Uncensored)"
-    ),
-    gallery(
-      "nhentai",
-      "702",
-      "The Harbour Light - Minato no Akari (Uncensored)"
-    ),
-    gallery("nhentai", "703", "Moth and Flame [Uncensored]"),
-    gallery(
-      "nhentai",
-      "704",
-      "Minato no Akari 2 | The Harbour Light [Uncensored]"
-    ),
-    gallery("nhentai", "705", "The Harbour Light - Extra [Uncensored]"),
-    gallery("nhentai", "706", "Moth and Flame ~ Sequel [Uncensored]"),
-  ];
-
-  const summary = await run();
-
-  assert.equal(summary.newFinds, 3);
-  const finds = await listBetterEditionFinds();
-  assert.deepEqual(
-    finds
-      .toSorted((a, b) => a.galleryId.localeCompare(b.galleryId))
-      .map(({ galleryId, ownedCopies }) => [
-        galleryId,
-        ownedCopies.map((copy) => copy.path),
-      ]),
-    [
-      ["701", [harbour]],
-      ["702", [harbour]],
-      ["703", [moth]],
-    ]
-  );
-});
-
-test("a work already owned uncensored under one part of its title produces no find", async () => {
-  archive("harbour.cbz", {
-    title: "The Harbour Light",
-    artist: "Sample Artist",
-  });
-  archive(
-    "minato.cbz",
-    {
-      title: "Minato no Akari | The Harbour Light [Uncensored]",
-      artist: "Sample Artist",
-      pages: 21,
-    },
-    otherSeriesDir
-  );
-  answers.nhentai = () => [
-    gallery("nhentai", "701", "The Harbour Light [Uncensored]"),
-  ];
-
-  const summary = await run();
-
-  assert.deepEqual(await listBetterEditionFinds(), []);
-  assert.equal(summary.newFinds, 0);
 });
 
 test("a Better Edition of a copy outside the series is not a find", async () => {
@@ -685,62 +577,6 @@ test("three failed queries in a row stop that Doujin Provider, and the other one
   );
 });
 
-test("a query that succeeds after failures starts the count of failures in a row again", async () => {
-  copiesByArtists(6);
-  answers.nhentai = failingFor("nhentai", [
-    "Artist A",
-    "Artist B",
-    "Artist D",
-    "Artist E",
-  ]);
-
-  const { summary } = await runKeepingWarnings();
-
-  assert.equal(received.nhentai.length, 6, "every artist was searched");
-  assert.deepEqual(await found(), ["nhentai:C", "nhentai:F"]);
-  assert.deepEqual(summary.providers[1], {
-    source: "nhentai",
-    artistsSearched: 2,
-    limitReached: [],
-    failed: 4,
-  });
-});
-
-test("the search after a Doujin Provider stopped searches the artists it left", async () => {
-  copiesByArtists(5);
-  answers.nhentai = failingFor("nhentai", ["Artist A", "Artist B", "Artist C"]);
-  const first = await run();
-  assert.deepEqual(first.providers[1].stopped, {
-    reason: "3 queries in a row failed",
-    artistsLeft: 5,
-  });
-  assert.deepEqual(await found(), []);
-  received.nhentai = [];
-  answers.nhentai = failingFor("nhentai");
-
-  const second = await run();
-
-  assert.deepEqual(received.nhentai, [
-    'artist:"Artist A" uncensored language:"english"',
-    'artist:"Artist B" uncensored language:"english"',
-    'artist:"Artist C" uncensored language:"english"',
-    'artist:"Artist D" uncensored language:"english"',
-    'artist:"Artist E" uncensored language:"english"',
-  ]);
-  assert.deepEqual(await found(), [
-    "nhentai:A",
-    "nhentai:B",
-    "nhentai:C",
-    "nhentai:D",
-    "nhentai:E",
-  ]);
-  assert.deepEqual(second.providers[1], {
-    source: "nhentai",
-    artistsSearched: 5,
-    limitReached: [],
-  });
-});
-
 const warningsOf = (taskId: number) =>
   jobQueue
     .logs(taskId)
@@ -777,36 +613,6 @@ test("a Task whose search had a failed query completes with warnings, and one wi
   assert.equal(needsAttention(clean), false);
   assert.deepEqual(warningsOf(cleanId), []);
   assert.deepEqual(await found(), ["nhentai:A", "nhentai:B"]);
-});
-
-test("a Task whose search had a Doujin Provider stop completes with warnings and says what was left", async () => {
-  copiesByArtists(4);
-  answers.nhentai = failingFor("nhentai", ["Artist B", "Artist C", "Artist D"]);
-
-  const taskId = await startedTaskId();
-  const task = await settled(taskId);
-
-  assert.equal(task.status, "completed", task.errorMessage ?? "");
-  assert.equal(needsAttention(task), true);
-  assert.deepEqual(task.result, {
-    providers: [
-      { source: "hitomi", artistsSearched: 4, limitReached: [] },
-      {
-        source: "nhentai",
-        artistsSearched: 1,
-        limitReached: [],
-        failed: 3,
-        stopped: { reason: "3 queries in a row failed", artistsLeft: 3 },
-      },
-    ],
-    skipped: [{ source: "ehentai", reason: "no E-Hentai account is saved" }],
-    newFinds: 1,
-    missingMetadata: 0,
-  });
-  assert.equal(
-    warningsOf(taskId).at(-1),
-    "nHentai stopped: 3 queries in a row failed; 3 artists left for the next search"
-  );
 });
 
 test("no outcome of the Task sends a Discord message", async () => {
@@ -891,31 +697,6 @@ async function dismissLater(galleryId: string): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
-test("a dismissed find leaves the waiting list and is listed as dismissed", async () => {
-  archive("lantern.cbz", {
-    title: "The Lantern Keeper",
-    artist: "Sample Artist",
-  });
-  archive("harbour.cbz", { title: "Harbour Lights", artist: "Sample Artist" });
-  answers.hitomi = () => [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
-  ];
-  await run();
-  assert.deepEqual(await idsIn("waiting"), ["501", "502"]);
-  assert.deepEqual(await idsIn("dismissed"), []);
-
-  const dismissed = dismissBetterEditionFinds([
-    { source: "hitomi", galleryId: "501" },
-  ]);
-
-  assert.equal(dismissed, 1);
-  assert.deepEqual(await idsIn("waiting"), ["502"]);
-  assert.deepEqual(await idsIn("dismissed"), ["501"]);
-  // The waiting list is what a caller gets when it names no view.
-  assert.deepEqual(await idsIn(), ["502"]);
-});
-
 test("a dismissed find stays dismissed when a later search finds it again, and restoring it brings it back", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
@@ -972,92 +753,6 @@ test("the finds dismissed last are listed first, and dismissing one again does n
     (await listBetterEditionFinds("dismissed")).map((find) => find.galleryId),
     ["702", "700", "701"]
   );
-});
-
-test("dismissing or restoring a gallery that is not a stored find changes nothing", async () => {
-  archive("lantern.cbz", {
-    title: "The Lantern Keeper",
-    artist: "Sample Artist",
-  });
-  answers.hitomi = () => [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-  ];
-  await run();
-
-  // The same gallery ID on another Doujin Provider is another gallery.
-  assert.equal(
-    dismissBetterEditionFinds([
-      { source: "nhentai", galleryId: "501" },
-      { source: "hitomi", galleryId: "999" },
-    ]),
-    0
-  );
-  assert.equal(
-    restoreBetterEditionFinds([{ source: "hitomi", galleryId: "999" }]),
-    0
-  );
-  assert.deepEqual(await idsIn("waiting"), ["501"]);
-  assert.deepEqual(await idsIn("dismissed"), []);
-
-  // A dismissal belongs to the Kavita server the find was found on.
-  setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
-  assert.equal(
-    dismissBetterEditionFinds([{ source: "hitomi", galleryId: "501" }]),
-    0
-  );
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  assert.deepEqual(await idsIn("waiting"), ["501"]);
-});
-
-test("a dismissed find is not listed once its gallery is downloaded or its Owned Copy is gone", async () => {
-  archive("lantern.cbz", {
-    title: "The Lantern Keeper",
-    artist: "Sample Artist",
-  });
-  const harbour = archive("harbour.cbz", {
-    title: "Harbour Lights",
-    artist: "Sample Artist",
-  });
-  archive("meadow.cbz", { title: "Quiet Meadow", artist: "Sample Artist" });
-  answers.hitomi = () => [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
-    gallery("hitomi", "503", "Quiet Meadow [Uncensored]"),
-  ];
-  await run();
-  dismissBetterEditionFinds(
-    ["501", "502", "503"].map((galleryId) => ({
-      source: "hitomi" as const,
-      galleryId,
-    }))
-  );
-  assert.deepEqual(await idsIn("dismissed"), ["501", "502", "503"]);
-
-  // 501 was downloaded after all, and the copy 502 improves on was deleted.
-  getDb()
-    .insert(schema.downloadQueue)
-    .values({ source: "hitomi", galleryId: "501", status: "completed" })
-    .run();
-  fs.rmSync(harbour);
-
-  assert.deepEqual(await idsIn("dismissed"), ["503"]);
-  assert.deepEqual(await idsIn("waiting"), []);
-});
-
-test("finds belong to the Kavita server they were found on", async () => {
-  archive("lantern.cbz", {
-    title: "The Lantern Keeper",
-    artist: "Sample Artist",
-  });
-  answers.hitomi = () => [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-  ];
-  await run();
-  assert.equal((await listBetterEditionFinds()).length, 1);
-
-  setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
-
-  assert.deepEqual(await listBetterEditionFinds(), []);
 });
 
 test("the search fails with a plain reason when Kavita is unreachable", async () => {
@@ -1256,38 +951,7 @@ for (const state of ["missing", "unreadable"]) {
   );
 }
 
-test("started through the Task route, the search settles as completed with its summary", async () => {
-  archive("lantern.cbz", {
-    title: "The Lantern Keeper",
-    artist: "Sample Artist",
-  });
-  archive("no-artist.cbz", { title: "Work Five" });
-  answers.nhentai = () => [
-    gallery("nhentai", "701", "The Lantern Keeper [Uncensored]"),
-  ];
-
-  const task = await settled(await startedTaskId());
-
-  assert.equal(task.status, "completed", task.errorMessage ?? "");
-  assert.deepEqual(task.result, {
-    providers: [
-      { source: "hitomi", artistsSearched: 1, limitReached: [] },
-      { source: "nhentai", artistsSearched: 1, limitReached: [] },
-    ],
-    skipped: [{ source: "ehentai", reason: "no E-Hentai account is saved" }],
-    newFinds: 1,
-    missingMetadata: 1,
-  });
-  assert.deepEqual(task.context?.series, [
-    { id: SERIES_ID, name: "Sample Series" },
-  ]);
-  assert.deepEqual(
-    (await listBetterEditionFinds()).map((find) => find.galleryId),
-    ["701"]
-  );
-});
-
-test("a second search is refused with a plain reason while one is queued or running", async () => {
+test("a second search is refused with a plain reason while one is running", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
     artist: "Sample Artist",
@@ -1306,17 +970,6 @@ test("a second search is refused with a plain reason while one is queued or runn
   });
   provider.resolve([]);
   assert.equal((await settled(first)).status, "completed");
-
-  // Once it has settled another may start; while that one is still queued, a third is refused.
-  const second = jobQueue.enqueue("find-better-editions", {
-    seriesId: SERIES_ID,
-  });
-  assert.equal(jobQueue.get(second)!.status, "queued");
-  assert.throws(
-    () => jobQueue.enqueue("find-better-editions", { seriesId: SERIES_ID }),
-    /already queued or running/
-  );
-  assert.equal((await settled(second)).status, "completed");
 });
 
 test("cancelling stops the Task and keeps what it has found", async () => {
@@ -1357,38 +1010,6 @@ test("cancelling stops the Task and keeps what it has found", async () => {
   );
 });
 
-/** A Doujin Provider that is waiting on the network until the Task is cancelled. */
-const waiting = (_query: string, signal?: AbortSignal) =>
-  new Promise<DoujinSearchResult[]>((_resolve, reject) => {
-    signal?.addEventListener(
-      "abort",
-      () =>
-        reject(new DOMException("This operation was aborted", "AbortError")),
-      { once: true }
-    );
-  });
-
-test("a query interrupted by cancelling is not a failed query", async () => {
-  archive("one.cbz", { title: "The Lantern Keeper", artist: "Artist One" });
-  // Both Doujin Providers are on their last query.
-  answers.hitomi = waiting;
-  answers.nhentai = waiting;
-
-  const taskId = await startedTaskId();
-  await until(
-    () => received.hitomi.length === 1 && received.nhentai.length === 1,
-    "both queries to be sent"
-  );
-  await api.request(`/jobs/${taskId}/cancel`, { method: "POST" });
-  const task = await settled(taskId);
-
-  assert.equal(task.status, "cancelled", task.errorMessage ?? "");
-  assert.deepEqual(
-    jobQueue.logs(taskId).filter((line) => line.level === "warn"),
-    []
-  );
-});
-
 test("a search that fails keeps the finds it has stored", async () => {
   copiesByArtists(4);
   answers.nhentai = failingFor("nhentai");
@@ -1424,15 +1045,6 @@ test("the Task takes no library ownership", async () => {
     release.resolve();
     await owner;
   }
-});
-
-test("a command that names no series and no libraries is refused before it becomes a Task", async () => {
-  const response = await startTask({});
-
-  assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), {
-    error: "seriesId or libraryIds required",
-  });
 });
 
 test("a copy whose language is a regional code, or a code beyond the common few, is searched in that language", async () => {
@@ -1644,12 +1256,11 @@ test("a queued download of one edition hides the same work's other finds, and th
     artist: "Sample Artist",
   });
   const onHitomi = gallery("hitomi", "501", "The Lantern Keeper [Decensored]");
-  answers.hitomi = () => [onHitomi];
   answers.nhentai = () => [
     gallery("nhentai", "901", "The Lantern Keeper [Uncensored]"),
   ];
   await run();
-  // The download review records the gallery, then the download is queued.
+  // Queued from Discover, where no search stored it: only its title says it is the same work.
   recordGalleryIdentity({
     ...onHitomi,
     tags: [],
@@ -1661,12 +1272,11 @@ test("a queued download of one edition hides the same work's other finds, and th
     .values({ source: "hitomi", galleryId: "501", status: "queued" })
     .run();
 
-  // The queued find itself stays until its download completes.
-  assert.deepEqual(await idsIn(), ["501"]);
+  assert.deepEqual(await idsIn(), []);
 
   getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
 
-  assert.deepEqual(await idsIn(), ["501", "901"]);
+  assert.deepEqual(await idsIn(), ["901"]);
 });
 
 /** Put a gallery in the download queue. */

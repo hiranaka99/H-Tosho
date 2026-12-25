@@ -484,36 +484,6 @@ test("the progress shows E-Hentai as skipped while no account is saved, and as s
   });
 });
 
-test("the search after E-Hentai stopped queries the artists it left, and only those", async () => {
-  saveAccount();
-  copiesByArtists(3);
-  answers.ehentai = (query) => {
-    if (artistIn(query) === "B")
-      throw new EhentaiUpstreamError("Quota exhausted.", "quota", 509);
-    return [uncensoredEdition("ehentai", query)];
-  };
-  const first = await run();
-  assert.equal(first.providers[2].stopped?.artistsLeft, 2);
-  assert.deepEqual(await found(), ["ehentai-A"]);
-  received = { hitomi: [], nhentai: [], ehentai: [] };
-  answers.ehentai = (query) => [uncensoredEdition("ehentai", query)];
-
-  const second = await run();
-
-  assert.deepEqual(received, {
-    hitomi: [],
-    nhentai: [],
-    ehentai: [ehentaiQuery("Artist B"), ehentaiQuery("Artist C")],
-  });
-  assert.deepEqual(second.providers[2], {
-    source: "ehentai",
-    artistsSearched: 2,
-    artistsRecentlySearched: 1,
-    limitReached: [],
-  });
-  assert.deepEqual(await found(), ["ehentai-A", "ehentai-B", "ehentai-C"]);
-});
-
 /** Let E-Hentai be asked for several artists at once, as its adapter allows. */
 function searchJointly(): void {
   doujinProviders.ehentai = {

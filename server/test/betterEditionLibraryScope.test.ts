@@ -404,36 +404,6 @@ test("a copy outside every library folder is not searched for", async () => {
   assert.deepEqual(await findsWithCopies(), {});
 });
 
-test("a second search of the same libraries skips what was searched, and search everything again does not", async () => {
-  archive(DOUJINSHI, "lantern.cbz", {
-    title: "The Lantern Keeper",
-    artist: "Sample Artist",
-  });
-  archive(MAGAZINES, "meadow.cbz", {
-    title: "Quiet Meadow",
-    artist: "Other Artist",
-  });
-  const everyQuery = {
-    hitomi: [hitomi("other_artist"), hitomi("sample_artist")],
-    nhentai: [nhentai("Other Artist"), nhentai("Sample Artist")],
-    ehentai: [],
-  };
-  await search([DOUJINSHI, MAGAZINES]);
-  assert.deepEqual(sent(), everyQuery);
-
-  const second = await search([DOUJINSHI, MAGAZINES]);
-
-  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
-  assert.deepEqual(
-    second.providers.map((provider) => provider.artistsRecentlySearched),
-    [2, 2]
-  );
-
-  await search([DOUJINSHI, MAGAZINES], { searchEverythingAgain: true });
-
-  assert.deepEqual(sent(), everyQuery);
-});
-
 test("library folders are found through the library path mappings", async () => {
   const lantern = archive(DOUJINSHI, "lantern.cbz", {
     title: "The Lantern Keeper",

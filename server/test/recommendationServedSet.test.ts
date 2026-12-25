@@ -192,6 +192,15 @@ test("feedback accepts any served gallery and refuses unserved ones", async () =
     // The unserved spare (a later edit to the set may promote it).
     { action: "like", source: "hitomi", galleryId: "3" },
     { action: "mute-tag", source: "nhentai", galleryId: "1", tag: "tag 1" },
+    { action: "mute-tag", source: "hitomi", galleryId: "2", tag: "" },
+    {
+      action: "mute-artist",
+      source: "hitomi",
+      galleryId: "2",
+      artist: "Fake artist",
+    },
+    { action: "unknown", source: "hitomi", galleryId: "2" },
+    { action: "like", source: "hitomi", galleryId: "" },
     {
       action: "mute-artist",
       source: "ehentai",

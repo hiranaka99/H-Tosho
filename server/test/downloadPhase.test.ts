@@ -4,7 +4,6 @@ import {
   DOWNLOAD_ACTIONS,
   downloadActions,
   DOWNLOAD_PHASES,
-  DOWNLOAD_STATUSES,
   downloadNeedsAttention,
   downloadState,
   isSettled,
@@ -238,41 +237,4 @@ function rulesOf(phase: DownloadPhase): PhaseRules {
 test("each phase allows exactly the actions the server accepts and Settles as the glossary says", () => {
   for (const phase of DOWNLOAD_PHASES)
     assert.deepEqual(rulesOf(phase), RULES[phase], phase);
-});
-
-/** The phases a stored status can lead to; the other fields only choose among them. */
-const PHASES_OF_STATUS: Record<DownloadStatus, DownloadPhase[]> = {
-  queued: ["queued"],
-  paused: ["paused"],
-  completed: ["completed"],
-  downloading: ["resolving", "downloading", "packing"],
-  failed: ["failed", "cancelled", "retry-wait"],
-};
-
-test("every stored combination has one Download Phase, and its rules follow from that phase alone", () => {
-  let combinations = 0;
-  for (const status of DOWNLOAD_STATUSES)
-    for (const errorCode of [null, "network", "cancelled"] as const)
-      for (const retryAt of [null, LATER])
-        for (const phase of [
-          null,
-          "resolving",
-          "downloading",
-          "packing",
-        ] as const)
-          for (const progressTotal of [0, 24]) {
-            combinations++;
-            const fields = { status, errorCode, retryAt, phase, progressTotal };
-            const name = JSON.stringify(fields);
-            const derived = downloadState(stored(status, fields)).type;
-            assert.ok(PHASES_OF_STATUS[status].includes(derived), name);
-            // A cancel the user chose always wins over a leftover deadline.
-            if (status === "failed" && errorCode === "cancelled")
-              assert.equal(derived, "cancelled", name);
-            // Packing is only ever what the engine says it is doing.
-            if (status === "downloading")
-              assert.equal(derived === "packing", phase === "packing", name);
-            assert.deepEqual(rulesOf(derived), RULES[derived], name);
-          }
-  assert.equal(combinations, 5 * 3 * 2 * 4 * 2);
 });

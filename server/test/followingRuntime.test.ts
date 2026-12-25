@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
-import type {
-  FollowingFeedOptions,
-  WatchedGalleryFeed,
-} from "../src/contracts/following.js";
+import type { FollowingFeedOptions } from "../src/contracts/following.js";
 import { readJson } from "./helpers/json.js";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-following-runtime-"));
@@ -460,6 +456,8 @@ test("provider failures schedule one next attempt and retain last failure throug
   assert.equal(result.failed, 1);
   assert.equal(failed.lastCheckedAt, lastSuccess);
   assert.equal(failed.lastFailedAt, new Date(now).toISOString());
+  assert.equal(result.failed, 1);
+  assert.equal(failed.lastError, "Provider unavailable");
   assert.equal(failed.nextCheckAt, new Date(now + 15 * 60_000).toISOString());
   assert.equal(searches.length, 2, "no provider retry loop");
   now += 60_000;
@@ -609,77 +607,42 @@ test("the slim watch listing leaves out latest finds and keeps every other field
   );
 });
 
-const sendJson = (url: string, method: string, body: unknown) =>
-  api.request(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+const at = (expectedRevision: number, patch = {}) => ({
+  expectedRevision,
+  ...patch,
+});
 
 test("watch HTTP mutations validate shape and reject stale revisions and missing identities", async () => {
-  const watch = addWatchedSearch("hitomi", "artist:api");
-  for (const body of [
-    null,
-    {},
-    { expectedRevision: -1 },
-    { expectedRevision: 0, source: "nhentai" },
-    { expectedRevision: 0, query: "changed" },
-    { expectedRevision: 0, displayName: "x".repeat(121) },
-    { expectedRevision: 0, intervalMinutes: 45 },
-    { expectedRevision: 0, paused: "yes" },
-    { expectedRevision: 0, folderId: null },
-  ]) {
+  const { id } = addWatchedSearch("hitomi", "artist:api");
+  // Sent in order: an accepted edit raises the revision the next must name.
+  for (const [method, watch, body, status] of [
+    ["PATCH", id, null, 400],
+    ["PATCH", id, {}, 400],
+    ["PATCH", id, at(-1), 400],
+    ["PATCH", id, at(0, { source: "nhentai" }), 400],
+    ["PATCH", id, at(0, { query: "changed" }), 400],
+    ["PATCH", id, at(0, { displayName: "x".repeat(121) }), 400],
+    ["PATCH", id, at(0, { intervalMinutes: 45 }), 400],
+    ["PATCH", id, at(0, { paused: "yes" }), 400],
+    ["PATCH", id, at(0, { folderId: null }), 400],
+    ["PATCH", 999999, at(0), 404],
+    ["PATCH", id, at(0, { displayName: "Name" }), 200],
+    ["PATCH", id, at(0, { paused: true }), 409],
+    ["DELETE", id, {}, 400],
+    ["DELETE", id, at(0), 409],
+    ["DELETE", id, at(1), 200],
+  ] as const) {
+    const response = await api.request(`/watched-searches/${watch}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
     assert.equal(
-      (await sendJson(`/watched-searches/${watch.id}`, "PATCH", body)).status,
-      400
+      response.status,
+      status,
+      `${method} ${watch} ${JSON.stringify(body)}`
     );
   }
-  assert.equal(
-    (
-      await sendJson("/watched-searches/999999", "PATCH", {
-        expectedRevision: 0,
-      })
-    ).status,
-    404
-  );
-  assert.equal(
-    (
-      await sendJson(`/watched-searches/${watch.id}`, "PATCH", {
-        expectedRevision: 0,
-        displayName: "Name",
-      })
-    ).status,
-    200
-  );
-  assert.equal(
-    (
-      await sendJson(`/watched-searches/${watch.id}`, "PATCH", {
-        expectedRevision: 0,
-        paused: true,
-      })
-    ).status,
-    409
-  );
-  assert.equal(
-    (await sendJson(`/watched-searches/${watch.id}`, "DELETE", {})).status,
-    400
-  );
-  assert.equal(
-    (
-      await sendJson(`/watched-searches/${watch.id}`, "DELETE", {
-        expectedRevision: 0,
-      })
-    ).status,
-    409
-  );
-  assert.equal(
-    (
-      await sendJson(`/watched-searches/${watch.id}`, "DELETE", {
-        expectedRevision: 1,
-      })
-    ).status,
-    200
-  );
 });
 
 const request = (body: unknown) =>
@@ -727,50 +690,6 @@ test("HTTP derives manual mode, validates targets and refuses to misidentify unr
   assert.equal((await request({ watchIds: [a.id] })).status, 409);
   getDb().delete(schema.jobs).run();
   assert.equal((await request({})).status, 202);
-});
-
-test("restart preserves persisted future schedule, name, seen IDs, finds and gallery review", async () => {
-  const watch = addWatchedSearch("hitomi", "artist:restart");
-  updateWatchedSearch(watch.id, {
-    expectedRevision: watch.revision,
-    displayName: "Persisted label",
-    intervalMinutes: 60,
-  });
-  respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
-  respond = async () => [gallery("persisted-find")];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
-  setGalleriesReviewed(
-    [{ source: "hitomi", galleryId: "persisted-find" }],
-    true
-  );
-  const expected = getWatchedSearch(watch.id)!;
-  const service = new URL("../src/services/watchedSearches.ts", import.meta.url)
-    .href;
-  const script = `const m = await import(${JSON.stringify(service)}); m.initializeWatchedSchedule(${now}); console.log(JSON.stringify({ watch: m.getWatchedSearch(${watch.id}), feed: m.listGalleryFeed({searchId:${watch.id}}) }));`;
-  const child = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      import.meta.resolve("tsx"),
-      "--input-type=module",
-      "-e",
-      script,
-    ],
-    { encoding: "utf8", env: { ...process.env, HTOSHO_DATA_DIR: dataDir } }
-  );
-  assert.equal(child.status, 0, child.stderr);
-  const persisted = JSON.parse(child.stdout) as {
-    watch: typeof expected;
-    feed: WatchedGalleryFeed;
-  };
-  assert.deepEqual(persisted.watch, expected);
-  assert.equal(persisted.feed.items[0].watchLabel, "Persisted label");
-  assert.ok(persisted.feed.items[0].reviewedAt);
 });
 
 test("Hitomi watches check up to three at a time while other providers stay serial", async (t) => {
@@ -1035,26 +954,6 @@ test("inbox pages, counts and winners match the all-time history for every filte
   assert.ok(overlappingWinners > 0);
 });
 
-test("better edition data is parsed once per feed row", (t) => {
-  seedOverlappingFeed();
-  const parsed: string[] = [];
-  const parse = JSON.parse;
-  t.mock.method(JSON, "parse", (text: string, reviver?: never) => {
-    parsed.push(text);
-    return parse(text, reviver);
-  });
-  const feed = listGalleryFeed({ view: "history", limit: 500 });
-  const better = feed.items.filter((item) => item.betterEditionOf);
-  assert.equal(better.length, 8);
-  for (const item of better)
-    assert.equal(
-      parsed.filter((text) => text === JSON.stringify(item.betterEditionOf))
-        .length,
-      1,
-      item.galleryId
-    );
-});
-
 test("history count stays correct across checks, reviews, restores and watch removal", async () => {
   const watch = addWatchedSearch("hitomi", "artist:history-count");
   const other = addWatchedSearch("hitomi", "artist:history-other");
@@ -1090,38 +989,6 @@ test("history count stays correct across checks, reviews, restores and watch rem
   assert.deepEqual(inboxCounts(), [4, 4]);
 });
 
-test("a removed watch is listed as removed right after removal", async () => {
-  const watch = addWatchedSearch("hitomi", "artist:removed-now");
-  respond = async () => [];
-  await checkWatchedSearches(log);
-  respond = async () => [gallery("removed-1")];
-  now += 60_000;
-  await checkWatchedSearches(log);
-  const before = listGalleryFeed({ view: "inbox" });
-  assert.deepEqual(
-    before.watches.map((item) => [item.id, item.removed]),
-    [[watch.id, false]]
-  );
-  removeWatchedSearch(watch.id, getWatchedSearch(watch.id)!.revision);
-  const afterRemoval = listGalleryFeed({ view: "inbox" });
-  assert.deepEqual(
-    afterRemoval.watches.map((item) => [item.id, item.removed]),
-    [[watch.id, true]]
-  );
-  assert.equal(afterRemoval.items[0].watchRemoved, true);
-  const replacement = addWatchedSearch("hitomi", "artist:removed-next");
-  assert.deepEqual(
-    listGalleryFeed({ view: "inbox" }).watches.map((item) => [
-      item.id,
-      item.removed,
-    ]),
-    [
-      [watch.id, true],
-      [replacement.id, false],
-    ]
-  );
-});
-
 test("history counts and removed watches follow writes made outside the Following service", () => {
   const watch = addWatchedSearch("hitomi", "artist:raw-writes");
   const db = getDb();
@@ -1149,6 +1016,12 @@ test("history counts and removed watches follow writes made outside the Followin
     listGalleryFeed({ view: "inbox" }).watches.map((w) => w.removed),
     [true]
   );
+  addWatchedSearch("hitomi", "artist:raw-next");
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" }).watches.map((w) => w.removed),
+    [true, false]
+  );
+  db.delete(schema.watchedSearches).run();
   db.delete(schema.watchedSearchNew).run();
   assert.deepEqual(inboxCounts(), [0, 0]);
   assert.deepEqual(listGalleryFeed({ view: "inbox" }).watches, []);

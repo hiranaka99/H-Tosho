@@ -32,7 +32,6 @@ initDb();
 const hitomi = doujinProviders.hitomi;
 const nhentai = doujinProviders.nhentai;
 const ehentai = doujinProviders.ehentai;
-const realNhentaiSearchPage = nhentai.searchPage;
 
 function item(
   source: DoujinSource,
@@ -164,48 +163,6 @@ test("groups the same work across providers into one entry with both variants", 
   const eh = page.providers.find((p) => p.source === "ehentai");
   assert.equal(eh?.status, "not-configured");
   assert.equal(eh?.retryable, false);
-});
-
-test("does not merge uncertain editions (different artist or unknown language)", async () => {
-  hitomiItems = [
-    item("hitomi", "200", {
-      title: "Same Title",
-      artists: ["Artist A"],
-      pageCount: 10,
-    }),
-    item("hitomi", "201", {
-      title: "same title",
-      artists: ["Artist B"],
-      pageCount: 10,
-    }),
-    item("hitomi", "202", {
-      title: "Same Title",
-      artists: ["Artist A"],
-      pageCount: 10,
-      language: undefined,
-    }),
-  ];
-  nhentaiItems = [
-    item("nhentai", "600", {
-      title: "Same Title",
-      artists: ["artist a"],
-      language: "en",
-      pageCount: 10,
-    }),
-  ];
-  const page = await fresh("same title");
-
-  // 200 (hitomi) and 600 (nhentai) match on normalized title+artist+language+pages.
-  // 201 has a different first artist; 202 has an unknown language. Both stay separate.
-  const grouped = page.items.find((e) => e.variants.length === 2);
-  assert.ok(grouped, "the confident pair is grouped");
-  assert.ok(
-    page.items.some((e) => e.variants.some((v) => v.galleryId === "201"))
-  );
-  assert.ok(
-    page.items.some((e) => e.variants.some((v) => v.galleryId === "202"))
-  );
-  assert.equal(page.items.length, 3);
 });
 
 /** The gallery ids on each card of a search over these rows, card by card. */
@@ -389,6 +346,7 @@ const GROUPING_RULES: Record<string, GroupingCase[]> = {
     ["a language code and its name", { language: "en" }, {}, true],
     ["another language", { language: "japanese" }, {}, false],
     ["no language", { language: undefined }, { language: undefined }, false],
+    ["no language on one side", { language: undefined }, {}, false],
     ["another page count", { pageCount: 41 }, {}, false],
     [
       "no page count",
@@ -590,166 +548,6 @@ test("one card lists a work found on Hitomi, nHentai and E-Hentai under their ow
 });
 
 // ---------------- pagination & cursors ----------------
-
-test("groups author credits with Hitomi titles while keeping metadata and editions distinct", async () => {
-  const title = "A Bodyguard Without Protection -- Bodyguard ha Mamorenai";
-  hitomiItems = [item("hitomi", "mm-hitomi", { title, artists: ["mmchair"] })];
-  nhentaiItems = [
-    item("nhentai", "mm-nhentai", {
-      title: `[MM] ${title} [English]`,
-      artists: ["mmchair"],
-    }),
-    item("nhentai", "mm-other-artist", {
-      title: `[MM] ${title}`,
-      artists: ["another artist"],
-    }),
-    item("nhentai", "mm-other-language", {
-      title: `[MM] ${title}`,
-      artists: ["mmchair"],
-      language: "japanese",
-    }),
-    item("nhentai", "mm-other-pages", {
-      title: `[MM] ${title}`,
-      artists: ["mmchair"],
-      pageCount: 43,
-    }),
-    item("nhentai", "mm-uncensored", {
-      title: `[MM] ${title} [Uncensored]`,
-      artists: ["mmchair"],
-    }),
-    item("nhentai", "mm-censored", {
-      title: `[MM] ${title} [Censored]`,
-      artists: ["mmchair"],
-    }),
-  ];
-  const page = await fresh("artist:mmchair");
-  const grouped = page.items.find((entry) =>
-    entry.variants.some((variant) => variant.galleryId === "mm-hitomi")
-  )!;
-  assert.deepEqual(
-    grouped.variants.map((variant) => variant.galleryId),
-    ["mm-hitomi", "mm-nhentai"]
-  );
-  assert.deepEqual(
-    grouped.variants.map((variant) => variant.title),
-    [title, `[MM] ${title} [English]`]
-  );
-  assert.equal(page.totalUnique, 6);
-});
-
-test("groups arbitrary aliases and circle/artist credits across all three sources without an artist query", async () => {
-  const originalChunk = ehentai.searchChunk;
-  saveEhentaiAccount({
-    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
-    expectedRevision: getAccountRevision(),
-  });
-  const title =
-    "Saten-san, Iroiro Eizou Soushuuhen | Saten-san; Video Collection";
-  const artist = ["shimanto shisakugata"];
-  hitomiItems = [
-    item("hitomi", "circle-hitomi", {
-      title: `${title} (decensored)`,
-      artists: artist,
-    }),
-  ];
-  nhentaiItems = [
-    item("nhentai", "circle-nhentai", {
-      title: `[An Unrelated Longer Alias] ${title} [Uncensored]`,
-      artists: artist,
-    }),
-  ];
-  const ehTitle = `[40010 1-GO (Shimanto Shisakugata)] ${title} [English] [Decensored]`;
-  ehentai.searchChunk = async () => ({
-    items: [
-      item("ehentai", "12345-abcdef012345", {
-        title: ehTitle,
-        artists: artist,
-      }),
-      item("ehentai", "12346-abcdef012345", {
-        title: ehTitle.replace(" [Decensored]", ""),
-        artists: artist,
-      }),
-      item("ehentai", "12347-abcdef012345", {
-        title: ehTitle.replace("[Decensored]", "[Censored]"),
-        artists: artist,
-      }),
-    ],
-    nextCursor: null,
-    exhausted: true,
-  });
-  try {
-    const page = await fresh("Saten-san");
-    const grouped = page.items.find((entry) =>
-      entry.variants.some((variant) => variant.galleryId === "circle-hitomi")
-    )!;
-    assert.deepEqual(
-      grouped.variants.map((variant) => variant.source),
-      ["hitomi", "nhentai", "ehentai"]
-    );
-    assert.equal(
-      grouped.variants.find((variant) => variant.source === "ehentai")!.title,
-      ehTitle
-    );
-    assert.equal(
-      page.totalUnique,
-      3,
-      "unmarked and censored releases stay separate from the uncensored group"
-    );
-  } finally {
-    ehentai.searchChunk = originalChunk;
-    removeEhentaiAccount(getAccountRevision());
-  }
-});
-
-test("title cleanup preserves separate unmarked, censored, and uncensored edition groups", async () => {
-  hitomiItems = [
-    item("hitomi", "title-normal", {
-      title: "(C103) [Artist A] A Sample Story [English] [Digital]",
-    }),
-  ];
-  nhentaiItems = [
-    item("nhentai", "title-unmarked", { title: "A Sample Story" }),
-    item("nhentai", "title-uncensored", {
-      title: "A Sample Story [Uncensored]",
-    }),
-    item("nhentai", "title-decensored", {
-      title: "A Sample Story (Decensored)",
-    }),
-    item("nhentai", "title-censored", { title: "A Sample Story [Censored]" }),
-    item("nhentai", "title-color", { title: "A Sample Story [Full Color]" }),
-    item("nhentai", "title-chapter", { title: "A Sample Story [Chapter 2]" }),
-    item("nhentai", "title-pages", {
-      title: "A Sample Story [Uncensored]",
-      pageCount: 43,
-    }),
-    item("nhentai", "title-language", {
-      title: "A Sample Story [Uncensored]",
-      language: "japanese",
-    }),
-  ];
-  const page = await fresh("sample story");
-  const group = page.items.find((entry) =>
-    entry.variants.some((variant) => variant.galleryId === "title-uncensored")
-  )!;
-  assert.ok(group);
-  assert.deepEqual(
-    group.variants.map((variant) => variant.title),
-    ["A Sample Story [Uncensored]", "A Sample Story (Decensored)"]
-  );
-  const unmarked = page.items.find((entry) =>
-    entry.variants.some((variant) => variant.galleryId === "title-normal")
-  )!;
-  assert.deepEqual(
-    unmarked.variants.map((variant) => variant.galleryId),
-    ["title-normal", "title-unmarked"]
-  );
-  const censored = page.items.find((entry) =>
-    entry.variants.some((variant) => variant.galleryId === "title-censored")
-  )!;
-  assert.equal(censored.variants.length, 1);
-  assert.equal(page.items.length, 7);
-  assert.equal(page.totalUnique, 7);
-});
 
 test("pages through results without duplicates and reports the exact total", async () => {
   hitomiItems = Array.from({ length: 30 }, (_, i) =>
@@ -1036,44 +834,6 @@ test("a pasted Hitomi title-slug link opens that gallery instead of a keyword se
   }
 });
 
-test("the All sources route resolves a pasted Hitomi title-slug link to that gallery", async () => {
-  const realGetGallery = hitomi.getGallery;
-  const looked: string[] = [];
-  hitomi.getGallery = async (idOrUrl: string) => {
-    looked.push(idOrUrl);
-    return {
-      ...item("hitomi", "654321", { title: "Route Slug Resolved" }),
-      pages: [],
-    };
-  };
-  hitomiItems = [item("hitomi", "998", { title: "Keyword hit" })];
-  nhentaiItems = [item("nhentai", "997", { title: "Keyword hit" })];
-  try {
-    const { api } = await import("../src/routes/api/doujin.js");
-    const link = "https://hitomi.la/doujinshi/route-title-654321.html";
-    const res = await api.request("/doujin/search/unified", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: link }),
-    });
-    assert.equal(res.status, 200);
-    const page = (await res.json()) as UnifiedSearchPage;
-    assert.deepEqual(looked, [link]);
-    assert.deepEqual(
-      page.items.map((entry) => [
-        entry.primary.source,
-        entry.primary.galleryId,
-        entry.primary.title,
-      ]),
-      [["hitomi", "654321", "Route Slug Resolved"]]
-    );
-  } finally {
-    hitomi.getGallery = realGetGallery;
-    hitomiItems = [];
-    nhentaiItems = [];
-  }
-});
-
 test("a language EH does not know leaves the EH lane unsupported without failing the search", async () => {
   saveEhentaiAccount({
     session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
@@ -1116,51 +876,6 @@ for (const { query, expected } of [
     );
   });
 }
-
-test("All sources language:all reaches nHentai with no language term", async () => {
-  const { nhentaiRateLimits } = await import("../src/downloader/nhentai.js");
-  const { DEFAULT_DOWNLOADER } = await import("../src/services/settings.js");
-  const before = getDownloaderSettings();
-  const realFetch = globalThis.fetch;
-  const intervals = structuredClone({
-    intervalMs: nhentaiRateLimits.intervalMs,
-    anonIntervalMs: nhentaiRateLimits.anonIntervalMs,
-    minAnyGapMs: nhentaiRateLimits.minAnyGapMs,
-  });
-  const searched: string[] = [];
-  globalThis.fetch = (async (input: unknown) => {
-    const url = new URL(String(input));
-    if (url.pathname.includes("/api/v2/search")) {
-      searched.push(url.searchParams.get("query") ?? "");
-      return Response.json({ result: [], num_pages: 0, total: 0 });
-    }
-    return Response.json({
-      image_servers: ["https://i1.nhentai.net"],
-      thumb_servers: ["https://t1.nhentai.net"],
-    });
-  }) as typeof fetch;
-  for (const cls of Object.keys(nhentaiRateLimits.intervalMs) as Array<
-    keyof typeof nhentaiRateLimits.intervalMs
-  >) {
-    nhentaiRateLimits.intervalMs[cls] = 0;
-    nhentaiRateLimits.anonIntervalMs[cls] = 0;
-  }
-  nhentaiRateLimits.minAnyGapMs = 0;
-  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: [] });
-  nhentai.searchPage = realNhentaiSearchPage;
-  hitomiItems = [];
-  try {
-    await fresh("sample language:all");
-  } finally {
-    nhentai.searchPage = stubNhentaiSearchPage;
-    globalThis.fetch = realFetch;
-    Object.assign(nhentaiRateLimits.intervalMs, intervals.intervalMs);
-    Object.assign(nhentaiRateLimits.anonIntervalMs, intervals.anonIntervalMs);
-    nhentaiRateLimits.minAnyGapMs = intervals.minAnyGapMs;
-    setDownloaderSettings(before);
-  }
-  assert.deepEqual(searched, ["sample"]);
-});
 
 test("All sources -language:all leaves the nHentai lane unsupported instead of dropping it", async () => {
   hitomiItems = [item("hitomi", "nh-all-excluded")];

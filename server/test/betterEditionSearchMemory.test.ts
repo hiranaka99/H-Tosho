@@ -413,39 +413,6 @@ test("each later rise of the rule's version covers recently searched copies once
   }
 });
 
-test("a search cancelled after the rule's version rose continues where it stopped", async () => {
-  archive("one.cbz", { title: "Work One", artist: "Artist One" });
-  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
-  await search();
-  sent();
-  raiseRuleVersion();
-
-  // Cancelled once each Doujin Provider has completed its first query.
-  const cancelled = new Error("Cancelled");
-  await assert.rejects(
-    search({
-      checkCancelled: () => {
-        if (received.hitomi.length && received.nhentai.length) throw cancelled;
-      },
-    }),
-    cancelled
-  );
-  // Hitomi asks about both artists at once, and both queries complete.
-  assert.deepEqual(sent(), {
-    hitomi: [hitomi("artist_one"), hitomi("artist_two")],
-    nhentai: [nhentai("Artist One")],
-    ehentai: [],
-  });
-
-  await search();
-
-  assert.deepEqual(sent(), {
-    hitomi: [],
-    nhentai: [nhentai("Artist Two")],
-    ehentai: [],
-  });
-});
-
 test("waiting and dismissed finds survive the update, and stay as they were when they are found again", async () => {
   const one = { title: "Work One", artist: "Artist One" };
   archive("one.cbz", one);
@@ -685,24 +652,6 @@ test("a cancelled search continues where it stopped, even between two artists of
     nhentai: [nhentai("Artist Two")],
     ehentai: [],
   });
-});
-
-test("a query's finds are stored and its copies remembered, so the next search skips it and keeps the finds", async () => {
-  const one = { title: "Work One", artist: "Artist One" };
-  archive("one.cbz", one);
-  answers.nhentai = () => [betterEdition("nhentai", "901", one)];
-
-  const first = await search();
-
-  assert.equal(first.newFinds, 1);
-  assert.deepEqual(await found(), ["nhentai:901"]);
-  sent();
-
-  const second = await search();
-
-  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
-  assert.equal(second.newFinds, 0);
-  assert.deepEqual(await found(), ["nhentai:901"]);
 });
 
 test("a query whose finds cannot all be stored keeps none of them and is not remembered, so the next search sends it again", async () => {

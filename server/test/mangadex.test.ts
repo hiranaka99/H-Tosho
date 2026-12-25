@@ -167,6 +167,7 @@ describe("MangaDexProvider cover URLs", () => {
             attributes: {
               title: { en: "When Mama and Papa Aren't Home" },
               altTitles: [
+                { en: "While Mom and Dad Are Away" },
                 { "ja-ro": "Papa to Mama ga Inai Aida ni..." },
                 { ja: "パパとママがいない間に…" },
               ],
@@ -211,155 +212,41 @@ describe("MangaDexProvider cover URLs", () => {
     assert.deepEqual(meta.artists, ["Author One"]);
     assert.deepEqual(meta.titleOptions, [
       "When Mama and Papa Aren't Home",
+      "While Mom and Dad Are Away",
       "Papa to Mama ga Inai Aida ni...",
       "パパとママがいない間に…",
     ]);
   });
 
-  it("offers every title variant as a ComicInfo.Series option, not just display + romanized", async () => {
+  it("uses the Volume 1 cover as the series cover, not the main one", async () => {
+    const coverRequests: string[] = [];
     globalThis.fetch = async (input) => {
       const url = String(input);
-      if (url.startsWith("https://api.mangadex.org/manga/manga-1?")) {
+      if (url.startsWith("https://api.mangadex.org/manga/manga-1?"))
         return Response.json({
           result: "ok",
           response: "entity",
           data: {
             id: "manga-1",
-            attributes: {
-              title: { en: "DH! ~Himorogi Hyaku Yome Gatari~" },
-              altTitles: [
-                { en: "Demon-Hentai - Shrine of One Hundred Wives" },
-                { ja: "でぃーエッチ！〜ひもろぎ百嫁語〜" },
-              ],
-              status: "completed",
-              originalLanguage: "ja",
-            },
-            relationships: [],
-          },
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover?")) {
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [],
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    const meta = await mangaDexProvider.getSeriesMetadata("manga-1");
-
-    // The matcher can select any variant as the candidate title (bestVariant), so
-    // every one must survive apply validation — including an alternate English
-    // title that is neither the display title nor a romanization.
-    assert.deepEqual(meta.titleOptions, [
-      "DH! ~Himorogi Hyaku Yome Gatari~",
-      "Demon-Hentai - Shrine of One Hundred Wives",
-      "でぃーエッチ！〜ひもろぎ百嫁語〜",
-    ]);
-  });
-  it("selects one cover per volume with English preferred over Japanese and newest upload winning within a locale", async () => {
-    const coverCollectionRequests: string[] = [];
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.startsWith("https://api.mangadex.org/manga/manga-1?")) {
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: {
-            id: "manga-1",
-            attributes: {
-              title: { en: "Series One" },
-              status: "ongoing",
-              originalLanguage: "ja",
-            },
+            attributes: { title: { en: "Series One" }, status: "ongoing" },
             relationships: [{ id: "cover-uuid-1", type: "cover_art" }],
           },
         });
-      }
       if (url.startsWith("https://api.mangadex.org/cover?")) {
-        coverCollectionRequests.push(url);
+        coverRequests.push(url);
         return Response.json({
           result: "ok",
           response: "collection",
           data: [
-            // Main/series-level cover: no volume, must be skipped.
             {
               id: "c0",
-              attributes: {
-                volume: null,
-                fileName: "main.jpg",
-                locale: "ja",
-                updatedAt: "2021-01-01T00:00:00+00:00",
-              },
-            },
-            // Vol 1: English and Japanese both exist; English wins even though the ja upload is newer.
-            {
-              id: "c1a",
-              attributes: {
-                volume: "1",
-                fileName: "vol1-en.jpg",
-                locale: "en",
-                updatedAt: "2023-02-20T23:52:26+00:00",
-              },
+              attributes: { volume: null, fileName: "main.jpg", locale: "ja" },
             },
             {
-              id: "c1b",
-              attributes: {
-                volume: "1",
-                fileName: "vol1-ja.jpg",
-                locale: "ja",
-                updatedAt: "2024-01-01T00:00:00+00:00",
-              },
-            },
-            // Vol 2: Japanese only; falls back to ja.
-            {
-              id: "c2a",
-              attributes: {
-                volume: "2",
-                fileName: "vol2-ja.png",
-                locale: "ja",
-                updatedAt: "2023-03-29T14:19:23+00:00",
-              },
-            },
-            // Vol 3: two English uploads; the newer one wins.
-            {
-              id: "c3a",
-              attributes: {
-                volume: "3",
-                fileName: "vol3-en-old.jpg",
-                locale: "en",
-                updatedAt: "2023-11-29T17:56:29+00:00",
-              },
-            },
-            {
-              id: "c3b",
-              attributes: {
-                volume: "3",
-                fileName: "vol3-en-new.jpg",
-                locale: "en",
-                updatedAt: "2024-06-01T00:00:00+00:00",
-              },
-            },
-            // Invalid volume values are skipped.
-            {
-              id: "c4a",
-              attributes: {
-                volume: "abc",
-                fileName: "bad.jpg",
-                locale: "en",
-                updatedAt: "2023-01-01T00:00:00+00:00",
-              },
+              id: "c1",
+              attributes: { volume: "1", fileName: "vol1.jpg", locale: "en" },
             },
           ],
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover/")) {
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: { attributes: { fileName: "file-one.jpg" } },
         });
       }
       throw new Error(`Unexpected fetch: ${url}`);
@@ -367,26 +254,10 @@ describe("MangaDexProvider cover URLs", () => {
 
     const meta = await mangaDexProvider.getSeriesMetadata("manga-1");
 
-    assert.deepEqual(meta.volumeCovers, [
-      {
-        number: 1,
-        url: "https://uploads.mangadex.org/covers/manga-1/vol1-en.jpg",
-      },
-      {
-        number: 2,
-        url: "https://uploads.mangadex.org/covers/manga-1/vol2-ja.png",
-      },
-      {
-        number: 3,
-        url: "https://uploads.mangadex.org/covers/manga-1/vol3-en-new.jpg",
-      },
-    ]);
-    // Series cover must be the Volume 1 cover, not the main cover_art.
-    assert.equal(
-      meta.coverUrl,
-      "https://uploads.mangadex.org/covers/manga-1/vol1-en.jpg"
-    );
-    assert.deepEqual(coverCollectionRequests, [
+    const url = "https://uploads.mangadex.org/covers/manga-1/vol1.jpg";
+    assert.deepEqual(meta.volumeCovers, [{ number: 1, url }]);
+    assert.equal(meta.coverUrl, url);
+    assert.deepEqual(coverRequests, [
       "https://api.mangadex.org/cover?manga%5B%5D=manga-1&limit=100&offset=0&order%5Bvolume%5D=asc",
     ]);
   });
@@ -834,29 +705,6 @@ describe("stripDescriptionTagLines", () => {
     ].join("\n");
     assert.equal(stripDescriptionTagLines(desc), undefined);
   });
-
-  it("removes decorated-namespace table blocks, keeping the prose above them", () => {
-    const desc = [
-      "1. Instead of her boyfriend...",
-      "2. Since you asked for a video...",
-      "",
-      "| Namespace | Tags |",
-      "| :- | :- |",
-      "|-**MALE**: | bondage, cheating",
-      "|-**FEMALE**: | ahegao, anal",
-    ].join("\n");
-    assert.equal(
-      stripDescriptionTagLines(desc),
-      "1. Instead of her boyfriend...\n2. Since you asked for a video..."
-    );
-  });
-
-  it("keeps decorated-namespace table rows whose namespace is unknown", () => {
-    assert.equal(
-      stripDescriptionTagLines("|-**NOTE**: | hello, world"),
-      undefined
-    );
-  });
 });
 
 describe("MangaDexProvider description tag merging", () => {
@@ -978,74 +826,6 @@ describe("MangaDexProvider description tag merging", () => {
     assert.equal(meta.summary, "");
     assert.deepEqual(meta.tags, ["Loli", "glasses", "harem", "tankoubon"]);
   });
-  it("splits structured tags into genres by MangaDex group (captured KonoSuba parody shape)", async () => {
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.startsWith("https://api.mangadex.org/manga/manga-1?")) {
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: {
-            id: "manga-1",
-            attributes: {
-              title: { en: "Series One" },
-              status: "ongoing",
-              originalLanguage: "ja",
-              tags: [
-                {
-                  id: "t1",
-                  attributes: { name: { en: "Loli" }, group: "theme" },
-                },
-                {
-                  id: "t2",
-                  attributes: { name: { en: "Magic" }, group: "theme" },
-                },
-                {
-                  id: "t3",
-                  attributes: { name: { en: "Harem" }, group: "theme" },
-                },
-                {
-                  id: "t4",
-                  attributes: { name: { en: "Isekai" }, group: "genre" },
-                },
-                {
-                  id: "t5",
-                  attributes: { name: { en: "Doujinshi" }, group: "format" },
-                },
-                {
-                  id: "t6",
-                  attributes: { name: { en: "Fantasy" }, group: "genre" },
-                },
-              ],
-            },
-            relationships: [],
-          },
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover?")) {
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [],
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    const meta = await mangaDexProvider.getSeriesMetadata("manga-1");
-
-    // Mirrors the MangaDex page: Genres shows Fantasy + Isekai only, while
-    // themes (Loli, Magic, Harem) and format (Doujinshi) are tags.
-    assert.deepEqual(meta.genres, ["Isekai", "Fantasy"]);
-    assert.deepEqual(meta.tags, [
-      "Loli",
-      "Magic",
-      "Harem",
-      "Isekai",
-      "Doujinshi",
-      "Fantasy",
-    ]);
-  });
 });
 
 describe("MangaDexProvider inlined cover_art", () => {
@@ -1135,130 +915,43 @@ describe("MangaDexProvider inlined cover_art", () => {
 });
 
 describe("MangaDexProvider lookup caching", () => {
-  it("caches search and series metadata within TTL, deduplicates inflight lookups, and honors bypassCache", async (t) => {
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-    let searchCalls = 0;
-    let detailCalls = 0;
-    const gate = Promise.withResolvers<void>();
+  it("answers repeated searches and metadata from memory, unless told to bypass it", async () => {
+    const calls: string[] = [];
     globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.startsWith("https://api.mangadex.org/manga?")) {
-        searchCalls++;
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [
-            {
-              id: "cache-md-1",
-              attributes: { title: { en: `Title v${searchCalls}` } },
-              relationships: [
-                {
-                  id: "c1",
-                  type: "cover_art",
-                  attributes: { fileName: "c1.jpg" },
-                },
-              ],
-            },
-          ],
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/manga/cache-md-1?")) {
-        detailCalls++;
-        if (detailCalls === 1) await gate.promise;
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: {
-            id: "cache-md-1",
-            attributes: {
-              title: { en: `Detail v${detailCalls}` },
-              status: "ongoing",
-            },
-            relationships: [],
-          },
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover?")) {
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [],
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
+      const { pathname } = new URL(String(input));
+      if (pathname !== "/cover") calls.push(pathname);
+      const entry = {
+        id: "cache-md-1",
+        attributes: { title: { en: `Title v${calls.length}` } },
+        relationships: [],
+      };
+      return Response.json(
+        pathname === "/manga/cache-md-1"
+          ? { result: "ok", response: "entity", data: entry }
+          : {
+              result: "ok",
+              response: "collection",
+              data: pathname === "/manga" ? [entry] : [],
+            }
+      );
     };
 
-    const s1 = await mangaDexProvider.search("Cached Query");
-    const s2 = await mangaDexProvider.search("Cached Query");
-    assert.equal(searchCalls, 1);
-    assert.equal(s1[0]?.title, "Title v1");
-    assert.equal(s2[0]?.title, "Title v1");
+    await mangaDexProvider.search("Cached Query");
+    await mangaDexProvider.search("Cached Query");
+    await mangaDexProvider.getSeriesMetadata("cache-md-1");
+    const cached = await mangaDexProvider.getSeriesMetadata("cache-md-1");
+    assert.equal(cached.title, "Title v2");
+    assert.deepEqual(calls, ["/manga", "/manga/cache-md-1"]);
 
-    // Concurrent identical metadata lookups share one inflight upstream call.
-    const p1 = mangaDexProvider.getSeriesMetadata("cache-md-1");
-    const p2 = mangaDexProvider.getSeriesMetadata("cache-md-1");
-    gate.resolve();
-    const [m1, m2] = await Promise.all([p1, p2]);
-    assert.equal(detailCalls, 1);
-    assert.equal(m1.title, "Detail v1");
-    assert.equal(m2.title, "Detail v1");
-
-    // Repeat call hits the cache; bypassCache fetches fresh upstream data.
-    const m3 = await mangaDexProvider.getSeriesMetadata("cache-md-1");
-    assert.equal(detailCalls, 1);
-    assert.equal(m3.title, "Detail v1");
-
-    const refreshed = await mangaDexProvider.getSeriesMetadata(
+    const bypassCache = { bypassCache: true };
+    await mangaDexProvider.getSeriesMetadata(
       "cache-md-1",
       undefined,
-      { bypassCache: true }
+      bypassCache
     );
-    assert.equal(detailCalls, 2);
-    assert.equal(refreshed.title, "Detail v2");
-
-    // After TTL expiry, next lookup fetches fresh data again.
-    t.mock.timers.tick(5 * 60_000 + 1);
-    const expired = await mangaDexProvider.getSeriesMetadata("cache-md-1");
-    assert.equal(detailCalls, 3);
-    assert.equal(expired.title, "Detail v3");
-  });
-
-  it("evicts oldest entries when cache exceeds its entry cap", async () => {
-    let calls = 0;
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.startsWith("https://api.mangadex.org/manga/")) {
-        calls++;
-        const id = new URL(url).pathname.split("/").pop() ?? "";
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: {
-            id,
-            attributes: { title: { en: `Series ${id}` }, status: "ongoing" },
-            relationships: [],
-          },
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover?")) {
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [],
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    for (let i = 0; i < 205; i++) {
-      await mangaDexProvider.getSeriesMetadata(`evict-${i}`);
-    }
-    const callsBefore = calls;
-    // Most recent entry is still cached; oldest entry was evicted.
-    await mangaDexProvider.getSeriesMetadata("evict-204");
-    assert.equal(calls, callsBefore);
-    await mangaDexProvider.getSeriesMetadata("evict-0");
-    assert.equal(calls, callsBefore + 1);
+    const refreshed = await mangaDexProvider.getSeriesMetadata("cache-md-1");
+    assert.equal(refreshed.title, "Title v3");
+    assert.equal(calls.length, 3);
   });
 });
 

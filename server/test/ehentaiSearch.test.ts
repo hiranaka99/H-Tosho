@@ -610,44 +610,26 @@ function routeTaggedGalleries(
         };
 }
 
-test("a namespaced ban drops only galleries with the tag in that namespace", async () => {
-  resetRequests();
-  setDownloaderSettings({
-    ...getDownloaderSettings(),
-    ehentaiBannedTags: ["female:futanari"],
+for (const ban of ["female:futanari", "f:futanari"])
+  test(`the ban ${ban} drops only galleries with the tag in that namespace`, async () => {
+    resetRequests();
+    setDownloaderSettings({
+      ...getDownloaderSettings(),
+      ehentaiBannedTags: [ban],
+    });
+    routeTaggedGalleries([
+      { gid: "3100001", token: "aaaaaaaaaa", tags: ["male:futanari"] },
+      { gid: "3100002", token: "bbbbbbbbbb", tags: ["female:futanari"] },
+      { gid: "3100003", token: "cccccccccc", tags: ["female:glasses"] },
+    ]);
+
+    const results = await ehentaiProvider.search("foo", 25);
+
+    assert.deepEqual(
+      results.map((r) => r.galleryId),
+      ["3100001-aaaaaaaaaa", "3100003-cccccccccc"]
+    );
   });
-  routeTaggedGalleries([
-    { gid: "3100001", token: "aaaaaaaaaa", tags: ["male:futanari"] },
-    { gid: "3100002", token: "bbbbbbbbbb", tags: ["female:futanari"] },
-    { gid: "3100003", token: "cccccccccc", tags: ["female:glasses"] },
-  ]);
-
-  const results = await ehentaiProvider.search("foo", 25);
-
-  assert.deepEqual(
-    results.map((r) => r.galleryId),
-    ["3100001-aaaaaaaaaa", "3100003-cccccccccc"]
-  );
-});
-
-test("a ban with a short namespace alias drops only galleries with the tag in that namespace", async () => {
-  resetRequests();
-  setDownloaderSettings({
-    ...getDownloaderSettings(),
-    ehentaiBannedTags: ["f:futanari"],
-  });
-  routeTaggedGalleries([
-    { gid: "3150001", token: "aaaaaaaaaa", tags: ["male:futanari"] },
-    { gid: "3150002", token: "bbbbbbbbbb", tags: ["female:futanari"] },
-  ]);
-
-  const results = await ehentaiProvider.search("foo", 25);
-
-  assert.deepEqual(
-    results.map((r) => r.galleryId),
-    ["3150001-aaaaaaaaaa"]
-  );
-});
 
 test("bare bans keep their query text and drop the tag in any namespace", async () => {
   resetRequests();
@@ -851,16 +833,6 @@ test("a per-item gdata error keeps the list-page result instead of dropping it",
   );
 });
 
-test("an explicit supported language overrides the English default", async () => {
-  resetRequests();
-  route = () => ({ status: 200, body: listPageHtml([], null) });
-  await ehentaiProvider.search("foo", 25, undefined, { language: "Japanese" });
-  const searchPath = listRequests()[0]?.path;
-  assert.ok(searchPath);
-  const params = new URL(`https://exhentai.org${searchPath}`).searchParams;
-  assert.equal(params.get("f_search"), "foo language:japanese$");
-});
-
 test("English defaults prefer English on multilingual results and exclude known non-English matches", async () => {
   resetRequests();
   const galleries: FixtureGallery[] = [
@@ -949,10 +921,15 @@ test("native language filters and all-language searches do not acquire an Englis
   route = () => ({ status: 200, body: listPageHtml([], null) });
   await ehentaiProvider.search("language:japanese mana", 25);
   await ehentaiProvider.search("mana", 25, undefined, { language: "all" });
+  await ehentaiProvider.search("mana", 25, undefined, { language: "Japanese" });
   const queries = listRequests().map((r) =>
     new URL(`https://exhentai.org${r.path}`).searchParams.get("f_search")
   );
-  assert.deepEqual(queries, ["language:japanese mana", "mana"]);
+  assert.deepEqual(queries, [
+    "language:japanese mana",
+    "mana",
+    "mana language:japanese$",
+  ]);
 });
 
 test("artist queries quote names without changing existing phrases, exclusions, or language filters", async () => {
@@ -1550,6 +1527,7 @@ test("getGallery rejects truncated lists and unsafe thumbnail continuations befo
 test("getGallery rejects gaps and image references from a different gallery", async () => {
   for (const body of [
     galleryPageHtml("6666667", "eeeeeeeeef", ["1", "3"], 3),
+    galleryPageHtml("6666667", "eeeeeeeeef", ["1", "2", "2"]),
     galleryPageHtml("6666668", "eeeeeeeeef", ["1", "2"]),
   ]) {
     route = () => ({ status: 200, body });
@@ -1558,24 +1536,6 @@ test("getGallery rejects gaps and image references from a different gallery", as
       /incomplete or out of order/
     );
   }
-});
-
-test("getGallery refuses an incomplete or repeated image list as complete", async () => {
-  resetRequests();
-  route = (_hostname, requestPath) => {
-    if (requestPath.startsWith("/g/")) {
-      return {
-        status: 200,
-        body: galleryPageHtml("7777777", "ffffffffffff", ["1", "2", "2"]),
-      };
-    }
-    return { status: 404, body: "nope" };
-  };
-  await assert.rejects(
-    ehentaiProvider.getGallery("7777777-ffffffffffff"),
-    (error: unknown) =>
-      error instanceof Error && /incomplete or out of order/.test(error.message)
-  );
 });
 
 test("getGallery reports unavailable galleries without substituting another revision", async () => {

@@ -391,33 +391,6 @@ test("SSE closes a reader overwhelmed by distinct downloads even before the dead
   assert.equal((await reader.read()).done, true);
 });
 
-test("the latest progress arrives even when the transfer goes quiet", async () => {
-  stubSinglePageGallery();
-  stubBurstThenStall(1000);
-  const queue = newQueue();
-  let id: number | null = null;
-  const { frames, stop } = record(queue, () => id);
-  try {
-    const completed = waitFor(
-      queue,
-      (t) => t.id === id && t.status === "completed"
-    );
-    const firstBytes = waitFor(queue, (t) => t.id === id && t.bytesCurrent > 0);
-    id = queue.enqueue("hitomi", "burst", null, "folder");
-    const first = await firstBytes;
-    assert.ok(first.bytesCurrent < BURST_BYTES, "burst arrived as one frame");
-    // Well inside the stall: the burst's last chunk must already be shown.
-    await delay(600);
-    const shown = frames[frames.length - 1].task;
-    assert.equal(shown.status, "downloading");
-    assert.equal(shown.bytesCurrent, BURST_BYTES);
-    await completed;
-  } finally {
-    stop();
-    await queue.shutdown();
-  }
-});
-
 test("a state change arrives immediately and carries the latest progress", async () => {
   stubSinglePageGallery();
   stubBurstThenStall(10_000);

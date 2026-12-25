@@ -324,6 +324,11 @@ test("search URL uses the documented query/page/sort parameters (no limit param)
   assert.equal(u.searchParams.get("page"), "1");
   assert.equal(u.searchParams.get("sort"), "popular-week");
   assert.equal(u.searchParams.get("limit"), null);
+
+  requests = [];
+  await nhentaiProvider.search("k", 5, "popular-year");
+  const unsorted = requests.find((r) => r.url.includes("/api/v2/search"))!;
+  assert.equal(new URL(unsorted.url).searchParams.get("sort"), null);
 });
 
 test("API key is sent as `Authorization: Key <key>` on every request", async () => {
@@ -1026,119 +1031,68 @@ test("artist searches use exact artist listings with English filtering, bans, an
   );
 });
 
-test("an artist whose slug does not resolve falls back to the normal search", async () => {
-  handler = (raw) => {
-    const url = new URL(raw);
-    if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
-    if (url.pathname === "/api/v2/tags/artist/unslugged-artist")
-      return jsonResponse({}, 404);
-    if (url.pathname === "/api/v2/tags/ids")
-      return jsonResponse([TAGS_BY_ID[10], TAGS_BY_ID[60]]);
-    if (url.pathname === "/api/v2/search")
-      return jsonResponse({
-        result: [
-          {
-            id: 9101,
-            english_title: "Found by search",
-            tag_ids: [10, 60],
-            num_pages: 3,
-          },
-        ],
-        num_pages: 1,
-        per_page: 25,
-        total: 1,
-      });
-    throw new Error(`Unexpected request: ${url.pathname}`);
-  };
-  const searchQueries = () =>
-    requests
-      .filter((r) => new URL(r.url).pathname === "/api/v2/search")
-      .map((r) => new URL(r.url).searchParams.get("query"));
+for (const { what, query, sent, tags } of [
+  {
+    what: "an artist whose slug",
+    query: 'artist:"unslugged artist"',
+    sent: 'artist:"unslugged artist" language:english',
+    tags: {},
+  },
+  {
+    what: "a resolved artist whose language",
+    query: "artist:linguist language:klingon",
+    sent: "artist:linguist language:klingon",
+    tags: {
+      "/api/v2/tags/artist/linguist": {
+        id: 9130,
+        type: "artist",
+        name: "linguist",
+        slug: "linguist",
+      },
+    },
+  },
+] as {
+  what: string;
+  query: string;
+  sent: string;
+  tags: Record<string, unknown>;
+}[])
+  test(`${what} does not resolve falls back to the normal search`, async () => {
+    handler = (raw) => {
+      const { pathname } = new URL(raw);
+      if (pathname === "/api/v2/cdn") return jsonResponse(CDN);
+      if (pathname === "/api/v2/tags/ids")
+        return jsonResponse([TAGS_BY_ID[10], TAGS_BY_ID[60]]);
+      if (pathname === "/api/v2/search")
+        return jsonResponse({
+          result: [searchRow(9101, "Found by search", [10, 60])],
+          num_pages: 1,
+          per_page: 25,
+          total: 1,
+        });
+      const found = tags[pathname];
+      return jsonResponse(found ?? {}, found ? 200 : 404);
+    };
+    const searchQueries = () =>
+      requests
+        .filter((r) => new URL(r.url).pathname === "/api/v2/search")
+        .map((r) => new URL(r.url).searchParams.get("query"));
 
-  const paged = await nhentaiProvider.searchPage(
-    'artist:"unslugged artist"',
-    0,
-    25
-  );
-  assert.deepEqual(
-    paged.items.map((row) => row.galleryId),
-    ["9101"]
-  );
-  assert.equal(paged.total, 1);
-  assert.deepEqual(searchQueries(), [
-    'artist:"unslugged artist" language:english',
-  ]);
+    const paged = await nhentaiProvider.searchPage(query, 0, 25);
+    assert.deepEqual(
+      paged.items.map((row) => row.galleryId),
+      ["9101"]
+    );
+    assert.equal(paged.total, 1);
+    assert.deepEqual(searchQueries(), [sent]);
 
-  requests = [];
-  assert.deepEqual(
-    (await nhentaiProvider.search('artist:"unslugged artist"')).map(
-      (row) => row.galleryId
-    ),
-    ["9101"]
-  );
-  assert.deepEqual(searchQueries(), [
-    'artist:"unslugged artist" language:english',
-  ]);
-});
-
-test("a resolved artist whose language does not resolve falls back to the normal search", async () => {
-  const artist = {
-    id: 9130,
-    type: "artist",
-    name: "linguist",
-    slug: "linguist",
-  };
-  handler = (raw) => {
-    const url = new URL(raw);
-    if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
-    if (url.pathname === "/api/v2/tags/artist/linguist")
-      return jsonResponse(artist);
-    if (url.pathname === "/api/v2/tags/language/klingon")
-      return jsonResponse({}, 404);
-    if (url.pathname === "/api/v2/tags/ids")
-      return jsonResponse([TAGS_BY_ID[10], TAGS_BY_ID[60]]);
-    if (url.pathname === "/api/v2/search")
-      return jsonResponse({
-        result: [
-          {
-            id: 9131,
-            english_title: "Found by search",
-            tag_ids: [10, 60],
-            num_pages: 3,
-          },
-        ],
-        num_pages: 1,
-        per_page: 25,
-        total: 1,
-      });
-    throw new Error(`Unexpected request: ${url.pathname}`);
-  };
-  const searchQueries = () =>
-    requests
-      .filter((r) => new URL(r.url).pathname === "/api/v2/search")
-      .map((r) => new URL(r.url).searchParams.get("query"));
-
-  const paged = await nhentaiProvider.searchPage(
-    "artist:linguist language:klingon",
-    0,
-    25
-  );
-  assert.deepEqual(
-    paged.items.map((row) => row.galleryId),
-    ["9131"]
-  );
-  assert.equal(paged.total, 1);
-  assert.deepEqual(searchQueries(), ["artist:linguist language:klingon"]);
-
-  requests = [];
-  assert.deepEqual(
-    (await nhentaiProvider.search("artist:linguist language:klingon")).map(
-      (row) => row.galleryId
-    ),
-    ["9131"]
-  );
-  assert.deepEqual(searchQueries(), ["artist:linguist language:klingon"]);
-});
+    requests = [];
+    assert.deepEqual(
+      (await nhentaiProvider.search(query)).map((row) => row.galleryId),
+      ["9101"]
+    );
+    assert.deepEqual(searchQueries(), [sent]);
+  });
 
 test("a resolved artist with an empty listing returns nothing without a normal search", async () => {
   const artist = {
@@ -1328,31 +1282,6 @@ test("configured exclusions preserve scoped multi-word tags", async () => {
     'sample language:english -"full color" -artist:"Sample Artist"'
   );
 });
-
-for (const sort of [
-  "default",
-  "popular",
-  "popular-today",
-  "popular-week",
-  "popular-month",
-  "popular-year",
-] as const) {
-  test(`search forwards the documented nHentai sort: ${sort}`, async () => {
-    handler = (url) =>
-      url.includes("/api/v2/search")
-        ? jsonResponse({ result: [], num_pages: 0, total: 0 })
-        : jsonResponse(CDN);
-    await nhentaiProvider.search("sample", 5, sort);
-    const supported = sort !== "default" && sort !== "popular-year";
-    assert.equal(
-      new URL(
-        requests.find((request) => request.url.includes("/api/v2/search"))!.url
-      ).searchParams.get("sort"),
-      supported ? sort : null
-    );
-  });
-}
-
 function pagePayload(page: number, total: number, perPage = 25) {
   return {
     result: Array.from(
@@ -2076,37 +2005,6 @@ test("a shared tag failure only rejects callers requiring metadata and can be re
   lookup.setStatus(200);
   const retry = await nhentaiProvider.searchPage("second", 0, 1);
   assert.deepEqual(retry.items[0].tags, ["tag 9505"]);
-});
-
-test("a paged search that requires metadata fails when the tags of its results cannot be looked up, and one that does not returns the results without them", async () => {
-  handler = (url) => {
-    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
-    if (url.includes("/api/v2/search"))
-      return jsonResponse({
-        result: [searchRow(601, "Quiet Harbour [Uncensored]", [9101, 9102])],
-        num_pages: 1,
-        per_page: 25,
-        total: 1,
-      });
-    // The tag lookup is refused: these tags were never looked up before.
-    return jsonResponse({}, 404);
-  };
-
-  await assert.rejects(
-    nhentaiProvider.searchPage("harbour required", 0, 100, undefined, {
-      requireMetadata: true,
-    })
-  );
-
-  const page = await nhentaiProvider.searchPage("harbour", 0, 100);
-  assert.deepEqual(
-    page.items.map(({ galleryId, artists, tags }) => ({
-      galleryId,
-      artists,
-      tags,
-    })),
-    [{ galleryId: "601", artists: [], tags: [] }]
-  );
 });
 
 /** A tag in the fake autocomplete index. */

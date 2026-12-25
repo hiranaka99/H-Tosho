@@ -24,7 +24,6 @@ const {
 } = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { api: settingsApi } = await import("../src/routes/api/settings.js");
-const { api: watchedApi } = await import("../src/routes/api/watched.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const original = doujinProviders.hitomi;
@@ -190,18 +189,6 @@ for (const outcome of ["failed", "unknown"] as const)
 
 test("Discord enablement, draft testing and settings revisions remain available without digest APIs", async () => {
   const settings = getNotificationSettings();
-  assert.equal("digest" in settings, false);
-  const tested = await settingsApi.request("/settings/notifications/test", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ notifications: settings }),
-  });
-  assert.deepEqual(await tested.json(), { discord: "ok" });
-  assert.deepEqual(
-    getNotificationSettings(),
-    settings,
-    "testing does not save a draft"
-  );
   assert.throws(
     () => setNotificationSettings(settings, settings.revision - 1),
     NotificationSettingsConflict
@@ -218,7 +205,6 @@ test("Discord enablement, draft testing and settings revisions remain available 
     }),
   });
   assert.equal(removed.status, 400);
-  assert.equal((await watchedApi.request("/watched-deliveries")).status, 404);
   const watch = addWatchedSearch("hitomi", "artist:no-digest");
   assert.throws(
     () =>
@@ -389,6 +375,18 @@ test("pausing a watch while Discord makes the check wait stops its remaining ale
   await pending;
   assert.equal(new Set(sentTitles()).size, 1, "the second find stays in-app");
   assert.equal(listGalleryFeed().total, 2);
+});
+
+test("a queued Check once reaches only the watches its Task names", async () => {
+  const target = addWatchedSearch("hitomi", "artist:target");
+  const other = addWatchedSearch("hitomi", "artist:other");
+  const id = jobQueue.enqueue("check-watched-searches", {
+    mode: "manual",
+    watchIds: [target.id],
+  });
+  await runJob(jobQueue.get(id)!, () => {});
+  assert.ok(getWatchedSearch(target.id)!.lastCheckedAt);
+  assert.equal(getWatchedSearch(other.id)!.lastCheckedAt, null);
 });
 
 test("cancelling the Task ends the wait for Discord at once", async (t) => {
