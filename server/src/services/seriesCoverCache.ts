@@ -5,39 +5,31 @@ import { onSettingChange } from "./settings.js";
 
 const VOLUME_SERIES_MAP_MAX = 20_000;
 
-export interface CachedSeriesCover {
-  seriesId: number;
+/** A cover of one series or one volume. */
+export interface CachedCover {
+  id: number;
   data: Buffer;
   contentType: string;
   etag: string;
 }
 
-export interface CachedVolumeCover {
-  volumeId: number;
-  data: Buffer;
-  contentType: string;
-  etag: string;
-}
 
 const COVER_CACHE_LIMITS = {
   maxEntries: 200,
   maxWeight: 32 * 1024 * 1024,
-  weight: (cover: { data: Buffer }) => cover.data.length,
+  weight: (cover: CachedCover) => cover.data.length,
 };
-export const seriesCoverCache = new BoundedTtlCache<CachedSeriesCover>(
+export const seriesCoverCache = new BoundedTtlCache<CachedCover>(
   COVER_CACHE_LIMITS
 );
-export const seriesCoverInflight = new Map<
-  string,
-  Promise<CachedSeriesCover>
->();
+export const seriesCoverInflight = new Map<string, Promise<CachedCover>>();
 
-export const volumeCoverCache = new BoundedTtlCache<CachedVolumeCover>(
+export const volumeCoverCache = new BoundedTtlCache<CachedCover>(
   COVER_CACHE_LIMITS
 );
 export const volumeCoverInflight = new Map<
   string,
-  Promise<CachedVolumeCover | null>
+  Promise<CachedCover | null>
 >();
 const volumeSeriesById = new Map<number, number>();
 
@@ -66,14 +58,14 @@ export function invalidateSeriesCoverCache(seriesId?: number): void {
     clearCoverCaches();
     return;
   }
-  seriesCoverCache.deleteWhere((cover) => cover.seriesId === seriesId);
+  seriesCoverCache.deleteWhere((cover) => cover.id === seriesId);
   const marker = `\0${seriesId}\0`;
   for (const key of Array.from(seriesCoverInflight.keys())) {
     if (key.includes(marker)) seriesCoverInflight.delete(key);
   }
   // Evict cached volume covers belonging to this series (or whose series is unknown).
-  volumeCoverCache.deleteWhere(({ volumeId }) => {
-    const owner = volumeSeriesById.get(volumeId);
+  volumeCoverCache.deleteWhere(({ id }) => {
+    const owner = volumeSeriesById.get(id);
     return owner === undefined || owner === seriesId;
   });
   for (const key of Array.from(volumeCoverInflight.keys())) {

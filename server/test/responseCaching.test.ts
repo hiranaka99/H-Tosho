@@ -716,17 +716,16 @@ test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible
   }
 });
 
-test("static files carry their Cache-Control and the SPA shell debounces stat in production", async () => {
+test("static files carry their Cache-Control and the SPA shell follows a rebuild", async () => {
   const webDist = path.join(root, "web-static");
   fs.mkdirSync(path.join(webDist, "fonts"), { recursive: true });
   fs.mkdirSync(path.join(webDist, "assets"), { recursive: true });
   const indexPath = path.join(webDist, "index.html");
   const fontPath = path.join(webDist, "fonts", "sample.woff2");
   const hashedPath = path.join(webDist, "assets", "index-abcdefgh.js");
-  fs.writeFileSync(indexPath, "<html>initial shell</html>");
   fs.writeFileSync(fontPath, Buffer.from("woff2-bytes"));
   fs.writeFileSync(hashedPath, "console.log('immutable');");
-  const app = createApp({ webDist, shellStatIntervalMs: 5_000 });
+  const app = createApp({ webDist });
   for (const [url, cacheControl] of [
     ["/fonts/sample.woff2", "public, max-age=604800"],
     ["/assets/index-abcdefgh.js", "public, max-age=31536000, immutable"],
@@ -737,24 +736,13 @@ test("static files carry their Cache-Control and the SPA shell debounces stat in
     await res.arrayBuffer();
   }
 
-  // Production SPA-shell stat debounce caches within window.
-  assert.equal(
-    await (await app.request("/")).text(),
-    "<html>initial shell</html>"
-  );
-  fs.writeFileSync(indexPath, "<html>rebuilt shell</html>");
-  const later = new Date(Date.now() + 2000);
-  fs.utimesSync(indexPath, later, later);
-  assert.equal(
-    await (await app.request("/")).text(),
-    "<html>initial shell</html>"
-  );
-  // Un-debounced app sees rebuild immediately.
-  const devApp = createApp({ webDist, shellStatIntervalMs: 0 });
-  assert.equal(
-    await (await devApp.request("/")).text(),
-    "<html>rebuilt shell</html>"
-  );
+  // A rebuilt frontend is picked up without a restart.
+  for (const [i, shell] of ["initial shell", "rebuilt shell"].entries()) {
+    fs.writeFileSync(indexPath, shell);
+    const written = new Date(Date.now() + i * 2000);
+    fs.utimesSync(indexPath, written, written);
+    assert.equal(await (await app.request("/")).text(), shell);
+  }
 });
 
 test("only the app compresses API replies, leaving identity and known small bodies untouched", async () => {

@@ -27,6 +27,7 @@ import {
   type OpenZipFile,
 } from "../../lib/cbz.js";
 import { mapLimit } from "../../lib/http.js";
+import { etagMatches } from "../../lib/httpCompress.js";
 import { createPathTranslator } from "../../kavita/libraryPaths.js";
 import { parseComicInfo } from "../../downloader/comicinfo.js";
 
@@ -160,34 +161,17 @@ api.get("/cbz/page", async (c) => {
     if (!mime) return c.json({ error: "Entry is not a recognized image" }, 400);
     const { path: full, stat } = archive;
     const etag = `W/"${createHash("sha1").update(`${full}|${stat.mtimeMs}|${stat.size}|${name}`).digest("base64url").slice(0, 22)}"`;
-    const ifNoneMatch = c.req.header("If-None-Match");
-    const bare = etag.replace(/^W\//, "");
-    if (
-      ifNoneMatch &&
-      ifNoneMatch.split(",").some((tag) => {
-        const t = tag.trim();
-        return t === "*" || t.replace(/^W\//, "") === bare;
-      })
-    ) {
-      return new Response(null, {
-        status: 304,
-        headers: {
-          "Cache-Control": "private, max-age=3600",
-          ETag: etag,
-          "X-Content-Type-Options": "nosniff",
-        },
-      });
-    }
+    const headers = {
+      "Cache-Control": "private, max-age=3600",
+      ETag: etag,
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (etagMatches(c.req.header("If-None-Match"), etag))
+      return c.body(null, 304, headers);
     if (!archive.handle) throw archive.error;
     const buf = await readZipEntryFromDisk(archive, name);
     return new Response(buf, {
-      status: 200,
-      headers: {
-        "Content-Type": mime,
-        "Cache-Control": "private, max-age=3600",
-        ETag: etag,
-        "X-Content-Type-Options": "nosniff",
-      },
+      headers: { "Content-Type": mime, ...headers },
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 404);

@@ -3,7 +3,7 @@ import type {
   HomeMatches,
   HomeUpdates,
 } from "../../contracts/replies.js";
-import { Hono } from "hono";
+import { Hono, type Context, type Env } from "hono";
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { jobQueue } from "../../jobs/queue.js";
@@ -19,7 +19,8 @@ import {
 } from "../../services/matchRefresh.js";
 import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
-import { readField } from "../../contracts/guards.js";
+import { hasFields, textList } from "../../contracts/guards.js";
+import { parseHistoryDetails } from "../../services/unmatch.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { topicRevision } from "../../db/revisions.js";
 import {
@@ -33,19 +34,37 @@ export const api = new Hono();
 
 /** The first recorded error of a failed sync, so Home can say why without opening the series. */
 function firstHistoryError(detailsJson: string | null): string | null {
-  if (!detailsJson) return null;
-  try {
-    const errors = readField(JSON.parse(detailsJson), "errors");
-    const first = Array.isArray(errors)
-      ? errors.find(
-          (error): error is string =>
-            typeof error === "string" && error.trim().length > 0
-        )
-      : undefined;
-    return first ? first.trim() : null;
-  } catch {
-    return null;
-  }
+  const errors = parseHistoryDetails(detailsJson)?.errors;
+  return textList(errors)[0] ?? null;
+}
+
+/** Start the Task Home offers, or report the one already running. */
+const startTask =
+  (type: "scan-matchable" | "refresh-matched", notConnected: string) =>
+  (c: Context) => {
+    if (!connectedClient()) return c.json({ error: notConnected }, 503);
+    const active = jobQueue.activeByTypes([type])[0];
+    return c.json(
+      {
+        id: active?.id ?? jobQueue.enqueue(type, {}),
+        alreadyRunning: !!active,
+      },
+      202
+    );
+  };
+
+/** The series and provider candidate a request names, or null. */
+async function readCandidate(
+  c: Context<Env, "/home/matches/:id/reject">
+): Promise<[id: number, providerId: string, providerSeriesId: string] | null> {
+  const id = intParam(c.req.param("id"));
+  const body = await readJsonObject(c);
+  return id !== null &&
+    hasFields(body, { providerId: "string", providerSeriesId: "string" }) &&
+    body.providerId.trim() &&
+    body.providerSeriesId.trim()
+    ? [id, body.providerId, body.providerSeriesId]
+    : null;
 }
 
 /** Which Kavita server Home lists for, and whether one is connected at all: both shape every Home reply. */
@@ -99,35 +118,16 @@ api.get("/home/matches", (c) =>
   )
 );
 
-api.post("/home/matches/scan", (c) => {
-  if (!connectedClient())
-    return c.json(
-      { error: "Connect Kavita before scanning for matches." },
-      503
-    );
-  const active = jobQueue.activeByTypes(["scan-matchable"])[0];
-  return c.json(
-    {
-      id: active?.id ?? jobQueue.enqueue("scan-matchable", {}),
-      alreadyRunning: !!active,
-    },
-    202
-  );
-});
+api.post(
+  "/home/matches/scan",
+  startTask("scan-matchable", "Connect Kavita before scanning for matches.")
+);
 
 api.post("/home/matches/:id/reject", async (c) => {
-  const id = intParam(c.req.param("id"));
-  const body = await readJsonObject(c);
-  if (
-    id === null ||
-    !body ||
-    typeof body.providerId !== "string" ||
-    typeof body.providerSeriesId !== "string" ||
-    !body.providerId.trim() ||
-    !body.providerSeriesId.trim()
-  )
+  const candidate = await readCandidate(c);
+  if (!candidate)
     return c.json({ error: "Provide a series and provider candidate." }, 400);
-  if (!rejectMatchCandidate(id, body.providerId, body.providerSeriesId))
+  if (!rejectMatchCandidate(...candidate))
     return c.json(
       { error: "This candidate changed. Refresh and try again." },
       409
@@ -136,18 +136,10 @@ api.post("/home/matches/:id/reject", async (c) => {
 });
 
 api.delete("/home/matches/:id/reject", async (c) => {
-  const id = intParam(c.req.param("id"));
-  const body = await readJsonObject(c);
-  if (
-    id === null ||
-    !body ||
-    typeof body.providerId !== "string" ||
-    typeof body.providerSeriesId !== "string" ||
-    !body.providerId.trim() ||
-    !body.providerSeriesId.trim()
-  )
+  const candidate = await readCandidate(c);
+  if (!candidate)
     return c.json({ error: "Provide a series and provider candidate." }, 400);
-  restoreMatchCandidate(id, body.providerId, body.providerSeriesId);
+  restoreMatchCandidate(...candidate);
   return c.json({ ok: true });
 });
 
@@ -187,21 +179,10 @@ api.get("/home/updates", (c) =>
   )
 );
 
-api.post("/home/updates/refresh", (c) => {
-  if (!connectedClient())
-    return c.json(
-      { error: "Connect Kavita before checking for updates." },
-      503
-    );
-  const active = jobQueue.activeByTypes(["refresh-matched"])[0];
-  return c.json(
-    {
-      id: active?.id ?? jobQueue.enqueue("refresh-matched", {}),
-      alreadyRunning: !!active,
-    },
-    202
-  );
-});
+api.post(
+  "/home/updates/refresh",
+  startTask("refresh-matched", "Connect Kavita before checking for updates.")
+);
 
 for (const [method, dismissed] of [
   ["post", true],

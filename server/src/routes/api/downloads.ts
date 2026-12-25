@@ -673,7 +673,7 @@ api.get("/downloads/:id/cover", async (c) => {
   const thumbnail = getDownloadThumbnail(id);
   if (thumbnail) {
     const { etag, data } = thumbnail;
-    if (ifNoneMatch(validator, etag)) return coverNotModified(etag);
+    if (etagMatches(validator, etag)) return coverNotModified(etag);
     return new Response(toUint8Array(data), {
       headers: {
         "Content-Type": thumbnail.contentType,
@@ -697,14 +697,14 @@ api.get("/downloads/:id/cover", async (c) => {
   const archiveTag = stat.isDirectory()
     ? null
     : coverTag(JSON.stringify([outputPath, stat.mtimeMs, stat.size]));
-  if (archiveTag && ifNoneMatch(validator, archiveTag))
+  if (archiveTag && etagMatches(validator, archiveTag))
     return coverNotModified(archiveTag, headers);
   const cover = archiveTag
     ? await readArchiveCover(outputPath, archiveTag)
     : await readCoverImage(outputPath);
   if (!cover) return c.json({ error: "No cover available" }, 404);
   const etag = archiveTag ?? coverTag(cover.data);
-  if (!archiveTag && ifNoneMatch(validator, etag))
+  if (!archiveTag && etagMatches(validator, etag))
     return coverNotModified(etag, headers);
   return new Response(toUint8Array(cover.data), {
     headers: { "Content-Type": cover.mime, ...headers(etag) },
@@ -750,14 +750,6 @@ const pendingCoverHeaders = (etag: string) => ({
 });
 const coverNotModified = (etag: string, headers = coverHeaders) =>
   new Response(null, { status: 304, headers: headers(etag) });
-/** If-None-Match uses weak comparison: `W/` prefixes are ignored and `*` matches any tag. */
-function ifNoneMatch(header: string | undefined, etag: string): boolean {
-  if (!header) return false;
-  return header.split(",").some((candidate) => {
-    const value = candidate.trim();
-    return value === "*" || value.replace(/^W\//, "") === etag;
-  });
-}
 
 // The user's actions on one download. The engine's own pause and cancel stay
 // broader: merges, pause-all and shutdown can still stop a packing download.
