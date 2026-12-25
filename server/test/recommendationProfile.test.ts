@@ -10,7 +10,10 @@ const { buildProfile, buildLocalProfile } =
   await import("../src/services/recommendationProfile.js");
 const { recordGalleryTags } =
   await import("../src/services/recommendations.js");
-const { setDoujinFeatures } = await import("../src/services/settings.js");
+const { buildKavitaSignals, clearRecommendationSignals } =
+  await import("../src/services/recommendationSignals.js");
+const { setDoujinFeatures, setKavitaConnection, setRecommendationSettings } =
+  await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
 setDoujinFeatures(true);
@@ -133,6 +136,39 @@ test("a dislike fades over time", () => {
   dismiss("2", "disliked", ["elf"]);
   const { dislikedTerms } = buildProfile([]);
   assert.ok(dislikedTerms["tag:elf"] > dislikedTerms["tag:orc"] * 2);
+});
+
+test("downloads in an excluded library do not count, even when it is a whole drive", async (t) => {
+  t.after(clearRecommendationSignals);
+  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "secret" });
+  setRecommendationSettings({ excludedLibraryIds: [1, 2] });
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json([
+      { id: 1, name: "Drive", folders: ["D:\\"] },
+      { id: 2, name: "Folder", folders: ["E:\\Manga"] },
+    ])
+  );
+  for (const [id, outputPath] of [
+    ["1", "d:\\Artist\\Work 1.cbz"],
+    ["2", "E:\\manga\\Work 2.cbz"],
+    ["3", "E:\\Manga other\\Work 3.cbz"],
+  ]) {
+    download(id, { artists: [`artist ${id}`] });
+    getDb()
+      .insert(schema.downloadQueue)
+      .values({
+        source: "hitomi",
+        galleryId: id,
+        status: "completed",
+        outputFormat: "cbz",
+        outputPath,
+      })
+      .run();
+  }
+  await buildKavitaSignals();
+  assert.equal(weightOf("artist 1"), undefined);
+  assert.equal(weightOf("artist 2"), undefined);
+  assert.ok(weightOf("artist 3"), "a folder beside the library still counts");
 });
 
 test("a tag on male characters stays apart, and evidence without an area joins the known one", () => {

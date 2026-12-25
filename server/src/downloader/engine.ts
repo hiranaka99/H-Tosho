@@ -1371,15 +1371,16 @@ export class DownloadQueue {
       }
       await perform(null);
     } catch (e) {
-      if (ctx.paused || e instanceof DownloadPausedError) {
-        // Pausing already wrote the row; the saved pages stay for a resume.
+      if (ctx.cancelled || ctx.paused || e instanceof DownloadPausedError) {
+        // Cancelling or pausing already wrote the row, which a shutdown before
+        // this run has stopped must not requeue; the saved pages stay.
       } else if (ctx.shuttingDown || e instanceof DownloadShutdownError) {
         // Server shutdown: return to 'queued' so the next startup resumes from saved pages.
         finalTask = this.writeRow(row.id, {
           ...REQUEUED,
           ...this.snapshotProgress(row.id),
         });
-      } else if (!ctx.cancelled) {
+      } else {
         finalTask = this.failRun(row.id, e);
       }
     } finally {
