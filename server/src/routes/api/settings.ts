@@ -300,7 +300,7 @@ api.get("/settings/downloader", (c) =>
 );
 
 api.put("/settings/downloader", async (c) => {
-  const raw: unknown = await c.req.json<unknown>().catch(() => null);
+  const raw: unknown = await c.req.json().catch(() => null);
   // Each settings card sends its own fields; the rest keep their saved values.
   const settings = parseDownloaderSettings(
     isRecord(raw) ? { ...getDownloaderSettings(), ...raw } : raw
