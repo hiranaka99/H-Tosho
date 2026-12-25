@@ -39,8 +39,6 @@ async function standInServer(page: Page, waiting: number, dismissed = 0) {
       find(waiting + i + 1)
     ),
     held: [] as Held[],
-    /** Requests for the search status, which dismissing never needs. */
-    searchStatusReads: 0,
     countReads: 0,
   };
   await page.route(
@@ -60,11 +58,7 @@ async function standInServer(page: Page, waiting: number, dismissed = 0) {
     server.countReads++;
     return route.fulfill({ json: { count: server.waiting.length } });
   });
-  await page.route("**/api/doujin/better-editions/search", (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    server.searchStatusReads++;
-    return route.fulfill({ json: null });
-  });
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: [] }));
   for (const kind of ["dismiss", "restore"] as const)
     await page.route(`**/api/doujin/better-editions/${kind}`, async (route) => {
       const { items } = route.request().postDataJSON() as {
@@ -135,7 +129,7 @@ test.beforeEach(async ({ page }) => {
 test("a dismissal takes the card off the page and lowers the totals before the server answers, focus moves to the next find, and the page refills once it settles", async ({
   page,
 }) => {
-  const { server, request } = await standInServer(page, 13);
+  const { request } = await standInServer(page, 13);
   await authenticate(page);
   await page.goto("/");
   // Home says how many finds wait; its link opens the tab in the same session.
@@ -147,7 +141,6 @@ test("a dismissal takes the card off the page and lowers the totals before the s
   await expect(card(page, 1)).toBeVisible();
   await expect(panel(page).getByRole("article")).toHaveCount(12);
   await expect(heading(page)).toHaveText("13 better editions waiting");
-  const statusReads = server.searchStatusReads;
 
   // Dismiss find 2 from the keyboard; the server has not answered yet.
   await dismissButton(page, 2).focus();
@@ -169,8 +162,6 @@ test("a dismissal takes the card off the page and lowers the totals before the s
   await expect(panel(page).getByRole("article")).toHaveCount(12);
   await expect(heading(page)).toHaveText("12 better editions waiting");
   await expect(dismissButton(page, 3)).toBeFocused();
-  // The search status is not read again for a dismissal.
-  expect(server.searchStatusReads).toBe(statusReads);
 
   // Home's waiting count agrees, without a reload.
   await page.goBack();
@@ -269,7 +260,6 @@ test("a restore from Dismissed leaves the page at once and moves focus on; a fai
     .getByRole("radio", { name: "Dismissed", exact: true });
   await dismissedFilter.click();
   await expect(heading(page)).toHaveText("3 dismissed");
-  const statusReads = server.searchStatusReads;
 
   // Find 2 is the first dismissed find; restoring it moves focus to the next one.
   await restoreButton(page, 2).focus();
@@ -294,7 +284,6 @@ test("a restore from Dismissed leaves the page at once and moves focus on; a fai
   ).toBeVisible();
   await expect(card(page, 4)).toBeVisible();
   await expect(heading(page)).toHaveText("2 dismissed");
-  expect(server.searchStatusReads).toBe(statusReads);
 });
 
 test("dismissing the only find moves focus to the filter, and restoring it empties Dismissed", async ({

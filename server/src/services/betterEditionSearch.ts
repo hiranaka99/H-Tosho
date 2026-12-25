@@ -49,7 +49,7 @@ import {
 } from "../contracts/doujin.js";
 import {
   doujinProviderDescriptors,
-  galleryKey,
+  keyOf,
 } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
 import { pageSizeOf, type PageSize } from "../contracts/pageSize.js";
@@ -586,10 +586,6 @@ function plannedProgress(
         reason: plan.skipped,
       };
 }
-
-/** The canonical key of a gallery or an Owned Copy: `<source>:<galleryId>`. */
-const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
-  galleryKey(source, galleryId);
 
 /** What comparing one result's images said. */
 interface ComparedResult {

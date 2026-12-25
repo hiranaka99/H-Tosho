@@ -10,10 +10,11 @@ import type {
 import type { UnmatchReply } from "../../../../server/src/contracts/unmatch";
 import type { SeriesVolumeCovers } from "../../../../server/src/contracts/volumeCovers";
 import {
-  type RequestSignalOption,
+  type GetRequestOptions,
   request,
   requestGet,
   requestRefresh,
+  send,
 } from "./core";
 
 export type {
@@ -27,11 +28,11 @@ export type {
 
 export type { SeriesMetadata } from "../../../../server/src/providers/types";
 
-export const series = (id: number, options?: RequestSignalOption) =>
+export const series = (id: number, options?: GetRequestOptions) =>
   requestGet<SeriesDetailReply>(`/series/${id}`, options);
 
 /** Provider covers H-Tosho last applied to this series, when still current. */
-export const appliedCover = (id: number, options?: RequestSignalOption) =>
+export const appliedCover = (id: number, options?: GetRequestOptions) =>
   requestGet<AppliedCoverReply>(`/series/${id}/applied-cover`, options);
 
 /** Kavita's volumes, and the volume covers last applied from this candidate (null when it never was). */
@@ -39,21 +40,18 @@ export const volumeCovers = (
   id: number,
   providerId: string,
   providerSeriesId: string,
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) =>
   requestGet<SeriesVolumeCovers>(
     `/series/${id}/volume-covers?${new URLSearchParams({ providerId, providerSeriesId })}`,
     options
   );
 
-export const identify = (id: number, options?: RequestSignalOption) =>
+export const identify = (id: number, options?: GetRequestOptions) =>
   requestRefresh<MatchOutcome>(`/series/${id}/identify`, options);
 
 export const manualMatch = (id: number, url: string) =>
-  request<ManualMatchReply>(`/series/${id}/manual-match`, {
-    method: "POST",
-    body: JSON.stringify({ url }),
-  });
+  send<ManualMatchReply>("POST", `/series/${id}/manual-match`, { url });
 
 /** Queue Apply & Sync as a background job (the Kavita scan wait can take minutes). */
 export const apply = (
@@ -67,9 +65,10 @@ export const apply = (
     score?: number;
   }
 ) =>
-  request<IdReply>(`/series/${id}/apply`, {
-    method: "POST",
-    body: JSON.stringify({ providerId, providerSeriesId, ...opts }),
+  send<IdReply>("POST", `/series/${id}/apply`, {
+    providerId,
+    providerSeriesId,
+    ...opts,
   });
 
 /** "Use first page": restore a missing series cover in Kavita. */
@@ -89,7 +88,7 @@ export const seriesCandidateMetadata = (
   seriesId: number,
   providerId: string,
   providerSeriesId: string,
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) =>
   requestGet<SeriesCandidateMetadata>(
     `/series/${seriesId}/candidates/${encodeURIComponent(providerId)}/${encodeURIComponent(providerSeriesId)}`,

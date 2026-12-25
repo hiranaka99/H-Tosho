@@ -7,6 +7,7 @@ import {
   tagNameOfKey,
   termKey,
 } from "./recommendationProfile.js";
+import { keyOf } from "../contracts/doujinProviders/index.js";
 
 export interface Candidate {
   result: DoujinSearchResult;
@@ -27,8 +28,6 @@ export interface RankingOptions {
 }
 
 const normalized = (value: string): string => value.trim().toLowerCase();
-const galleryKey = (result: DoujinSearchResult): string =>
-  `${result.source}:${result.galleryId}`;
 const artistKeys = (result: DoujinSearchResult): string[] => [
   ...new Set(result.artists.map(normalized).filter(Boolean)),
 ];
@@ -261,13 +260,13 @@ const EDITION_QUALIFIER =
  */
 export function workKey(result: DoujinSearchResult): string {
   const artists = artistKeys(result).toSorted();
-  if (!artists.length || !result.pageCount) return galleryKey(result);
+  if (!artists.length || !result.pageCount) return keyOf(result);
   let stripped = result.title;
   while (EDITION_QUALIFIER.test(stripped))
     stripped = stripped.replace(EDITION_QUALIFIER, "");
-  if (!LANGUAGE_SUFFIX.test(stripped)) return galleryKey(result);
+  if (!LANGUAGE_SUFFIX.test(stripped)) return keyOf(result);
   const title = stripped.replace(LANGUAGE_SUFFIX, "").trim();
-  if (!title) return galleryKey(result);
+  if (!title) return keyOf(result);
   return `edition:${JSON.stringify([title, artists, result.pageCount])}`;
 }
 
@@ -292,7 +291,7 @@ function overlapTerms(
 function selectionKeys(result: DoujinSearchResult) {
   return {
     artists: artistKeys(result),
-    gallery: galleryKey(result),
+    gallery: keyOf(result),
     work: workKey(result),
   };
 }

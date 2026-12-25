@@ -11,9 +11,10 @@ import { useDuplicateReview } from "../../components/DuplicateReview";
 import { downloadErrorHelp } from "../../lib/downloadErrors";
 import { toast } from "../../lib/toast";
 import { DOWNLOADER_SETTINGS_URL, type DownloadSetup } from "./state";
+import { errorMessage } from "../../lib/utils";
 
 function showEnqueueError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   if (message === "already-downloaded")
     toast({
       tone: "info",

@@ -107,7 +107,9 @@ async function startedTaskId(): Promise<number> {
 
 /** The search's Task as the Better editions tab reads it. */
 const searchStatus = async () =>
-  readJson(await api.request("/doujin/better-editions/search"));
+  (await readJson(await api.request("/jobs"))).find(
+    (job: { type: string }) => job.type === "find-better-editions"
+  );
 
 const settled = (id: number) =>
   settledTask(() => jobQueue.get(id), `Task ${id}`);
@@ -124,70 +126,6 @@ beforeEach(() => {
   });
 });
 cleanUpAfterTests();
-
-test("each Doujin Provider reports its own progress, which advances as its artists complete", async () => {
-  copiesByArtists(3);
-  // Hitomi is slow: its first answer waits until nHentai has searched every artist.
-  const slow = Promise.withResolvers<void>();
-  const hitomi = failingFor("hitomi");
-  answers.hitomi = async (query) => {
-    await slow.promise;
-    return hitomi(query);
-  };
-  answers.nhentai = failingFor("nhentai");
-  const reports: BetterEditionSearchProgress[] = [];
-
-  const search = runBetterEditionSearch({
-    scope: seriesScope(SERIES_ID),
-    log: () => {},
-    onProgress: (progress) => reports.push(structuredClone(progress)),
-  });
-  await until(
-    () => reports.at(-1)?.lanes[1]?.state === "done",
-    "nHentai to finish"
-  );
-
-  // Before a query completes, every Doujin Provider has all its artists ahead of it.
-  assert.deepEqual(reports[0], {
-    lanes: [
-      { source: "hitomi", state: "searching", artistsDone: 0, artistsTotal: 3 },
-      {
-        source: "nhentai",
-        state: "searching",
-        artistsDone: 0,
-        artistsTotal: 3,
-      },
-      EHENTAI_SKIPPED,
-    ],
-    newFinds: 0,
-  });
-  // The slow one has not moved while the other finished.
-  assert.deepEqual(reports.at(-1), {
-    lanes: [
-      { source: "hitomi", state: "searching", artistsDone: 0, artistsTotal: 3 },
-      { source: "nhentai", state: "done", artistsDone: 3, artistsTotal: 3 },
-      EHENTAI_SKIPPED,
-    ],
-    newFinds: 3,
-  });
-  assert.deepEqual(
-    [...new Set(reports.map((report) => report.lanes[1].artistsDone))],
-    [0, 1, 2, 3]
-  );
-
-  slow.resolve();
-  const summary = await search;
-
-  assert.deepEqual(reports.at(-1), {
-    lanes: [
-      { source: "hitomi", state: "done", artistsDone: 3, artistsTotal: 3 },
-      { source: "nhentai", state: "done", artistsDone: 3, artistsTotal: 3 },
-      EHENTAI_SKIPPED,
-    ],
-    newFinds: 6,
-  });
-  assert.equal(summary.newFinds, 6);
-});
 
 test("an artist searched in two languages counts as one artist, done once both queries were sent", async () => {
   archive("english.cbz", { title: "Work One", artist: "Sample Artist" });

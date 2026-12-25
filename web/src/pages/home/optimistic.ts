@@ -1,9 +1,4 @@
-import type {
-  HomeMatches,
-  HomeUpdates,
-  MatchSuggestion,
-  MatchUpdate,
-} from "../../lib/api/home";
+import type { MatchSuggestion, MatchUpdate } from "../../lib/api/home";
 import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
@@ -40,41 +35,39 @@ function withAdded<T>(
   return missing.length ? [...list, ...missing].toSorted(compare) : [...list];
 }
 
-export const seriesKey = (item: { seriesId: number }) => String(item.seriesId);
+interface SeriesItem {
+  seriesId: number;
+}
+export const seriesKey = (item: SeriesItem) => String(item.seriesId);
+
+export const itemsWithout = <
+  TItem extends SeriesItem,
+  TData extends { items: TItem[] },
+>(
+  data: TData,
+  removed: readonly TItem[]
+): TData => ({ ...data, items: without(data.items, removed, seriesKey) });
+
+/** Restored items rejoin the list in `compare` order, the server's own. */
+export const itemsWith = <
+  TItem extends SeriesItem,
+  TData extends { items: TItem[] },
+>(
+  data: TData,
+  restored: readonly TItem[],
+  compare: (a: TItem, b: TItem) => number
+): TData => ({
+  ...data,
+  items: withAdded(data.items, restored, seriesKey, compare),
+});
 
 /** The order `GET /home/matches` lists suggestions in. */
-const compareMatches = (a: MatchSuggestion, b: MatchSuggestion) =>
+export const compareMatches = (a: MatchSuggestion, b: MatchSuggestion) =>
   b.candidate.score - a.candidate.score || a.name.localeCompare(b.name);
 
-export const matchesWithout = (
-  data: HomeMatches,
-  removed: readonly MatchSuggestion[]
-): HomeMatches => ({ ...data, items: without(data.items, removed, seriesKey) });
-
-export const matchesWith = (
-  data: HomeMatches,
-  restored: readonly MatchSuggestion[]
-): HomeMatches => ({
-  ...data,
-  items: withAdded(data.items, restored, seriesKey, compareMatches),
-});
-
 /** The order `GET /home/updates` lists provider updates in. */
-const compareUpdates = (a: MatchUpdate, b: MatchUpdate) =>
+export const compareUpdates = (a: MatchUpdate, b: MatchUpdate) =>
   b.detectedAt.localeCompare(a.detectedAt) || a.name.localeCompare(b.name);
-
-export const updatesWithout = (
-  data: HomeUpdates,
-  removed: readonly MatchUpdate[]
-): HomeUpdates => ({ ...data, items: without(data.items, removed, seriesKey) });
-
-export const updatesWith = (
-  data: HomeUpdates,
-  restored: readonly MatchUpdate[]
-): HomeUpdates => ({
-  ...data,
-  items: withAdded(data.items, restored, seriesKey, compareUpdates),
-});
 
 /** Dismissed finds leave the inbox page, and its counts, at once. */
 export function feedWithout(

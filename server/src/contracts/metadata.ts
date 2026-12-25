@@ -141,3 +141,6 @@ export function selectMetadataFields<T extends object>(
   }
   return selected;
 }
+
+/** An automatic match scoring below this is listed for review. */
+export const REVIEW_THRESHOLD = 0.8;

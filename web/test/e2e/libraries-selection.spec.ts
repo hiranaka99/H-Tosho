@@ -26,7 +26,7 @@ async function openShelf(page: Page, rows: SeriesRow[]) {
   );
   await page.route(`**/api/libraries/${MANGA}/override`, (route) =>
     route.fulfill({
-      json: { libraryId: MANGA, priority: [], autoMatch: false },
+      json: { libraryId: MANGA, autoMatch: false },
     })
   );
   await mockKavita(page, rows);

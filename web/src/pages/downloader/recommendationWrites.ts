@@ -6,8 +6,8 @@ import type {
   RecommendationSet,
 } from "../../lib/api/recommendations";
 import { recommendationQuery } from "../../lib/recommendationQuery";
-import { galleryKey } from "./ownership";
 import { usePendingSet } from "../../lib/usePendingSet";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /** The picks once a dismissal is saved: the card is gone, its replacement comes from the server. */
 export function withoutRecommendation(
@@ -16,7 +16,7 @@ export function withoutRecommendation(
 ): RecommendationSet {
   return {
     ...set,
-    items: set.items.filter((item) => galleryKey(item) !== key),
+    items: set.items.filter((item) => keyOf(item) !== key),
     dismissedKeys: set.dismissedKeys.includes(key)
       ? set.dismissedKeys
       : [...set.dismissedKeys, key],
@@ -31,8 +31,8 @@ export function withRestoredRecommendation(
   set: RecommendationSet,
   item: DoujinSearchResult
 ): RecommendationSet {
-  const key = galleryKey(item);
-  const rest = set.items.filter((pick) => galleryKey(pick) !== key);
+  const key = keyOf(item);
+  const rest = set.items.filter((pick) => keyOf(pick) !== key);
   const restored: RecommendationItem = {
     ...item,
     reasons: (item as Partial<RecommendationItem>).reasons ?? [],

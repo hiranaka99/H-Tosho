@@ -35,7 +35,6 @@ import {
 import { SearchFailure } from "./SearchFailure";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { WatchableSourceOptions } from "./WatchableSourceOptions";
-import { galleryKey } from "./ownership";
 import type { WatchedFeedValue } from "./useWatchedFeed";
 import {
   GALLERY_GRID,
@@ -43,6 +42,7 @@ import {
   type GalleryGridProps,
 } from "./galleryGrid";
 import { lazyDialog, lazyPart } from "../../lib/lazyPart";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 const WatchedManagerDrawer = lazyDialog(
   () =>
@@ -152,11 +152,11 @@ export function FollowingTab({
   };
   const triageGallery = useStableCallback(
     (item: DoujinSearchResult, reviewed: boolean) => {
-      const key = galleryKey(item);
+      const key = keyOf(item);
       const leaves = reviewed && feedView === "inbox";
       if (leaves)
         refocusAfterDismiss.current = {
-          index: feedItems.findIndex((entry) => galleryKey(entry) === key),
+          index: feedItems.findIndex((entry) => keyOf(entry) === key),
           key,
         };
       void (async () => {
@@ -172,7 +172,7 @@ export function FollowingTab({
   React.useLayoutEffect(() => {
     returnFocus();
     const pending = refocusAfterDismiss.current;
-    if (!pending || feedItems.some((item) => galleryKey(item) === pending.key))
+    if (!pending || feedItems.some((item) => keyOf(item) === pending.key))
       return;
     refocusAfterDismiss.current = null;
     // Respect a user who has already moved focus somewhere else.
@@ -351,7 +351,7 @@ export function FollowingTab({
               className={GALLERY_GRID}
             >
               {feedItems.map((item, index) => {
-                const key = `${item.source}:${item.galleryId}`,
+                const key = keyOf(item),
                   meta = feedMetaByKey.get(key);
                 return (
                   <div

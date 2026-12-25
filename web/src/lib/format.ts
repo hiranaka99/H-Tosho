@@ -39,3 +39,13 @@ export function formatEta(remainingBytes: number, bps: number | null): string {
   }
   return mins > 0 ? `~${hours}h ${mins}m left` : `~${hours}h left`;
 }
+
+/** The same output as `Date#toLocaleString()`, without building a formatter for every row. */
+export const DATE_TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+});

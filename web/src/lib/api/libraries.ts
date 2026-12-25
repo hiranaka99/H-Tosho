@@ -10,10 +10,11 @@ import type {
   TestConnectionReply,
 } from "../../../../server/src/contracts/replies";
 import {
-  type RequestSignalOption,
+  type GetRequestOptions,
   request,
   requestGet,
   requestRefresh,
+  send,
 } from "./core";
 
 export type {
@@ -28,50 +29,41 @@ export interface KavitaConnection {
   apiKey: string;
 }
 
-export const kavitaStatus = (options?: RequestSignalOption) =>
+export const kavitaStatus = (options?: GetRequestOptions) =>
   requestRefresh<KavitaStatus>("/kavita/status", options);
 
 /** `sameServer` is the user's answer when an earlier reply asked for it. */
 export const saveConnection = (conn: KavitaConnection, sameServer?: boolean) =>
-  request<SaveConnectionReply>("/kavita/connection", {
-    method: "POST",
-    body: JSON.stringify({ ...conn, sameServer }),
+  send<SaveConnectionReply>("POST", "/kavita/connection", {
+    ...conn,
+    sameServer,
   });
 
 export const testConnection = (conn: Partial<KavitaConnection>) =>
-  request<TestConnectionReply>("/kavita/connection/test", {
-    method: "POST",
-    body: JSON.stringify(conn),
-  });
+  send<TestConnectionReply>("POST", "/kavita/connection/test", conn);
 
 export const restoreConnection = () =>
   request<RestoreConnectionReply>("/kavita/connection/restore", {
     method: "POST",
   });
 
-export const libraries = (options?: RequestSignalOption) =>
+export const libraries = (options?: GetRequestOptions) =>
   requestGet<KavitaLibrary[]>("/kavita/libraries", options);
 
-export const librarySeries = (
-  libraryId: number,
-  options?: RequestSignalOption
-) => requestGet<SeriesRow[]>(`/kavita/libraries/${libraryId}/series`, options);
+export const librarySeries = (libraryId: number, options?: GetRequestOptions) =>
+  requestGet<SeriesRow[]>(`/kavita/libraries/${libraryId}/series`, options);
 
-export const libraryOverride = (id: number, options?: RequestSignalOption) =>
+export const libraryOverride = (id: number, options?: GetRequestOptions) =>
   requestGet<LibraryOverrideReply>(`/libraries/${id}/override`, options);
 
 export const saveLibraryOverride = (
   id: number,
   patch: Partial<Omit<LibraryOverrideReply, "libraryId">>
-) =>
-  request<OkReply>(`/libraries/${id}/override`, {
-    method: "PUT",
-    body: JSON.stringify(patch),
-  });
+) => send<OkReply>("PUT", `/libraries/${id}/override`, patch);
 
 /** Matched series whose confidence is below the review threshold (local DB only). */
-export const lowConfidenceCount = (options?: RequestSignalOption) =>
+export const lowConfidenceCount = (options?: GetRequestOptions) =>
   requestGet<LowConfidenceReply>("/series/low-confidence", options);
 
-export const reviewSeries = (options?: RequestSignalOption) =>
+export const reviewSeries = (options?: GetRequestOptions) =>
   requestGet<SeriesRow[]>("/series/needs-review", options);

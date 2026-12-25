@@ -3,10 +3,12 @@ import {
   type MutationKey,
   type QueryClient,
   type UseMutationOptions,
+  useQuery,
 } from "@tanstack/react-query";
 import type { Job, JobLog } from "./api/jobs";
 import { toast } from "./toast";
 import { queryKeys } from "./queryKeys";
+import { jobs } from "./api/jobs";
 
 type JobDetails = { job: Job; logs: JobLog[] };
 
@@ -15,6 +17,21 @@ type JobDetails = { job: Job; logs: JobLog[] };
  * key, so either one shows a Stop the other started as pending.
  */
 export const CANCEL_JOB_KEY = ["jobs", "cancel"] as const;
+
+/**
+ * Follows part of the Task list. The
+ * Settle tracker owns the first read and the poll (an interval here would add
+ * its own timer), and only a changed selection re-renders the caller.
+ */
+export const useJobsSelector = <Selection>(
+  select: (jobs: Job[]) => Selection
+) =>
+  useQuery({
+    queryKey: queryKeys.jobs(),
+    queryFn: jobs,
+    enabled: false,
+    select,
+  });
 
 /** Ids of the tasks with a request still in flight for this per-task mutation. */
 export function usePendingJobIds(mutationKey: MutationKey): Set<number> {
@@ -67,8 +84,8 @@ export function patchJobCaches(
   }
 
   const apply = (changes: (id: number) => Partial<Job> | undefined) => {
-    qc.setQueryData<Job[]>(queryKeys.jobs(), (jobs) =>
-      jobs?.map((job) => {
+    qc.setQueryData<Job[]>(queryKeys.jobs(), (list) =>
+      list?.map((job) => {
         const change = changes(job.id);
         return change ? { ...job, ...change } : job;
       })

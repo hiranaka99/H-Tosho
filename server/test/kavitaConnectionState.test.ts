@@ -38,11 +38,7 @@ test("server changes isolate and restore matches, approvals, history, overrides 
     jobQueue.contextForPayload({ seriesId: 7 })?.series[0].name,
     "Server A title"
   );
-  setLibraryOverride({
-    libraryId: 1,
-    autoMatch: false,
-    priority: ["mangadex"],
-  });
+  setLibraryOverride({ libraryId: 1, autoMatch: false });
   const jobId = Number(
     db
       .insert(schema.jobs)

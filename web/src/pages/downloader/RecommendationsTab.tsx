@@ -6,7 +6,7 @@
  */
 import * as React from "react";
 import { CheckSquare, Loader2, RotateCcw, Sparkles } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn, errorMessage } from "../../lib/utils";
 import {
   Badge,
   Button,
@@ -269,9 +269,7 @@ export function RecommendationsTab({
       {recsFailed ? (
         <ErrorState
           title="Recommendations failed"
-          description={
-            recsError instanceof Error ? recsError.message : String(recsError)
-          }
+          description={errorMessage(recsError)}
           onRetry={() => void refetchRecs()}
         />
       ) : !recs && recsLoading ? (

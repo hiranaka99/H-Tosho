@@ -5,28 +5,19 @@
  */
 import * as React from "react";
 import { Link } from "react-router";
-import { Search, Loader2 } from "lucide-react";
+import { Search } from "lucide-react";
 import type {
   DoujinSearchResult,
   DoujinSort,
   DoujinSource,
 } from "../../lib/api/doujin";
 import { cn } from "../../lib/utils";
-import {
-  Button,
-  Card,
-  CardContent,
-  EmptyState,
-  Pager,
-  Select,
-} from "../../components/ui";
-import { GallerySearchInput } from "../../components/GallerySearchInput";
+import { Card, EmptyState, Pager } from "../../components/ui";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
 import type { TranslationNotice } from "../../lib/searchTranslation";
 import { EHENTAI_ACCOUNT_SETTINGS_URL, SOURCE_LABELS, sortsFor } from "./state";
 import { GalleryCard } from "./GalleryCard";
-import { useBufferedDraft } from "./useBufferedDraft";
-import { SearchHint } from "./SearchHint";
+import { GallerySearchCard } from "./GallerySearchCard";
 import { SearchFailure } from "./SearchFailure";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { SearchResultsHeader, SelectModeButton } from "./SearchResultsHeader";
@@ -38,105 +29,6 @@ import {
 
 /** Galleries per page of single-source results. */
 export const RESULTS_PAGE_SIZE = 25;
-
-const NativeSearchCard = React.memo(function NativeSearchCard({
-  query,
-  source,
-  sort,
-  isFetching,
-  translationNotice,
-  searchInControl,
-  onDraftChange,
-  onCommit,
-  onSortChange,
-}: {
-  query: string;
-  source: DoujinSource;
-  sort: DoujinSort;
-  isFetching: boolean;
-  translationNotice: TranslationNotice | null;
-  searchInControl: React.ReactNode;
-  onDraftChange: (next: string) => void;
-  onCommit: (raw: string) => void;
-  onSortChange: (next: DoujinSort) => void;
-}) {
-  const draft = useBufferedDraft(query, onDraftChange);
-  const runSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    onCommit(draft.flush());
-  };
-
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-3">
-        {searchInControl}
-        <form
-          onSubmit={runSearch}
-          onBlur={() => draft.flush()}
-          className="flex flex-col gap-2 sm:flex-row"
-        >
-          <div className="flex min-w-0 flex-1 gap-2">
-            <GallerySearchInput
-              value={draft.value}
-              onChange={draft.change}
-              source={source}
-              label="Search galleries"
-              describedBy="search-hint"
-              placeholder="Keyword, tag, artist, gallery ID or URL…"
-              clearLabel="Clear search input"
-              className="h-11"
-            />
-            <Button
-              className="h-11 shrink-0"
-              type="submit"
-              disabled={isFetching || !draft.value.trim()}
-            >
-              {isFetching ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Search className="h-4 w-4" />
-              )}{" "}
-              Search
-            </Button>
-          </div>
-          {/* Popularity ordering — mirrors each source's own sort controls. The
-              sort travels as a separate field, so its syntax never appears in the search box. */}
-          {sortsFor(source).length > 1 && (
-            <Select
-              value={sort}
-              onChange={(e) => {
-                const chosen = sortsFor(source).find(
-                  (option) => option.value === e.target.value
-                );
-                if (chosen) onSortChange(chosen.value);
-              }}
-              aria-label="Sort results"
-              className="h-11 min-w-0 w-full shrink-0 text-sm sm:w-44"
-            >
-              {sortsFor(source).map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </form>
-        <SearchHint id="search-hint" />
-        {translationNotice?.query === draft.value &&
-          translationNotice.issues.length > 0 && (
-            <p
-              role="status"
-              aria-label="Search query translation"
-              className="break-words text-sm text-muted"
-            >
-              {translationNotice.issues.join(" ")} Review the query, then choose
-              Search.
-            </p>
-          )}
-      </CardContent>
-    </Card>
-  );
-});
 
 interface NativeSearchSectionProps extends GalleryGridProps {
   source: DoujinSource;
@@ -200,13 +92,15 @@ export function NativeSearchSection({
     grid;
   return (
     <>
-      <NativeSearchCard
-        query={query}
+      <GallerySearchCard
+        draft={query}
         source={source}
+        placeholder="Keyword, tag, artist, gallery ID or URL…"
+        busy={isFetching}
         sort={sort}
-        isFetching={isFetching}
+        sorts={sortsFor(source)}
         translationNotice={translationNotice}
-        searchInControl={scopeControl}
+        scopeControl={scopeControl}
         onDraftChange={onDraftChange}
         onCommit={onCommit}
         onSortChange={onSortChange}

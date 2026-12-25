@@ -1,12 +1,5 @@
-import type {
-  DoujinSort,
-  DoujinSource,
-  UnifiedSort,
-} from "../../lib/api/doujin";
-import type {
-  ProviderSearch,
-  TranslationNotice,
-} from "../../lib/searchTranslation";
+import type { DoujinSource } from "../../lib/api/doujin";
+import type { ProviderSearch } from "../../lib/searchTranslation";
 import {
   DOUJIN_PROVIDER_DESCRIPTORS,
   DOUJIN_SORTS,
@@ -16,10 +9,17 @@ import {
 } from "../../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import {
-  isOneOf,
-  isRecord,
+  anyOf,
+  isNumber,
+  isString,
   isStringArray,
-  parseJsonRecord,
+  literal,
+  maybe,
+  nullable,
+  objectOf,
+  optional,
+  type Guard,
+  type Guarded,
 } from "../../../../server/src/contracts/guards";
 
 /** One fact per Doujin Provider; a new provider must be added here to type-check. */
@@ -44,26 +44,6 @@ export type DownloaderTab = (typeof DOWNLOADER_TABS)[number];
 /** Search scope: every source at once, or one provider with its own sort and Watch. */
 export type SearchScope = "all" | DoujinSource;
 
-export interface DownloaderStateCache {
-  tab?: DownloaderTab;
-  scope?: SearchScope;
-  source?: DoujinSource;
-  page?: number;
-  searches?: Partial<
-    Record<
-      DoujinSource,
-      { query: string; searchKey: string | null; sort: DoujinSort }
-    >
-  >;
-  translationNotice?: TranslationNotice | null;
-  /** Unified-search draft and committed query — isolated from native search
-   *  state. Only non-sensitive text; dead server cursors are never persisted. */
-  unifiedQuery?: string;
-  unifiedSearchKey?: string | null;
-  /** The All sources sort, remembered like a source's own sort. */
-  unifiedSort?: UnifiedSort;
-}
-
 /** Discover's Better editions tab, where a Better Edition Search's finds are listed. */
 export const BETTER_EDITIONS_TAB = "/downloader?tab=better-editions";
 
@@ -75,65 +55,45 @@ const DOWNLOADER_TABS = [
   "manager",
 ] as const;
 
-const textOrNull = (value: unknown): string | null | undefined =>
-  value === null || typeof value === "string" ? value : undefined;
+const isProviderSearch: Guard<ProviderSearch> = objectOf({
+  query: isString,
+  searchKey: nullable(isString),
+  sort: literal(...DOUJIN_SORTS),
+});
 
-function parseProviderSearch(value: unknown): ProviderSearch | undefined {
-  if (!isRecord(value) || typeof value.query !== "string") return undefined;
-  const searchKey = textOrNull(value.searchKey);
-  return {
-    query: value.query,
-    searchKey: searchKey ?? null,
-    sort: isOneOf(DOUJIN_SORTS, value.sort) ? value.sort : "default",
-  };
-}
-
-function parseNotice(value: unknown): TranslationNotice | undefined {
-  return isRecord(value) &&
-    typeof value.query === "string" &&
-    isStringArray(value.issues)
-    ? { query: value.query, issues: value.issues }
-    : undefined;
-}
+const isDownloaderState = objectOf({
+  tab: optional(literal(...DOWNLOADER_TABS)),
+  scope: optional(anyOf(literal("all"), isDoujinSource)),
+  source: optional(isDoujinSource),
+  page: optional(isNumber),
+  searches: optional(
+    objectOf(descriptorFact(() => optional(isProviderSearch)))
+  ),
+  translationNotice: maybe(
+    objectOf({ query: isString, issues: isStringArray })
+  ),
+  /** Unified-search draft and committed query — isolated from native search
+   *  state. Only non-sensitive text; dead server cursors are never persisted. */
+  unifiedQuery: optional(isString),
+  unifiedSearchKey: maybe(isString),
+  /** The All sources sort, remembered like a source's own sort. */
+  unifiedSort: optional(isUnifiedSort),
+});
+export type DownloaderStateCache = Guarded<typeof isDownloaderState>;
 
 /**
- * The downloader's session state. Session storage outlives deploys, so each
- * field is kept only when it still has a value this build understands.
+ * The downloader's session state. Session storage outlives deploys, so state
+ * this build does not understand is dropped.
  */
 export function readDownloaderState(): DownloaderStateCache {
-  let stored: Record<string, unknown> | undefined;
   try {
-    stored = parseJsonRecord(
+    const stored: unknown = JSON.parse(
       sessionStorage.getItem(DOWNLOADER_STATE_KEY) ?? "{}"
     );
+    return isDownloaderState(stored) ? stored : {};
   } catch {
     return {};
   }
-  if (!stored) return {};
-  const { tab, scope, source, page, searches } = stored;
-  const translationNotice = parseNotice(stored.translationNotice);
-  const unifiedSearchKey = textOrNull(stored.unifiedSearchKey);
-  const savedSearches: DownloaderStateCache["searches"] = {};
-  if (isRecord(searches))
-    for (const [key, value] of Object.entries(searches)) {
-      const search = parseProviderSearch(value);
-      if (isDoujinSource(key) && search) savedSearches[key] = search;
-    }
-  return {
-    ...(isOneOf(DOWNLOADER_TABS, tab) ? { tab } : {}),
-    ...(scope === "all" || isDoujinSource(scope) ? { scope } : {}),
-    ...(isDoujinSource(source) ? { source } : {}),
-    ...(typeof page === "number" ? { page } : {}),
-    ...(isRecord(searches) ? { searches: savedSearches } : {}),
-    ...(translationNotice ? { translationNotice } : {}),
-    ...(typeof stored.unifiedQuery === "string"
-      ? { unifiedQuery: stored.unifiedQuery }
-      : {}),
-    ...(unifiedSearchKey !== undefined ? { unifiedSearchKey } : {}),
-    ...(isUnifiedSort(stored.unifiedSort)
-      ? { unifiedSort: stored.unifiedSort }
-      : {}),
-  };
 }
 
 export function writeDownloaderState(update: Partial<DownloaderStateCache>) {

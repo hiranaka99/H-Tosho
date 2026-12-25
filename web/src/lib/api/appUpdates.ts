@@ -1,7 +1,7 @@
 import type { AppUpdateStatus } from "../../../../server/src/contracts/appUpdate";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import { type GetRequestOptions, request, requestGet } from "./core";
 
-export const appUpdateStatus = (options?: RequestSignalOption) =>
+export const appUpdateStatus = (options?: GetRequestOptions) =>
   requestGet<AppUpdateStatus>("/app-update/status", options);
 
 export const checkAppUpdate = () =>

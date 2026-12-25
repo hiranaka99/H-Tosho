@@ -23,7 +23,7 @@ export type {
   GalleryReference,
   GalleryReferenceOptions,
 } from "./types.js";
-export { galleryKey, queryTerms, webUrl } from "./reference.js";
+export { galleryKey, keyOf, queryTerms, webUrl } from "./reference.js";
 export { DOUJIN_SORTS } from "./types.js";
 
 export const doujinProviderDescriptors = {

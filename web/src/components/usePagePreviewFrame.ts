@@ -1,4 +1,5 @@
 import * as React from "react";
+import { isConstrainedConnection } from "../lib/chunkPreload";
 
 export type DecodedPage = { src: string; w: number; h: number };
 type PreloadedPage = {
@@ -55,16 +56,7 @@ function preloadPage(
 }
 
 function preloadRange(page: number, pageCount: number) {
-  const connection = (
-    navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string };
-    }
-  ).connection;
-  if (
-    connection?.saveData ||
-    ["slow-2g", "2g"].includes(connection?.effectiveType ?? "")
-  )
-    return { first: page, last: page };
+  if (isConstrainedConnection()) return { first: page, last: page };
   return {
     first: Math.max(0, page - 1),
     last: Math.min(pageCount - 1, page + 2),

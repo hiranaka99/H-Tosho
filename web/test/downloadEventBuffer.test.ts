@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   applyTaskUpdates,
-  isProgressOnlyUpdate,
   mergeDownloadSnapshot,
 } from "../src/lib/downloadEventBuffer.js";
 import type { DownloadTask } from "../src/lib/api/downloads.js";
 import { downloadTask } from "./e2e/fixtures.js";
+import { isProgressOnlyUpdate } from "../../server/src/contracts/downloads.js";
 
 const task = (overrides: Partial<DownloadTask> = {}) =>
   downloadTask({

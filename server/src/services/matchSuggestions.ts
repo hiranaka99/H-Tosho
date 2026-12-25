@@ -369,7 +369,7 @@ export async function scanMatchSuggestions(options: {
   // overlap AniList's serialized rate limiter without exceeding its pacing.
   await mapLimit(targets, 2, async (series) => {
     check();
-    const providerOrder = providerOrderFor(series.libraryId, enabledProviders);
+    const providerOrder = providerOrderFor(enabledProviders);
     if (!providerOrder.length) {
       failed++;
       completeSeries();

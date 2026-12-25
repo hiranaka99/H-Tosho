@@ -115,7 +115,7 @@ test.beforeEach(async ({ page }) => {
     await page.route(`**/api/libraries/${id}/override`, (route) =>
       route.request().method() === "GET"
         ? route.fulfill({
-            json: { libraryId: id, priority: [], autoMatch: false },
+            json: { libraryId: id, autoMatch: false },
           })
         : route.fallback()
     );
@@ -424,7 +424,7 @@ test("Auto-match turns on at once, stays on while the server saves, and needs no
     // A refetch after saving would answer late: the switch must not wait for it.
     if (reads > 1) await new Promise((resolve) => setTimeout(resolve, 5_000));
     return route.fulfill({
-      json: { libraryId: MANGA, priority: [], autoMatch: stored },
+      json: { libraryId: MANGA, autoMatch: stored },
     });
   });
   await authenticate(page);
@@ -450,12 +450,18 @@ test("a failed Auto-match save keeps a title language saved while Kavita was bus
 }) => {
   await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
   const { promise: pending, resolve: release } = Promise.withResolvers<void>();
+  let titleLanguage: string | undefined;
   await page.route(`**/api/libraries/${MANGA}/override`, async (route) => {
-    if (route.request().method() !== "PUT") return route.fallback();
-    if (route.request().postDataJSON().autoMatch) {
+    if (route.request().method() !== "PUT")
+      return route.fulfill({
+        json: { libraryId: MANGA, autoMatch: false, titleLanguage },
+      });
+    const body = route.request().postDataJSON();
+    if (body.autoMatch) {
       await pending;
       return route.fulfill({ status: 502, json: { error: "Kavita offline" } });
     }
+    titleLanguage = body.titleLanguage;
     return route.fulfill({ json: { ok: true } });
   });
   await authenticate(page);

@@ -38,11 +38,8 @@ const rows: SeriesRow[] = [
   { id: 4, name: "Legacy entry", status: "unmatched" },
 ];
 /** Index a shelf, then sort it, as the Libraries page does. */
-const prepare = (
-  shelfRows: readonly SeriesRow[],
-  sortBy: LibrarySort,
-  threshold?: number
-) => sortLibraryRows(indexLibraryRows(shelfRows, threshold), sortBy);
+const prepare = (shelfRows: readonly SeriesRow[], sortBy: LibrarySort) =>
+  sortLibraryRows(indexLibraryRows(shelfRows), sortBy);
 
 const shelf = prepare(rows, "date-added");
 const ids = (query: string, status = "all") =>
@@ -124,19 +121,10 @@ test("statuses are mutually exclusive: shaky matches count as needs review, not 
   );
 });
 
-test("the review threshold comes from the caller and the legacy filter id still works", () => {
+test("a match below the review threshold needs review", () => {
   assert.equal(needsReview(triage[5]!), false);
-  assert.equal(needsReview(triage[5]!, 0.9), true);
   assert.equal(needsReview(triage[2]!), false);
-  assert.equal(normalizeStatusFilter("low-score"), "review");
   assert.equal(normalizeStatusFilter("nonsense"), "all");
-  const index = prepare(triage, "name", 0.9);
-  assert.deepEqual(
-    filterLibraryRows(index, "", "low-score", false)
-      .map(({ row }) => row.id)
-      .toSorted((a, b) => a - b),
-    [11, 15]
-  );
 });
 
 test("confidence sort lists failures, unmatched, then matches from least to most certain", () => {
@@ -176,9 +164,9 @@ test("re-sorting an indexed library reuses its entries in every sort mode", () =
 });
 
 test("the index looks series up by id", () => {
-  const index = indexLibraryRows(triage, 0.9);
+  const index = indexLibraryRows(triage);
   assert.equal(index.byId.get(15)?.row.name, "Borderline");
-  assert.equal(index.byId.get(15)?.bucket, "review");
+  assert.equal(index.byId.get(15)?.bucket, "matched");
   assert.equal(index.byId.has(99), false);
 });
 

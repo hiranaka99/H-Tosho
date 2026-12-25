@@ -192,7 +192,6 @@ export interface RestoreConnectionReply {
 
 export interface LibraryOverrideReply {
   libraryId: number;
-  priority: string[];
   autoMatch: boolean;
   titleLanguage?: TitleLanguage | null;
   contentType?: LibraryContentType;
@@ -200,7 +199,6 @@ export interface LibraryOverrideReply {
 
 export interface LowConfidenceReply {
   count: number;
-  threshold: number;
 }
 
 // ----------------------------------------------------------------- Series

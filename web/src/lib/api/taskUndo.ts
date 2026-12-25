@@ -3,7 +3,7 @@ import type {
   UndoApproval,
   TaskUndoPage,
 } from "../../../../server/src/contracts/taskUndo";
-import { request, requestGet } from "./core";
+import { requestGet, send } from "./core";
 
 export const taskUndoPreview = (
   id: number,
@@ -16,7 +16,4 @@ export const taskUndoPreview = (
   });
 
 export const undoTask = (id: number, approval: UndoApproval) =>
-  request<IdReply>(`/jobs/${id}/undo`, {
-    method: "POST",
-    body: JSON.stringify(approval),
-  });
+  send<IdReply>("POST", `/jobs/${id}/undo`, approval);

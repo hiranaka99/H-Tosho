@@ -1,5 +1,6 @@
 import { ApiError } from "../../lib/api/core";
 import { Disclosure, ErrorState } from "../../components/ui";
+import { errorMessage } from "../../lib/utils";
 
 /** Names the problem and the recovery; the raw server message stays one click away. */
 export function describeFailure(error: unknown, subject: string): string {
@@ -26,7 +27,7 @@ export function SearchFailure({
   error: unknown;
   onRetry: () => void;
 }) {
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = errorMessage(error);
   return (
     <div className="flex flex-col gap-2">
       <ErrorState

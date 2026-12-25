@@ -1,21 +1,18 @@
 import {
   type FieldPolicy,
-  isProtectedField,
   distinctNames,
   mergeWebLinks,
   splitWebLinks,
   PROTECTABLE_FIELDS,
   type ProtectedField,
+  type SyncField,
   PUBLICATION_STATUS as CANDIDATE_STATUS,
   releaseYear,
+  REVIEW_THRESHOLD,
+  PROTECTED_FIELD_LABELS,
 } from "../../../server/src/contracts/metadata";
 import * as React from "react";
-import {
-  skipToken,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Search,
   Sparkles,
@@ -31,18 +28,13 @@ import {
   LockOpen,
 } from "lucide-react";
 import { Link } from "react-router";
-import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
-import { lowConfidenceCount } from "../lib/api/libraries";
+import { saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { metadataHistory } from "../lib/api/metadata";
 import {
-  appliedCover as getAppliedCover,
   apply as applyMatch,
-  identify as identifySeries,
   manualMatch,
   repairSeriesCover,
-  seriesCandidateMetadata,
   unmatch as unmatchSeries,
-  volumeCovers,
   type KavitaPerson,
   type KavitaTag,
   type MatchCandidate,
@@ -51,7 +43,7 @@ import {
   type SeriesMetadata,
 } from "../lib/api/series";
 import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
-import { toast } from "../lib/toast";
+import { toast, notifyError } from "../lib/toast";
 import {
   Button,
   Disclosure,
@@ -71,7 +63,6 @@ import {
   DialogDescription,
   ConfirmDialog,
 } from "./dialog";
-import { shouldEnableIdentify } from "../lib/identifyGating";
 import { listsDiffer } from "../lib/identifyLists";
 import { createFieldPolicyQueue } from "../lib/fieldPolicyQueue";
 import { VolumeCoverChanges } from "./VolumeCoverChanges";
@@ -85,6 +76,13 @@ import {
   withCover,
 } from "../lib/shelfCache";
 import { lazyPart } from "../lib/lazyPart";
+import {
+  fieldPolicyQuery,
+  identifyQuery,
+  identifyPreviewQuery,
+  volumeCoversQuery,
+  appliedCoverQuery,
+} from "../lib/libraryPrefetch";
 
 const loadArtistWorksBrowser = () => import("./ArtistWorksBrowser");
 const ArtistWorksBrowser = lazyPart(() =>
@@ -107,18 +105,9 @@ const STATUS_LABELS: Record<number, string> = {
 
 /** One vocabulary for a field everywhere in the dialog: the rows, the unchanged list and the protection panel. */
 const PROTECT_LABELS = {
-  title: "Title",
-  summary: "Description",
-  genres: "Genres",
-  tags: "Tags",
-  writers: "Writers",
-  artists: "Artists",
-  releaseDate: "Release year",
-  language: "Language",
-  status: "Publication status",
-  url: "Source URL",
+  ...PROTECTED_FIELD_LABELS,
   cover: "Series and volume covers",
-} as const;
+};
 
 export interface IdentifyInitialMatch {
   providerId: string;
@@ -141,8 +130,6 @@ interface IdentifyModalProps {
   reviewPosition?: string;
   onNext?: () => void;
   autoReview?: boolean;
-  /** True when the series already has a match (before async series details finish loading). */
-  hasMatch?: boolean;
   /** Open a background-discovered candidate directly in the normal comparison. */
   initialCandidate?: MatchCandidate;
 }
@@ -158,11 +145,8 @@ const peopleNames = (people: KavitaPerson[] | null | undefined): string =>
     .map((p) => p.name)
     .filter(Boolean)
     .join(", ");
-function candidateYear(
-  meta: SeriesMetadata | undefined,
-  fallbackYear?: number
-): string {
-  const year = meta ? releaseYear(meta) : undefined;
+function candidateYear(meta: SeriesMetadata, fallbackYear?: number): string {
+  const year = releaseYear(meta);
   return year !== undefined
     ? String(year)
     : fallbackYear
@@ -171,30 +155,19 @@ function candidateYear(
 }
 
 interface DiffRow {
-  label: string;
+  field: SyncField;
   current: string;
   candidate: string;
   /** Render the description with more breathing room. */
   multiline?: boolean;
   /** Candidate is empty and syncing will clear the current value. */
   clearing?: boolean;
-  /** Syncable field key (server EXCLUDABLE_FIELDS); rows without one are informational only. */
-  field?: string;
   /** Tags merge into Kavita's existing tags instead of replacing them (see server `distinctNames()`). */
   tagMerge?: { existing: string[]; incoming: string[] };
   /** Comma-joined values compared as sets — order differences are not drift. */
   list?: boolean;
   /** Render the value as clickable links (URL row). */
   link?: boolean;
-}
-
-function computeDiffers(row: DiffRow): boolean {
-  const a = row.current.trim();
-  const b = row.candidate.trim();
-  if (row.clearing) return !!a;
-  if (!a || !b) return false;
-  if (row.list) return listsDiffer(a, b);
-  return a.toLowerCase() !== b.toLowerCase();
 }
 
 type RowChange = "change" | "same" | "empty";
@@ -221,23 +194,14 @@ function rowChange(row: DiffRow): RowChange {
       ? "change"
       : "same";
   }
-  if (!row.current.trim()) return "change";
-  return computeDiffers(row) ? "change" : "same";
+  const a = row.current.trim();
+  const b = row.candidate.trim();
+  if (!a) return "change";
+  const differs = row.list
+    ? listsDiffer(a, b)
+    : a.toLowerCase() !== b.toLowerCase();
+  return differs ? "change" : "same";
 }
-
-/** Reading order for the guided list: what identifies the series first, housekeeping last. */
-const FIELD_ORDER = [
-  "title",
-  "releaseDate",
-  "summary",
-  "genres",
-  "tags",
-  "writers",
-  "artists",
-  "language",
-  "status",
-  "url",
-] as const;
 
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
@@ -319,14 +283,9 @@ const FieldRow = React.memo(function FieldRow({
   note,
 }: FieldRowProps) {
   const labelId = React.useId();
-  const merge = row.tagMerge;
-  const field = row.field;
-  const showCheckbox =
-    !locked &&
-    !!field &&
-    (row.candidate.trim() !== "" || row.clearing) &&
-    !!onToggle;
-  const skipped = !!locked || (showCheckbox && !checked);
+  const { field, tagMerge: merge } = row;
+  const label = PROTECT_LABELS[field];
+  const skipped = locked || !checked;
   // Multiline fields (Description) are never truncated: full text, wrapping, with an internal scroll for very long descriptions.
   const valueCls = row.multiline
     ? "min-w-0 max-h-56 overflow-y-auto whitespace-pre-wrap break-words"
@@ -341,7 +300,7 @@ const FieldRow = React.memo(function FieldRow({
       )}
     >
       <div className="flex min-w-0 flex-col items-start gap-0.5">
-        {showCheckbox ? (
+        {!locked ? (
           <label
             id={labelId}
             className="flex min-h-11 cursor-pointer items-center gap-2 py-1 text-xs font-medium uppercase tracking-wider text-muted sm:min-h-9 pointer-coarse:min-h-11"
@@ -349,31 +308,29 @@ const FieldRow = React.memo(function FieldRow({
             <input
               type="checkbox"
               checked={!!checked}
-              onChange={() => onToggle(field)}
+              onChange={() => onToggle?.(field)}
               className="h-4 w-4 shrink-0"
             />
-            {row.label}
+            {label}
           </label>
         ) : (
           <span
             id={labelId}
             className="flex min-h-9 items-center gap-1.5 py-1 text-xs font-medium uppercase tracking-wider text-muted"
           >
-            {locked && (
-              <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            )}
-            {row.label}
+            <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            {label}
           </span>
         )}
         {locked && (
           <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted">
             <span>Protected</span>
-            {onUnlock && isProtectedField(field) && (
+            {onUnlock && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                aria-label={`Unlock ${row.label}`}
+                aria-label={`Unlock ${label}`}
                 disabled={unlockDisabled}
                 onClick={() => onUnlock(field)}
                 className="min-h-9 gap-1 px-1.5"
@@ -387,7 +344,7 @@ const FieldRow = React.memo(function FieldRow({
       </div>
       <ComparisonValue
         label="Current"
-        field={row.label}
+        field={label}
         className={cn(valueCls, "min-h-8 text-muted")}
         title={row.current}
       >
@@ -395,7 +352,7 @@ const FieldRow = React.memo(function FieldRow({
       </ComparisonValue>
       <ComparisonValue
         label="Proposed"
-        field={row.label}
+        field={label}
         className={cn(
           valueCls,
           "min-h-8",
@@ -449,8 +406,6 @@ const MergedTags = React.memo(function MergedTags({
   dimmed?: boolean;
 }) {
   const { merged, kept } = React.useMemo(() => {
-    if (incoming.length === 0)
-      return { merged: [] as string[], kept: new Set<string>() };
     return {
       merged: distinctNames([...existing, ...incoming]),
       kept: new Set(
@@ -458,7 +413,6 @@ const MergedTags = React.memo(function MergedTags({
       ),
     };
   }, [existing, incoming]);
-  if (incoming.length === 0) return <span className="text-muted">—</span>;
   return (
     <span
       className="min-w-0 flex-1"
@@ -557,11 +511,11 @@ function UnchangedFields({ entries }: { entries: RowEntry[] }) {
       <dl className="mt-1 divide-y divide-border rounded-md border border-border text-sm">
         {entries.map(({ row, kind }) => (
           <div
-            key={row.label}
+            key={row.field}
             className="grid gap-x-3 gap-y-0.5 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"
           >
             <dt className="text-xs font-medium uppercase tracking-wider text-muted">
-              {row.label}
+              {PROTECT_LABELS[row.field]}
             </dt>
             <dd className="min-w-0 break-words text-muted">
               {kind === "same" ? (
@@ -619,7 +573,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   reviewPosition,
   onNext,
   autoReview = false,
-  hasMatch = false,
   initialCandidate,
 }: IdentifyModalProps) {
   const qc = useQueryClient();
@@ -677,16 +630,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const [titleChoice, setTitleChoice] = React.useState<boolean | null>(null);
   // null follows the default: replace the cover unless it is already applied.
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
-  const protection = useQuery({
-    queryKey: queryKeys.fieldPolicy(seriesId),
-    queryFn: ({ signal }) => fieldPolicy(seriesId, { signal }),
-  });
-  // Shares the sidebar badge's query, so the review threshold costs no extra request.
-  const threshold = useQuery({
-    queryKey: queryKeys.lowConfidence(),
-    queryFn: lowConfidenceCount,
-    staleTime: 60_000,
-  }).data?.threshold;
+  const protection = useQuery(fieldPolicyQuery(seriesId));
   const lockedFields = protection.data?.lockedFields;
   const protectedKeys = React.useMemo(
     () => new Set<string>(lockedFields ?? []),
@@ -793,22 +737,15 @@ export const IdentifyModal = React.memo(function IdentifyModal({
 
   const effectiveHasMatch =
     Boolean(match?.providerId && match.providerSeriesId) ||
-    Boolean(initialMatch?.providerId && initialMatch.providerSeriesId) ||
-    (hasMatch && currentLoading);
+    Boolean(initialMatch?.providerId && initialMatch.providerSeriesId);
   const identify = useQuery({
-    queryKey: queryKeys.identify(seriesId),
-    queryFn: ({ signal }) => identifySeries(seriesId, { signal }),
-    // Skip fetching candidates when reviewing an existing match or provided candidate until user asks for matches.
-    enabled: shouldEnableIdentify({
-      browseArtists,
-      selected: Boolean(selected),
-      hasInitialCandidate: Boolean(initialCandidate),
-      autoReview,
-      hasMatch: effectiveHasMatch,
-      currentError: Boolean(currentError),
-      autoReviewDone,
-    }),
-    staleTime: 60_000,
+    ...identifyQuery(seriesId),
+    // An existing match or a supplied candidate opens in review, so its
+    // candidates wait until the user asks for them.
+    enabled:
+      !browseArtists &&
+      !selected &&
+      !(autoReview && !autoReviewDone && effectiveHasMatch && !currentError),
   });
 
   const apply = useMutation({
@@ -820,26 +757,11 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       cover?: boolean;
       score?: number;
     }) => {
-      if (historyOpen)
-        throw new Error(
-          "Close Metadata history before applying provider changes."
-        );
-      if (!currentReady || !preview.isSuccess || preview.isError)
-        throw new Error(
-          "Load current and proposed metadata before applying changes."
-        );
       await policyQueue.flush();
-      const latestLocked = new Set<string>(
-        qc.getQueryData<FieldPolicy>(queryKeys.fieldPolicy(seriesId))
-          ?.lockedFields ?? []
-      );
-      const finalExcluded = [
-        ...new Set([...(p.excludedFields ?? []), ...latestLocked]),
-      ];
       return applyMatch(seriesId, p.providerId, p.providerSeriesId, {
         selectedTitle: p.selectedTitle,
-        excludedFields: finalExcluded,
-        cover: Boolean(p.cover) && !latestLocked.has("cover"),
+        excludedFields: p.excludedFields,
+        cover: p.cover,
         score: p.score,
       });
     },
@@ -858,12 +780,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       if (onNext) onNext();
       else onClose();
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not queue sync",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Could not queue sync"),
   });
 
   const resolveManual = useMutation({
@@ -880,12 +797,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       setManualCandidate(candidate);
       reviewCandidate(candidate, "manual");
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not load provider URL",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Could not load provider URL"),
   });
   const [submittedManualUrl, setSubmittedManualUrl] = React.useState("");
   const { mutate: mutateManual } = resolveManual;
@@ -927,12 +839,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
         description: current.name,
       });
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not restore the cover",
-        description: errorMessage(e),
-      }),
+    onError: notifyError("Could not restore the cover"),
   });
   const coverMissing = current.hasCover === false && !repairedCover;
 
@@ -970,12 +877,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
           description: res.coverRepair.error,
         });
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Unmatch failed",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Unmatch failed"),
   });
 
   const outcome: MatchOutcome | undefined = identify.data;
@@ -1051,59 +953,27 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   // Full aggregated metadata for the selected candidate — fetched through the
   // same path Apply & Sync uses, so the diff previews exactly what will push.
   // Series-scoped: the title choices keep this series' Edition Label.
-  const preview = useQuery({
-    queryKey: queryKeys.identifyPreview(
-      seriesId,
-      selected?.providerId,
-      selected?.providerSeriesId
-    ),
-    queryFn: selected
-      ? ({ signal }) =>
-          seriesCandidateMetadata(
-            seriesId,
-            selected.providerId,
-            selected.providerSeriesId,
-            { signal }
-          )
-      : skipToken,
-    enabled: !!selected,
-  });
+  const preview = useQuery(identifyPreviewQuery(seriesId, selected));
   // MangaDex is the only Metadata Provider returning volume covers; start the
   // Kavita volumes query concurrently instead of waiting for preview to resolve.
   const mangaDexId =
     selected?.providerId === "mangadex" ? selected.providerSeriesId : null;
   React.useEffect(() => {
     if (!mangaDexId) return;
-    void qc.prefetchQuery({
-      queryKey: queryKeys.volumeCovers(seriesId, "mangadex", mangaDexId),
-      queryFn: ({ signal }) =>
-        volumeCovers(seriesId, "mangadex", mangaDexId, { signal }),
-      staleTime: QUERY_STALE_TIME.SHORT,
-    });
+    void qc.prefetchQuery(
+      volumeCoversQuery(seriesId, {
+        providerId: "mangadex",
+        providerSeriesId: mangaDexId,
+      })
+    );
   }, [qc, seriesId, mangaDexId]);
   // Covers from an earlier apply; invalidated on Settle, unmatch, and cover repair.
   const appliedCover = useQuery({
-    queryKey: queryKeys.appliedCover(seriesId),
-    queryFn: ({ signal }) => getAppliedCover(seriesId, { signal }),
+    ...appliedCoverQuery(seriesId),
     enabled: Boolean(selected) || effectiveHasMatch,
-    staleTime: QUERY_STALE_TIME.SHORT,
   });
   const prefetchCandidate = (candidate: MatchCandidate) => {
-    void qc.prefetchQuery({
-      queryKey: queryKeys.identifyPreview(
-        seriesId,
-        candidate.providerId,
-        candidate.providerSeriesId
-      ),
-      queryFn: ({ signal }) =>
-        seriesCandidateMetadata(
-          seriesId,
-          candidate.providerId,
-          candidate.providerSeriesId,
-          { signal }
-        ),
-      staleTime: QUERY_STALE_TIME.SHORT,
-    });
+    void qc.prefetchQuery(identifyPreviewQuery(seriesId, candidate));
   };
   const resolvedTitle =
     selectedTitle ??
@@ -1114,97 +984,86 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const k = current.metadata;
 
   const diff = React.useMemo(() => {
-    if (!selected) return null;
     const m = preview.data;
+    if (!selected || !m) return null;
     const candStatus =
-      m?.status != null ? (CANDIDATE_STATUS[m.status] ?? null) : null;
+      m.status != null ? (CANDIDATE_STATUS[m.status] ?? null) : null;
     const rows: DiffRow[] = [
       {
-        label: PROTECT_LABELS.title,
+        field: "title",
         current: current.name,
         candidate: resolvedTitle,
-        field: "title",
       },
       {
-        label: PROTECT_LABELS.releaseDate,
+        field: "releaseDate",
         current:
           k?.releaseYear && k.releaseYear > 0 ? String(k.releaseYear) : "",
         candidate: candidateYear(m, selected.year),
-        field: "releaseDate",
       },
       {
-        label: PROTECT_LABELS.summary,
-        current: k?.summary ?? "",
-        // Fall back to the raw search summary only while the full preview is
-        // still loading; once loaded, an empty candidate means the provider's
-        // description was tag blocks only and the description will be cleared.
-        candidate: m ? (m.summary ?? "") : (selected.summary ?? ""),
-        multiline: true,
         field: "summary",
-        clearing: !!m && m.summary === "" && Boolean((k?.summary ?? "").trim()),
+        current: k?.summary ?? "",
+        // An empty candidate means the provider's description was tag blocks
+        // only and the description will be cleared.
+        candidate: m.summary ?? "",
+        multiline: true,
+        clearing: m.summary === "" && Boolean((k?.summary ?? "").trim()),
       },
       {
-        label: PROTECT_LABELS.genres,
-        current: tagNames(k?.genres),
-        candidate: m ? m.genres.join(", ") : "",
         field: "genres",
+        current: tagNames(k?.genres),
+        candidate: m.genres.join(", "),
         list: true,
       },
       {
-        label: PROTECT_LABELS.tags,
-        current: tagNames(k?.tags),
-        candidate: m ? m.tags.join(", ") : "",
         field: "tags",
+        current: tagNames(k?.tags),
+        candidate: m.tags.join(", "),
         tagMerge: {
           existing: (k?.tags ?? [])
             .map((t) => t.title)
             .filter((t): t is string => Boolean(t)),
-          incoming: m?.tags ?? [],
+          incoming: m.tags,
         },
       },
       {
-        label: PROTECT_LABELS.writers,
-        current: peopleNames(k?.writers),
-        candidate: m ? m.writers.join(", ") : "",
         field: "writers",
+        current: peopleNames(k?.writers),
+        candidate: m.writers.join(", "),
         list: true,
       },
       // H-Tosho writes provider artists into Kavita's penciller role.
       {
-        label: PROTECT_LABELS.artists,
-        current: peopleNames(k?.pencillers),
-        candidate: m ? m.artists.join(", ") : "",
         field: "artists",
+        current: peopleNames(k?.pencillers),
+        candidate: m.artists.join(", "),
         list: true,
       },
       {
-        label: PROTECT_LABELS.language,
-        current: k?.language ?? "",
-        candidate: m?.language ?? "",
         field: "language",
+        current: k?.language ?? "",
+        candidate: m.language ?? "",
       },
       {
-        label: PROTECT_LABELS.status,
+        field: "status",
         current:
           k?.publicationStatus !== undefined
             ? (STATUS_LABELS[k.publicationStatus] ?? "")
             : "",
         candidate: candStatus != null ? (STATUS_LABELS[candStatus] ?? "") : "",
-        field: "status",
       },
       {
-        label: PROTECT_LABELS.url,
+        field: "url",
         current: k?.webLinks ?? "",
         // Links other than the current match's are kept (see mergeWebLinks).
-        candidate: m?.url
+        candidate: m.url
           ? mergeWebLinks(k?.webLinks, m.url, current.matchLink)
           : "",
-        field: "url",
         list: true,
         link: true,
       },
     ];
-    return { rows, coverCandidate: m?.coverUrl ?? selected.coverUrl };
+    return { rows, coverCandidate: m.coverUrl ?? selected.coverUrl };
   }, [
     selected,
     preview.data,
@@ -1230,25 +1089,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const userExcluded = new Set(excluded);
   if (!titleIncluded) userExcluded.add("title");
   else userExcluded.delete("title");
-  const effectiveExcluded = new Set([...userExcluded, ...protectedKeys]);
-
-  const doApply = (
-    ids: { providerId: string; providerSeriesId: string },
-    opts?: {
-      selectedTitle?: string;
-      excludedFields?: string[];
-      cover?: boolean;
-      score?: number;
-    }
-  ) => {
-    apply.mutate({
-      ...ids,
-      ...opts,
-      excludedFields: [...userExcluded],
-      cover: coverEnabled,
-    });
-  };
-
   // ---- Guided review model --------------------------------------------------
   // Sort every field into what it will do. The dialog leads with the changes,
   // keeps protected fields visibly apart, and folds away what needs no decision.
@@ -1265,9 +1105,8 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     const locked: RowEntry[] = [];
     const unchanged: RowEntry[] = [];
     if (diff) {
-      for (const field of FIELD_ORDER) {
-        const row = diff.rows.find((r) => r.field === field);
-        if (!row) continue;
+      for (const row of diff.rows) {
+        const { field } = row;
         const kind = rowChange(row);
         if (protectedKeys.has(field)) {
           if (kind === "change") locked.push({ row, kind });
@@ -1305,12 +1144,10 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     [currentMetadata]
   );
   const includedChanges = changedRows.filter(
-    ({ row, kind }) =>
-      kind === "change" && !(row.field && userExcluded.has(row.field))
+    ({ row, kind }) => kind === "change" && !userExcluded.has(row.field)
   ).length;
   const skippedByUser = changedRows.filter(
-    ({ row, kind }) =>
-      kind === "change" && !!row.field && userExcluded.has(row.field)
+    ({ row, kind }) => kind === "change" && userExcluded.has(row.field)
   ).length;
   const coverLocked = protectedKeys.has("cover");
   const coverIncluded = !!diff?.coverCandidate && coverEnabled && !coverLocked;
@@ -1328,9 +1165,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const scorePct =
     typeof reviewScore === "number" ? Math.round(reviewScore * 100) : null;
   const lowScore =
-    typeof reviewScore === "number" &&
-    typeof threshold === "number" &&
-    reviewScore < threshold;
+    typeof reviewScore === "number" && reviewScore < REVIEW_THRESHOLD;
   const metadataReady =
     currentReady && preview.isSuccess && !appliedCover.isPending;
   const changeSummary = [
@@ -1593,9 +1428,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">Could not search for matches</p>
                   <p className="mt-1 break-words text-muted">
-                    {identify.error instanceof Error
-                      ? identify.error.message
-                      : String(identify.error)}
+                    {errorMessage(identify.error)}
                   </p>
                 </div>
                 <Button
@@ -1670,8 +1503,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                         autoBest?.providerId === c.providerId &&
                         autoBest?.providerSeriesId === c.providerSeriesId;
                       const picked = key === manualKey;
-                      const low =
-                        typeof threshold === "number" && c.score < threshold;
+                      const low = c.score < REVIEW_THRESHOLD;
                       return (
                         <button
                           key={key}
@@ -1795,7 +1627,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                   </div>
                 )}
 
-                {selected && diff && (
+                {selected && (
                   <div className="flex min-w-0 flex-col gap-4">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <ProviderBadge id={selected.providerId} />
@@ -1833,12 +1665,10 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                           </Button>
                         }
                       >
-                        {preview.error instanceof Error
-                          ? preview.error.message
-                          : String(preview.error)}
+                        {errorMessage(preview.error)}
                       </Notice>
                     )}
-                    {metadataReady && !preview.isError && (
+                    {metadataReady && diff && (
                       <>
                         {/* Summary: the covers a curator recognises a series by, and an honest count of what Apply will do. */}
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
@@ -1921,20 +1751,18 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                   .join(" · ")}
                               </p>
                             )}
-                            {lowScore &&
-                              scorePct !== null &&
-                              typeof threshold === "number" && (
-                                <p className="flex items-start gap-2 text-sm text-warning">
-                                  <AlertTriangle
-                                    aria-hidden="true"
-                                    className="mt-0.5 h-4 w-4 shrink-0"
-                                  />
-                                  A {scorePct}% match is below your{" "}
-                                  {Math.round(threshold * 100)}% review
-                                  threshold. Check the title and cover before
-                                  applying.
-                                </p>
-                              )}
+                            {lowScore && scorePct !== null && (
+                              <p className="flex items-start gap-2 text-sm text-warning">
+                                <AlertTriangle
+                                  aria-hidden="true"
+                                  className="mt-0.5 h-4 w-4 shrink-0"
+                                />
+                                A {scorePct}% match is below your{" "}
+                                {Math.round(REVIEW_THRESHOLD * 100)}% review
+                                threshold. Check the title and cover before
+                                applying.
+                              </p>
+                            )}
                             {!diff.coverCandidate ? (
                               <p className="text-sm text-muted">
                                 The provider has no cover, so the current one
@@ -2035,12 +1863,10 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                               )}
                             {changedRows.map(({ row, kind }) => {
                               const isTitle = row.field === "title";
-                              const included = !effectiveExcluded.has(
-                                row.field ?? ""
-                              );
+                              const included = !userExcluded.has(row.field);
                               return (
                                 <FieldRow
-                                  key={row.label}
+                                  key={row.field}
                                   row={row}
                                   checked={included}
                                   onToggle={toggleField}
@@ -2110,7 +1936,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                             })}
                             {lockedRows.map(({ row }) => (
                               <FieldRow
-                                key={row.label}
+                                key={row.field}
                                 row={row}
                                 locked
                                 unlockDisabled={
@@ -2182,9 +2008,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                     className="flex items-center gap-2 rounded-md bg-danger/10 p-3 text-sm text-danger"
                   >
                     <AlertTriangle aria-hidden="true" className="h-4 w-4" />
-                    {apply.error instanceof Error
-                      ? apply.error.message
-                      : String(apply.error)}
+                    {errorMessage(apply.error)}
                   </div>
                 )}
               </>
@@ -2231,27 +2055,22 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       title="Queues an Apply & Sync task. Progress and errors appear in Tasks."
                       className="min-h-11 flex-1 sm:flex-none"
                       onClick={() =>
-                        doApply(
-                          {
-                            providerId: selected.providerId,
-                            providerSeriesId: selected.providerSeriesId,
-                          },
-                          {
-                            selectedTitle: hasTitleChoice
-                              ? resolvedTitle
-                              : undefined,
-                            excludedFields: [...userExcluded],
-                            cover: coverEnabled,
-                            score: reviewingExistingMatch
-                              ? undefined
-                              : selected.score,
-                          }
-                        )
+                        apply.mutate({
+                          providerId: selected.providerId,
+                          providerSeriesId: selected.providerSeriesId,
+                          selectedTitle: hasTitleChoice
+                            ? resolvedTitle
+                            : undefined,
+                          excludedFields: [...userExcluded],
+                          cover: coverEnabled,
+                          score: reviewingExistingMatch
+                            ? undefined
+                            : selected.score,
+                        })
                       }
                       disabled={
                         historyOpen ||
                         !metadataReady ||
-                        preview.isError ||
                         apply.isPending ||
                         !protection.isSuccess
                       }

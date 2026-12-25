@@ -14,6 +14,7 @@ import { updateWatchedSearch } from "../../lib/api/following";
 import { Button, Input, Select } from "../../components/ui";
 import { isOneOf } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
+import { errorMessage } from "../../lib/utils";
 
 export function cadenceLabel(minutes: number): string {
   if (minutes === 0) return "Off";
@@ -75,7 +76,7 @@ export function WatchEditor({
         );
         await onRefresh();
       } else {
-        setError(failure instanceof Error ? failure.message : String(failure));
+        setError(errorMessage(failure));
         if (failure instanceof ApiError && failure.status === 404)
           await onRefresh();
       }

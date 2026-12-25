@@ -19,6 +19,7 @@ import {
 } from "./recommendationFeedback.js";
 import { readField, textList } from "../contracts/guards.js";
 import { distinctNames } from "../contracts/metadata.js";
+import { remoteRootKey } from "../contracts/remoteRoots.js";
 
 /**
  * Structural/meta Hitomi tags that appear on the majority of galleries and
@@ -316,13 +317,6 @@ function kavitaEngagementWeight(sig: KavitaSeriesSignal): number {
   return 1.0;
 }
 
-function normalizePathPrefix(p: string): string {
-  const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
-    ? normalized.toLowerCase()
-    : normalized;
-}
-
 /** Skip downloads whose output archive lives inside an excluded Kavita library folder. */
 function excludedDownloadKeys(): Set<string> {
   const excludedKavitaPaths = getExcludedKavitaLibraryPaths();
@@ -333,7 +327,7 @@ function excludedDownloadKeys(): Set<string> {
       const mapped = paths.toHostOrNull(p);
       return mapped && mapped !== p ? [p, mapped] : [p];
     })
-    .map(normalizePathPrefix)
+    .map(remoteRootKey)
     .filter(Boolean);
   if (!roots.length) return new Set();
   const excluded = new Set<string>();
@@ -347,7 +341,7 @@ function excludedDownloadKeys(): Set<string> {
     .where(isNotNull(schema.downloadQueue.outputPath))
     .all()) {
     if (!row.outputPath) continue;
-    const out = normalizePathPrefix(row.outputPath);
+    const out = remoteRootKey(row.outputPath);
     if (roots.some((root) => out === root || out.startsWith(`${root}/`))) {
       excluded.add(`${row.source}:${row.galleryId}`);
     }

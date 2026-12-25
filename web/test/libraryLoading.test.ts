@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  isIdentifyCurrentLoading,
-  shouldEnableIdentify,
-} from "../src/lib/identifyGating.js";
-import {
-  LIBRARY_MATCH_CHUNK,
   pruneLibraryMatchCache,
   selectUncheckedGalleries,
   type LibraryMatchCacheEntry,
@@ -33,133 +28,19 @@ function makeReport(id: number): DuplicateReport {
   };
 }
 
-test("shouldEnableIdentify gates autoReview and initialCandidate flows until candidates are requested", () => {
-  const nothing = {
-    browseArtists: false,
-    selected: false,
-    hasInitialCandidate: false,
-    autoReview: false,
-    hasMatch: false,
-    currentError: false,
-    autoReviewDone: false,
-  };
-  const matched = { autoReview: true, hasMatch: true };
-  const cases: [string, Partial<typeof nothing>, boolean][] = [
-    ["browsing artists", { browseArtists: true }, false],
-    [
-      "reviewing the candidate from Home",
-      { hasInitialCandidate: true, selected: true },
-      false,
-    ],
-    [
-      "back to matches from that candidate",
-      { hasInitialCandidate: true },
-      true,
-    ],
-    ["matched, before the series metadata arrives", matched, false],
-    [
-      "viewing the matched candidate",
-      { ...matched, autoReviewDone: true, selected: true },
-      false,
-    ],
-    [
-      "back to matches from the matched candidate",
-      { ...matched, autoReviewDone: true },
-      true,
-    ],
-    [
-      "the current metadata failed to load",
-      { ...matched, currentError: true },
-      true,
-    ],
-    ["an unmatched series", { autoReview: true }, true],
-  ];
-  for (const [reason, flags, expected] of cases)
-    assert.equal(
-      shouldEnableIdentify({ ...nothing, ...flags }),
-      expected,
-      reason
-    );
-});
-
-test("isIdentifyCurrentLoading stays false during background refetch with data, but true on initial load or retry after error", () => {
-  assert.equal(
-    isIdentifyCurrentLoading({
-      isPending: true,
-      isFetching: true,
-      hasData: false,
-    }),
-    true
-  );
-  assert.equal(
-    isIdentifyCurrentLoading({
-      isPending: false,
-      isFetching: true,
-      hasData: true,
-    }),
-    false
-  );
-  assert.equal(
-    isIdentifyCurrentLoading({
-      isPending: false,
-      isFetching: true,
-      hasData: false,
-    }),
-    true
-  );
-  assert.equal(
-    isIdentifyCurrentLoading({
-      isPending: false,
-      isFetching: false,
-      hasData: true,
-    }),
-    false
-  );
-});
-
-test("selectUncheckedGalleries deduplicates, respects TTL, and chunks to LIBRARY_MATCH_CHUNK", () => {
-  const now = 1_000_000;
-  const cache = new Map<string, LibraryMatchCacheEntry>([
-    ["hitomi:1", { report: null, fetchedAt: now - 5_000 }],
-    ["hitomi:2", { report: makeReport(2), fetchedAt: now - 30_000 }],
-  ]);
-  const items = [
-    makeGallery(1),
-    makeGallery(1),
-    makeGallery(2),
-    makeGallery(3),
-    makeGallery(3),
-  ];
-  const chunks = selectUncheckedGalleries(items, cache, now, 30_000);
-  assert.equal(chunks.length, 1);
-  assert.deepEqual(
-    chunks[0].map((g) => g.galleryId),
-    ["2", "3"]
-  );
-
-  const many = Array.from({ length: LIBRARY_MATCH_CHUNK + 5 }, (_, i) =>
-    makeGallery(i + 10)
-  );
-  const batched = selectUncheckedGalleries(many, new Map(), now, 60_000);
-  assert.equal(batched.length, 2);
-  assert.equal(batched[0].length, LIBRARY_MATCH_CHUNK);
-  assert.equal(batched[1].length, 5);
-});
-
 test("Load more skips earlier hits and misses after a minute but rechecks evicted galleries", () => {
   const cache = new Map<string, LibraryMatchCacheEntry>([
     ["hitomi:1", { report: null, fetchedAt: 0 }],
     ["hitomi:2", { report: makeReport(2), fetchedAt: 0 }],
   ]);
   const items = [makeGallery(1), makeGallery(2), makeGallery(3)];
-  assert.deepEqual(selectUncheckedGalleries(items, cache, 61_000), [
-    [items[2]],
-  ]);
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 61_000), [items[2]]);
   cache.delete("hitomi:1");
   assert.deepEqual(selectUncheckedGalleries(items, cache, 62_000), [
-    [items[0], items[2]],
+    items[0],
+    items[2],
   ]);
-  assert.deepEqual(selectUncheckedGalleries(items, cache, 300_000), [items]);
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 300_000), items);
 });
 
 test("pruneLibraryMatchCache evicts oldest entries first", () => {

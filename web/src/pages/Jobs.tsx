@@ -102,7 +102,7 @@ import {
 } from "../lib/jobSeries";
 import { useHeldOrder } from "../lib/useHeldOrder";
 import { usePrefetchIntent } from "../lib/usePrefetchIntent";
-import { toast } from "../lib/toast";
+import { toast, copyText } from "../lib/toast";
 import {
   CANCEL_JOB_KEY,
   isJobMutationPending,
@@ -120,6 +120,7 @@ import { isRecord } from "../../../server/src/contracts/guards";
 import { queryKeys } from "../lib/queryKeys";
 
 import { lazyPart } from "../lib/lazyPart";
+import { DATE_TIME_FORMAT } from "../lib/format";
 
 const TaskUndoPreview = lazyPart(() => import("../components/TaskUndoPreview"));
 
@@ -399,19 +400,35 @@ const JOB_PURPOSE: Record<string, string> = {
     "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
 };
 
+type JobResult = Record<string, unknown>;
+
+/** Reads a job result's counts; a key an older task did not record is undefined. */
+const countsOf = (result: JobResult) => (key: string) => {
+  const value = result[key];
+  return typeof value === "number" ? value : undefined;
+};
+
+/** "3 matched"-style phrases for the recorded counts, in label order. */
+const countPhrases = (
+  result: JobResult,
+  labels: Record<string, string>,
+  hiddenAtZero: string[] = []
+) =>
+  Object.entries(labels).flatMap(([key, label]) => {
+    const count = countsOf(result)(key);
+    return count === undefined || (!count && hiddenAtZero.includes(key))
+      ? []
+      : [`${count} ${label}`];
+  });
+
+const fieldLabels = (fields: unknown) =>
+  Array.isArray(fields) ? fields.map((field) => fieldLabel(String(field))) : [];
+
 function jobOutcome(job: Job): string {
   if (job.type === "undo-task" && isRecord(job.result))
     return `${job.status === "cancelled" ? "Cancelled · " : ""}${String(job.result.restored)} restored · ${String(job.result.skipped)} skipped · ${String(job.result.failed)} failed`;
-  if (job.type === "restore-metadata" && job.status === "failed")
-    return "Review required. Inspect metadata history for observed changes, then create and review a fresh restore preview. This task cannot be retried directly.";
   if (job.type === "restore-metadata" && job.status === "cancelled")
     return "Restore cancelled. A write may already have occurred; inspect the linked metadata history before creating a new preview.";
-  if (job.status === "queued")
-    return "Waiting to start. No work has been performed yet.";
-  if (job.status === "running")
-    return job.progressTotal > 0
-      ? `${job.progressCurrent} of ${job.progressTotal} items processed so far.`
-      : "Work is in progress; no item count reported yet.";
   if (job.status === "cancelled") {
     // A cancelled search has no summary; its last progress report says what it stored.
     const search =
@@ -422,124 +439,111 @@ function jobOutcome(job: Job): string {
       return `Cancelled. ${newFindsLabel(search.newFinds)} ${search.newFinds === 1 ? "was" : "were"} stored before it stopped and ${search.newFinds === 1 ? "is" : "are"} kept.`;
     return "Cancelled. Work already performed is not undone.";
   }
-  if (
-    !job.result ||
-    typeof job.result !== "object" ||
-    Array.isArray(job.result)
-  )
-    return job.status === "failed"
-      ? "Stopped with an error. Check logs for any work performed before the failure."
-      : "Finished. No outcome summary was recorded; check the logs.";
-  const result: Record<string, unknown> = { ...job.result };
+  if (!isRecord(job.result))
+    return "Finished. No outcome summary was recorded; check the logs.";
+  const result = job.result;
+  const count = countsOf(result);
+  const archives = count("restoredArchives");
+  const deleted = count("deleted");
+  const processed = count("processed");
   const parts: string[] = [];
   if (job.type === "restore-metadata") {
-    if (Array.isArray(result.restored) && result.restored.length)
+    const restored = fieldLabels(result.restored);
+    if (restored.length)
+      parts.push(`Verified restored fields: ${restored.join(", ")}`);
+    if (archives)
       parts.push(
-        `Verified restored fields: ${result.restored.map((field) => fieldLabel(String(field))).join(", ")}`
-      );
-    if (
-      typeof result.restoredArchives === "number" &&
-      result.restoredArchives > 0
-    )
-      parts.push(
-        `ComicInfo.xml verified in ${result.restoredArchives} ${result.restoredArchives === 1 ? "archive" : "archives"}`
+        `ComicInfo.xml verified in ${countOf(archives, "archive", "archives")}`
       );
     return `${parts.length ? parts.join(". ") : "Restore completed"}. Inspect linked history for metadata and archive results.`;
   }
   if (job.type === "scan-matchable" || job.type === "scan-downloaded") {
-    for (const [key, label] of [
-      ["processed", "galleries checked"],
-      ["matchable", "galleries with candidates"],
-      ["failed", "galleries with provider errors"],
-    ])
-      if (typeof result[key] === "number")
-        parts.push(`${result[key]} ${label}`);
+    parts.push(
+      ...countPhrases(result, {
+        processed: "galleries checked",
+        matchable: "galleries with candidates",
+        failed: "galleries with provider errors",
+      })
+    );
   } else if (job.type === "refresh-matched") {
-    for (const [key, label] of [
-      ["processed", "matched series checked"],
-      ["updates", "with provider updates to review"],
-      ["failed", "could not be read"],
-      ["skipped", "skipped because their provider is disabled"],
-    ])
-      if (
-        typeof result[key] === "number" &&
-        (key === "processed" || key === "updates" || result[key] > 0)
+    parts.push(
+      ...countPhrases(
+        result,
+        {
+          processed: "matched series checked",
+          updates: "with provider updates to review",
+          failed: "could not be read",
+          skipped: "skipped because their provider is disabled",
+        },
+        ["failed", "skipped"]
       )
-        parts.push(`${result[key]} ${label}`);
+    );
   } else if (job.type === "check-watched-searches") {
-    for (const [key, label] of [
-      ["processed", "saved searches checked"],
-      ["newGalleries", "new galleries found"],
-      ["failed", "provider checks failed"],
-      ["notified", "Discord notifications sent"],
-      ["notificationFailed", "Discord sends failed"],
-      ["notificationUnknown", "Discord sends unconfirmed"],
-    ])
-      if (typeof result[key] === "number")
-        parts.push(`${result[key]} ${label}`);
+    parts.push(
+      ...countPhrases(result, {
+        processed: "saved searches checked",
+        newGalleries: "new galleries found",
+        failed: "provider checks failed",
+        notified: "Discord notifications sent",
+        notificationFailed: "Discord sends failed",
+        notificationUnknown: "Discord sends unconfirmed",
+      })
+    );
   } else if (job.type === "find-better-editions") {
     const summary = readBetterEditionSearchSummary(result);
     if (summary) parts.push(...describeBetterEditionSearch(summary));
   } else if (
     (job.type === "delete-series" || job.type === "delete-archive") &&
-    typeof result.deleted === "number"
+    deleted !== undefined
   ) {
-    parts.push(`${countOf(result.deleted, "file", "files")} deleted`);
+    parts.push(`${countOf(deleted, "file", "files")} deleted`);
     if (result.rescanPending === true)
       parts.push("Kavita lists the file until its next scan has run");
-  } else if (
-    job.type === "edit-comicinfo" &&
-    typeof result.processed === "number"
-  ) {
+  } else if (job.type === "edit-comicinfo" && processed !== undefined) {
     parts.push(
-      `ComicInfo.xml rewritten in ${result.processed} ${result.processed === 1 ? "archive" : "archives"}`
+      `ComicInfo.xml rewritten in ${countOf(processed, "archive", "archives")}`
     );
-  } else if (
-    job.type === "merge-series" &&
-    typeof result.processed === "number"
-  ) {
+  } else if (job.type === "merge-series" && processed !== undefined) {
     parts.push(
-      `${result.processed} archives moved into the destination series`
-    );
-    if (typeof result.failed === "number" && result.failed > 0)
-      parts.push(`${result.failed} archives could not be moved`);
-  } else {
-    for (const [key, label] of [
-      ["libraries", "libraries scanned"],
-      ["processed", "series processed"],
-      ["matched", "metadata matches applied successfully"],
-      ["suggested", "with matches to review on Home"],
-      ["failed", "series needing attention"],
-      ["pruned", "stale series records removed"],
-    ])
-      if (
-        typeof result[key] === "number" &&
-        ((key !== "failed" && key !== "pruned") || result[key] > 0)
+      ...countPhrases(
+        result,
+        {
+          processed: "archives moved into the destination series",
+          failed: "archives could not be moved",
+        },
+        ["failed"]
       )
-        parts.push(`${result[key]} ${label}`);
-  }
-  if (Array.isArray(result.pushed) && result.pushed.length)
-    parts.push(
-      `Updated fields: ${result.pushed.map((field) => fieldLabel(String(field))).join(", ")}`
     );
+  } else {
+    parts.push(
+      ...countPhrases(
+        result,
+        {
+          libraries: "libraries scanned",
+          processed: "series processed",
+          matched: "metadata matches applied successfully",
+          suggested: "with matches to review on Home",
+          failed: "series needing attention",
+          pruned: "stale series records removed",
+        },
+        ["failed", "pruned"]
+      )
+    );
+  }
+  const pushed = fieldLabels(result.pushed);
+  if (pushed.length) parts.push(`Updated fields: ${pushed.join(", ")}`);
   // Protected Fields left untouched are the requested outcome, so this is plain information.
   const kept = Array.isArray(result.keptProtected)
     ? describeKeptProtected(result.keptProtected.filter(isProtectedField))
     : null;
   if (kept) parts.push(kept);
   if (result.coverUpdated === true) parts.push("series cover updated");
-  if (
-    typeof result.volumeCoversUpdated === "number" &&
-    result.volumeCoversUpdated > 0
-  )
-    parts.push(`${result.volumeCoversUpdated} volume covers updated`);
-  if (typeof result.warnings === "number" && result.warnings > 0)
-    parts.push(`${result.warnings} warnings`);
-  if (
-    typeof result.titleFilesUpdated === "number" &&
-    result.titleFilesUpdated > 0
-  )
-    parts.push(`${result.titleFilesUpdated} archive titles updated`);
+  const extras = {
+    volumeCoversUpdated: "volume covers updated",
+    warnings: "warnings",
+    titleFilesUpdated: "archive titles updated",
+  };
+  parts.push(...countPhrases(result, extras, Object.keys(extras)));
   return parts.length
     ? `${parts.join(" · ")}.`
     : "Finished. Open the recorded result for details.";
@@ -554,61 +558,47 @@ function jobSummary(job: Job): string | null {
       job.errorMessage?.split("\n")[0] ??
       "Open details for the error."
     );
-  if (
-    job.status !== "completed" ||
-    !job.result ||
-    typeof job.result !== "object" ||
-    Array.isArray(job.result)
-  )
-    return null;
-  const result: Record<string, unknown> = { ...job.result };
+  if (job.status !== "completed" || !isRecord(job.result)) return null;
+  const result = job.result;
+  const count = countsOf(result);
+  const processed = count("processed");
+  const deleted = count("deleted");
   if (job.type === "restore-metadata") {
-    const restored = Array.isArray(result.restored)
-      ? result.restored.map((field) => fieldLabel(String(field)))
-      : [];
-    if (
-      typeof result.restoredArchives === "number" &&
-      result.restoredArchives > 0
-    )
-      restored.push(
-        `${result.restoredArchives} ${result.restoredArchives === 1 ? "archive" : "archives"}`
-      );
+    const restored = fieldLabels(result.restored);
+    const archives = count("restoredArchives");
+    if (archives) restored.push(countOf(archives, "archive", "archives"));
     return restored.length
       ? `Restored: ${restored.join(", ")}`
       : "Restore completed; inspect history";
   }
-  if (
-    job.type === "check-watched-searches" &&
-    typeof result.newGalleries === "number"
-  ) {
-    return result.newGalleries
-      ? `${result.newGalleries} new ${result.newGalleries === 1 ? "gallery" : "galleries"}`
+  const newGalleries = count("newGalleries");
+  if (job.type === "check-watched-searches" && newGalleries !== undefined)
+    return newGalleries
+      ? countOf(newGalleries, "new gallery", "new galleries")
       : "No new galleries";
-  }
   if (job.type === "find-better-editions") {
     const summary = readBetterEditionSearchSummary(result);
     return summary ? newFindsLabel(summary.newFinds) : null;
   }
   if (
     (job.type === "delete-series" || job.type === "delete-archive") &&
-    typeof result.deleted === "number"
+    deleted !== undefined
   )
-    return `${countOf(result.deleted, "file", "files")} deleted`;
-  if (job.type === "merge-series" && typeof result.processed === "number") {
-    return `${result.processed} ${result.processed === 1 ? "archive" : "archives"} merged${typeof result.failed === "number" && result.failed > 0 ? ` · ${result.failed} failed` : ""}`;
-  }
-  const parts: string[] = [];
-  const batch =
-    jobSeriesCount(job) > 1 ||
-    (typeof result.processed === "number" && result.processed > 1);
-  if (batch && typeof result.matched === "number")
-    parts.push(`${result.matched} matched`);
-  if (typeof result.suggested === "number" && result.suggested > 0)
-    parts.push(`${result.suggested} to review on Home`);
-  if (typeof result.failed === "number" && result.failed > 0)
-    parts.push(`${result.failed} failed`);
-  if (!parts.length && batch && typeof result.processed === "number")
-    parts.push(`${result.processed} processed`);
+    return `${countOf(deleted, "file", "files")} deleted`;
+  const failed = countPhrases(result, { failed: "failed" }, ["failed"]);
+  if (job.type === "merge-series" && processed !== undefined)
+    return [
+      `${countOf(processed, "archive", "archives")} merged`,
+      ...failed,
+    ].join(" · ");
+  const batch = jobSeriesCount(job) > 1 || (processed ?? 0) > 1;
+  const parts = [
+    ...(batch ? countPhrases(result, { matched: "matched" }) : []),
+    ...countPhrases(result, { suggested: "to review on Home" }, ["suggested"]),
+    ...failed,
+  ];
+  if (!parts.length && batch && processed !== undefined)
+    parts.push(`${processed} processed`);
   return parts.length ? parts.join(" · ") : null;
 }
 
@@ -634,14 +624,6 @@ function duration(job: Job): string {
 
 // Built once: same output as Date#toLocaleString() / #toLocaleTimeString() with
 // no arguments, without constructing a formatter for every rendered row.
-const DATE_TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "numeric",
-  minute: "numeric",
-  second: "numeric",
-});
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "numeric",
@@ -780,18 +762,6 @@ function formatRemaining(seconds: number): string {
     : `about ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-function copyText(text: string, success: string): void {
-  navigator.clipboard.writeText(text).then(
-    () => toast({ tone: "success", title: success }),
-    (error: unknown) =>
-      toast({
-        tone: "danger",
-        title: "Could not copy",
-        description: error instanceof Error ? error.message : String(error),
-      })
-  );
-}
-
 interface FailureGuidance {
   headline: string;
   paragraphs: string[];
@@ -803,12 +773,6 @@ interface FailureGuidance {
 function failureGuidance(job: Job): FailureGuidance {
   const message = job.errorMessage ?? "";
   const firstLine = message.split("\n")[0].trim();
-  if (job.type === "restore-metadata")
-    return {
-      headline: "Review required before restoring again",
-      paragraphs: [jobOutcome(job)],
-      rateLimited: false,
-    };
   const rateLimited = /\b429\b|rate.?limit/i.test(message);
   const denied = /EACCES|EPERM|permission denied/i.test(message);
   const path = denied
@@ -837,34 +801,20 @@ function failureGuidance(job: Job): FailureGuidance {
   };
 }
 
-interface RetryControl {
-  onClick: () => void;
-  pending: boolean;
-  disabled: boolean;
-}
-
-interface DismissControl {
-  onDismiss: () => void;
-  pending: boolean;
-}
-
-interface RestoreControl {
-  onRestore: () => void;
-  pending: boolean;
-}
-
 /**
  * Acknowledge a task that needs attention; it stays in history under Finished
  * and All. A dismissed task says when, and can be restored to Needs attention.
  */
 function AttentionActions({
   job,
-  dismiss,
-  restore,
+  dismissPending,
+  restorePending,
+  actions,
 }: {
   job: Job;
-  dismiss: DismissControl;
-  restore: RestoreControl;
+  dismissPending: boolean;
+  restorePending: boolean;
+  actions: Pick<JobPanelActions, "dismiss" | "restore">;
 }) {
   if (job.dismissedAt && isAttentionEligible(job))
     return (
@@ -878,10 +828,10 @@ function AttentionActions({
         <Button
           size="sm"
           variant="outline"
-          disabled={restore.pending}
-          onClick={restore.onRestore}
+          disabled={restorePending}
+          onClick={() => actions.restore(job.id)}
         >
-          {restore.pending ? <Spinner /> : <Undo2 className="h-4 w-4" />}
+          {restorePending ? <Spinner /> : <Undo2 className="h-4 w-4" />}
           Restore to Needs attention
         </Button>
       </>
@@ -890,8 +840,8 @@ function AttentionActions({
   return (
     <DismissButton
       variant="outline"
-      pending={dismiss.pending}
-      onClick={dismiss.onDismiss}
+      pending={dismissPending}
+      onClick={() => actions.dismiss(job.id)}
     />
   );
 }
@@ -924,10 +874,18 @@ function DismissButton({
 }
 
 /** What happened, what to do next, then (collapsed) the raw error. */
-function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
+function FailureCard({
+  job,
+  onRetry,
+  retryPending,
+}: {
+  job: Job;
+  /** Absent when the task cannot be retried. */
+  onRetry?: () => void;
+  retryPending: boolean;
+}) {
   const guidance = failureGuidance(job);
-  const recoveryActions =
-    job.type === "restore-metadata" ? [] : (job.recovery?.actions ?? []);
+  const recoveryActions = job.recovery?.actions ?? [];
   const retryFirst = guidance.rateLimited || !recoveryActions.length;
   return (
     <>
@@ -951,20 +909,16 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
             {text}
           </p>
         ))}
-        {(retry || recoveryActions.length > 0) && (
+        {(onRetry || recoveryActions.length > 0) && (
           <div className="flex flex-wrap gap-2 pt-1">
-            {retry && (
+            {onRetry && (
               <Button
                 variant={retryFirst ? "default" : "outline"}
-                disabled={retry.disabled || retry.pending}
-                onClick={retry.onClick}
+                disabled={retryPending}
+                onClick={onRetry}
               >
-                {retry.pending ? (
-                  <Spinner />
-                ) : (
-                  <RotateCcw className="h-4 w-4" />
-                )}
-                {retry.pending ? "Retrying…" : "Retry task"}
+                {retryPending ? <Spinner /> : <RotateCcw className="h-4 w-4" />}
+                {retryPending ? "Retrying…" : "Retry task"}
               </Button>
             )}
             {recoveryActions.map((action, index) => (
@@ -1388,29 +1342,6 @@ function AttentionBanner({
   );
 }
 
-/** One-click Dismiss on a row, without opening its details. */
-function RowDismiss({
-  job,
-  target,
-  pending,
-  onDismiss,
-}: {
-  job: Job;
-  target: string;
-  pending: boolean;
-  onDismiss: (id: number) => void;
-}) {
-  if (!needsAttention(job)) return null;
-  return (
-    <DismissButton
-      variant="ghost"
-      label={`Dismiss task #${job.id}: ${target}`}
-      pending={pending}
-      onClick={() => onDismiss(job.id)}
-    />
-  );
-}
-
 /** One task in the list. Memoized: a poll re-renders only the rows whose job (or row state) changed. */
 const JobListRow = React.memo(function JobListRow({
   job,
@@ -1530,12 +1461,14 @@ const JobListRow = React.memo(function JobListRow({
             {retryPending ? "Retrying…" : "Retry"}
           </Button>
         )}
-        <RowDismiss
-          job={job}
-          target={target}
-          pending={dismissPending}
-          onDismiss={actions.dismiss}
-        />
+        {needsAttention(job) && (
+          <DismissButton
+            variant="ghost"
+            label={`Dismiss task #${job.id}: ${target}`}
+            pending={dismissPending}
+            onClick={() => actions.dismiss(job.id)}
+          />
+        )}
         {isActive(job) && !confirmingStop && (
           <Button
             className="hover:bg-danger/10 hover:text-danger"
@@ -1553,7 +1486,7 @@ const JobListRow = React.memo(function JobListRow({
 });
 
 function buildJobHaystack(job: Job): string {
-  return `${job.id} ${jobLabel(job.type, job.payload)} ${job.type} ${jobTarget(job)} ${job.context?.series.map((series) => series.name).join(" ") ?? ""} ${job.context?.libraryName ?? ""} ${JOB_PURPOSE[job.type] ?? ""} ${jobOutcome(job)} ${job.errorMessage ?? ""} ${readableValue(job.result)}`;
+  return `${job.id} ${jobLabel(job.type, job.payload)} ${job.type} ${jobTarget(job)} ${job.context?.series.map((series) => series.name).join(" ") ?? ""} ${job.context?.libraryName ?? ""} ${JOB_PURPOSE[job.type] ?? ""} ${job.status} ${jobSummary(job) ?? ""} ${job.errorMessage ?? ""} ${readableValue(job.result)}`;
 }
 
 function canRetry(job: Job, galleries: boolean) {
@@ -1660,14 +1593,9 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
               <JobStatus job={job} />
               <AttentionActions
                 job={job}
-                dismiss={{
-                  onDismiss: () => actions.dismiss(job.id),
-                  pending: dismissPending,
-                }}
-                restore={{
-                  onRestore: () => actions.restore(job.id),
-                  pending: restorePending,
-                }}
+                dismissPending={dismissPending}
+                restorePending={restorePending}
+                actions={actions}
               />
             </div>
           )}
@@ -1705,45 +1633,20 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                   />
                 )}
                 <RunningFacts job={job} />
-                <p className="text-sm text-muted">
-                  {JOB_PURPOSE[job.type] ?? jobOutcome(job)}.
-                </p>
+                {JOB_PURPOSE[job.type] && (
+                  <p className="text-sm text-muted">{JOB_PURPOSE[job.type]}.</p>
+                )}
               </>
             ) : failed ? (
-              <>
-                <FailureCard
-                  job={job}
-                  retry={
-                    !canRetry(job, galleries)
-                      ? undefined
-                      : {
-                          onClick: () => actions.retry(job.id),
-                          pending: retryPending,
-                          disabled: retryPending,
-                        }
-                  }
-                />
-                {job.type === "restore-metadata" &&
-                  typeof job.payload.seriesId === "number" && (
-                    <section className="space-y-2">
-                      <h3 className="text-sm font-semibold">
-                        Metadata history
-                      </h3>
-                      <p className="text-sm text-muted">
-                        Inspect the observed before-and-after values. Failed or
-                        interrupted restores require a fresh reviewed preview,
-                        never a blind retry.
-                      </p>
-                      <Button asChild variant="outline" className="min-h-11">
-                        <Link
-                          to={`/libraries?series=${job.payload.seriesId}&action=identify`}
-                        >
-                          Open series metadata history
-                        </Link>
-                      </Button>
-                    </section>
-                  )}
-              </>
+              <FailureCard
+                job={job}
+                onRetry={
+                  canRetry(job, galleries)
+                    ? () => actions.retry(job.id)
+                    : undefined
+                }
+                retryPending={retryPending}
+              />
             ) : (
               <section className="space-y-2">
                 <h3 className="text-sm font-semibold">Summary</h3>
@@ -1943,7 +1846,7 @@ export function Jobs() {
       (job) =>
         previous?.has(job.id) &&
         previous.get(job.id) !== job.status &&
-        ["completed", "failed", "cancelled"].includes(job.status)
+        !isActive(job)
     );
     if (transitions.length) {
       setAnnouncement(
@@ -1962,7 +1865,6 @@ export function Jobs() {
   const selectedListJob = jobs.find((job) => job.id === selectedId);
   const detailQuery = useQuery({
     ...jobDetailsQuery(qc, selectedId, selectedListJob),
-    enabled: selectedId !== null,
     refetchInterval: (query) => {
       const job = query.state.data?.job ?? selectedListJob;
       return job
@@ -2304,12 +2206,8 @@ export function Jobs() {
         detailPending={detailQuery.isPending}
         detailUpdatedAt={detailQuery.dataUpdatedAt}
         titleRef={titleRef}
-        dismissPending={
-          selectedJob !== undefined && pendingDismissIds.has(selectedJob.id)
-        }
-        restorePending={
-          selectedJob !== undefined && pendingRestoreIds.has(selectedJob.id)
-        }
+        dismissPending={pendingDismissIds.has(selectedId)}
+        restorePending={pendingRestoreIds.has(selectedId)}
         stopConfirmOpen={
           selectedJob !== undefined &&
           stopConfirmId === selectedJob.id &&

@@ -67,28 +67,6 @@ export interface GetRequestOptions {
   suppressUnauthorized?: boolean;
 }
 
-export type RequestSignalOption = AbortSignal | GetRequestOptions;
-
-export function normalizeGetOptions(
-  options?: RequestSignalOption
-): GetRequestOptions {
-  if (!options) return {};
-  if (options instanceof AbortSignal) return { signal: options };
-  return options;
-}
-
-function composeGetSignal(
-  callerSignal?: AbortSignal,
-  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
-): AbortSignal | undefined {
-  callerSignal?.throwIfAborted();
-  if (!(timeoutMs > 0 && Number.isFinite(timeoutMs))) return callerSignal;
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  return callerSignal
-    ? AbortSignal.any([timeoutSignal, callerSignal])
-    : timeoutSignal;
-}
-
 interface InternalRequestInit extends RequestInit {
   suppressUnauthorized?: boolean;
 }
@@ -101,25 +79,6 @@ interface InternalRequestInit extends RequestInit {
 export function asReply<T>(body: unknown): T {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the server checks its replies against the same types at build time
   return body as T;
-}
-
-function parseJsonReply<T>(
-  path: string,
-  res: Response,
-  suppressUnauthorized?: boolean
-): Promise<T> {
-  if (
-    res.status === 401 &&
-    !suppressUnauthorized &&
-    !path.startsWith("/auth/") &&
-    typeof window !== "undefined"
-  ) {
-    window.dispatchEvent(new Event("htosho:unauthorized"));
-  }
-  return (async () => {
-    if (!res.ok) throw await apiError(res);
-    return asReply<T>(await res.json());
-  })();
 }
 
 /**
@@ -155,31 +114,55 @@ export async function request<T>(
     headers.set("Content-Type", "application/json");
   }
   const res = await apiFetch(path, { ...fetchInit, headers });
-  return parseJsonReply<T>(path, res, suppressUnauthorized);
+  if (
+    res.status === 401 &&
+    !suppressUnauthorized &&
+    !path.startsWith("/auth/") &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("htosho:unauthorized"));
+  }
+  if (!res.ok) throw await apiError(res);
+  return asReply<T>(await res.json());
 }
 
-function queryOptions(options?: RequestSignalOption) {
-  const opts = normalizeGetOptions(options);
+/** Sends `body` as JSON. */
+export function send<T>(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<T> {
+  return request<T>(path, { method, body: JSON.stringify(body), signal });
+}
+
+function getRequestInit({
+  signal,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  suppressUnauthorized,
+}: GetRequestOptions = {}): InternalRequestInit {
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(timeoutMs);
   return {
-    signal: composeGetSignal(opts.signal, opts.timeoutMs),
-    suppressUnauthorized: opts.suppressUnauthorized,
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+    suppressUnauthorized,
   };
 }
 
 export function requestGet<T>(
   path: string,
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ): Promise<T> {
-  return request<T>(path, queryOptions(options));
+  return request<T>(path, getRequestInit(options));
 }
 
 /** Some queries also update stored data. Keep their timeout and cancellation. */
 export function requestRefresh<T>(
   path: string,
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ): Promise<T> {
   return request<T>(path, {
     method: "POST",
-    ...queryOptions(options),
+    ...getRequestInit(options),
   });
 }

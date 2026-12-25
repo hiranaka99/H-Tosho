@@ -1,12 +1,12 @@
 import type { DownloadTask } from "./api/downloads";
-import { mergeDownloadPoll, newerDownload } from "./downloadPoll";
 import { readField } from "../../../server/src/contracts/guards";
 import { PROGRESS_FIELDS } from "../../../server/src/contracts/downloads";
 
-export {
-  PROGRESS_FIELDS,
-  isProgressOnlyUpdate,
-} from "../../../server/src/contracts/downloads";
+/** Attempt, then revision, orders every snapshot. */
+export const newerDownload = (previous: DownloadTask, fresh: DownloadTask) =>
+  (fresh.attempt - previous.attempt || fresh.revision - previous.revision) > 0
+    ? fresh
+    : previous;
 
 /** `cached` with the progress counters (and revision) of a progress-only `tick`. */
 function withProgress(cached: DownloadTask, tick: DownloadTask): DownloadTask {
@@ -43,7 +43,6 @@ export function applyTaskUpdates(
   let copy: DownloadTask[] | null = null;
   let changed = false;
   const prepended: DownloadTask[] = [];
-  const prependedIdx = new Map<number, number>();
 
   for (const task of updates) {
     const idx = indexById.get(task.id);
@@ -58,16 +57,6 @@ export function applyTaskUpdates(
       changed = true;
       continue;
     }
-    const pIdx = prependedIdx.get(task.id);
-    if (pIdx !== undefined) {
-      const merged = newerDownload(prepended[pIdx], task);
-      if (merged !== prepended[pIdx]) {
-        prepended[pIdx] = merged;
-        changed = true;
-      }
-      continue;
-    }
-    prependedIdx.set(task.id, prepended.length);
     prepended.push(task);
     changed = true;
   }
@@ -90,6 +79,10 @@ export function mergeDownloadSnapshot(
   fresh: readonly DownloadTask[]
 ): DownloadTask[] {
   if (!previous) return [...fresh];
-  const merged = mergeDownloadPoll(previous, fresh);
+  const byId = new Map(previous.map((task) => [task.id, task]));
+  const merged = fresh.map((task) => {
+    const prior = byId.get(task.id);
+    return prior ? newerDownload(prior, task) : task;
+  });
   return sameList(previous, merged) ? previous : merged;
 }

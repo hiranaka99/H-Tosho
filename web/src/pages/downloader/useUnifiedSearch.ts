@@ -27,6 +27,8 @@ import {
 } from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
 import { readDownloaderState, writeDownloaderState } from "./state";
+import { errorMessage } from "../../lib/utils";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /** Map the server's public DTO onto the web result type the cards consume. */
 function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
@@ -47,20 +49,17 @@ function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
   };
 }
 
-const variantKey = (e: { source: string; galleryId: string }) =>
-  `${e.source}:${e.galleryId}`;
-
 function mapEdition(entry: UnifiedSearchEntry) {
   const primary = toWebResult(entry.primary);
   const variants = entry.variants.map((variant) => ({
     item:
-      variantKey(variant) === variantKey(primary)
+      keyOf(variant) === keyOf(primary)
         ? primary
         : toWebResult({ ...variant, tags: [] }),
     position: variant.providerPosition,
   }));
   const items = variants.map(({ item }) => item);
-  const keys = [...new Set([primary, ...items].map(variantKey))];
+  const keys = [...new Set([primary, ...items].map(keyOf))];
   return { primary, variants, items, keys, first: items[0] ?? primary };
 }
 
@@ -150,8 +149,8 @@ function mergeEntry(
   existing: UnifiedSearchEntry,
   update: UnifiedSearchEntry
 ): UnifiedSearchEntry {
-  const seen = new Set(existing.variants.map(variantKey));
-  const extra = update.variants.filter((v) => !seen.has(variantKey(v)));
+  const seen = new Set(existing.variants.map(keyOf));
+  const extra = update.variants.filter((v) => !seen.has(keyOf(v)));
   return extra.length
     ? { ...existing, variants: [...existing.variants, ...extra] }
     : existing;
@@ -274,7 +273,7 @@ function classifyError(e: unknown): UnifiedSessionError | null {
     return { message: e.message, kind: e.status === 400 ? "query" : "session" };
   }
   return {
-    message: e instanceof Error ? e.message : String(e),
+    message: errorMessage(e),
     kind: "session",
   };
 }

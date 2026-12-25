@@ -55,7 +55,7 @@ async function mockShelf(page: Page, fixture: Fixture) {
   );
   await page.route(`**/api/libraries/${fixture.libraryId}/override`, (route) =>
     route.fulfill({
-      json: { libraryId: fixture.libraryId, priority: [], autoMatch: false },
+      json: { libraryId: fixture.libraryId, autoMatch: false },
     })
   );
 }
@@ -382,13 +382,7 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
     finishedAt: "2026-12-03T08:10:00Z",
   });
   let reply = running(3);
-  let statusReads = 0;
   let jobsReads = 0;
-  await page.route("**/api/doujin/better-editions/search", (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    statusReads++;
-    return route.fulfill({ json: reply });
-  });
   await page.route("**/api/jobs", (route) => {
     jobsReads++;
     return route.fulfill({ json: [reply] });
@@ -444,7 +438,6 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
     timeout: 10_000,
   });
   expect(jobsReads).toBeGreaterThanOrEqual(jobsBefore + 2);
-  expect(statusReads).toBe(1);
   await expect(start).toBeDisabled();
 
   // Cancelled: what it stored before it stopped still counts.

@@ -4,10 +4,10 @@ import { test } from "node:test";
 import {
   feedWith,
   feedWithout,
-  matchesWith,
-  matchesWithout,
-  updatesWith,
-  updatesWithout,
+  compareMatches,
+  compareUpdates,
+  itemsWith,
+  itemsWithout,
 } from "../src/pages/home/optimistic.js";
 import type {
   HomeMatches,
@@ -51,16 +51,16 @@ test("a rejected suggestion leaves the list, and Undo puts it back in the server
     b = suggestion(2, "Beta", 0.95),
     c = suggestion(3, "Gamma", 0.9);
   const before = matches([b, a, c]);
-  const after = matchesWithout(before, [a]);
+  const after = itemsWithout(before, [a]);
   assert.deepEqual(names(after.items), ["Beta", "Gamma"]);
   assert.equal(after.scan, before.scan);
-  assert.deepEqual(names(matchesWith(after, [a]).items), [
+  assert.deepEqual(names(itemsWith(after, [a], compareMatches).items), [
     "Beta",
     "Alpha",
     "Gamma",
   ]);
   assert.equal(
-    matchesWith(before, [a]).items.length,
+    itemsWith(before, [a], compareMatches).items.length,
     3,
     "restoring an item already listed never duplicates it"
   );
@@ -94,9 +94,9 @@ test("a dismissed provider update leaves the list and returns newest first", () 
     configured: true,
     refresh: null,
   };
-  const after = updatesWithout(before, [newer]);
+  const after = itemsWithout(before, [newer]);
   assert.deepEqual(names(after.items), ["Older"]);
-  assert.deepEqual(names(updatesWith(after, [newer]).items), [
+  assert.deepEqual(names(itemsWith(after, [newer], compareUpdates).items), [
     "Newer",
     "Older",
   ]);

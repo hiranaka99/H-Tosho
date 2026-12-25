@@ -1,14 +1,8 @@
 import { readableWatchLabel } from "../downloader/GalleryCard";
 import type { Job } from "../../lib/api/jobs";
 import type { JobType } from "../../../../server/src/contracts/jobs";
-
-const normalize = (value: string) =>
-  value
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ");
+import { isActive } from "../../lib/jobStatus";
+import { normalizeArtist } from "../../../../server/src/contracts/recommendationFeedback";
 
 /**
  * Translate technical Kavita or archive error strings into plain, actionable
@@ -69,9 +63,10 @@ export function formatFollowingMeta({
   label?: string;
 }): string {
   const readableLabel = label ? readableWatchLabel(label).trim() : "";
-  const labelKey = readableLabel ? normalize(readableLabel) : "";
+  const labelKey = readableLabel ? normalizeArtist(readableLabel) : "";
   const matchesArtist =
-    labelKey !== "" && artists.some((artist) => normalize(artist) === labelKey);
+    labelKey !== "" &&
+    artists.some((artist) => normalizeArtist(artist) === labelKey);
   const parts = [
     artists.join(", "),
     pageCount ? `${pageCount} pages` : "",
@@ -92,11 +87,6 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   if (target instanceof HTMLElement && target.isContentEditable) return true;
   return Boolean(document.querySelector('[role="dialog"]'));
 }
-
-const SETTLED_TASK = new Set(["completed", "failed", "cancelled"]);
-/** Whether a Task is still queued or running. */
-export const isActive = (job: Job | null | undefined) =>
-  job?.status === "queued" || job?.status === "running";
 
 /**
  * The Task of these types Home should show, read from the polled Task list
@@ -122,9 +112,7 @@ export function liveTask(
   if (newer) return newer;
   if (!known) return null;
   if (!listed) return known;
-  return SETTLED_TASK.has(known.status) && !SETTLED_TASK.has(listed.status)
-    ? known
-    : listed;
+  return !isActive(known) && isActive(listed) ? known : listed;
 }
 
 /** A Task just queued, from the `{ id }` its enqueue replied with, until the Task list has it. */

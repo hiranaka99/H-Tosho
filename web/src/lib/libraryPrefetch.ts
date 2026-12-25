@@ -7,6 +7,15 @@ import { cbzSeriesFiles } from "./api/cbz";
 import { libraryOverride, librarySeries } from "./api/libraries";
 import { isConstrainedConnection } from "./chunkPreload";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
+import {
+  appliedCover,
+  series,
+  seriesCandidateMetadata,
+  volumeCovers,
+  identify as identifySeries,
+  type MatchCandidate,
+} from "./api/series";
+import { fieldPolicy } from "./api/fieldPolicy";
 
 /**
  * How long a library list or shelf stays fresh. Kavita fan-outs are costly,
@@ -31,6 +40,74 @@ export function seriesPreviewQuery(seriesId: number) {
     staleTime: QUERY_STALE_TIME.SHORT,
   });
 }
+
+/** One series' Kavita metadata and stored match. */
+export const seriesQuery = (id: number | null | undefined) =>
+  queryOptions({
+    queryKey: queryKeys.series(id),
+    queryFn: id == null ? skipToken : ({ signal }) => series(id, { signal }),
+  });
+
+/** One series' Field Policy (Protected Fields and revision). */
+export const fieldPolicyQuery = (seriesId: number | undefined) =>
+  queryOptions({
+    queryKey: queryKeys.fieldPolicy(seriesId),
+    queryFn:
+      seriesId === undefined
+        ? skipToken
+        : ({ signal }) => fieldPolicy(seriesId, { signal }),
+  });
+
+/** Provider covers H-Tosho last pushed for a series. */
+export const appliedCoverQuery = (seriesId: number) =>
+  queryOptions({
+    queryKey: queryKeys.appliedCover(seriesId),
+    queryFn: ({ signal }) => appliedCover(seriesId, { signal }),
+  });
+
+/** Candidate search results for a series: a slow search of every provider. */
+export const identifyQuery = (seriesId: number) =>
+  queryOptions({
+    queryKey: queryKeys.identify(seriesId),
+    queryFn: ({ signal }) => identifySeries(seriesId, { signal }),
+    staleTime: 60_000,
+  });
+
+/** A provider entry, as a stored match or a candidate names it. */
+type ProviderEntry = Pick<MatchCandidate, "providerId" | "providerSeriesId">;
+
+/** A candidate's full metadata, as applying it to this series would push it. */
+export const identifyPreviewQuery = (
+  seriesId: number,
+  entry: ProviderEntry | null
+) =>
+  queryOptions({
+    queryKey: queryKeys.identifyPreview(
+      seriesId,
+      entry?.providerId,
+      entry?.providerSeriesId
+    ),
+    queryFn: entry
+      ? ({ signal }) =>
+          seriesCandidateMetadata(
+            seriesId,
+            entry.providerId,
+            entry.providerSeriesId,
+            { signal }
+          )
+      : skipToken,
+  });
+
+/** Kavita volumes and previously applied volume covers for a candidate. */
+export const volumeCoversQuery = (
+  seriesId: number,
+  { providerId, providerSeriesId }: ProviderEntry
+) =>
+  queryOptions({
+    queryKey: queryKeys.volumeCovers(seriesId, providerId, providerSeriesId),
+    queryFn: ({ signal }) =>
+      volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
+  });
 
 const libraryLoaders = { librarySeries, libraryOverride };
 
@@ -82,7 +159,7 @@ export function prefetchLibrary(
 }
 
 /** A cover the shelf would show as an image rather than a letter placeholder. */
-export function isLoadableCover(src: string | null | undefined): src is string {
+function isLoadableCover(src: string | null | undefined): src is string {
   return (
     typeof src === "string" &&
     src !== "" &&

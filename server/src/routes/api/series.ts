@@ -80,6 +80,7 @@ import {
   kavitaCoverUrl,
   upstreamFailure,
 } from "./helpers.js";
+import { REVIEW_THRESHOLD } from "../../contracts/metadata.js";
 export const api = new Hono();
 api.get("/series/:id/metadata-history", (c) => {
   const id = intParam(c.req.param("id")),
@@ -201,7 +202,6 @@ api.put("/series/:id/field-locks", async (c) => {
     );
   }
 });
-const LOW_CONFIDENCE_THRESHOLD = 0.8;
 api.get("/series/low-confidence", (c) => {
   // SQL count instead of loading the table and filtering in JS; a NULL score
   // fails the `<` comparison, matching the old `matchScore !== null` guard.
@@ -212,13 +212,12 @@ api.get("/series/low-confidence", (c) => {
       and(
         eq(schema.seriesMatches.status, "matched"),
         eq(schema.seriesMatches.confirmed, false),
-        lt(schema.seriesMatches.matchScore, LOW_CONFIDENCE_THRESHOLD)
+        lt(schema.seriesMatches.matchScore, REVIEW_THRESHOLD)
       )
     )
     .get();
   return c.json<LowConfidenceReply>({
     count: row?.n ?? 0,
-    threshold: LOW_CONFIDENCE_THRESHOLD,
   });
 });
 
@@ -253,7 +252,7 @@ async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
       and(
         eq(schema.seriesMatches.status, "matched"),
         eq(schema.seriesMatches.confirmed, false),
-        lt(schema.seriesMatches.matchScore, LOW_CONFIDENCE_THRESHOLD)
+        lt(schema.seriesMatches.matchScore, REVIEW_THRESHOLD)
       )
     )
     .all();
@@ -439,7 +438,7 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
       client.getLibraries(),
     ]);
     const { credentials, enabledProviders } = getCredentialMap();
-    const providerOrder = providerOrderFor(series.libraryId, enabledProviders);
+    const providerOrder = providerOrderFor(enabledProviders);
     const library = matchingLibrary(
       libraries.find((l) => l.id === series.libraryId)
     );

@@ -12,7 +12,13 @@ import {
   type LibraryMatchCacheEntry,
 } from "../../lib/libraryMatchBatcher";
 import { useStableValue } from "../../lib/useStableValue";
-import { galleryKey } from "./ownership";
+import {
+  galleryOwnership,
+  libraryMatchFor,
+  type LibraryMatch,
+} from "./ownership";
+import type { WatchedNewGallery } from "../../../../server/src/contracts/following";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 const MAX_CACHE_ENTRIES = 1000;
 /** Replaced, never mutated, once published, so a render can read it as a snapshot. */
@@ -54,7 +60,7 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 /** Check these galleries with the next batch; each is in flight until its reply. */
 function queueChecks(items: readonly DoujinSearchResult[]) {
   for (const item of items) {
-    const key = galleryKey(item);
+    const key = keyOf(item);
     if (inflight.has(key)) continue;
     const check = { key, item };
     inflight.set(key, check);
@@ -75,7 +81,7 @@ async function checkChunk(chunk: MatchCheck[]) {
     const response = await libraryMatches(chunk.map(({ item }) => item));
     const fetchedAt = Date.now();
     const byKey = new Map(
-      response.reports.map((report) => [galleryKey(report), report])
+      response.reports.map((report) => [keyOf(report), report])
     );
     let next: Map<string, LibraryMatchCacheEntry> | undefined;
     for (const check of chunk) {
@@ -99,7 +105,7 @@ async function checkChunk(chunk: MatchCheck[]) {
 }
 
 const completionKey = (item: DownloadedGallery) =>
-  JSON.stringify([galleryKey(item), item.finishedAt]);
+  JSON.stringify([keyOf(item), item.finishedAt]);
 
 /**
  * Evict the reports of galleries whose completed downloads changed: one that
@@ -117,21 +123,10 @@ function observeCompleted(completed: readonly DownloadedGallery[] | undefined) {
   const after = new Set(completed.map(completionKey));
   const evicted = new Set<string>();
   for (const item of completed)
-    if (!before.has(completionKey(item))) evicted.add(galleryKey(item));
+    if (!before.has(completionKey(item))) evicted.add(keyOf(item));
   for (const item of previous)
-    if (!after.has(completionKey(item))) evicted.add(galleryKey(item));
-  let next: Map<string, LibraryMatchCacheEntry> | undefined;
-  for (const key of evicted) {
-    if (matchCache.has(key)) {
-      next ??= new Map(matchCache);
-      next.delete(key);
-    }
-    // Checks already sent can return the earlier verdict. A check still in
-    // the batching window will see the change when it is sent.
-    if (!queued.has(key)) inflight.delete(key);
-  }
-  if (next) publish(next);
-  if (evicted.size) for (const listener of evictionListeners) listener(evicted);
+    if (!after.has(completionKey(item))) evicted.add(keyOf(item));
+  invalidateLibraryMatches(evicted);
 }
 
 /**
@@ -148,6 +143,8 @@ export function invalidateLibraryMatches(keys: Iterable<string>): void {
       next ??= new Map(matchCache);
       next.delete(key);
     }
+    // Checks already sent can return the earlier verdict. A check still in
+    // the batching window will see the change when it is sent.
     if (!queued.has(key)) inflight.delete(key);
   }
   if (next) publish(next);
@@ -165,41 +162,26 @@ function sameReports(
 
 /**
  * Incrementally fetch `/api/downloads/library-matches` only for galleries not
- * yet cached within `ttlMs` (including 0-match results), shared across mounts.
+ * yet cached (including 0-match results), shared across mounts.
  * A cached report stays on screen until its refetch replaces it.
  */
 export function useLibraryMatchReports(
   items: readonly DoujinSearchResult[],
-  options?: { completed?: readonly DownloadedGallery[]; ttlMs?: number }
+  completed?: readonly DownloadedGallery[]
 ): ReadonlyMap<string, DuplicateReport> {
-  const completed = options?.completed;
-  const ttlMs = options?.ttlMs;
   const cache = React.useSyncExternalStore(subscribe, getMatchCache);
 
-  const itemsKey = React.useMemo(() => {
-    const seen = new Set<string>();
-    const keys: string[] = [];
-    for (const item of items) {
-      const key = galleryKey(item);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      keys.push(key);
-    }
-    return keys.join(",");
-  }, [items]);
+  const itemsKey = React.useMemo(
+    () => [...new Set(items.map(keyOf))].join(),
+    [items]
+  );
 
   // Reads the latest items without refetching when only their identity changes.
-  const checkUnchecked = React.useEffectEvent(() => {
-    const unchecked = selectUncheckedGalleries(
-      items,
-      matchCache,
-      Date.now(),
-      ttlMs
-    );
-    for (const chunk of unchecked) queueChecks(chunk);
-  });
+  const checkUnchecked = React.useEffectEvent(() =>
+    queueChecks(selectUncheckedGalleries(items, matchCache, Date.now()))
+  );
   const recheckEvicted = React.useEffectEvent((keys: ReadonlySet<string>) => {
-    queueChecks(items.filter((item) => keys.has(galleryKey(item))));
+    queueChecks(items.filter((item) => keys.has(keyOf(item))));
   });
   React.useEffect(() => {
     const onEviction = (keys: ReadonlySet<string>) => recheckEvicted(keys);
@@ -213,12 +195,12 @@ export function useLibraryMatchReports(
   }, [completed]);
   React.useEffect(() => {
     checkUnchecked();
-  }, [itemsKey, ttlMs]);
+  }, [itemsKey]);
 
   const nextResult = React.useMemo(() => {
     const result = new Map<string, DuplicateReport>();
     for (const item of items) {
-      const key = galleryKey(item);
+      const key = keyOf(item);
       if (result.has(key)) continue;
       const report = cache.get(key)?.report;
       if (report) result.set(key, report);
@@ -227,4 +209,52 @@ export function useLibraryMatchReports(
   }, [items, cache]);
 
   return useStableValue(nextResult, sameReports);
+}
+
+/**
+ * What the library already has of the given galleries: their verdicts, download
+ * dates and confirmed library copies. `feed` finds checked against the library
+ * when they arrived keep that verdict, though feed rows carry no tags for a
+ * fresh check.
+ */
+export function useGalleryOwnership(
+  items: readonly DoujinSearchResult[],
+  completed: readonly DownloadedGallery[] | undefined,
+  ownedKeys: ReadonlySet<string>,
+  feed:
+    | readonly Pick<
+        WatchedNewGallery,
+        "source" | "galleryId" | "betterEditionOf"
+      >[]
+    | undefined
+) {
+  const reports = useLibraryMatchReports(items, completed);
+  return React.useMemo(() => {
+    const downloadedAt = new Map(
+      (completed ?? []).map((item) => [keyOf(item), item.finishedAt])
+    );
+    const verdicts = new Map<string, LibraryMatch>(
+      Array.from(reports, ([key, report]) => [key, libraryMatchFor(report)])
+    );
+    for (const item of feed ?? [])
+      if (item.betterEditionOf && !verdicts.get(keyOf(item)))
+        verdicts.set(keyOf(item), "better");
+    const inLibrary = (key: string) => verdicts.get(key) === "owned";
+    return {
+      /** One verdict for a gallery, or for every variant of a merged entry. */
+      ownershipOf: (keys: readonly string[]) =>
+        galleryOwnership(keys, verdicts, downloadedAt, ownedKeys),
+      inLibrary,
+      /** Owned in any way: in the library, downloaded, or being fetched. */
+      owned: (key: string) =>
+        inLibrary(key) || downloadedAt.has(key) || ownedKeys.has(key),
+      /** The confirmed library copy behind an "In library" gallery. */
+      libraryCopyFor: (key: string) =>
+        reports
+          .get(key)
+          ?.matches.find(
+            (match) => match.confirmed && match.status === "In library"
+          ),
+    };
+  }, [reports, completed, ownedKeys, feed]);
 }

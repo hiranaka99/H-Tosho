@@ -2,13 +2,12 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { DownloadEvent, DownloadTask } from "./api/downloads";
 import { subscribeDownloadStream } from "./downloadStream";
+import { isProgressOnlyUpdate } from "../../../server/src/contracts/downloads";
 import {
   applyTaskUpdates,
-  isProgressOnlyUpdate,
   mergeDownloadSnapshot,
+  newerDownload,
 } from "./downloadEventBuffer";
-import { newerDownload } from "./downloadPoll";
-export { STREAM_REOPEN_MS } from "./downloadStream";
 
 /** Leave all six HTTP/1.1 connections free during the initial route load. */
 const STARTUP_DELAY_MS = 200;
@@ -95,16 +94,13 @@ export function useDownloadEvents(
           .filter((update) => update.progressOnly)
           .map(({ task }) => task.id)
       );
-      let nextTasks: DownloadTask[] | undefined;
-      qc.setQueryData<DownloadTask[]>(["downloads"], (prev) => {
-        const next = applyTaskUpdates(
+      const nextTasks = qc.setQueryData<DownloadTask[]>(["downloads"], (prev) =>
+        applyTaskUpdates(
           prev,
           updates.map(({ task }) => task),
           progressOnly
-        );
-        nextTasks = next;
-        return next;
-      });
+        )
+      );
       if (nextTasks && notify && active) notifyStateChange(nextTasks);
     };
     const scheduleFlush = () => {
@@ -119,12 +115,10 @@ export function useDownloadEvents(
       try {
         if (msg.type === "snapshot") {
           flush(false);
-          let nextTasks: DownloadTask[] | undefined;
-          qc.setQueryData<DownloadTask[]>(["downloads"], (prev) => {
-            const next = mergeDownloadSnapshot(prev, msg.tasks);
-            nextTasks = next;
-            return next;
-          });
+          const nextTasks = qc.setQueryData<DownloadTask[]>(
+            ["downloads"],
+            (prev) => mergeDownloadSnapshot(prev, msg.tasks)
+          );
           syncKnown(msg.tasks);
           if (nextTasks && active) notifyStateChange(nextTasks);
           setState("live");
@@ -148,23 +142,23 @@ export function useDownloadEvents(
             knownById.delete(id);
           }
           flush(false);
-          let nextTasks: DownloadTask[] | undefined;
           const dropped: DownloadTask[] = [];
-          qc.setQueryData<DownloadTask[]>(["downloads"], (prev) => {
-            if (!prev?.some((task) => removed.has(task.id))) return undefined;
-            const next = prev.filter((task) => {
-              if (!removed.has(task.id)) return true;
-              dropped.push(task);
-              return false;
-            });
-            nextTasks = next;
-            return next;
-          });
+          const nextTasks = qc.setQueryData<DownloadTask[]>(
+            ["downloads"],
+            (prev) => {
+              if (!prev?.some((task) => removed.has(task.id))) return undefined;
+              return prev.filter((task) => {
+                if (!removed.has(task.id)) return true;
+                dropped.push(task);
+                return false;
+              });
+            }
+          );
           if (nextTasks && active) notifyStateChange(nextTasks);
           if (active) notifyRemoved(msg.ids, dropped);
         }
-      } catch {
-        /* a frame that fails to apply is dropped like a malformed one */
+      } catch (error) {
+        console.error("A download update could not be applied", error);
       }
     };
 

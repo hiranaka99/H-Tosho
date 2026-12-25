@@ -8,10 +8,9 @@ import {
 } from "@tanstack/react-query";
 import { FileText, FolderOpen, FileArchive, Save } from "lucide-react";
 import { cbzComicInfo, cbzSeriesFiles } from "../lib/api/cbz";
-import { fieldPolicy } from "../lib/api/fieldPolicy";
 import { enqueue } from "../lib/api/jobs";
-import { cn } from "../lib/utils";
-import { toast } from "../lib/toast";
+import { cn, errorMessage } from "../lib/utils";
+import { toast, notifyError } from "../lib/toast";
 import {
   Button,
   Input,
@@ -35,6 +34,7 @@ import {
   type ComicInfoDraft,
 } from "../lib/comicInfoDraft";
 import { queryKeys } from "../lib/queryKeys";
+import { fieldPolicyQuery } from "../lib/libraryPrefetch";
 
 const FIELD_GROUPS = [
   {
@@ -111,14 +111,9 @@ export function ComicInfoEditor({
       seriesId != null
         ? ({ signal }) => cbzSeriesFiles(seriesId, { signal })
         : skipToken,
-    enabled: seriesId !== undefined,
   });
   const protection = useQuery({
-    queryKey: queryKeys.fieldPolicy(seriesId),
-    queryFn:
-      seriesId !== undefined
-        ? ({ signal }) => fieldPolicy(seriesId, { signal })
-        : skipToken,
+    ...fieldPolicyQuery(seriesId),
     retry: false,
   });
   const onlyFile =
@@ -131,9 +126,7 @@ export function ComicInfoEditor({
 
   const doc = useQuery({
     queryKey: queryKeys.cbzComicInfo(file),
-    queryFn:
-      file != null ? ({ signal }) => cbzComicInfo(file, { signal }) : skipToken,
-    enabled: !!file,
+    queryFn: file ? ({ signal }) => cbzComicInfo(file, { signal }) : skipToken,
   });
   const associatedSeriesId =
     seriesId !== undefined && !!file && seriesFiles.data?.files.includes(file)
@@ -215,12 +208,7 @@ export function ComicInfoEditor({
         description: `${path.split(/[\\/]/).pop()} — check the Tasks page`,
       });
     },
-    onError: (error) =>
-      toast({
-        tone: "danger",
-        title: "Could not queue save",
-        description: error instanceof Error ? error.message : String(error),
-      }),
+    onError: notifyError("Could not queue save"),
   });
   const dirtyFiles = React.useMemo(
     () =>
@@ -484,7 +472,7 @@ export function ComicInfoEditor({
         )}
         {doc.error && file && (
           <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
-            {doc.error instanceof Error ? doc.error.message : String(doc.error)}
+            {errorMessage(doc.error)}
           </div>
         )}
         {doc.data && draft && (

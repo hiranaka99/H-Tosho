@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AuthContext } from "./appContexts";
 import { useStableCallback } from "./useStableCallback";
+import { errorMessage } from "./utils";
 
 /**
  * Each settings section's draft value type, by section id. The settings page
@@ -48,12 +49,9 @@ interface DraftStore {
   entries: DraftEntries;
   /** Registered ids, in registration order. */
   ids: SettingsDraftId[];
-  subscribeEntry: (id: SettingsDraftId, listener: () => void) => () => void;
-  entryRevision: (id: SettingsDraftId) => number;
-  subscribeNav: (listener: () => void) => () => void;
-  navRevision: () => number;
-  notifyEntry: (id: SettingsDraftId) => void;
-  notifyAll: () => void;
+  subscribe: (listener: () => void) => () => void;
+  /** Tells every subscriber that `id` changed; each compares its own snapshot. */
+  notify: (id: SettingsDraftId) => void;
 }
 
 /** The registered entries with their ids, in registration order. */
@@ -86,7 +84,7 @@ function updateEntry<K extends SettingsDraftId>(
   change: (entry: DraftEntry<SettingsDraftValues[K]>) => boolean | void
 ): void {
   const entry = store.entries[id];
-  if (entry && change(entry) !== false) store.notifyEntry(id);
+  if (entry && change(entry) !== false) store.notify(id);
 }
 
 function revertToBaseline<T>(entry: DraftEntry<T>): void {
@@ -121,16 +119,6 @@ function isUpdater<T>(
   return typeof next === "function";
 }
 
-/** The entry `useSettingsDraft` registered for `id` during this render. */
-function registeredEntry<K extends SettingsDraftId>(
-  store: DraftStore,
-  id: K
-): DraftEntry<SettingsDraftValues[K]> {
-  const entry = store.entries[id];
-  if (!entry) throw new Error(`Settings draft "${id}" was not registered`);
-  return entry;
-}
-
 async function saveEntry<K extends SettingsDraftId>(
   store: DraftStore,
   id: K,
@@ -147,7 +135,7 @@ async function saveEntry<K extends SettingsDraftId>(
   const submittedJson = serialize(submitted);
   entry.pending = true;
   entry.error = "";
-  store.notifyEntry(id);
+  store.notify(id);
   try {
     const result = await save(submitted);
     const persisted = result === undefined ? submitted : result;
@@ -157,11 +145,11 @@ async function saveEntry<K extends SettingsDraftId>(
     entry.initialized = true;
     entry.saved = true;
   } catch (cause) {
-    entry.error = cause instanceof Error ? cause.message : String(cause);
+    entry.error = errorMessage(cause);
     throw cause;
   } finally {
     entry.pending = false;
-    store.notifyEntry(id);
+    store.notify(id);
   }
 }
 
@@ -183,54 +171,20 @@ export function SettingsDraftsProvider({
   const [store] = React.useState<DraftStore>(() => {
     const entries: DraftEntries = {};
     const ids: SettingsDraftId[] = [];
-    const entryListeners = new Map<string, Set<() => void>>();
-    const navListeners = new Set<() => void>();
-    let navRev = 0;
-    let lastNavSig = "";
-    const maybeNotifyNav = () => {
-      const nextSig = navSignature({ entries, ids });
-      if (nextSig !== lastNavSig) {
-        lastNavSig = nextSig;
-        navRev++;
-        navListeners.forEach((listener) => listener());
-      }
-    };
+    const listeners = new Set<() => void>();
     return {
       entries,
       ids,
-      subscribeEntry: (id, listener) => {
-        let set = entryListeners.get(id);
-        if (!set) {
-          set = new Set();
-          entryListeners.set(id, set);
-        }
-        const idListeners = set;
-        idListeners.add(listener);
+      subscribe: (listener) => {
+        listeners.add(listener);
         return () => {
-          idListeners.delete(listener);
-          if (idListeners.size === 0) entryListeners.delete(id);
+          listeners.delete(listener);
         };
       },
-      entryRevision: (id) => entries[id]?.revision ?? 0,
-      subscribeNav: (listener) => {
-        navListeners.add(listener);
-        return () => {
-          navListeners.delete(listener);
-        };
-      },
-      navRevision: () => navRev,
-      notifyEntry: (id) => {
+      notify: (id) => {
         const entry = entries[id];
         if (entry) entry.revision++;
-        entryListeners.get(id)?.forEach((listener) => listener());
-        maybeNotifyNav();
-      },
-      notifyAll: () => {
-        for (const [id, entry] of entryList({ entries, ids })) {
-          entry.revision++;
-          entryListeners.get(id)?.forEach((listener) => listener());
-        }
-        maybeNotifyNav();
+        listeners.forEach((listener) => listener());
       },
     };
   });
@@ -272,10 +226,11 @@ export function useSettingsDraft<K extends SettingsDraftId>({
 }) {
   type T = SettingsDraftValues[K];
   const store = useDraftStore();
-  if (!store.entries[id]) {
+  let entry: DraftEntry<T> | undefined = store.entries[id];
+  if (!entry) {
     const initialValue = source ?? initial;
     const json = serialize(initialValue);
-    const created: DraftEntry<T> = {
+    entry = {
       label,
       value: initialValue,
       baseline: initialValue,
@@ -289,19 +244,14 @@ export function useSettingsDraft<K extends SettingsDraftId>({
       error: "",
       valid: true,
     };
-    putEntry(store.entries, id, created);
+    putEntry(store.entries, id, entry);
     store.ids.push(id);
   }
-  const subscribe = React.useCallback(
-    (listener: () => void) => store.subscribeEntry(id, listener),
+  const revision = React.useCallback(
+    () => store.entries[id]?.revision ?? 0,
     [store, id]
   );
-  const getSnapshot = React.useCallback(
-    () => store.entryRevision(id),
-    [store, id]
-  );
-  React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const entry = registeredEntry(store, id);
+  React.useSyncExternalStore(store.subscribe, revision, revision);
   const latestSave = useStableCallback(save);
   const latestValid = useStableCallback(valid);
   const latestOnDiscard = useStableCallback(() => onDiscard?.());
@@ -371,7 +321,6 @@ export function useSettingsDraft<K extends SettingsDraftId>({
     valid: isValid,
     status,
     error: entry.error,
-    canSave: entry.isDirty && isValid && !entry.pending,
   };
 }
 
@@ -414,7 +363,7 @@ interface SaveAllFailure {
 /** A changed section Save all skipped; its message follows the section's label. */
 class SectionNotSavedError extends Error {}
 
-const joinLabels = (labels: string[]) =>
+export const joinLabels = (labels: string[]) =>
   labels.length <= 2
     ? labels.join(" and ")
     : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
@@ -429,7 +378,7 @@ export class SaveAllError extends Error {
     const reasons = failed.map(({ label, cause }) =>
       cause instanceof SectionNotSavedError
         ? `${label} ${cause.message}`
-        : `${label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`
+        : `${label} was not saved. ${errorMessage(cause)}`
     );
     super(
       [saved.length ? `Saved ${joinLabels(saved)}.` : "", ...reasons]
@@ -444,11 +393,8 @@ export class SaveAllError extends Error {
 
 export function useSettingsNavigation() {
   const store = useDraftStore();
-  React.useSyncExternalStore(
-    store.subscribeNav,
-    store.navRevision,
-    store.navRevision
-  );
+  const signature = () => navSignature(store);
+  React.useSyncExternalStore(store.subscribe, signature, signature);
   // Keep hidden gallery drafts in memory, outside Save all and the navigation guard.
   const off = React.useContext(AuthContext)?.doujinFeatures === "off";
   const list = entryList(store).filter(
@@ -473,8 +419,7 @@ export function useSettingsNavigation() {
       changed.length > 0 &&
       changed.every((entry) => entry.valid && !entry.pending && entry.save),
     saveAll: async () => {
-      // Sections save at the same time; sections sharing a stored record
-      // serialize their own writes. Every section finishes before this
+      // Sections save at the same time. Every section finishes before this
       // settles, so the result names both the saved and the failed ones.
       const toSave = list.filter(([, entry]) => entry.isDirty);
       const results = await Promise.allSettled(
@@ -497,8 +442,7 @@ export function useSettingsNavigation() {
       if (failed.length) throw new SaveAllError(saved, failed);
     },
     discardAll: () => {
-      for (const [, entry] of list) revertToBaseline(entry);
-      store.notifyAll();
+      for (const [id] of list) updateEntry(store, id, revertToBaseline);
     },
   };
 }

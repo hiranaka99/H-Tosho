@@ -7,7 +7,7 @@ import type {
   OkReply,
   QueuedJobReply,
 } from "../../../../server/src/contracts/replies";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import { type GetRequestOptions, request, requestGet, send } from "./core";
 
 export type {
   MatchSuggestion,
@@ -21,7 +21,7 @@ export type {
   MatchUpdateChange,
 } from "../../../../server/src/contracts/matchUpdates";
 
-export const homeMatches = (options?: RequestSignalOption) =>
+export const homeMatches = (options?: GetRequestOptions) =>
   requestGet<HomeMatches>("/home/matches", options);
 
 export const scanMatchable = () =>
@@ -30,27 +30,21 @@ export const scanMatchable = () =>
   });
 
 export const rejectMatchCandidate = (item: MatchSuggestion) =>
-  request<OkReply>(`/home/matches/${item.seriesId}/reject`, {
-    method: "POST",
-    body: JSON.stringify({
-      providerId: item.candidate.providerId,
-      providerSeriesId: item.candidate.providerSeriesId,
-    }),
+  send<OkReply>("POST", `/home/matches/${item.seriesId}/reject`, {
+    providerId: item.candidate.providerId,
+    providerSeriesId: item.candidate.providerSeriesId,
   });
 
 export const restoreMatchCandidate = (item: MatchSuggestion) =>
-  request<OkReply>(`/home/matches/${item.seriesId}/reject`, {
-    method: "DELETE",
-    body: JSON.stringify({
-      providerId: item.candidate.providerId,
-      providerSeriesId: item.candidate.providerSeriesId,
-    }),
+  send<OkReply>("DELETE", `/home/matches/${item.seriesId}/reject`, {
+    providerId: item.candidate.providerId,
+    providerSeriesId: item.candidate.providerSeriesId,
   });
 
-export const homeActivity = (options?: RequestSignalOption) =>
+export const homeActivity = (options?: GetRequestOptions) =>
   requestGet<HomeActivity[]>("/home/activity", options);
 
-export const homeUpdates = (options?: RequestSignalOption) =>
+export const homeUpdates = (options?: GetRequestOptions) =>
   requestGet<HomeUpdates>("/home/updates", options);
 
 export const refreshMatchedSeries = () =>
@@ -64,5 +58,5 @@ export const dismissMatchUpdate = (seriesId: number, dismissed: boolean) =>
   });
 
 /** How many Better Edition finds are waiting to be reviewed: the total of the waiting list. */
-export const betterEditionWaitingCount = (options?: RequestSignalOption) =>
+export const betterEditionWaitingCount = (options?: GetRequestOptions) =>
   requestGet<CountReply>("/doujin/better-editions/count", options);

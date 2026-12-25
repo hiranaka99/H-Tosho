@@ -6,8 +6,8 @@ import {
   type VolumeCoverReviewEntry,
 } from "../../../server/src/contracts/volumeCovers";
 import type { VolumeCover } from "../../../server/src/providers/types";
-import { volumeCovers } from "../lib/api/series";
-import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { volumeCoversQuery } from "../lib/libraryPrefetch";
+import { errorMessage } from "../lib/utils";
 import { Cover } from "./Cover";
 import { Badge, Button, Disclosure, Loading, Pager } from "./ui";
 
@@ -168,12 +168,9 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
   skipReason: string | null;
   onZoom: (src: string, alt: string) => void;
 }) {
-  const current = useQuery({
-    queryKey: queryKeys.volumeCovers(seriesId, providerId, providerSeriesId),
-    queryFn: ({ signal }) =>
-      volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
-    staleTime: QUERY_STALE_TIME.SHORT,
-  });
+  const current = useQuery(
+    volumeCoversQuery(seriesId, { providerId, providerSeriesId })
+  );
   const entries = React.useMemo(
     () => (current.data ? reviewVolumeCovers(proposed, current.data) : []),
     [proposed, current.data]
@@ -206,10 +203,7 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
       {current.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 text-sm text-muted">
-            Could not load Kavita’s volumes:{" "}
-            {current.error instanceof Error
-              ? current.error.message
-              : String(current.error)}
+            Could not load Kavita’s volumes: {errorMessage(current.error)}
           </p>
           <Button
             size="sm"

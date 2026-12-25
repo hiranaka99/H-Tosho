@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { RequestSignalOption } from "./api/core";
+import type { GetRequestOptions } from "./api/core";
 import { downloadsCompleted } from "./api/downloads";
 import { watchedGalleryFeed, watchedSearchSummaries } from "./api/following";
 import { homeMatches, homeUpdates } from "./api/home";
@@ -13,7 +13,7 @@ import {
   reviewSeries,
 } from "./api/libraries";
 import { getLibraryPathMappings, providers, settings } from "./api/settings";
-import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
+import { QUERY_STALE_TIME, queryKeys, HOME_FEED_LIMIT } from "./queryKeys";
 
 export {
   AUTH_SESSION_HINT_KEY,
@@ -37,7 +37,7 @@ export function createSingleFlight<T>(fn: () => Promise<T>): () => Promise<T> {
 
 interface RoutePrefetchEntry {
   readonly queryKey: readonly unknown[];
-  readonly load: (options: RequestSignalOption) => Promise<unknown>;
+  readonly load: (options: GetRequestOptions) => Promise<unknown>;
   readonly staleTime?: number;
   readonly landingOnly?: boolean;
   readonly gallery?: boolean;
@@ -105,7 +105,12 @@ const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [
     queryKey: queryKeys.watchedGalleryFeed("home"),
     load: (opts) =>
       watchedGalleryFeed(
-        { view: "inbox", offset: 0, limit: 4, includeWatches: false },
+        {
+          view: "inbox",
+          offset: 0,
+          limit: HOME_FEED_LIMIT,
+          includeWatches: false,
+        },
         opts
       ),
     landingOnly: true,

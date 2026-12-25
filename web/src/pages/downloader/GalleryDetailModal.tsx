@@ -29,7 +29,12 @@ import {
   useGalleryDownloadPhase,
   useGalleryDownloadTask,
 } from "../../lib/DownloadsContext";
-import { buildTagSearchFragment, cn, withUniqueKeys } from "../../lib/utils";
+import {
+  buildTagSearchFragment,
+  cn,
+  withUniqueKeys,
+  errorMessage,
+} from "../../lib/utils";
 import { Button, Loading, Disclosure, ProgressBar } from "../../components/ui";
 import { Dialog, DialogContent, DialogTitle } from "../../components/dialog";
 import {
@@ -536,11 +541,7 @@ function GalleryDetailModalView({
                   <p className="text-sm font-medium">
                     Could not load gallery details
                   </p>
-                  <DownloadFailure
-                    message={
-                      error instanceof Error ? error.message : String(error)
-                    }
-                  />
+                  <DownloadFailure message={errorMessage(error)} />
                   {!downloaded && !downloading && (
                     <p className="text-xs text-muted">
                       You can still download it: the download looks the gallery

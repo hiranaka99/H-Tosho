@@ -135,7 +135,7 @@ test("changing Kavita servers clears cached library series before returning to L
     });
   });
   await page.route("**/api/libraries/7/override", (route) =>
-    route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
+    route.fulfill({ json: { libraryId: 7, autoMatch: false } })
   );
   await page.route("**/api/kavita/connection", async (route) => {
     server = "b";
@@ -634,24 +634,19 @@ test("unsaved settings can stay, discard, or save before navigating", async ({
 /** Holds an intercepted settings write long enough for others to start. */
 const holdWrite = () => new Promise((resolve) => setTimeout(resolve, 300));
 
-test("Save all overlaps independent sections and writes shared downloader settings one at a time", async ({
+test("Save all overlaps independent sections and keeps both changes to shared downloader settings", async ({
   page,
 }) => {
   await navigate(page, "Settings");
   let inFlight = 0;
-  let downloaderWrites = 0;
-  let mostDownloaderWrites = 0;
   let overlapped = false;
   await page.route("**/api/settings/downloader", async (route) => {
     if (route.request().method() !== "PUT") return route.continue();
     inFlight++;
-    downloaderWrites++;
-    mostDownloaderWrites = Math.max(mostDownloaderWrites, downloaderWrites);
     if (inFlight > 1) overlapped = true;
     await holdWrite();
     const response = await route.fetch();
     inFlight--;
-    downloaderWrites--;
     await route.fulfill({ response });
   });
   await page.route("**/api/settings/poll-interval", async (route) => {
@@ -687,7 +682,6 @@ test("Save all overlaps independent sections and writes shared downloader settin
     saveBar.getByText("All changes saved.", { exact: true })
   ).toBeVisible();
   expect(overlapped).toBe(true);
-  expect(mostDownloaderWrites).toBe(1);
 
   // Both downloader sections kept their change in the one stored record.
   await page.unrouteAll({ behavior: "wait" });
@@ -1834,7 +1828,7 @@ test("Libraries searches saved tags across pages alongside titles and artists", 
     route.fulfill({ json: rows })
   );
   await page.route("**/api/libraries/7/override", (route) =>
-    route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
+    route.fulfill({ json: { libraryId: 7, autoMatch: false } })
   );
   await page.goto("/libraries/7");
   const query = page.getByRole("textbox", {

@@ -1,16 +1,17 @@
 import * as React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { RefreshCw } from "lucide-react";
 import { checkWatchedSearches } from "../../lib/api/following";
-import { jobs as fetchJobs, type Job } from "../../lib/api/jobs";
+import { type Job } from "../../lib/api/jobs";
 import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo } from "../../lib/utils";
-import { toast } from "../../lib/toast";
+import { notifyError } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import type { WatchedSearchSummary } from "../../../../server/src/contracts/following";
 import { readField } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
+import { useJobsSelector } from "../../lib/jobsQuery";
 
 export const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
   dateStyle: "short",
@@ -61,17 +62,9 @@ export function FollowingCheckStatus({
 }) {
   const qc = useQueryClient();
   const [checking, setChecking] = React.useState(false);
-  const jobsQuery = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: fetchJobs,
-    enabled: false,
-    // Polled by the Settle tracker, fast while a check runs, and the tracker
-    // refreshes the feed and watch list once the check settles: an interval
-    // or a refresh here would only repeat its work.
-    select: latestCheckTask,
-  });
+  const jobsQuery = useJobsSelector(latestCheckTask);
   const checkJob = jobsQuery.data ?? null;
-  const checkActive = checking || (checkJob !== null && isActive(checkJob));
+  const checkActive = checking || isActive(checkJob);
   async function checkNow() {
     if (checkActive) return;
     setChecking(true);
@@ -80,11 +73,7 @@ export function FollowingCheckStatus({
       // The Task list then shows the queued check, and the tracker polls it.
       await qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     } catch (e) {
-      toast({
-        tone: "danger",
-        title: "Could not queue check",
-        description: e instanceof Error ? e.message : String(e),
-      });
+      notifyError("Could not queue check")(e);
     } finally {
       setChecking(false);
     }

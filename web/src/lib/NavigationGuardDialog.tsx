@@ -8,6 +8,7 @@ import {
   DialogDescription,
 } from "../components/dialog";
 import type { useSettingsNavigation } from "./SettingsDrafts";
+import { errorMessage } from "./utils";
 
 /** Loaded on first blocked navigation so the dialog primitives stay out of the startup bundle. */
 export default function NavigationGuardDialog({
@@ -81,9 +82,7 @@ export default function NavigationGuardDialog({
                     await drafts.saveAll();
                     if (blocker.state === "blocked") blocker.proceed();
                   } catch (cause) {
-                    setError(
-                      cause instanceof Error ? cause.message : String(cause)
-                    );
+                    setError(errorMessage(cause));
                   } finally {
                     setSaving(false);
                   }

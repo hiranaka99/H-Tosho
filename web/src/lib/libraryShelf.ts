@@ -1,7 +1,5 @@
 import type { SeriesRow } from "./api/libraries";
-
-/** Fallback until the server reports its own threshold (`/series/low-confidence`). */
-export const DEFAULT_REVIEW_THRESHOLD = 0.8;
+import { REVIEW_THRESHOLD } from "../../../server/src/contracts/metadata";
 
 export const LIBRARY_SORTS = ["name", "date-added", "confidence"] as const;
 export type LibrarySort = (typeof LIBRARY_SORTS)[number];
@@ -10,23 +8,17 @@ export type LibraryBucket =
   "matched" | "review" | "unmatched" | "failed" | "other";
 export type LibraryStatusFilter = "all" | Exclude<LibraryBucket, "other">;
 
-export function needsReview(
-  row: SeriesRow,
-  threshold = DEFAULT_REVIEW_THRESHOLD
-): boolean {
+export function needsReview(row: SeriesRow): boolean {
   return (
     row.status === "matched" &&
     !row.confirmed &&
     typeof row.matchScore === "number" &&
-    row.matchScore < threshold
+    row.matchScore < REVIEW_THRESHOLD
   );
 }
 
-export function rowBucket(
-  row: SeriesRow,
-  threshold = DEFAULT_REVIEW_THRESHOLD
-): LibraryBucket {
-  if (needsReview(row, threshold)) return "review";
+export function rowBucket(row: SeriesRow): LibraryBucket {
+  if (needsReview(row)) return "review";
   if (
     row.status === "matched" ||
     row.status === "unmatched" ||
@@ -36,9 +28,7 @@ export function rowBucket(
   return "other";
 }
 
-/** Older sessions stored `low-score` for the review filter. */
 export function normalizeStatusFilter(value: unknown): LibraryStatusFilter {
-  if (value === "low-score") return "review";
   return value === "matched" ||
     value === "review" ||
     value === "unmatched" ||
@@ -81,14 +71,11 @@ export interface LibraryIndex {
 }
 
 /** Index once per library update; changing the sort order reuses the index. */
-export function indexLibraryRows(
-  rows: readonly SeriesRow[],
-  threshold = DEFAULT_REVIEW_THRESHOLD
-): LibraryIndex {
+export function indexLibraryRows(rows: readonly SeriesRow[]): LibraryIndex {
   const byId = new Map<number, LibraryEntry>();
   const counts = { matched: 0, review: 0, unmatched: 0, failed: 0 };
   const entries = rows.map((row, position) => {
-    const bucket = rowBucket(row, threshold);
+    const bucket = rowBucket(row);
     if (bucket !== "other") counts[bucket]++;
     const entry: LibraryEntry = {
       row,

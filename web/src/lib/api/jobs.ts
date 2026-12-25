@@ -12,25 +12,16 @@ import type {
   RemovedCountReply,
   RetryJobReply,
 } from "../../../../server/src/contracts/replies";
-import {
-  type GetRequestOptions,
-  type RequestSignalOption,
-  request,
-  requestGet,
-} from "./core";
+import { type GetRequestOptions, request, requestGet, send } from "./core";
 
 export type { Job, JobLog } from "../../../../server/src/contracts/replies";
 
 export const enqueue = <T extends JobType>(
   type: T,
   payload: JobPayloads[NoInfer<T>]
-) =>
-  request<IdReply>("/jobs", {
-    method: "POST",
-    body: JSON.stringify({ type, ...payload }),
-  });
+) => send<IdReply>("POST", "/jobs", { type, ...payload });
 
-export const jobs = (options?: RequestSignalOption) =>
+export const jobs = (options?: GetRequestOptions) =>
   requestGet<Job[]>("/jobs", options);
 
 /** A Task and its logs; with `afterLogId`, only the log lines newer than it. */

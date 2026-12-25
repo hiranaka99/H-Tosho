@@ -5,7 +5,7 @@ import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import {
   doujinProviderDescriptors,
-  galleryKey,
+  keyOf,
 } from "../contracts/doujinProviders/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { batches } from "../lib/collections.js";
@@ -13,6 +13,7 @@ import {
   getRecommendationFeedback,
   normalizeArtist,
   normalizeTag,
+  foldArtist,
 } from "./recommendationFeedback.js";
 import { findOwnedWorkKeys, ownedGalleryKeys } from "./galleryDuplicates.js";
 
@@ -37,8 +38,6 @@ export interface EligibilityContext {
   mutedArtists: Set<string>;
   mutedTags: Set<string>;
 }
-
-const keyOf = (row: GalleryKey) => `${row.source}:${row.galleryId}`;
 
 /**
  * Keys of the galleries in `table` that meet `condition`: all of them, or only
@@ -143,9 +142,6 @@ export function buildEligibilityContext(
   };
 }
 
-const normalize = (value: string) =>
-  value.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
-
 /**
  * Each Doujin Provider's last banned-tag recheck verdict per gallery (true:
  * kept), for one banned-tag list. Rolls always recheck and refresh these
@@ -188,7 +184,7 @@ async function recheckProviderItems(
   const verdicts = verdictsFor(provider, banned);
   const own: DoujinSearchResult[] = [];
   for (const item of items) {
-    const key = galleryKey(item.source, item.galleryId);
+    const key = keyOf(item);
     const verdict = options.reuseProviderVerdicts
       ? verdicts.get(key)
       : undefined;
@@ -196,13 +192,9 @@ async function recheckProviderItems(
     else if (!verdict) rejected.add(key);
   }
   if (!own.length) return;
-  const kept = new Set(
-    (await provider.filterRecommendations(own)).map((item) =>
-      galleryKey(item.source, item.galleryId)
-    )
-  );
+  const kept = new Set((await provider.filterRecommendations(own)).map(keyOf));
   for (const item of own) {
-    const key = galleryKey(item.source, item.galleryId);
+    const key = keyOf(item);
     // Re-adding moves a fresh verdict to the end, so trimming drops the oldest.
     verdicts.delete(key);
     verdicts.set(key, kept.has(key));
@@ -235,7 +227,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
     ctx.activeDownloads.has(key) ||
     ctx.unreviewedFollowing.has(key);
   const bannedEntries = settings.hitomiBannedTags.map((raw) => {
-    const entry = normalize(raw);
+    const entry = foldArtist(raw);
     const colon = entry.indexOf(":");
     return {
       entry,
@@ -248,7 +240,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
       !doujinProviderDescriptors[item.source]?.capabilities.recommend ||
       !item.galleryId ||
       !item.title ||
-      excluded(galleryKey(item.source, item.galleryId))
+      excluded(keyOf(item))
     )
       return false;
     if (item.artists.some((a) => mutedArtists.has(normalizeArtist(a))))
@@ -256,9 +248,9 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
     if (item.tags.some((t) => mutedTags.has(normalizeTag(t)))) return false;
     if (!bannedEntries.length) return true;
     const fields = new Set(
-      [...item.tags, ...item.artists, item.title].map(normalize)
+      [...item.tags, ...item.artists, item.title].map(foldArtist)
     );
-    const artists = new Set(item.artists.map(normalize));
+    const artists = new Set(item.artists.map(foldArtist));
     for (const { entry, namespace, value } of bannedEntries) {
       if (
         namespace === "artist"
@@ -275,7 +267,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
       ? await findOwnedWorkKeys(passesLocalPolicy)
       : new Set<string>();
   const allowed = passesLocalPolicy.filter(
-    (item) => !ownedWorks.has(galleryKey(item.source, item.galleryId))
+    (item) => !ownedWorks.has(keyOf(item))
   );
   if (allowed.length === 0 || settings.hitomiBannedTags.length === 0)
     return allowed;
@@ -293,9 +285,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
         rejected
       );
     }
-    return allowed.filter(
-      (item) => !rejected.has(galleryKey(item.source, item.galleryId))
-    );
+    return allowed.filter((item) => !rejected.has(keyOf(item)));
   } catch (error) {
     options.signal?.throwIfAborted();
     // A failed exclusion lookup is not permission to recommend excluded content.

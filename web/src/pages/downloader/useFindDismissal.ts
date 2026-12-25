@@ -12,8 +12,9 @@ import {
 } from "../../lib/api/betterEditions";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
-import { toast } from "../../lib/toast";
+import { toast, notifyError } from "../../lib/toast";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /** Where a find was listed: its page of a view and its position on that page. */
 interface Place {
@@ -32,9 +33,6 @@ interface Move {
 
 /** What a dismissal changes: both finds views and Home's count of waiting finds (not the search status). */
 const FIND_SCOPES = ["waiting", "dismissed", "count"] as const;
-
-const keyOf = (find: { source: string; galleryId: string }) =>
-  `${find.source}:${find.galleryId}`;
 
 /** What the waiting count gains when a find leaves (`-1`) or joins (`+1`) a view. */
 const waitingDelta = (view: BetterEditionFindView, joins: boolean) =>
@@ -202,13 +200,11 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
           if (latest.current.get(key) !== entry) return;
           move.revert();
           if (refocusAfter.current?.key === key) refocusAfter.current = null;
-          toast({
-            tone: "danger",
-            title: dismissed
+          notifyError(
+            dismissed
               ? "Could not dismiss the find"
-              : "Could not restore the find",
-            description: error instanceof Error ? error.message : String(error),
-          });
+              : "Could not restore the find"
+          )(error);
         }
       } finally {
         if (latest.current.get(key) === entry) {

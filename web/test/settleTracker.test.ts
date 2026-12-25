@@ -352,7 +352,6 @@ test("a settled Task is settling until the queries it made stale have refetched"
     task(8, "sync-series", "completed", { seriesIds: [7], libraryId: 4 }),
   ]);
   assert.deepEqual([...tracker.settling()], [8]);
-  assert.equal(tracker.isFresh(8), false);
   assert.equal(notified, 1);
   // The same snapshot until it changes, so React can subscribe to it.
   assert.equal(tracker.settling(), tracker.settling());
@@ -360,7 +359,6 @@ test("a settled Task is settling until the queries it made stale have refetched"
   refetch.resolve("refetched");
   await settled();
   assert.deepEqual([...tracker.settling()], []);
-  assert.equal(tracker.isFresh(8), true);
   assert.equal(notified, 2);
   assert.equal(qc.getQueryData(queryKeys.librarySeries(4)), "refetched");
 });

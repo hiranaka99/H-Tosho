@@ -1,13 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { startBetterEditionSearch } from "./api/betterEditions";
 import { queryKeys } from "./queryKeys";
-import { toast } from "./toast";
+import { notifyError } from "./toast";
 
 /**
  * Start a Better Edition Search for libraries or for one series. A second
  * search is refused while one is queued or running; the server's reason is
  * shown as it is. `onStarted` runs once the Task is queued. The mutation stays
- * pending until the Task list and the tab's search status show the search, so
+ * pending until the Task list shows the search, so
  * a caller can keep its button disabled until then. The finds and Home's count
  * are refreshed by the Settle tracker when the search settles.
  */
@@ -22,11 +22,7 @@ export function useStartBetterEditionSearch(onStarted?: () => void) {
     onError: (e) => {
       // A refusal means a search is active after all: show it.
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
-      toast({
-        tone: "danger",
-        title: "Could not start the Better Edition Search",
-        description: e instanceof Error ? e.message : String(e),
-      });
+      notifyError("Could not start the Better Edition Search")(e);
     },
   });
 }

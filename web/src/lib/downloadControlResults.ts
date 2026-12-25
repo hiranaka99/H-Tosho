@@ -8,10 +8,10 @@ import {
   downloadActions,
   downloadState,
   isWorking,
+  PROGRESS_FIELDS,
   type DownloadAction,
 } from "../../../server/src/contracts/downloads";
 import { readField } from "../../../server/src/contracts/guards";
-import { PROGRESS_FIELDS } from "./downloadEventBuffer";
 
 /** The single-download controls the Download Manager offers. */
 export type DownloadControl = DownloadAction | "prioritize";

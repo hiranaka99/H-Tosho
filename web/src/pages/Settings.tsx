@@ -108,12 +108,9 @@ const AppUpdatesCard = React.memo(
     }))
   )
 );
-import { cn, timeAgo } from "../lib/utils";
-import { toast } from "../lib/toast";
-import {
-  applyKavitaConnectionSave,
-  serverKey,
-} from "../lib/kavitaConnectionSave";
+import { cn, timeAgo, errorMessage } from "../lib/utils";
+import { toast, notifyError } from "../lib/toast";
+import { applyKavitaConnectionSave } from "../lib/kavitaConnectionSave";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
@@ -124,6 +121,7 @@ import {
   SaveAllError,
   useSettingsDraft,
   useSettingsNavigation,
+  joinLabels,
 } from "../lib/SettingsDrafts";
 import { SettingsTabs, useVisitedTabs } from "../components/SettingsTabs";
 import { onceVisible } from "../lib/onceVisible";
@@ -133,6 +131,9 @@ import {
   isTitleLanguage,
   type TitleLanguage,
 } from "../../../server/src/contracts/titleLanguage";
+import { distinctNames } from "../../../server/src/contracts/metadata";
+import { kavitaConnectionKey } from "../../../server/src/kavita/connectionKey";
+import { remoteRootKey } from "../../../server/src/contracts/remoteRoots";
 
 type Notif = SettingsType["notifications"];
 
@@ -234,21 +235,16 @@ function SectionHeader({
   );
 }
 
-type Draftish = {
-  status: "clean" | "dirty" | "pending" | "saved" | "error";
-  error: string;
-  valid: boolean;
-  dirty: boolean;
-  pending: boolean;
-  discard: () => void;
-};
 /** A section's save state plus a way to undo just that section. Saving lives in the page save bar. */
 function SectionStatus({
   draft,
   label,
   hideSaved = false,
 }: {
-  draft: Draftish;
+  draft: Pick<
+    ReturnType<typeof useSettingsDraft>,
+    "status" | "error" | "valid" | "dirty" | "pending" | "discard"
+  >;
   label: string;
   hideSaved?: boolean;
 }) {
@@ -269,6 +265,11 @@ function SectionStatus({
   );
 }
 
+const patchSettings = (qc: QueryClient, patch: Partial<SettingsType>) =>
+  qc.setQueryData<SettingsType>(["settings"], (current) =>
+    current ? { ...current, ...patch } : current
+  );
+
 /** Keep the instruction and validation message attached to their field. */
 function SettingsInput({
   id,
@@ -282,7 +283,7 @@ function SettingsInput({
   /** Leave out where something else labels the field or shares its column. */
   label?: React.ReactNode;
   wrapperClassName?: string;
-  error?: string;
+  error?: string | false;
   hint?: React.ReactNode;
 }) {
   const describedBy =
@@ -313,7 +314,7 @@ function SettingsInput({
       )}
     </>
   );
-  if (label === undefined) return field;
+  if (!label) return field;
   return (
     <div className={cn("flex flex-col gap-1", wrapperClassName)}>
       <Label htmlFor={id}>{label}</Label>
@@ -390,20 +391,9 @@ function numberError(
     : `Enter ${integer ? "a whole number" : "a number"} of ${min} or more.`;
 }
 
-function webhookLabel(url: string) {
-  if (!url) return "no webhook URL";
-  try {
-    const parsed = new URL(url);
-    const last = parsed.pathname.split("/").filter(Boolean).pop() ?? "";
-    return `${parsed.hostname}${last ? ` · …${last.slice(-6)}` : ""}`;
-  } catch {
-    return "invalid webhook URL";
-  }
-}
-
-function notifSummary(notif: Notif) {
-  return `Discord ${notif.discord.enabled ? "on" : "off"} · ${webhookLabel(notif.discord.webhookUrl)}`;
-}
+/** Shown when a save was refused because the saved values are newer. */
+const CHANGED_ELSEWHERE =
+  "Changed in another tab. Review your changes, then save again to replace the saved values.";
 
 function folderError(value: string) {
   return /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(value.trim()) && !value.includes("\0")
@@ -468,9 +458,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
     /** Sections a failed save left unsaved. */
     unsaved?: string[];
   } | null>(null);
-  const isMac =
-    typeof navigator !== "undefined" &&
-    /Mac|iPhone|iPad/i.test(navigator.platform);
+  const isMac = /Mac|iPhone|iPad/i.test(navigator.platform);
   // A new edit clears the last "Saved" message.
   const dirtyChanged = useDepsChanged([drafts.dirty]);
   if (dirtyChanged && drafts.dirty && result?.ok) setResult(null);
@@ -493,7 +481,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
     } catch (cause) {
       setResult({
         ok: false,
-        text: `${cause instanceof Error ? cause.message : String(cause)} Unsaved changes are kept so you can try again.`,
+        text: `${errorMessage(cause)} Unsaved changes are kept so you can try again.`,
         unsaved: cause instanceof SaveAllError ? cause.ids : undefined,
       });
     } finally {
@@ -517,13 +505,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   }, [save]);
   if (!drafts.dirty && !saving && !result) return null;
   const busy = saving || drafts.pending;
-  const labels = drafts.labels;
-  const summary =
-    labels.length === 1
-      ? labels[0]
-      : labels.length === 2
-        ? `${labels[0]} and ${labels[1]}`
-        : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+  const summary = joinLabels(drafts.labels);
   return (
     <div
       role="region"
@@ -693,9 +675,7 @@ const UsageDataCard = React.memo(function UsageDataCard({
 }) {
   const qc = useQueryClient();
   const setSaved = (value: boolean) =>
-    qc.setQueryData<SettingsType>(["settings"], (current) =>
-      current ? { ...current, sendUsageData: value } : current
-    );
+    patchSettings(qc, { sendUsageData: value });
   const toggle = useMutation({
     mutationFn: (next: boolean) => saveUsageData(next),
     onMutate: async (next) => {
@@ -712,11 +692,7 @@ const UsageDataCard = React.memo(function UsageDataCard({
       }),
     onError: (error, _next, context) => {
       if (context) setSaved(context.previous);
-      toast({
-        tone: "danger",
-        title: "Could not update anonymous usage data",
-        description: error instanceof Error ? error.message : String(error),
-      });
+      notifyError("Could not update anonymous usage data")(error);
     },
   });
   return (
@@ -827,8 +803,8 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
             }}
           >
             <SettingsInput
-              id="current-password"
               label="Current password"
+              id="current-password"
               type="password"
               autoComplete="current-password"
               required
@@ -837,14 +813,14 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
               onBlur={onBlur("currentPassword")}
               hint="Required to confirm any change to this account."
               error={
-                show("currentPassword") && !currentPassword
-                  ? "Enter your current password to confirm this change."
-                  : undefined
+                show("currentPassword") &&
+                !currentPassword &&
+                "Enter your current password to confirm this change."
               }
             />
             <SettingsInput
-              id="account-username"
               label="Username"
+              id="account-username"
               autoComplete="username"
               required
               maxLength={100}
@@ -852,15 +828,13 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
               onChange={setField("username")}
               onBlur={onBlur("username")}
               error={
-                show("username") && !username.trim()
-                  ? "Enter a username."
-                  : undefined
+                show("username") && !username.trim() && "Enter a username."
               }
             />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <SettingsInput
-                id="new-password"
                 label="New password"
+                id="new-password"
                 type="password"
                 autoComplete="new-password"
                 required
@@ -874,14 +848,14 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
                     : "At least 8 characters."
                 }
                 error={
-                  show("password") && passwordShort
-                    ? "Use at least 8 characters."
-                    : undefined
+                  show("password") &&
+                  passwordShort &&
+                  "Use at least 8 characters."
                 }
               />
               <SettingsInput
-                id="confirm-new-password"
                 label="Confirm new password"
+                id="confirm-new-password"
                 type="password"
                 autoComplete="new-password"
                 required
@@ -960,7 +934,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   // The server sends the saved key only to the address it was saved for.
   const savedKeyFits = (baseUrl: string) =>
     Boolean(kavita.data?.hasApiKey) &&
-    serverKey(baseUrl) === serverKey(savedBaseUrl ?? "");
+    kavitaConnectionKey(baseUrl) === kavitaConnectionKey(savedBaseUrl ?? "");
   const connection = useSettingsDraft({
     id: "connection",
     label: "Kavita connection",
@@ -1048,7 +1022,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
       setNotice({
         tone: "danger",
         title: "Could not run the connection test.",
-        cause: `${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
+        cause: `${sentence(errorMessage(error))} Try again.`,
       }),
   });
   const revertConnection = useMutation({
@@ -1066,7 +1040,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
       setNotice({
         tone: "danger",
         title: "Could not restore the previous connection.",
-        cause: `${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
+        cause: `${sentence(errorMessage(error))} Try again.`,
       }),
   });
   const state = !kavita.data
@@ -1083,7 +1057,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     ? {
         tone: "danger",
         title: "Could not check the saved connection.",
-        cause: `${sentence(kavita.error instanceof Error ? kavita.error.message : String(kavita.error))} Reload the page to try again.`,
+        cause: `${sentence(errorMessage(kavita.error))} Reload the page to try again.`,
       }
     : kavita.data?.configured && kavita.data.error
       ? {
@@ -1152,8 +1126,8 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <SettingsInput
-            id="kavita-base-url"
             label="Server address"
+            id="kavita-base-url"
             type="url"
             autoComplete="url"
             spellCheck={false}
@@ -1163,9 +1137,8 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
             onBlur={connTouched.onBlur("baseUrl")}
             placeholder="e.g. http://kavita:5000"
             error={
-              connTouched.touched.baseUrl || revealed
-                ? httpUrlError(conn.baseUrl) || undefined
-                : undefined
+              (connTouched.touched.baseUrl || revealed) &&
+              httpUrlError(conn.baseUrl)
             }
             hint="The address without /api. In Docker, use an address reachable from H-Tosho's container."
           />
@@ -1183,9 +1156,8 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
               error={
                 (connTouched.touched.apiKey || revealed) &&
                 !conn.apiKey.trim() &&
-                !usesSavedKey
-                  ? "Enter an Auth Key for a Kavita admin account."
-                  : undefined
+                !usesSavedKey &&
+                "Enter an Auth Key for a Kavita admin account."
               }
               hint={keyHint}
             />
@@ -1251,13 +1223,6 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   );
 });
 
-const rootKey = (value: string) => {
-  const root = value.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^[a-z]:\//i.test(root) || root.startsWith("//")
-    ? root.toLowerCase()
-    : root;
-};
-
 /** Kavita reports its own mount paths; local folders are where H-Tosho can actually edit CBZs. */
 const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
   const { data: connected = false } = useQuery({
@@ -1291,9 +1256,6 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
     save: async (value) => {
       const { libraryPathMappings } = await saveLibraryPathMappings(value);
       qc.setQueryData(["library-path-mappings"], { libraryPathMappings });
-      qc.setQueryData<DownloaderSettings>(["downloader-settings"], (current) =>
-        current ? { ...current, libraryPathMappings } : current
-      );
       void qc.invalidateQueries({ queryKey: queryKeys.cbzRoots() });
       void qc.invalidateQueries({ queryKey: queryKeys.cbzSeriesFiles() });
       return libraryPathMappings;
@@ -1308,15 +1270,17 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
       remote,
     }))
   );
-  const known = new Set(libraryPaths.map(({ remote }) => rootKey(remote)));
+  const known = new Set(
+    libraryPaths.map(({ remote }) => remoteRootKey(remote))
+  );
   const other = (draft ?? [])
     .map((mapping, index) => ({ mapping, index }))
-    .filter(({ mapping }) => !known.has(rootKey(mapping.kavitaPath)));
+    .filter(({ mapping }) => !known.has(remoteRootKey(mapping.kavitaPath)));
   const setPath = (remote: string, local: string) => {
     setDraft((current) => {
       const next = [...(current ?? [])];
       const index = next.findIndex(
-        (mapping) => rootKey(mapping.kavitaPath) === rootKey(remote)
+        (mapping) => remoteRootKey(mapping.kavitaPath) === remoteRootKey(remote)
       );
       if (index < 0 && local)
         next.push({ kavitaPath: remote, localPath: local });
@@ -1340,11 +1304,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
         {mappings.isError ? (
           <ErrorState
             title="Could not load library folders"
-            description={
-              mappings.error instanceof Error
-                ? mappings.error.message
-                : String(mappings.error)
-            }
+            description={errorMessage(mappings.error)}
             onRetry={() => void mappings.refetch()}
           />
         ) : !mappings.data ? (
@@ -1367,11 +1327,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
               <div className="flex flex-wrap items-center gap-2">
                 <p role="alert" className="break-words text-sm text-danger">
                   Could not load Kavita libraries.{" "}
-                  {sentence(
-                    libs.error instanceof Error
-                      ? libs.error.message
-                      : String(libs.error)
-                  )}
+                  {sentence(errorMessage(libs.error))}
                 </p>
                 <Button
                   size="sm"
@@ -1385,7 +1341,8 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
             {libraryPaths.map(({ id, name, remote }) => {
               const localPath =
                 draft.find(
-                  (mapping) => rootKey(mapping.kavitaPath) === rootKey(remote)
+                  (mapping) =>
+                    remoteRootKey(mapping.kavitaPath) === remoteRootKey(remote)
                 )?.localPath ?? "";
               return (
                 <SettingsInput
@@ -1404,9 +1361,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
                   value={localPath}
                   onChange={(e) => setPath(remote, e.target.value)}
                   placeholder="Same as Kavita's path"
-                  error={
-                    localPath ? folderError(localPath) || undefined : undefined
-                  }
+                  error={localPath && folderError(localPath)}
                 />
               );
             })}
@@ -1416,9 +1371,9 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
                 className="grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"
               >
                 <SettingsInput
-                  id={`extra-kavita-path-${index}`}
                   label="Kavita folder"
                   wrapperClassName="min-w-0"
+                  id={`extra-kavita-path-${index}`}
                   value={mapping.kavitaPath}
                   onChange={(e) =>
                     setDraft(
@@ -1429,15 +1384,14 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
                   }
                   placeholder="e.g. /media/Manga"
                   error={
-                    mapping.kavitaPath || revealed
-                      ? folderError(mapping.kavitaPath) || undefined
-                      : undefined
+                    (mapping.kavitaPath || revealed) &&
+                    folderError(mapping.kavitaPath)
                   }
                 />
                 <SettingsInput
-                  id={`extra-local-path-${index}`}
                   label="H-Tosho folder"
                   wrapperClassName="min-w-0"
+                  id={`extra-local-path-${index}`}
                   value={mapping.localPath}
                   onChange={(e) =>
                     setDraft(
@@ -1448,9 +1402,8 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
                   }
                   placeholder="e.g. /mnt/manga"
                   error={
-                    mapping.localPath || revealed
-                      ? folderError(mapping.localPath) || undefined
-                      : undefined
+                    (mapping.localPath || revealed) &&
+                    folderError(mapping.localPath)
                   }
                 />
                 <Button
@@ -1500,11 +1453,7 @@ const AutoScanCard = React.memo(function AutoScanCard({
     valid: (value) => !numberError(value, 0, 60, true),
     save: async (value) => {
       await saveMatchRefreshInterval(Number(value));
-      qc.setQueryData<SettingsType>(["settings"], (current) =>
-        current
-          ? { ...current, matchRefreshIntervalDays: Number(value) }
-          : current
-      );
+      patchSettings(qc, { matchRefreshIntervalDays: Number(value) });
       return String(Number(value));
     },
   });
@@ -1521,12 +1470,7 @@ const AutoScanCard = React.memo(function AutoScanCard({
           "Changes to each series’ matched source appear on Home for review. Nothing is applied automatically.",
       });
     },
-    onError: (error) =>
-      toast({
-        tone: "danger",
-        title: "Could not check for provider updates",
-        description: error instanceof Error ? error.message : String(error),
-      }),
+    onError: notifyError("Could not check for provider updates"),
   });
   const polling = useSettingsDraft({
     id: "poll",
@@ -1536,9 +1480,7 @@ const AutoScanCard = React.memo(function AutoScanCard({
     valid: (value) => !numberError(value, 0, 576),
     save: async (value) => {
       await savePollInterval(Number(value));
-      qc.setQueryData<SettingsType>(["settings"], (current) =>
-        current ? { ...current, pollIntervalHours: Number(value) } : current
-      );
+      patchSettings(qc, { pollIntervalHours: Number(value) });
       return String(Number(value));
     },
   });
@@ -1566,11 +1508,7 @@ const AutoScanCard = React.memo(function AutoScanCard({
           onChange={(e) => polling.setValue(e.target.value)}
           className="w-full sm:w-28"
           hint="Checks Kavita for newly added series. Up to 576 hours (24 days); 0 turns automatic scans off."
-          error={
-            polling.dirty
-              ? numberError(polling.value, 0, 576) || undefined
-              : undefined
-          }
+          error={polling.dirty && numberError(polling.value, 0, 576)}
         />
         <Label htmlFor="match-refresh-interval" className="mt-4">
           Days between provider update checks
@@ -1586,11 +1524,7 @@ const AutoScanCard = React.memo(function AutoScanCard({
           onChange={(e) => refresh.setValue(e.target.value)}
           className="w-full sm:w-28"
           hint="Re-reads each matched series from the exact source it is matched to and lists changes on Home for review. A different or better match is never suggested here. Up to 60 days; 0 turns these checks off."
-          error={
-            refresh.dirty
-              ? numberError(refresh.value, 0, 60, true) || undefined
-              : undefined
-          }
+          error={refresh.dirty && numberError(refresh.value, 0, 60, true)}
         />
         <Button
           type="button"
@@ -1622,9 +1556,7 @@ const TitleLanguageCard = React.memo(function TitleLanguageCard({
     source: saved,
     save: async (value) => {
       await saveTitleLanguage(value);
-      qc.setQueryData<SettingsType>(["settings"], (current) =>
-        current ? { ...current, titleLanguage: value } : current
-      );
+      patchSettings(qc, { titleLanguage: value });
       // Both show the default title for the language that was saved before.
       void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
@@ -1683,9 +1615,7 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
     source: savedOrder,
     save: async (value) => {
       await savePriorities(value);
-      qc.setQueryData<SettingsType>(["settings"], (current) =>
-        current ? { ...current, priorities: value } : current
-      );
+      patchSettings(qc, { priorities: value });
     },
   });
   const order = priorities.value;
@@ -1737,7 +1667,7 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
       toast({
         tone: "danger",
         title: `Could not update ${v.name}`,
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
       });
     },
     onSettled: (_res, _error, v) => setToggling(v.id, false),
@@ -1755,11 +1685,7 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         {providers.isError ? (
           <ErrorState
             title="Could not load metadata providers"
-            description={
-              providers.error instanceof Error
-                ? providers.error.message
-                : String(providers.error)
-            }
+            description={errorMessage(providers.error)}
             onRetry={() => void providers.refetch()}
           />
         ) : providers.isPending ? (
@@ -1903,7 +1829,7 @@ function ProviderRow({
     onError: (error) =>
       setTestMsg({
         ok: false,
-        error: `Could not run the test. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
+        error: `Could not run the test. ${sentence(errorMessage(error))} Try again.`,
       }),
   });
   // A test result describes the credentials and switch it ran with, so
@@ -1958,31 +1884,6 @@ function ProviderRow({
   );
   // Indent detail content to the provider name: grip + number + colour dot on wide screens.
   const indent = "pl-[2.875rem] sm:pl-[5.125rem]";
-  const status = credentials.status !== "clean" && (
-    <span
-      className={cn(
-        "text-xs font-normal",
-        credentials.status === "error" ||
-          (credentials.dirty && !credentials.valid)
-          ? "text-danger"
-          : credentials.status === "saved"
-            ? "text-success"
-            : "text-muted"
-      )}
-    >
-      ·{" "}
-      {credentials.status === "pending"
-        ? "Saving…"
-        : credentials.status === "error"
-          ? "Not saved"
-          : credentials.status === "saved"
-            ? "Saved"
-            : credentials.valid
-              ? "Unsaved"
-              : "Fix highlighted fields"}
-    </span>
-  );
-
   return (
     <li
       className="flex min-w-0 flex-col py-2"
@@ -2018,6 +1919,10 @@ function ProviderRow({
                 : "Needs credentials"}
             </Badge>
           )}
+          <SectionStatus
+            draft={credentials}
+            label={`${provider.name} credential`}
+          />
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!hasFields && <span className="mr-1">{testButton}</span>}
@@ -2057,11 +1962,7 @@ function ProviderRow({
         <Disclosure
           open={open}
           onToggle={(event) => setOpen(event.currentTarget.open)}
-          label={
-            <span className="flex flex-wrap items-center gap-x-1.5">
-              Credentials{status}
-            </span>
-          }
+          label="Credentials"
           summaryClassName={cn("px-0 py-1", indent)}
         >
           <div className={cn("flex flex-col gap-3 pb-2 pt-1", indent)}>
@@ -2069,8 +1970,8 @@ function ProviderRow({
               {provider.credentialFields.map((cf) => (
                 <SettingsInput
                   key={cf.key}
-                  id={`provider-${provider.id}-${cf.key}`}
                   label={cf.label}
+                  id={`provider-${provider.id}-${cf.key}`}
                   type="password"
                   autoComplete="off"
                   disabled={test.isPending || credentials.pending}
@@ -2086,9 +1987,8 @@ function ProviderRow({
                   error={
                     (touched[cf.key] || revealed || credentials.dirty) &&
                     provider.requiresCredentials &&
-                    !creds[cf.key]?.trim()
-                      ? `Enter the ${cf.label}.`
-                      : undefined
+                    !creds[cf.key]?.trim() &&
+                    `Enter the ${cf.label}.`
                   }
                 />
               ))}
@@ -2107,16 +2007,6 @@ function ProviderRow({
                 >
                   {testBlocked}
                 </p>
-              )}
-              {credentials.dirty && !credentials.pending && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={credentials.discard}
-                  aria-label={`Revert ${provider.name} credential changes`}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" /> Revert
-                </Button>
               )}
             </div>
             {result}
@@ -2146,19 +2036,8 @@ function BannedTagsEditor({
   setDraft: (value: string) => void;
 }) {
   const addTag = () => {
-    const parts = draft
-      .split(",")
-      .map((s) => s.trim().replace(/^"+|"+$/g, ""))
-      .filter(Boolean);
-    if (!parts.length) return;
-    const next = [...value];
-    for (const part of parts)
-      if (
-        !next.some(
-          (existingTag) => existingTag.toLowerCase() === part.toLowerCase()
-        )
-      )
-        next.push(part);
+    const next = appendTags(value, draft);
+    if (next.length === value.length && !/[^,\s"]/.test(draft)) return;
     onChange(next);
     setDraft("");
   };
@@ -2222,54 +2101,90 @@ function BannedTagsEditor({
   );
 }
 
-/** The last downloader record write queued for each query client. */
-const downloaderWrites = new WeakMap<QueryClient, Promise<unknown>>();
-
 /**
- * Downloader fields and the nHentai key share one stored record that each
- * save replaces whole. Saves run one at a time, each starting from the record
- * the previous one saved, so sections saved together keep both changes.
+ * Saves these downloader fields; the server keeps the rest. Only they are
+ * written to the cache, since another card's reply may already have landed.
  */
-function saveDownloaderRecord(
+async function saveDownloaderFields(
   qc: QueryClient,
   patch: Partial<DownloaderSettings>
 ) {
-  const previous = downloaderWrites.get(qc) ?? Promise.resolve();
-  const write = previous
-    .catch(() => undefined)
-    .then(() => writeDownloaderRecord(qc, patch));
-  downloaderWrites.set(qc, write);
-  return write;
+  const { settings } = await saveDownloaderSettings(patch);
+  const saved = Object.fromEntries(
+    Object.entries(settings).filter(([field]) => field in patch)
+  );
+  qc.setQueryData<DownloaderSettings>(
+    ["downloader-settings"],
+    (current) => current && { ...current, ...saved }
+  );
+  return settings;
 }
 
-function writeDownloaderRecord(
-  qc: QueryClient,
-  patch: Partial<DownloaderSettings>
-) {
-  const current = qc.getQueryData<DownloaderSettings>(["downloader-settings"]);
-  if (!current)
-    throw new Error(
-      "Downloader settings have not loaded. Reload the page and try again."
-    );
-  return saveDownloaderSettings({ ...current, ...patch }).then((result) => {
-    qc.setQueryData<DownloaderSettings>(["downloader-settings"], (cached) => ({
-      ...result.settings,
-      libraryPathMappings:
-        cached?.libraryPathMappings ?? result.settings.libraryPathMappings,
-    }));
-    return result.settings;
-  });
-}
-
-const appendTags = (tags: string[], input: string) => [
-  ...new Set([
+/** Adds comma-separated input to a tag list, skipping tags it already has. */
+const appendTags = (tags: string[], input: string) =>
+  distinctNames([
     ...tags,
-    ...input
-      .split(",")
-      .map((tag) => tag.trim().replace(/^"+|"+$/g, ""))
-      .filter(Boolean),
-  ]),
-];
+    ...input.split(",").map((tag) => tag.trim().replace(/^"+|"+$/g, "")),
+  ]);
+
+const BANNED_TAG_SOURCES = [
+  {
+    key: "nhentaiBannedTags",
+    inputKey: "nhentaiTagInput",
+    id: "nhentai-banned-tags",
+    label: "nHentai banned tags",
+    hint: "Galleries with any of these tags never appear in nHentai searches. Separate tags with commas.",
+  },
+  {
+    key: "hitomiBannedTags",
+    inputKey: "hitomiTagInput",
+    id: "hitomi-banned-tags",
+    label: "Hitomi banned tags",
+    hint: "Galleries with any of these tags never appear in Hitomi searches or recommendations. A plain name matches anywhere; a namespace prefix such as artist:foo limits the ban to that namespace. Separate tags with commas.",
+  },
+  {
+    key: "ehentaiBannedTags",
+    inputKey: "ehentaiTagInput",
+    id: "ehentai-banned-tags",
+    label: "E-Hentai / ExHentai banned tags",
+    hint: "Galleries with any of these tags never appear in E-Hentai or ExHentai searches and downloads. Separate tags with commas.",
+  },
+] as const;
+
+const PERFORMANCE_FIELDS = [
+  {
+    key: "maxConcurrentDownloads",
+    id: "download-concurrency",
+    label: "Downloads at once",
+    hint: "Galleries downloading at the same time, 1–10.",
+    min: 1,
+    max: 10,
+    integer: true,
+  },
+  {
+    key: "maxImageConcurrency",
+    id: "image-concurrency",
+    label: "Images per gallery at once",
+    hint: "Images fetched in parallel for one gallery, 1–20.",
+    min: 1,
+    max: 20,
+    integer: true,
+  },
+  {
+    key: "requestDelayMs",
+    id: "request-delay",
+    label: "Delay between requests (ms)",
+    hint: "0–60,000. Higher is gentler on the source sites.",
+    min: 0,
+    max: 60000,
+    integer: false,
+  },
+] as const;
+
+const performanceError = (
+  draft: DownloadDraft,
+  { key, min, max, integer }: (typeof PERFORMANCE_FIELDS)[number]
+) => numberError(draft[key], min, max, integer);
 
 type SavedDownloaderSettings = Omit<
   DownloaderSettings,
@@ -2288,6 +2203,7 @@ type DownloadDraft = Omit<
 };
 
 const toDraft = (settings: DownloaderSettings): DownloadDraft => {
+  // Another card saves the mappings; sending them here would undo its save.
   const {
     libraryPathMappings: _mappings,
     nhentaiApiKey: _key,
@@ -2324,30 +2240,25 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
         value &&
         (!value.downloadDirectory.trim() ||
           !folderError(value.downloadDirectory)) &&
-        !numberError(value.maxConcurrentDownloads, 1, 10, true) &&
-        !numberError(value.maxImageConcurrency, 1, 20, true) &&
-        !numberError(value.requestDelayMs, 0, 60000)
+        !PERFORMANCE_FIELDS.some((field) => performanceError(value, field))
       ),
     save: async (value) => {
       if (!value) throw new Error("Downloader settings have not loaded.");
       const { nhentaiTagInput, hitomiTagInput, ehentaiTagInput, ...settings } =
         value;
-      const saved = await saveDownloaderRecord(qc, {
+      const saved = await saveDownloaderFields(qc, {
         ...settings,
         downloadDirectory: settings.downloadDirectory.trim(),
         maxConcurrentDownloads: Number(settings.maxConcurrentDownloads),
         maxImageConcurrency: Number(settings.maxImageConcurrency),
         requestDelayMs: Number(settings.requestDelayMs),
         nhentaiBannedTags: appendTags(
-          settings.nhentaiBannedTags ?? [],
+          settings.nhentaiBannedTags,
           nhentaiTagInput
         ),
-        hitomiBannedTags: appendTags(
-          settings.hitomiBannedTags ?? [],
-          hitomiTagInput
-        ),
+        hitomiBannedTags: appendTags(settings.hitomiBannedTags, hitomiTagInput),
         ehentaiBannedTags: appendTags(
-          settings.ehentaiBannedTags ?? [],
+          settings.ehentaiBannedTags,
           ehentaiTagInput
         ),
       });
@@ -2356,6 +2267,13 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
   });
   const dlSettings = downloader.value;
   const setDlSettings = downloader.setValue;
+  const setField = <Key extends keyof DownloadDraft>(
+    key: Key,
+    next: DownloadDraft[Key]
+  ) =>
+    setDlSettings((current) =>
+      current ? { ...current, [key]: next } : current
+    );
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [exclusionsOpen, setExclusionsOpen] = React.useState(false);
   // A field shows its error once the user changed it, left it, or tried to save.
@@ -2363,25 +2281,9 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     Boolean(source && dlSettings && dlSettings[key] !== source[key]);
   const showError = (key: keyof DownloadDraft) =>
     touched[key] || revealed || changed(key);
-  const performanceErrors = dlSettings
-    ? {
-        maxConcurrentDownloads: numberError(
-          dlSettings.maxConcurrentDownloads,
-          1,
-          10,
-          true
-        ),
-        maxImageConcurrency: numberError(
-          dlSettings.maxImageConcurrency,
-          1,
-          20,
-          true
-        ),
-        requestDelayMs: numberError(dlSettings.requestDelayMs, 0, 60000),
-      }
-    : null;
   const advancedInvalid = Boolean(
-    performanceErrors && Object.values(performanceErrors).some(Boolean)
+    dlSettings &&
+    PERFORMANCE_FIELDS.some((field) => performanceError(dlSettings, field))
   );
   // Invalid advanced fields open the section once, then it can be closed again.
   const advancedCheckChanged = useDepsChanged([
@@ -2402,14 +2304,12 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
       <Card>
         <ErrorState
           title="Could not load download settings"
-          description={
-            dl.error instanceof Error ? dl.error.message : String(dl.error)
-          }
+          description={errorMessage(dl.error)}
           onRetry={() => void dl.refetch()}
         />
       </Card>
     );
-  if (!dlSettings || !performanceErrors)
+  if (!dlSettings)
     return (
       <Card>
         <SectionHeader
@@ -2427,9 +2327,9 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     ? ""
     : folderError(dlSettings.downloadDirectory);
   const tagCount =
-    (dlSettings.nhentaiBannedTags ?? []).length +
-    (dlSettings.hitomiBannedTags ?? []).length +
-    (dlSettings.ehentaiBannedTags ?? []).length;
+    dlSettings.nhentaiBannedTags.length +
+    dlSettings.hitomiBannedTags.length +
+    dlSettings.ehentaiBannedTags.length;
   const perf = `${dlSettings.maxConcurrentDownloads || "–"} at once · ${dlSettings.maxImageConcurrency || "–"} images per gallery · ${dlSettings.requestDelayMs === "" ? "–" : dlSettings.requestDelayMs} ms between requests`;
 
   return (
@@ -2447,19 +2347,10 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
             id="download-directory"
             spellCheck={false}
             value={dlSettings.downloadDirectory}
-            onChange={(e) =>
-              setDlSettings({
-                ...dlSettings,
-                downloadDirectory: e.target.value,
-              })
-            }
+            onChange={(e) => setField("downloadDirectory", e.target.value)}
             onBlur={onBlur("downloadDirectory")}
             placeholder="e.g. /downloads"
-            error={
-              showError("downloadDirectory") && folderProblem
-                ? folderProblem
-                : undefined
-            }
+            error={showError("downloadDirectory") && folderProblem}
             hint="Absolute path as seen by H-Tosho, including inside Docker. Choose a Kavita library folder to have new downloads picked up automatically."
           />
           {folderMissing && (
@@ -2478,10 +2369,7 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
             id="download-format"
             value={dlSettings.format}
             onChange={(e) =>
-              setDlSettings({
-                ...dlSettings,
-                format: e.target.value === "folder" ? "folder" : "cbz",
-              })
+              setField("format", e.target.value === "folder" ? "folder" : "cbz")
             }
           >
             <option value="cbz">CBZ archive (recommended)</option>
@@ -2511,57 +2399,16 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
           summaryClassName="px-0 text-foreground"
         >
           <div className="flex flex-col gap-4 pt-3">
-            <BannedTagsEditor
-              id="nhentai-banned-tags"
-              label="nHentai banned tags"
-              hint="Galleries with any of these tags never appear in nHentai searches. Separate tags with commas."
-              value={dlSettings.nhentaiBannedTags ?? []}
-              onChange={(tags) =>
-                setDlSettings((current) =>
-                  current ? { ...current, nhentaiBannedTags: tags } : current
-                )
-              }
-              draft={dlSettings.nhentaiTagInput}
-              setDraft={(nhentaiTagInput) =>
-                setDlSettings((current) =>
-                  current ? { ...current, nhentaiTagInput } : current
-                )
-              }
-            />
-            <BannedTagsEditor
-              id="hitomi-banned-tags"
-              label="Hitomi banned tags"
-              hint="Galleries with any of these tags never appear in Hitomi searches or recommendations. A plain name matches anywhere; a namespace prefix such as artist:foo limits the ban to that namespace. Separate tags with commas."
-              value={dlSettings.hitomiBannedTags ?? []}
-              onChange={(tags) =>
-                setDlSettings((current) =>
-                  current ? { ...current, hitomiBannedTags: tags } : current
-                )
-              }
-              draft={dlSettings.hitomiTagInput}
-              setDraft={(hitomiTagInput) =>
-                setDlSettings((current) =>
-                  current ? { ...current, hitomiTagInput } : current
-                )
-              }
-            />
-            <BannedTagsEditor
-              id="ehentai-banned-tags"
-              label="E-Hentai / ExHentai banned tags"
-              hint="Galleries with any of these tags never appear in E-Hentai or ExHentai searches and downloads. Separate tags with commas."
-              value={dlSettings.ehentaiBannedTags ?? []}
-              onChange={(tags) =>
-                setDlSettings((current) =>
-                  current ? { ...current, ehentaiBannedTags: tags } : current
-                )
-              }
-              draft={dlSettings.ehentaiTagInput}
-              setDraft={(ehentaiTagInput) =>
-                setDlSettings((current) =>
-                  current ? { ...current, ehentaiTagInput } : current
-                )
-              }
-            />
+            {BANNED_TAG_SOURCES.map(({ key, inputKey, ...field }) => (
+              <BannedTagsEditor
+                key={key}
+                {...field}
+                value={dlSettings[key]}
+                onChange={(tags) => setField(key, tags)}
+                draft={dlSettings[inputKey]}
+                setDraft={(input) => setField(inputKey, input)}
+              />
+            ))}
           </div>
         </Disclosure>
         <Disclosure
@@ -2584,76 +2431,30 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
           summaryClassName="px-0 text-foreground"
         >
           <div className="grid grid-cols-1 gap-3 pt-3 sm:grid-cols-3">
-            <SettingsInput
-              id="download-concurrency"
-              label="Downloads at once"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={10}
-              value={dlSettings.maxConcurrentDownloads}
-              onChange={(e) =>
-                setDlSettings({
-                  ...dlSettings,
-                  maxConcurrentDownloads:
-                    e.target.value === "" ? "" : Number(e.target.value),
-                })
-              }
-              onBlur={onBlur("maxConcurrentDownloads")}
-              hint="Galleries downloading at the same time, 1–10."
-              error={
-                showError("maxConcurrentDownloads")
-                  ? performanceErrors.maxConcurrentDownloads || undefined
-                  : undefined
-              }
-            />
-            <SettingsInput
-              id="image-concurrency"
-              label="Images per gallery at once"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={20}
-              value={dlSettings.maxImageConcurrency}
-              onChange={(e) =>
-                setDlSettings({
-                  ...dlSettings,
-                  maxImageConcurrency:
-                    e.target.value === "" ? "" : Number(e.target.value),
-                })
-              }
-              onBlur={onBlur("maxImageConcurrency")}
-              hint="Images fetched in parallel for one gallery, 1–20."
-              error={
-                showError("maxImageConcurrency")
-                  ? performanceErrors.maxImageConcurrency || undefined
-                  : undefined
-              }
-            />
-            <SettingsInput
-              id="request-delay"
-              label="Delay between requests (ms)"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={60000}
-              step="any"
-              value={dlSettings.requestDelayMs}
-              onChange={(e) =>
-                setDlSettings({
-                  ...dlSettings,
-                  requestDelayMs:
-                    e.target.value === "" ? "" : Number(e.target.value),
-                })
-              }
-              onBlur={onBlur("requestDelayMs")}
-              hint="0–60,000. Higher is gentler on the source sites."
-              error={
-                showError("requestDelayMs")
-                  ? performanceErrors.requestDelayMs || undefined
-                  : undefined
-              }
-            />
+            {PERFORMANCE_FIELDS.map((field) => (
+              <SettingsInput
+                key={field.key}
+                label={field.label}
+                id={field.id}
+                type="number"
+                inputMode="numeric"
+                min={field.min}
+                max={field.max}
+                step={field.integer ? undefined : "any"}
+                value={dlSettings[field.key]}
+                onChange={(e) =>
+                  setField(
+                    field.key,
+                    e.target.value === "" ? "" : Number(e.target.value)
+                  )
+                }
+                onBlur={onBlur(field.key)}
+                hint={field.hint}
+                error={
+                  showError(field.key) && performanceError(dlSettings, field)
+                }
+              />
+            ))}
           </div>
         </Disclosure>
       </CardContent>
@@ -2674,7 +2475,7 @@ const NhentaiCard = React.memo(function NhentaiCard() {
     initial: "",
     source: dl.data?.nhentaiApiKey,
     save: async (value) =>
-      (await saveDownloaderRecord(qc, { nhentaiApiKey: value.trim() }))
+      (await saveDownloaderFields(qc, { nhentaiApiKey: value.trim() }))
         .nhentaiApiKey,
   });
   return (
@@ -2686,9 +2487,7 @@ const NhentaiCard = React.memo(function NhentaiCard() {
         {dl.isError ? (
           <ErrorState
             title="Could not load the nHentai settings"
-            description={
-              dl.error instanceof Error ? dl.error.message : String(dl.error)
-            }
+            description={errorMessage(dl.error)}
             onRetry={() => void dl.refetch()}
           />
         ) : (
@@ -2711,77 +2510,66 @@ const NhentaiCard = React.memo(function NhentaiCard() {
   );
 });
 
+/** Cookies are write-only, so a draft starts without them. */
+const blankDraft = (site: EhentaiSite, revision: number): EhDraft => ({
+  site,
+  memberId: "",
+  passHash: "",
+  igneous: "",
+  revision,
+});
+
+/** The session a draft's cookies describe; undefined while both are blank. */
+function sessionOf(draft: EhDraft): EhentaiSessionInput | undefined {
+  const member = draft.memberId.trim();
+  const hash = draft.passHash.trim();
+  const igneous = draft.igneous.trim();
+  if (!member && !hash) return undefined;
+  return {
+    ipb_member_id: member,
+    ipb_pass_hash: hash,
+    ...(igneous ? { igneous } : {}),
+  };
+}
+
+const hasPartialCookies = (draft: EhDraft) =>
+  !draft.memberId.trim() !== !draft.passHash.trim();
+
 const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
   const qc = useQueryClient();
   const account = useEhentaiAccount();
   const view = account.data;
   const revealed = useRevealed("ehentai-account");
-  // Cookies are write-only: the draft never pre-fills saved values, so a
-  // blank field means "keep the stored session" once an account exists.
+  // A blank cookie field means "keep the stored session" once an account exists.
   const source = React.useMemo<EhDraft | undefined>(
-    () =>
-      view
-        ? {
-            site: view.site,
-            memberId: "",
-            passHash: "",
-            igneous: "",
-            revision: view.revision,
-          }
-        : undefined,
+    () => (view ? blankDraft(view.site, view.revision) : undefined),
     [view]
   );
-  const [conflict, setConflict] = React.useState(false);
   const draft = useSettingsDraft({
     id: "ehentai-account",
     label: "E-Hentai account",
-    initial: {
-      site: "e-hentai",
-      memberId: "",
-      passHash: "",
-      igneous: "",
-      revision: 0,
-    },
+    initial: blankDraft("e-hentai", 0),
     source,
-    valid: (value) => {
-      const member = value.memberId.trim();
-      const hash = value.passHash.trim();
-      return (member === "" && hash === "") || (member !== "" && hash !== "");
-    },
+    valid: (value) => !hasPartialCookies(value),
     save: async (value) => {
-      const member = value.memberId.trim();
-      const hash = value.passHash.trim();
-      const igneous = value.igneous.trim();
-      const body: {
-        site: EhentaiSite;
-        expectedRevision: number;
-        session?: EhentaiSessionInput;
-      } = { site: value.site, expectedRevision: value.revision };
-      if (member || hash) {
-        body.session = {
-          ipb_member_id: member,
-          ipb_pass_hash: hash,
-          ...(igneous ? { igneous } : {}),
-        };
-      }
+      const session = sessionOf(value);
       try {
-        const next = await saveEhentaiAccount(body);
+        const next = await saveEhentaiAccount({
+          site: value.site,
+          expectedRevision: value.revision,
+          ...(session ? { session } : {}),
+        });
         qc.setQueryData(queryKeys.ehentaiAccount(), next);
-        setConflict(false);
-        return {
-          site: next.site,
-          memberId: "",
-          passHash: "",
-          igneous: "",
-          revision: next.revision,
-        };
+        return blankDraft(next.site, next.revision);
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
-          setConflict(true);
-          throw new Error(
-            "The account changed since you started editing. Your draft is kept. Reload the saved account and try again.",
-            { cause: error }
-          );
+          const { data } = await account.refetch();
+          if (data)
+            draft.setValue((current) => ({
+              ...current,
+              revision: data.revision,
+            }));
+          throw new Error(CHANGED_ELSEWHERE, { cause: error });
         }
         throw error;
       }
@@ -2790,10 +2578,8 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
   const [removeOpen, setRemoveOpen] = React.useState(false);
   const [removeError, setRemoveError] = React.useState("");
   const [connectOpen, setConnectOpen] = React.useState(false);
-  const draftMember = draft.value.memberId.trim();
-  const draftHash = draft.value.passHash.trim();
-  const hasDraftSession = Boolean(draftMember || draftHash);
-  const partialCookies = (draftMember === "") !== (draftHash === "");
+  const draftSession = sessionOf(draft.value);
+  const partialCookies = hasPartialCookies(draft.value);
   // Half a cookie pair opens the connect form once, then it can be closed again.
   const cookiesCheckChanged = useDepsChanged([
     partialCookies,
@@ -2812,14 +2598,8 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
   > | null>(null);
   const test = useMutation({
     mutationFn: () =>
-      hasDraftSession
-        ? testEhentaiAccount("draft", {
-            ipb_member_id: draft.value.memberId.trim(),
-            ipb_pass_hash: draft.value.passHash.trim(),
-            ...(draft.value.igneous.trim()
-              ? { igneous: draft.value.igneous.trim() }
-              : {}),
-          })
+      draftSession
+        ? testEhentaiAccount("draft", draftSession)
         : testEhentaiAccount("saved"),
     onSuccess: (result) => {
       // A saved-account result is what the account view now reports: apply it
@@ -2840,24 +2620,24 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
         setTestResult(null);
       } else setTestResult(result);
     },
-    onError: (error) =>
+    onError: (error) => {
+      const testedAt = new Date().toISOString();
+      const unavailable = {
+        state: "unavailable" as const,
+        testedAt,
+        message: errorMessage(error),
+      };
       setTestResult({
-        eHentai: {
-          state: "unavailable",
-          testedAt: new Date().toISOString(),
-          message: error instanceof Error ? error.message : String(error),
-        },
-        exHentai: {
-          state: "unavailable",
-          testedAt: new Date().toISOString(),
-          message: error instanceof Error ? error.message : String(error),
-        },
-        testedAt: new Date().toISOString(),
+        eHentai: unavailable,
+        exHentai: unavailable,
+        testedAt,
         saved: false,
-      }),
+      });
+    },
   });
   const remove = useMutation({
-    mutationFn: () => removeEhentaiAccount(draft.value.revision),
+    mutationFn: () =>
+      removeEhentaiAccount(view?.revision ?? draft.value.revision),
     onSuccess: (next) => {
       qc.setQueryData(queryKeys.ehentaiAccount(), next);
       setRemoveOpen(false);
@@ -2872,10 +2652,9 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
-        setConflict(true);
         void account.refetch();
-      } else
-        setRemoveError(error instanceof Error ? error.message : String(error));
+        setRemoveError("The account changed in another tab.");
+      } else setRemoveError(errorMessage(error));
       setRemoveOpen(false);
     },
   });
@@ -2885,11 +2664,7 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
       <Card>
         <ErrorState
           title="Could not load the E-Hentai account"
-          description={
-            account.error instanceof Error
-              ? account.error.message
-              : String(account.error)
-          }
+          description={errorMessage(account.error)}
           onRetry={() => void account.refetch()}
         />
       </Card>
@@ -2925,9 +2700,20 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
       ? `Enter ${name} too, or clear both cookies to keep the saved session.`
       : `Enter ${name} too. Both cookies are needed to connect.`;
   const memberError =
-    showPairErrors && !draftMember ? pairError("ipb_member_id") : undefined;
+    showPairErrors && !draft.value.memberId.trim()
+      ? pairError("ipb_member_id")
+      : undefined;
   const hashError =
-    showPairErrors && !draftHash ? pairError("ipb_pass_hash") : undefined;
+    showPairErrors && !draft.value.passHash.trim()
+      ? pairError("ipb_pass_hash")
+      : undefined;
+  const cookieInput = {
+    type: "password",
+    autoComplete: "off",
+    spellCheck: false,
+    disabled: draft.pending,
+  };
+  const savedPlaceholder = "Saved. Enter a value to replace it";
   const form = (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -2972,7 +2758,6 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <SettingsInput
-          id="ehentai-member-id"
           label={
             <>
               Member ID{" "}
@@ -2981,21 +2766,16 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
               </span>
             </>
           }
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={draft.pending}
+          id="ehentai-member-id"
+          {...cookieInput}
           value={draft.value.memberId}
           onChange={(e) =>
             setDraft((current) => ({ ...current, memberId: e.target.value }))
           }
-          placeholder={
-            view.configured ? "Saved. Enter a value to replace it" : undefined
-          }
+          placeholder={view.configured ? savedPlaceholder : undefined}
           error={memberError}
         />
         <SettingsInput
-          id="ehentai-pass-hash"
           label={
             <>
               Pass hash{" "}
@@ -3004,21 +2784,16 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
               </span>
             </>
           }
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={draft.pending}
+          id="ehentai-pass-hash"
+          {...cookieInput}
           value={draft.value.passHash}
           onChange={(e) =>
             setDraft((current) => ({ ...current, passHash: e.target.value }))
           }
-          placeholder={
-            view.configured ? "Saved. Enter a value to replace it" : undefined
-          }
+          placeholder={view.configured ? savedPlaceholder : undefined}
           error={hashError}
         />
         <SettingsInput
-          id="ehentai-igneous"
           label={
             <>
               igneous{" "}
@@ -3026,17 +2801,13 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
             </>
           }
           wrapperClassName="sm:col-span-2"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={draft.pending}
+          id="ehentai-igneous"
+          {...cookieInput}
           value={draft.value.igneous}
           onChange={(e) =>
             setDraft((current) => ({ ...current, igneous: e.target.value }))
           }
-          placeholder={
-            view.hasIgneous ? "Saved. Enter a value to replace it" : undefined
-          }
+          placeholder={view.hasIgneous ? savedPlaceholder : undefined}
           hint="Only some ExHentai sessions have this cookie. Leave blank if yours does not."
         />
       </div>
@@ -3054,17 +2825,17 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
             disabled={
               test.isPending ||
               draft.pending ||
-              (!view.configured && !hasDraftSession) ||
+              (!view.configured && !draftSession) ||
               partialCookies
             }
           >
             {test.isPending ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : null}{" "}
-            {hasDraftSession ? "Test entered cookies" : "Test saved account"}
+            {draftSession ? "Test entered cookies" : "Test saved account"}
           </Button>
         </div>
-        {hasDraftSession && (
+        {draftSession && (
           <p className="text-sm text-muted">
             Testing entered cookies never saves or changes the saved account.
           </p>
@@ -3142,28 +2913,6 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
             account.
           </Notice>
         )}
-        {conflict && (
-          <div
-            role="alert"
-            className="flex flex-col gap-2 text-sm text-warning"
-          >
-            <p>
-              The saved account changed (another session saved or removed it).
-              Your draft is kept.
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11 self-start"
-              onClick={() => {
-                setConflict(false);
-                void account.refetch();
-              }}
-            >
-              Reload saved account
-            </Button>
-          </div>
-        )}
         {view.configured ? (
           form
         ) : (
@@ -3225,7 +2974,8 @@ const NotificationsCard = React.memo(function NotificationsCard({
   refetch,
 }: {
   saved: Notif;
-  refetch: () => Promise<unknown>;
+  /** Reads the settings again and gives the saved revision. */
+  refetch: () => Promise<number | undefined>;
 }) {
   const qc = useQueryClient();
   const revealed = useRevealed("notifications");
@@ -3241,20 +2991,19 @@ const NotificationsCard = React.memo(function NotificationsCard({
     valid: (value) =>
       !value.discord.enabled || !httpUrlError(value.discord.webhookUrl, true),
     save: async (value) => {
-      if (value.revision !== saved.revision)
-        throw new Error(
-          "Notification settings changed. Choose “Load saved settings” or “Replace saved settings with my draft” first."
-        );
       let result;
       try {
         result = await saveNotifications(value);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) await refetch();
+        if (error instanceof ApiError && error.status === 409) {
+          const revision = await refetch();
+          if (revision !== undefined)
+            notifications.setValue((current) => ({ ...current, revision }));
+          throw new Error(CHANGED_ELSEWHERE, { cause: error });
+        }
         throw error;
       }
-      qc.setQueryData<SettingsType>(["settings"], (current) =>
-        current ? { ...current, notifications: result.notifications } : current
-      );
+      patchSettings(qc, { notifications: result.notifications });
       return result.notifications;
     },
   });
@@ -3269,7 +3018,7 @@ const NotificationsCard = React.memo(function NotificationsCard({
     onSuccess: (r) => setNotifMsg(r),
     onError: (error) =>
       setNotifMsg({
-        discord: `Could not send a test notification. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
+        discord: `Could not send a test notification. ${sentence(errorMessage(error))} Try again.`,
       }),
   });
   return (
@@ -3310,9 +3059,8 @@ const NotificationsCard = React.memo(function NotificationsCard({
             hint="Turn on Discord and paste a webhook URL from your server's channel settings."
             error={
               notif.discord.enabled &&
-              (notifTouched.touched.webhook || revealed)
-                ? httpUrlError(notif.discord.webhookUrl, true) || undefined
-                : undefined
+              (notifTouched.touched.webhook || revealed) &&
+              httpUrlError(notif.discord.webhookUrl, true)
             }
           />
           <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -3339,52 +3087,6 @@ const NotificationsCard = React.memo(function NotificationsCard({
             </p>
           </div>
         </div>
-        {notif.revision !== saved.revision && (
-          <div
-            role="alert"
-            className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"
-          >
-            <p className="font-medium text-warning">
-              The saved notification settings changed while you were editing.
-              Your draft is kept.
-            </p>
-            <div className="grid gap-1 sm:grid-cols-2">
-              <p>
-                <span className="font-medium">Saved now:</span>{" "}
-                {notifSummary(saved)}
-              </p>
-              <p>
-                <span className="font-medium">Your draft:</span>{" "}
-                {notifSummary(notif)}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                className="min-h-11"
-                onClick={notifications.discard}
-              >
-                Load saved settings
-              </Button>
-              <Button
-                variant="outline"
-                className="min-h-11"
-                onClick={() =>
-                  notifications.setValue((value) => ({
-                    ...value,
-                    revision: saved.revision,
-                  }))
-                }
-              >
-                Replace saved settings with my draft
-              </Button>
-            </div>
-            <p className="text-xs text-muted">
-              “Replace” keeps your draft and marks it current; the next save
-              overwrites the saved destination.
-            </p>
-          </div>
-        )}
         {notifMsg && (
           <p
             role={notifMsg.discord === "ok" ? "status" : "alert"}
@@ -3481,10 +3183,7 @@ export function Settings() {
     [setTab]
   );
 
-  const settingsError =
-    settings.error instanceof Error
-      ? settings.error.message
-      : String(settings.error);
+  const settingsError = errorMessage(settings.error);
   const renderSettingsCard = (
     render: (resolved: SettingsType) => React.ReactNode
   ) => {
@@ -3533,7 +3232,7 @@ export function Settings() {
               {renderSettingsCard((resolved) => (
                 <AutoScanCard
                   hours={resolved.pollIntervalHours}
-                  refreshDays={resolved.matchRefreshIntervalDays ?? 7}
+                  refreshDays={resolved.matchRefreshIntervalDays}
                 />
               ))}
             </div>
@@ -3564,7 +3263,9 @@ export function Settings() {
               {renderSettingsCard((resolved) => (
                 <NotificationsCard
                   saved={resolved.notifications}
-                  refetch={settings.refetch}
+                  refetch={async () =>
+                    (await settings.refetch()).data?.notifications.revision
+                  }
                 />
               ))}
             </div>
