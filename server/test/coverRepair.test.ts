@@ -1,13 +1,13 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
 const { repairSeriesCover } = await import("../src/services/coverRepair.js");
@@ -65,17 +65,15 @@ let nextSeriesId = 300;
 function seriesFolder(name: string): string {
   const dir = path.join(dataDir, name);
   fs.mkdirSync(dir);
-  fs.writeFileSync(
-    path.join(dir, "Chapter 1.cbz"),
-    buildZip([
+  writeCbz(path.join(dir, "Chapter 1.cbz"), {
+    pages: [
       { name: "001.png", data: firstPage },
       { name: "002.png", data: secondPage },
-    ])
-  );
-  fs.writeFileSync(
-    path.join(dir, "Chapter 2.cbz"),
-    buildZip([{ name: "001.png", data: secondPage }])
-  );
+    ],
+  });
+  writeCbz(path.join(dir, "Chapter 2.cbz"), {
+    pages: [{ name: "001.png", data: secondPage }],
+  });
   return dir;
 }
 
@@ -308,10 +306,10 @@ test("a guessed folder fails with mount or mapping advice and leaves the cover a
 test("reachable archives without a readable first page fail with their own reason and change nothing", async () => {
   const dir = path.join(dataDir, "No pages");
   fs.mkdirSync(dir);
-  fs.writeFileSync(
-    path.join(dir, "Chapter 1.cbz"),
-    buildZip([{ name: "ComicInfo.xml", data: Buffer.from("<ComicInfo/>") }])
-  );
+  writeCbz(path.join(dir, "Chapter 1.cbz"), {
+    comicInfo: "<ComicInfo/>",
+    pages: [],
+  });
   fs.writeFileSync(path.join(dir, "Chapter 2.cbz"), "not a zip");
   const kavita = fakeKavita({ folderPath: dir, regenerates: false });
 
@@ -346,10 +344,9 @@ test("a series that already has a cover is left alone", async () => {
 });
 
 async function protectCover(seriesId: number): Promise<void> {
-  const res = await api.request(`/series/${seriesId}/field-locks`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ lockedFields: ["cover"], expectedRevision: 0 }),
+  const res = await sendJson(api, "PUT", `/series/${seriesId}/field-locks`, {
+    lockedFields: ["cover"],
+    expectedRevision: 0,
   });
   assert.equal(res.status, 200);
 }

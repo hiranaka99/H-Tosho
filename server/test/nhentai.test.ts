@@ -63,73 +63,34 @@ const CDN = {
   thumb_servers: ["https://t1.nhentai.net"],
 };
 
-const TAGS_BY_ID: Record<
-  number,
-  {
-    id: number;
-    type: string;
-    name: string;
-    slug: string;
-    url: string;
-    count: number;
-  }
-> = {
-  10: {
-    id: 10,
-    type: "artist",
-    name: "artist a",
-    slug: "artist-a",
-    url: "/artist/artist-a/",
-    count: 5,
-  },
-  20: {
-    id: 20,
-    type: "tag",
-    name: "tag x",
-    slug: "tag-x",
-    url: "/tag/tag-x/",
-    count: 6,
-  },
-  30: {
-    id: 30,
-    type: "parody",
-    name: "parody p",
-    slug: "parody-p",
-    url: "/parody/parody-p/",
-    count: 7,
-  },
-  40: {
-    id: 40,
-    type: "group",
-    name: "circle c",
-    slug: "circle-c",
-    url: "/group/circle-c/",
-    count: 8,
-  },
-  50: {
-    id: 50,
-    type: "character",
-    name: "char ch",
-    slug: "char-ch",
-    url: "/character/char-ch/",
-    count: 9,
-  },
-  60: {
-    id: 60,
-    type: "language",
-    name: "english",
-    slug: "english",
-    url: "/language/english/",
-    count: 10,
-  },
-  70: {
-    id: 70,
-    type: "tag",
-    name: "tag y",
-    slug: "tag-y",
-    url: "/tag/tag-y/",
-    count: 11,
-  },
+/** A tag as nHentai's API describes it. */
+const apiTag = (id: number, type: string, name: string, count = 1) => {
+  const slug = name.replaceAll(" ", "-");
+  return { id, type, name, slug, url: `/${type}/${slug}/`, count };
+};
+
+/** An empty search result for every search. */
+function answerNothing(): void {
+  handler = (url) =>
+    url.includes("/api/v2/search")
+      ? jsonResponse({ result: [], num_pages: 0, total: 0 })
+      : jsonResponse(CDN);
+}
+
+/** The queries sent to nHentai's search, in order. */
+const sentQueries = () =>
+  requests
+    .filter(({ url }) => url.includes("/api/v2/search"))
+    .map(({ url }) => new URL(url).searchParams.get("query") ?? "");
+
+const TAGS_BY_ID: Record<number, ReturnType<typeof apiTag>> = {
+  10: apiTag(10, "artist", "artist a", 5),
+  20: apiTag(20, "tag", "tag x", 6),
+  30: apiTag(30, "parody", "parody p", 7),
+  40: apiTag(40, "group", "circle c", 8),
+  50: apiTag(50, "character", "char ch", 9),
+  60: apiTag(60, "language", "english", 10),
+  70: apiTag(70, "tag", "tag y", 11),
 };
 
 function searchPayload(): unknown {
@@ -242,27 +203,17 @@ test("search rows carry tag/artist/series/group/character/language metadata reso
   assert.ok(tagIdsUrls[0].includes("ids=10,20,30,40,50,60,70"));
 });
 
-/** A tag as nHentai's API describes it. */
-const apiTag = (id: number, name: string, type = "tag") => ({
-  id,
-  type,
-  name,
-  slug: name.replaceAll(" ", "-"),
-  url: `/${type}/${id}/`,
-  count: 1,
-});
-
 for (const edition of ["uncensored", "censored"])
   test(`search rows and gallery details keep the ${edition} tag of a gallery with more than 40 tags`, async () => {
     // Tags are remembered by id, so each edition has ids of its own.
     const firstId = edition === "uncensored" ? 8_000 : 8_100;
     const tags = [
       ...Array.from({ length: 45 }, (_, index) =>
-        apiTag(firstId + index, `tag ${index + 1}`)
+        apiTag(firstId + index, "tag", `tag ${index + 1}`)
       ),
-      apiTag(firstId + 45, "censored", "character"),
-      apiTag(firstId + 46, edition),
-      apiTag(firstId + 47, "last tag"),
+      apiTag(firstId + 45, "character", "censored"),
+      apiTag(firstId + 46, "tag", edition),
+      apiTag(firstId + 47, "tag", "last tag"),
     ];
     handler = (url) => {
       if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
@@ -358,16 +309,7 @@ test("suggest uses the official POST /api/v2/tags/search first when an API key i
         (init?.headers as Record<string, string>)?.["Content-Type"],
         "application/json"
       );
-      return jsonResponse([
-        {
-          id: 10,
-          type: "artist",
-          name: "artist a",
-          slug: "artist-a",
-          url: "/artist/artist-a/",
-          count: 5,
-        },
-      ]);
+      return jsonResponse([apiTag(10, "artist", "artist a", 5)]);
     }
     return jsonResponse({}, 404);
   };
@@ -736,23 +678,7 @@ for (const { query, expected } of [
     query: '"exact phrase" parodies:sample pages:<=30',
     expected: '"exact phrase" parodies:sample pages:<=30 language:english',
   },
-]) {
-  test(`website query syntax stays intact with the default language: ${query}`, async () => {
-    handler = (url) =>
-      url.includes("/api/v2/search")
-        ? jsonResponse({ result: [], num_pages: 0, total: 0 })
-        : jsonResponse(CDN);
-    await nhentaiProvider.search(query);
-    assert.equal(
-      new URL(
-        requests.find((request) => request.url.includes("/api/v2/search"))!.url
-      ).searchParams.get("query"),
-      expected
-    );
-  });
-}
-
-for (const { query, expected } of [
+  // language:all searches every language instead of adding the English default.
   { query: "sample language:all", expected: "sample" },
   { query: "LANGUAGES:ALL sample", expected: "sample" },
   { query: 'Language:"All" sample pages:>20', expected: "sample pages:>20" },
@@ -765,26 +691,15 @@ for (const { query, expected } of [
     expected: '"language:all" sample language:english',
   },
 ]) {
-  test(`language:all searches every language instead of adding the English default: ${query}`, async () => {
-    handler = (url) =>
-      url.includes("/api/v2/search")
-        ? jsonResponse({ result: [], num_pages: 0, total: 0 })
-        : jsonResponse(CDN);
+  test(`website query syntax and language choices reach nHentai as typed: ${query}`, async () => {
+    answerNothing();
     await nhentaiProvider.search(query);
-    assert.equal(
-      new URL(
-        requests.find((request) => request.url.includes("/api/v2/search"))!.url
-      ).searchParams.get("query"),
-      expected
-    );
+    assert.equal(sentQueries()[0], expected);
   });
 }
 
 test("language:all alone is an empty search, like an empty query, with or without bans", async () => {
-  handler = (url) =>
-    url.includes("/api/v2/search")
-      ? jsonResponse({ result: [], num_pages: 0, total: 0 })
-      : jsonResponse(CDN);
+  answerNothing();
   assert.deepEqual(await nhentaiProvider.search("language:all"), []);
   // Banned-tag exclusions alone are not a search either.
   setDownloaderSettings({
@@ -799,46 +714,19 @@ test("language:all alone is an empty search, like an empty query, with or withou
 });
 
 test("language:all is stripped from paged searches and banned tags still apply", async () => {
-  handler = (url) =>
-    url.includes("/api/v2/search")
-      ? jsonResponse({ result: [], num_pages: 0, total: 0 })
-      : jsonResponse(CDN);
+  answerNothing();
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
     nhentaiBannedTags: ["blocked tag"],
   });
-  try {
-    await nhentaiProvider.searchPage("sample language:all", 0, 25);
-  } finally {
-    setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: [] });
-  }
-  assert.equal(
-    new URL(
-      requests.find((request) => request.url.includes("/api/v2/search"))!.url
-    ).searchParams.get("query"),
-    'sample -"blocked tag"'
-  );
+  await nhentaiProvider.searchPage("sample language:all", 0, 25);
+  assert.equal(sentQueries()[0], 'sample -"blocked tag"');
 });
 
 test("artist searches with language:all use the artist listing unfiltered by language", async () => {
-  const artist = {
-    id: 9110,
-    type: "artist",
-    name: "polyglot",
-    slug: "polyglot",
-  };
-  const english = {
-    id: 9160,
-    type: "language",
-    name: "english",
-    slug: "english",
-  };
-  const japanese = {
-    id: 9161,
-    type: "language",
-    name: "japanese",
-    slug: "japanese",
-  };
+  const artist = apiTag(9110, "artist", "polyglot");
+  const english = apiTag(9160, "language", "english");
+  const japanese = apiTag(9161, "language", "japanese");
   handler = (raw) => {
     const url = new URL(raw);
     if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
@@ -880,26 +768,11 @@ test("artist searches with language:all use the artist listing unfiltered by lan
 });
 
 test("artist searches use exact artist listings with English filtering, bans, and filtered pagination", async () => {
-  const artist = { id: 9010, type: "artist", name: "mana", slug: "mana" };
-  const english = {
-    id: 9060,
-    type: "language",
-    name: "english",
-    slug: "english",
-  };
-  const japanese = {
-    id: 9061,
-    type: "language",
-    name: "japanese",
-    slug: "japanese",
-  };
-  const banned = {
-    id: 9020,
-    type: "tag",
-    name: "blocked tag",
-    slug: "blocked-tag",
-  };
-  const other = { id: 9011, type: "artist", name: "manatsu", slug: "manatsu" };
+  const artist = apiTag(9010, "artist", "mana");
+  const english = apiTag(9060, "language", "english");
+  const japanese = apiTag(9061, "language", "japanese");
+  const banned = apiTag(9020, "tag", "blocked tag");
+  const other = apiTag(9011, "artist", "manatsu");
   const rows = [
     {
       id: 9001,
@@ -1035,12 +908,7 @@ for (const { what, query, sent, tags } of [
     query: "artist:linguist language:klingon",
     sent: "artist:linguist language:klingon",
     tags: {
-      "/api/v2/tags/artist/linguist": {
-        id: 9130,
-        type: "artist",
-        name: "linguist",
-        slug: "linguist",
-      },
+      "/api/v2/tags/artist/linguist": apiTag(9130, "artist", "linguist"),
     },
   },
 ] as {
@@ -1087,23 +955,13 @@ for (const { what, query, sent, tags } of [
   });
 
 test("a resolved artist with an empty listing returns nothing without a normal search", async () => {
-  const artist = {
-    id: 9120,
-    type: "artist",
-    name: "empty artist",
-    slug: "empty-artist",
-  };
+  const artist = apiTag(9120, "artist", "empty artist");
   handler = (raw) => {
     const url = new URL(raw);
     if (url.pathname === "/api/v2/tags/artist/empty-artist")
       return jsonResponse(artist);
     if (url.pathname === "/api/v2/tags/language/english")
-      return jsonResponse({
-        id: 9060,
-        type: "language",
-        name: "english",
-        slug: "english",
-      });
+      return jsonResponse(apiTag(9060, "language", "english"));
     if (url.pathname === "/api/v2/galleries/tagged")
       return jsonResponse({ result: [], num_pages: 0 });
     throw new Error(`Unexpected request: ${url.pathname}`);
@@ -1124,12 +982,7 @@ function serveArtistListing(
   rows: Array<{ id: number; english_title: string; tag_ids: number[] }>,
   tags: Array<{ id: number; type: string; name: string; slug: string }>
 ): void {
-  const english = {
-    id: 9060,
-    type: "language",
-    name: "english",
-    slug: "english",
-  };
+  const english = apiTag(9060, "language", "english");
   handler = (raw) => {
     const url = new URL(raw);
     if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
@@ -1149,9 +1002,9 @@ function serveArtistListing(
 }
 
 test("a bare ban drops artist galleries with that exact tag or title word, not substrings", async () => {
-  const artist = { id: 9200, type: "artist", name: "ban a", slug: "ban-a" };
-  const ntr = { id: 9201, type: "tag", name: "ntr", slug: "ntr" };
-  const ntrLike = { id: 9202, type: "tag", name: "ntrx", slug: "ntrx" };
+  const artist = apiTag(9200, "artist", "ban a");
+  const ntr = apiTag(9201, "tag", "ntr");
+  const ntrLike = apiTag(9202, "tag", "ntrx");
   serveArtistListing(
     artist,
     [
@@ -1185,23 +1038,11 @@ test("a bare ban drops artist galleries with that exact tag or title word, not s
 });
 
 test("a namespaced ban drops only artist galleries with exactly that tag in that namespace", async () => {
-  const artist = { id: 9300, type: "artist", name: "ban b", slug: "ban-b" };
-  const exact = {
-    id: 9301,
-    type: "tag",
-    name: "big breasts",
-    slug: "big-breasts",
-  };
-  const longer = {
-    id: 9302,
-    type: "tag",
-    name: "big breasts expansion",
-    slug: "big-breasts-expansion",
-  };
+  const artist = apiTag(9300, "artist", "ban b");
+  const exact = apiTag(9301, "tag", "big breasts");
+  const longer = apiTag(9302, "tag", "big breasts expansion");
   const otherNs = {
-    id: 9303,
-    type: "parody",
-    name: "big breasts",
+    ...apiTag(9303, "parody", "big breasts"),
     slug: "big-breasts-parody",
   };
   serveArtistListing(
@@ -1227,22 +1068,12 @@ test("a namespaced ban drops only artist galleries with exactly that tag in that
 });
 
 test("artist listing failures remain errors and can be retried", async () => {
-  const artist = {
-    id: 9990,
-    type: "artist",
-    name: "retry artist",
-    slug: "retry-artist",
-  };
+  const artist = apiTag(9990, "artist", "retry artist");
   let fail = true;
   handler = (url) => {
     if (url.endsWith("/tags/artist/retry-artist")) return jsonResponse(artist);
     if (url.includes("/tags/language/english"))
-      return jsonResponse({
-        id: 9060,
-        type: "language",
-        name: "english",
-        slug: "english",
-      });
+      return jsonResponse(apiTag(9060, "language", "english"));
     if (url.includes("/galleries/tagged"))
       return fail
         ? jsonResponse({}, 403)
@@ -1262,15 +1093,10 @@ test("configured exclusions preserve scoped multi-word tags", async () => {
     ...DEFAULT_DOWNLOADER,
     nhentaiBannedTags: ["full color", 'artists:"Sample Artist"', "FULL COLOR"],
   });
-  handler = (url) =>
-    url.includes("/api/v2/search")
-      ? jsonResponse({ result: [], num_pages: 0, total: 0 })
-      : jsonResponse(CDN);
+  answerNothing();
   await nhentaiProvider.search("sample");
   assert.equal(
-    new URL(
-      requests.find((request) => request.url.includes("/api/v2/search"))!.url
-    ).searchParams.get("query"),
+    sentQueries()[0],
     'sample language:english -"full color" -artist:"Sample Artist"'
   );
 });
@@ -1425,19 +1251,9 @@ test("numeric, date and title autocomplete never waste a tag API request", async
 });
 
 test("a capped artist search reads only the listing pages it needs", async () => {
-  const artist = {
-    id: 9500,
-    type: "artist",
-    name: "lazy artist",
-    slug: "lazy-artist",
-  };
+  const artist = apiTag(9500, "artist", "lazy artist");
   // The english slug may already be cached (id 9060) by an earlier test; rows carry both ids.
-  const english = {
-    id: 9560,
-    type: "language",
-    name: "english",
-    slug: "english",
-  };
+  const english = apiTag(9560, "language", "english");
   const pages: string[] = [];
   handler = (raw) => {
     const url = new URL(raw);
@@ -1483,16 +1299,7 @@ test("autocomplete results are cached briefly and honor cancellation", async () 
   handler = (url) => {
     if (url.includes("/api/v2/tags/search")) {
       posts++;
-      return jsonResponse([
-        {
-          id: 11,
-          type: "tag",
-          name: "cached tag",
-          slug: "cached-tag",
-          url: "/tag/cached-tag/",
-          count: 3,
-        },
-      ]);
+      return jsonResponse([apiTag(11, "tag", "cached tag", 3)]);
     }
     return jsonResponse({}, 404);
   };
@@ -1528,14 +1335,7 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
   // a gallery carrying the tag and one marked only in its title.
   const knownTags: typeof TAGS_BY_ID = {
     ...TAGS_BY_ID,
-    80: {
-      id: 80,
-      type: "tag",
-      name: "uncensored",
-      slug: "uncensored",
-      url: "/tag/uncensored/",
-      count: 12,
-    },
+    80: apiTag(80, "tag", "uncensored", 12),
   };
   handler = (url) => {
     if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
@@ -1555,11 +1355,6 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
     }
     return jsonResponse({}, 404);
   };
-  const sentQueries = () =>
-    requests
-      .filter(({ url }) => url.includes("/api/v2/search"))
-      .map(({ url }) => new URL(url).searchParams.get("query") ?? "");
-
   const { items, total } = await nhentaiProvider.searchPage(
     nhentaiDescriptor.uncensoredArtistQuery("Artist A"),
     0,
@@ -1613,16 +1408,6 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
   ]);
 });
 
-/** A tag as nHentai's API lists it. */
-const siteTag = (id: number, type: string, name: string, count = 1) => ({
-  id,
-  type,
-  name,
-  slug: name.replaceAll(" ", "-"),
-  url: `/${type}/${name}/`,
-  count,
-});
-
 /**
  * nHentai with one artist per name given, whose galleries are the rows. Its
  * search finds the uncensored ones, as the live site does.
@@ -1641,7 +1426,7 @@ function uncensoredArtistSite(
   const byName = (name: string) => {
     const artist = artists[name];
     return artist && !artist.unknown
-      ? [siteTag(artist.id, "artist", name, artist.count)]
+      ? [apiTag(artist.id, "artist", name, artist.count)]
       : [];
   };
   handler = (address, init) => {
@@ -1649,9 +1434,9 @@ function uncensoredArtistSite(
     const at = url.pathname.replace("/api/v2", "");
     if (at === "/cdn") return jsonResponse(CDN);
     if (at === "/tags/language/vietnamese")
-      return jsonResponse(siteTag(99010, "language", "vietnamese"));
+      return jsonResponse(apiTag(99010, "language", "vietnamese"));
     if (at === "/tags/tag/uncensored")
-      return jsonResponse(siteTag(99080, "tag", "uncensored"));
+      return jsonResponse(apiTag(99080, "tag", "uncensored"));
     if (at === "/tags/search")
       return jsonResponse(
         byName((JSON.parse(String(init?.body)) as { query: string }).query)
@@ -1663,13 +1448,13 @@ function uncensoredArtistSite(
           .split(",")
           .map((id) =>
             id === "99010"
-              ? siteTag(99010, "language", "vietnamese")
+              ? apiTag(99010, "language", "vietnamese")
               : id === "99080"
-                ? siteTag(99080, "tag", "uncensored")
+                ? apiTag(99080, "tag", "uncensored")
                 : (Object.keys(artists)
                     .flatMap(byName)
                     .find((artist) => artist.id === Number(id)) ??
-                  siteTag(Number(id), "tag", `tag ${id}`))
+                  apiTag(Number(id), "tag", `tag ${id}`))
           )
       );
     if (at === "/galleries/tagged") {
@@ -1777,7 +1562,7 @@ test("an artist search whose listing states more pages than nHentai shows ends a
     const at = url.pathname.replace("/api/v2", "");
     if (at === "/cdn") return jsonResponse(CDN);
     if (at === "/tags/artist/partly-hidden")
-      return jsonResponse(siteTag(77501, "artist", "partly hidden"));
+      return jsonResponse(apiTag(77501, "artist", "partly hidden"));
     if (at === "/tags/ids") return jsonResponse([]);
     if (at !== "/galleries/tagged") return jsonResponse({}, 404);
     const page = url.searchParams.get("page")!;
@@ -1810,12 +1595,7 @@ test("artists read off their nHentai listings at the same time look up the langu
   // A language no other test looked up.
   handler = (url, init) =>
     url.endsWith("/tags/language/polish")
-      ? jsonResponse({
-          id: 99010,
-          type: "language",
-          name: "polish",
-          slug: "polish",
-        })
+      ? jsonResponse(apiTag(99010, "language", "polish"))
       : site(url, init);
   await searchTakenFor(60_000, "Shared Artist A");
 
@@ -2158,16 +1938,7 @@ test("autocomplete that cannot get a suggestion slot within its wait budget is s
     if (!url.includes("/api/v2/tags/search")) return jsonResponse({}, 404);
     const { query } = JSON.parse(String(init?.body)) as { query: string };
     asked.push(query);
-    return jsonResponse([
-      {
-        id: 12,
-        type: "artist",
-        name: `${query} one`,
-        slug: "one",
-        url: "/artist/one/",
-        count: 1,
-      },
-    ]);
+    return jsonResponse([apiTag(12, "artist", `${query} one`)]);
   };
   await nhentaiProvider.suggest!("slotprimer", 5);
   let at = Date.now();

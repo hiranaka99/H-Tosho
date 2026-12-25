@@ -5,7 +5,7 @@ import { after, test } from "node:test";
 import Database from "better-sqlite3";
 import { migrateSchema } from "../src/db/migrations.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const dbFile = path.join(dataDir, "htosho.db");
 
@@ -90,10 +90,8 @@ test("an upgraded install keeps the provider's default title and proposes no tit
   assert.equal(settings.titleLanguage, "provider");
   assert.deepEqual(await proposed(), []);
 
-  const saved = await api.request("/settings/title-language", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ titleLanguage: "english" }),
+  const saved = await sendJson(api, "PUT", "/settings/title-language", {
+    titleLanguage: "english",
   });
   assert.equal(saved.status, 200);
   assert.deepEqual(await proposed(), [[1, `Title: ${ENGLISH}`]]);

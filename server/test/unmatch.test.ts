@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import { coverImage as pngFixture } from "./fixtures/coverImage.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
@@ -477,13 +477,11 @@ describe("unmatch repairs the series cover it resets", () => {
       regenerates: true,
     });
     matchWithAppliedCover(kavita.seriesId);
-    const protect = await api.request(
+    const protect = await sendJson(
+      api,
+      "PUT",
       `/series/${kavita.seriesId}/field-locks`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lockedFields: ["cover"], expectedRevision: 0 }),
-      }
+      { lockedFields: ["cover"], expectedRevision: 0 }
     );
     assert.equal(protect.status, 200);
 

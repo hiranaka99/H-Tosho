@@ -2,7 +2,7 @@ import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -103,11 +103,7 @@ describe("provider priority updates", () => {
       .priorities as string[];
     const chosen = [...original].toReversed();
     const request = (priorities: string[]) =>
-      api.request("/settings/priorities", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ priorities }),
-      });
+      sendJson(api, "PUT", "/settings/priorities", { priorities });
     assert.equal((await request(chosen)).status, 200);
     assert.equal((await request([chosen[0], chosen[0]])).status, 400);
     assert.deepEqual(
@@ -123,20 +119,16 @@ describe("downloader settings persistence", () => {
       process.env.HTOSHO_DATA_DIR!,
       "downloads"
     );
-    const res = await api.request("/settings/downloader", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        downloadDirectory,
-        format: "cbz",
-        maxConcurrentDownloads: 2,
-        maxImageConcurrency: 4,
-        requestDelayMs: 150,
-        nhentaiApiKey: "",
-        nhentaiBannedTags: [],
-        hitomiBannedTags: [],
-        ehentaiBannedTags: [],
-      }),
+    const res = await sendJson(api, "PUT", "/settings/downloader", {
+      downloadDirectory,
+      format: "cbz",
+      maxConcurrentDownloads: 2,
+      maxImageConcurrency: 4,
+      requestDelayMs: 150,
+      nhentaiApiKey: "",
+      nhentaiBannedTags: [],
+      hitomiBannedTags: [],
+      ehentaiBannedTags: [],
     });
     assert.equal(res.status, 200);
     assert.equal(
@@ -186,10 +178,9 @@ describe("downloader settings persistence", () => {
       null
     );
 
-    const res = await api.request("/settings/downloader", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...base, maxImageConcurrency: 1000 }),
+    const res = await sendJson(api, "PUT", "/settings/downloader", {
+      ...base,
+      maxImageConcurrency: 1000,
     });
     assert.equal(res.status, 400);
   });
@@ -304,11 +295,7 @@ describe("job request validation", () => {
   it("rejects unsupported job types before enqueueing", async () => {
     assert.equal(isJobType("scan-new"), true);
     assert.equal(isJobType("not-a-job"), false);
-    const res = await api.request("/jobs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "not-a-job" }),
-    });
+    const res = await sendJson(api, "POST", "/jobs", { type: "not-a-job" });
     assert.equal(res.status, 400);
   });
 });
@@ -334,17 +321,13 @@ describe("dispatcher status handling", () => {
       requested = String(input);
       return new Response(null, { status: 204 });
     }) as typeof fetch;
-    const res = await api.request("/settings/notifications/test", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        notifications: {
-          discord: {
-            enabled: true,
-            webhookUrl: "https://discord.com/api/webhooks/draft",
-          },
+    const res = await sendJson(api, "PUT", "/settings/notifications/test", {
+      notifications: {
+        discord: {
+          enabled: true,
+          webhookUrl: "https://discord.com/api/webhooks/draft",
         },
-      }),
+      },
     });
     assert.equal(res.status, 200);
     assert.equal((await readJson(res)).discord, "ok");

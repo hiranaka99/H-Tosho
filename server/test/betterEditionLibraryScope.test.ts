@@ -12,7 +12,7 @@ import type { DoujinSource } from "../src/contracts/doujin.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { ArchiveFields } from "./helpers/betterEditionSearch.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { settledTask } from "./helpers/waiting.js";
 
 const { initDb } = await import("../src/db/index.js");
@@ -84,11 +84,12 @@ const search = (
 
 /** Start the Task through the Better editions route and wait for it to settle. */
 async function searchAsTask(command: Record<string, unknown>) {
-  const response = await api.request("/doujin/better-editions/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(command),
-  });
+  const response = await sendJson(
+    api,
+    "POST",
+    "/doujin/better-editions/search",
+    command
+  );
   assert.equal(response.status, 202, await response.clone().text());
   const { id } = await readJson(response);
   return settledTask(() => jobQueue.get(id));

@@ -1,9 +1,10 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb } = await import("../src/db/index.js");
 initDb();
@@ -14,7 +15,6 @@ const {
   setDownloaderSettings,
   setKavitaConnection,
 } = await import("../src/services/settings.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const downloads = path.join(dataDir, "downloads");
 const manga = path.join(dataDir, "manga");
 const mappings = [
@@ -28,11 +28,7 @@ afterEach(() => {
 
 test("saves multiple mappings and preserves them when an older client saves downloader settings", async () => {
   const save = (body: unknown) =>
-    api.request("/settings/downloader", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    sendJson(api, "PUT", "/settings/downloader", body);
   assert.equal(
     (
       await save({
@@ -62,11 +58,7 @@ test("saves multiple mappings and preserves them when an older client saves down
     mappings
   );
   const mapSave = (body: unknown) =>
-    api.request("/settings/library-path-mappings", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    sendJson(api, "PUT", "/settings/library-path-mappings", body);
   assert.equal(
     (
       await mapSave({
@@ -172,19 +164,13 @@ test("archive listing discovers readable volumes under the secondary root's shar
   for (const dir of [unavailableVolume, namesake])
     fs.mkdirSync(dir, { recursive: true });
   const chapter = path.join(target, "Chapter.cbz");
-  fs.writeFileSync(
-    chapter,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from("<ComicInfo><Number>7</Number></ComicInfo>"),
-      },
-    ])
-  );
-  fs.writeFileSync(
-    path.join(namesake, "Other archive.cbz"),
-    buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
-  );
+  writeCbz(chapter, {
+    comicInfo: "<ComicInfo><Number>7</Number></ComicInfo>",
+    pages: [],
+  });
+  writeCbz(path.join(namesake, "Other archive.cbz"), {
+    pages: [{ name: "page.jpg", data: Buffer.from("image") }],
+  });
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: downloads,
@@ -216,17 +202,10 @@ test("the lightweight archive listing keeps the folder and sorted files without 
     [second, "2"],
     [first, "1"],
   ]) {
-    fs.writeFileSync(
-      file,
-      buildZip([
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Number>${number}</Number></ComicInfo>`
-          ),
-        },
-      ])
-    );
+    writeCbz(file, {
+      comicInfo: `<ComicInfo><Number>${number}</Number></ComicInfo>`,
+      pages: [],
+    });
   }
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
@@ -276,18 +255,10 @@ test("a listing keeps to the series' own archives in a folder several series sha
       [own, "1"],
       [other, "2"],
     ]) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(
-        file,
-        buildZip([
-          {
-            name: "ComicInfo.xml",
-            data: Buffer.from(
-              `<ComicInfo><Number>${number}</Number></ComicInfo>`
-            ),
-          },
-        ])
-      );
+      writeCbz(file, {
+        comicInfo: `<ComicInfo><Number>${number}</Number></ComicInfo>`,
+        pages: [],
+      });
     }
     setDownloaderSettings({
       ...DEFAULT_DOWNLOADER,
@@ -321,14 +292,13 @@ test("the preview listing includes the same pages as the image list for the firs
   const second = path.join(folder, "Chapter 10.cbz");
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(second, "Unreadable archive");
-  fs.writeFileSync(
-    first,
-    buildZip([
+  writeCbz(first, {
+    pages: [
       { name: "pages/10.jpg", data: Buffer.from("image ten") },
       { name: "readme.txt", data: Buffer.from("not a page") },
       { name: "pages/2.png", data: Buffer.from("image two") },
-    ])
-  );
+    ],
+  });
   setDownloaderSettings({
     ...DEFAULT_DOWNLOADER,
     libraryPathMappings: mappings,
@@ -404,10 +374,9 @@ test("archive listing matches Windows roots regardless of case and keeps POSIX r
   const chapter = path.join(target, "Chapter.cbz");
   const other = path.join(namesake, "Other archive.cbz");
   for (const file of [chapter, other])
-    fs.writeFileSync(
-      file,
-      buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
-    );
+    writeCbz(file, {
+      pages: [{ name: "page.jpg", data: Buffer.from("image") }],
+    });
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: shared });
 
   const remoteName = path.basename(dataDir);

@@ -1,3 +1,4 @@
+import { onePageGallery } from "./helpers/downloads.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -5,7 +6,7 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const output = path.join(dataDir, "downloads");
 const unrelatedFolder = path.join(output, "other");
@@ -109,14 +110,11 @@ beforeEach(() => {
   };
   doujinProviders.hitomi = {
     ...originalHitomi,
-    getGallery: async (id) => ({
-      source: "hitomi",
-      galleryId: id,
-      title: "Sample title",
-      artists: [],
-      tags: [],
-      pages: ["https://images.test/1.jpg"],
-    }),
+    getGallery: async (id) =>
+      onePageGallery(id, {
+        title: "Sample title",
+        pages: ["https://images.test/1.jpg"],
+      }),
   };
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
@@ -261,14 +259,7 @@ for (const concurrency of [1, 3]) {
           started.resolve();
           await release.promise;
         }
-        return {
-          source: "hitomi",
-          galleryId: id,
-          title: `Gallery ${id}`,
-          artists: [],
-          tags: [],
-          pages: ["https://images.test/1.jpg"],
-        };
+        return onePageGallery(id, { pages: ["https://images.test/1.jpg"] });
       },
     };
     const ids = [1, 2, 3].map((chapter) =>
@@ -340,28 +331,17 @@ test("merged API registers the entire selection and discovers only after its pro
         started.resolve();
         await release.promise;
       }
-      return {
-        source: "hitomi",
-        galleryId: id,
-        title: `Gallery ${id}`,
-        artists: [],
-        tags: [],
-        pages: ["https://images.test/1.jpg"],
-      };
+      return onePageGallery(id, { pages: ["https://images.test/1.jpg"] });
     },
   };
-  const request = api.request("/downloads/merged", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      mergeFolder: "Batch series",
-      items: [1, 2, 3].map((chapter) => ({
-        source: "hitomi",
-        galleryId: `batch-${chapter}`,
-        chapter,
-        allowDuplicate: true,
-      })),
-    }),
+  const request = sendJson(api, "POST", "/downloads/merged", {
+    mergeFolder: "Batch series",
+    items: [1, 2, 3].map((chapter) => ({
+      source: "hitomi",
+      galleryId: `batch-${chapter}`,
+      chapter,
+      allowDuplicate: true,
+    })),
   });
   try {
     await started.promise;
@@ -420,11 +400,7 @@ test("merged API rejects malformed or repeated selections without starting downl
       })),
     },
   ]) {
-    const response = await api.request("/downloads/merged", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const response = await sendJson(api, "POST", "/downloads/merged", body);
     assert.equal(response.status, 400);
   }
   assert.equal(downloadQueue.listForManager().length, 0);
@@ -470,14 +446,11 @@ test("a final failed chapter still schedules one check for the completed merged 
   }));
   doujinProviders.hitomi = {
     ...originalHitomi,
-    getGallery: async (id) => ({
-      source: "hitomi",
-      galleryId: id,
-      title: id,
-      artists: [],
-      tags: [],
-      pages: id.endsWith("-3") ? [] : ["https://images.test/1.jpg"],
-    }),
+    getGallery: async (id) =>
+      onePageGallery(id, {
+        title: id,
+        pages: id.endsWith("-3") ? [] : ["https://images.test/1.jpg"],
+      }),
   };
   const ids = [1, 2, 3].map((chapter) =>
     queue.enqueue(
@@ -849,14 +822,8 @@ test("failed downloads and merge-owned staging downloads do not queue discovery 
   }));
   doujinProviders.hitomi = {
     ...originalHitomi,
-    getGallery: async (id) => ({
-      source: "hitomi",
-      galleryId: id,
-      title: "Sample title",
-      artists: [],
-      tags: [],
-      pages: [],
-    }),
+    getGallery: async (id) =>
+      onePageGallery(id, { title: "Sample title", pages: [] }),
   };
   const failedId = queue.enqueue("hitomi", "empty", "Sample title", "cbz");
   await new Promise<void>((resolve) => {
@@ -870,14 +837,11 @@ test("failed downloads and merge-owned staging downloads do not queue discovery 
   assert.equal(jobQueue.active().length, 0);
   doujinProviders.hitomi = {
     ...originalHitomi,
-    getGallery: async (id) => ({
-      source: "hitomi",
-      galleryId: id,
-      title: "Sample title",
-      artists: [],
-      tags: [],
-      pages: ["https://images.test/1.jpg"],
-    }),
+    getGallery: async (id) =>
+      onePageGallery(id, {
+        title: "Sample title",
+        pages: ["https://images.test/1.jpg"],
+      }),
   };
   const stagedId = queue.enqueue(
     "hitomi",

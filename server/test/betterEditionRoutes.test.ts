@@ -12,7 +12,7 @@ import Database from "better-sqlite3";
 import { and, eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { until } from "./helpers/waiting.js";
 
 const { getDb, initDb, schema } = await import("../src/db/index.js");
@@ -108,11 +108,7 @@ const copyKeys = (find: ListedFind) =>
   find.ownedCopies.map((owned) => `${owned.source}:${owned.galleryId}`);
 
 const start = (body: unknown = { seriesId: SERIES_ID }) =>
-  api.request("/doujin/better-editions/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "POST", "/doujin/better-editions/search", body);
 const searchStatus = async () =>
   readJson(await api.request("/doujin/better-editions/search"));
 
@@ -313,11 +309,7 @@ test("the daily maintenance deletes a find whose only Owned Copy left has no arc
 
 /** Dismiss or restore finds through their routes. */
 const act = (action: "dismiss" | "restore", body: unknown) =>
-  api.request(`/doujin/better-editions/${action}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "POST", `/doujin/better-editions/${action}`, body);
 const hitomiFinds = (...galleryIds: string[]) => ({
   items: galleryIds.map((galleryId) => ({ source: "hitomi", galleryId })),
 });

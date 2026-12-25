@@ -1,7 +1,7 @@
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
@@ -9,11 +9,7 @@ const { api } = await import("../src/routes/api.js");
 initDb();
 
 function put(id: string, body: unknown) {
-  return api.request(`/providers/${id}`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return sendJson(api, "PUT", `/providers/${id}`, body);
 }
 
 test("saving Metadata Provider credentials answers with the updated provider", async () => {

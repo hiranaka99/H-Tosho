@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { KavitaLibraryType } from "../src/kavita/types.js";
 import type { MediaType, SearchResult } from "../src/providers/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 
@@ -425,12 +425,8 @@ test("a pasted provider URL is accepted regardless of library type and carries t
   );
 
   // MangaDex manga URL pasted into a light-novel library is still accepted.
-  const mdRes = await api.request("/series/20/manual-match", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: "https://mangadex.org/title/ab8ab6ec-0b19-444f-8ed3-02ad65d7a834/autumn-letters",
-    }),
+  const mdRes = await sendJson(api, "POST", "/series/20/manual-match", {
+    url: "https://mangadex.org/title/ab8ab6ec-0b19-444f-8ed3-02ad65d7a834/autumn-letters",
   });
   assert.equal(mdRes.status, 200);
   const mdBody = await readJson(mdRes);
@@ -438,12 +434,8 @@ test("a pasted provider URL is accepted regardless of library type and carries t
   assert.equal(mdBody.candidate.type, "MANGA");
 
   // AniList novel URL (/manga/...) pasted into a manga library is accepted and carries type NOVEL.
-  const alRes = await api.request("/series/10/manual-match", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: "https://anilist.co/manga/85135/Winter-Lantern",
-    }),
+  const alRes = await sendJson(api, "POST", "/series/10/manual-match", {
+    url: "https://anilist.co/manga/85135/Winter-Lantern",
   });
   assert.equal(alRes.status, 200);
   const alBody = await readJson(alRes);

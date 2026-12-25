@@ -6,7 +6,7 @@ import "./helpers/dataDir.js";
  */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
@@ -21,17 +21,9 @@ const ticked = async () => {
   return readJson(response);
 };
 const tick = (body: unknown) =>
-  api.request("/doujin/better-editions/libraries", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "PUT", "/doujin/better-editions/libraries", body);
 const start = (body: unknown) =>
-  api.request("/doujin/better-editions/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "POST", "/doujin/better-editions/search", body);
 
 beforeEach(() => {
   for (const table of [schema.keyValueStore, schema.jobs, schema.jobLogs])

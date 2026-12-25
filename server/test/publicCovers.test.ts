@@ -16,7 +16,7 @@ import type {
   DoujinProvider,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
@@ -108,12 +108,7 @@ function standIn(source: DoujinSource): DoujinProvider {
 for (const source of Object.keys(FIXTURE) as DoujinSource[])
   doujinProviders[source] = standIn(source);
 
-const post = (url: string, body: unknown) =>
-  api.request(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+const post = (url: string, body: unknown) => sendJson(api, "POST", url, body);
 
 const covers = (
   items: { source: string; galleryId: string; coverUrl?: string | null }[]
@@ -270,14 +265,15 @@ test("Following returns proxied covers on watches, the feed and recently added, 
   );
   assert.deepEqual(watchCovers(one), [proxied(HITOMI_COVER)]);
 
-  const patched = await api.request(`/watched-searches/${hitomiWatch.id}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  const patched = await sendJson(
+    api,
+    "PATCH",
+    `/watched-searches/${hitomiWatch.id}`,
+    {
       expectedRevision: one.revision,
       displayName: "Cover Artist",
-    }),
-  });
+    }
+  );
   assert.equal(patched.status, 200);
   assert.deepEqual(watchCovers(await readJson(patched)), [
     proxied(HITOMI_COVER),

@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 /**
  * Doujin Provider sorts over HTTP: the providers payload advertises each
@@ -60,14 +61,10 @@ function recordingProvider(id: "hitomi" | "nhentai") {
 }
 
 async function search(source: string, sort: unknown) {
-  const response = await api.request("/doujin/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      source,
-      query: "sample",
-      sort,
-    }),
+  const response = await sendJson(api, "POST", "/doujin/search", {
+    source,
+    query: "sample",
+    sort,
   });
   assert.equal(response.status, 200, `${source} ${String(sort)}`);
 }

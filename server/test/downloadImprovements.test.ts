@@ -1,3 +1,5 @@
+import { onePageGallery } from "./helpers/downloads.js";
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -24,8 +26,7 @@ const { RequestAbortedError } =
   await import("../src/downloader/ehentaiGate.js");
 const { fetchToFileStreaming, HttpStatusError } =
   await import("../src/lib/http.js");
-const { buildZip, buildZipFromFiles } =
-  await import("../src/downloader/zip.js");
+const { buildZipFromFiles } = await import("../src/downloader/zip.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
@@ -304,12 +305,9 @@ test("a retry drops the failed attempt's bytes while another worker reports prog
   const refreshing = Promise.withResolvers<void>();
   const reported = Promise.withResolvers<void>();
   const bytes: number[] = [];
-  const gallery: DoujinGallery = {
+  const gallery: DoujinGallery = onePageGallery("progress", {
     source: "ehentai",
-    galleryId: "progress",
     title: "Retry progress",
-    tags: [],
-    artists: [],
     pages: ["https://cdn.test/a.jpg", "https://cdn.test/b.jpg"],
     async downloadPage(index, dest, opts) {
       if (index === 0 && !opts.forceRefresh) {
@@ -330,7 +328,7 @@ test("a retry drops the failed attempt's bytes while another worker reports prog
       fs.writeFileSync(dest, "img");
       return { bytes: 3, ext: "jpg" };
     },
-  };
+  });
   await downloadPages(
     gallery,
     1,
@@ -359,12 +357,9 @@ test("the last failed mirror decides whether a page gets a route refresh", async
       if (pathname === "/fresh.webp") return new Response("image");
       return new Response(null, { status: pathname === "/a" ? first : last });
     };
-    const gallery: DoujinGallery = {
+    const gallery: DoujinGallery = onePageGallery("mixed", {
       source: "nhentai",
-      galleryId: "mixed",
       title: "Mixed mirror errors",
-      tags: [],
-      artists: [],
       pages: ["https://cdn.test/static.jpg"],
       async resolvePageUrl(_index, opts) {
         return opts?.forceRefresh
@@ -374,7 +369,7 @@ test("the last failed mirror decides whether a page gets a route refresh", async
               fallbacks: ["https://cdn.test/b", "https://cdn.test/c"],
             };
       },
-    };
+    });
     const result = downloadPages(
       gallery,
       1,
@@ -414,18 +409,14 @@ test("resumed progress is reported before the next page finishes", async () => {
       headers: { "content-type": "image/jpeg" },
     });
   }) as typeof fetch;
-  const resumeGallery: DoujinGallery = {
-    source: "hitomi",
-    galleryId: "res-imm",
+  const resumeGallery: DoujinGallery = onePageGallery("res-imm", {
     title: "Resume Imm",
-    tags: [],
-    artists: [],
     pages: [
       "https://cdn.test/0.jpg",
       "https://cdn.test/1.jpg",
       "https://cdn.test/2.jpg",
     ],
-  };
+  });
   const promise = downloadPages(
     resumeGallery,
     4,
@@ -462,17 +453,12 @@ test("pausing an active download frees its concurrency slot for queued work and 
   doujinProviders.hitomi = {
     ...originalProviders.hitomi,
     async getGallery(idOrUrl) {
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title: `Gallery ${idOrUrl}`,
-        tags: [],
-        artists: [],
+      return onePageGallery(idOrUrl, {
         pages: [
           `https://cdn.test/${idOrUrl}/0.jpg`,
           `https://cdn.test/${idOrUrl}/1.jpg`,
         ],
-      };
+      });
     },
   };
   globalThis.fetch = (async (
@@ -552,14 +538,10 @@ test("retry bumps revision and broadcasts queued state immediately even when all
         slotBlocked.resolve();
         await releaseSlot.promise;
       }
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
+      return onePageGallery(idOrUrl, {
         title: idOrUrl,
-        tags: [],
-        artists: [],
         pages: [`https://cdn.test/${idOrUrl}/0.jpg`],
-      };
+      });
     },
   };
   globalThis.fetch = (async () =>
@@ -638,14 +620,10 @@ test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsCh
       reached.get(idOrUrl)?.resolve();
       const gate = gates.get(idOrUrl);
       if (gate) await gate.promise;
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
+      return onePageGallery(idOrUrl, {
         title: idOrUrl,
-        tags: [],
-        artists: [],
         pages: [`https://cdn.test/${idOrUrl}/0.jpg`],
-      };
+      });
     },
   };
   globalThis.fetch = (async () =>
@@ -923,13 +901,12 @@ test("new download API endpoints and cover natural sorting + nosniff work proper
 
   // Cover endpoint: natural order (page 2 before page 10) for BOTH CBZ and folder downloads, with X-Content-Type-Options: nosniff.
   const cbzPath = path.join(outputDir, "natural-order.cbz");
-  fs.writeFileSync(
-    cbzPath,
-    buildZip([
+  writeCbz(cbzPath, {
+    pages: [
       { name: "10.jpg", data: Buffer.from("page-ten") },
       { name: "2.jpg", data: Buffer.from("page-two") },
-    ])
-  );
+    ],
+  });
   const cbzTaskId = Number(
     getDb()
       .insert(schema.downloadQueue)
@@ -1017,28 +994,13 @@ test("duplicate preflight shares cache between galleryId and canonical URL and d
   // E-Hentai provenance via <Web> and via [ehentai-<gid>-<token>] filename.
   const ehDir = fs.mkdtempSync(path.join(dataDir, "eh-prov-"));
   setDownloaderSettings(makeSettings({ downloadDirectory: ehDir }));
-  fs.writeFileSync(
-    path.join(ehDir, "WebTagged.cbz"),
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Title>Renamed</Title><Web>https://exhentai.org/g/123456/abcdef0123/</Web></ComicInfo>"
-        ),
-      },
-      { name: "001.jpg", data: Buffer.from("img") },
-    ])
-  );
-  fs.writeFileSync(
-    path.join(ehDir, "Sample [ehentai-987654-1234567890].cbz"),
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from("<ComicInfo><Title>Renamed</Title></ComicInfo>"),
-      },
-      { name: "001.jpg", data: Buffer.from("img") },
-    ])
-  );
+  writeCbz(path.join(ehDir, "WebTagged.cbz"), {
+    comicInfo:
+      "<ComicInfo><Title>Renamed</Title><Web>https://exhentai.org/g/123456/abcdef0123/</Web></ComicInfo>",
+  });
+  writeCbz(path.join(ehDir, "Sample [ehentai-987654-1234567890].cbz"), {
+    comicInfo: "<ComicInfo><Title>Renamed</Title></ComicInfo>",
+  });
   invalidateDuplicateLibrary();
 
   const matches = await lookupLibraryMatches([

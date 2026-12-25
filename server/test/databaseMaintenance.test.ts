@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 /**
  * The daily database maintenance: the retention sweep, then the pruning of the
@@ -44,10 +45,9 @@ test(
     t.mock.timers.enable({ apis: ["Date"], now: signedInAt });
     const app = asWebApp(createApp({ webDist: null }));
     const sessionFrom = async (url: string) => {
-      const response = await app.request(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: "owner", password: "correct horse" }),
+      const response = await sendJson(app, "POST", url, {
+        username: "owner",
+        password: "correct horse",
       });
       const cookie = response.headers.get("set-cookie")?.split(";", 1)[0];
       assert.ok(cookie);

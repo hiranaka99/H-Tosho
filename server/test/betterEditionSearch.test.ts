@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -86,11 +87,7 @@ const run = () =>
 const startTask = (
   command: Record<string, unknown> = { seriesId: SERIES_ID }
 ) =>
-  api.request("/jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "find-better-editions", ...command }),
-  });
+  sendJson(api, "POST", "/jobs", { type: "find-better-editions", ...command });
 
 async function startedTaskId(): Promise<number> {
   const response = await startTask();

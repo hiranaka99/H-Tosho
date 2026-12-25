@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -7,7 +8,6 @@ import type { Job } from "../src/jobs/queue.js";
 import { watchArchiveIo } from "./helpers/archiveIo.js";
 
 const { initDb } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo, setSeriesTitleInCbzFiles } =
   await import("../src/lib/cbz.js");
@@ -31,18 +31,10 @@ afterEach(() => {
 
 test("editing ComicInfo.Series updates Kavita and refreshes only the edited archive", async (t) => {
   const file = path.join(dataDir, "Atashi.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "001.jpg", data: Buffer.from("image") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Series>Atashi ga Nuite Ageyo kka?</Series><Artist>Sample</Artist><AgeRating>Adults Only 18+</AgeRating></ComicInfo>"
-        ),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo:
+      "<ComicInfo><Series>Atashi ga Nuite Ageyo kka?</Series><Artist>Sample</Artist><AgeRating>Adults Only 18+</AgeRating></ComicInfo>",
+  });
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
@@ -117,18 +109,10 @@ test("editing ComicInfo.Series updates Kavita and refreshes only the edited arch
 test("rewrites ComicInfo.Series in every CBZ while preserving chapter metadata", async () => {
   const files = ["Chapter 1.cbz", "Chapter 2.cbz"].map((name, index) => {
     const file = path.join(dataDir, name);
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "001.jpg", data: Buffer.from(`image-${index}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>Old Name</Series><Number>${index + 1}</Number></ComicInfo>`
-          ),
-        },
-      ])
-    );
+    writeCbz(file, {
+      comicInfo: `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>Old Name</Series><Number>${index + 1}</Number></ComicInfo>`,
+      pages: [{ name: "001.jpg", data: Buffer.from(`image-${index}`) }],
+    });
     return file;
   });
 
@@ -181,15 +165,14 @@ test("a series title rewrite reads up to 8 archives' ComicInfo at a time before 
 /** A CBZ with one page and, optionally, a ComicInfo.xml entry. */
 function archive(name: string, comicInfo?: string): string {
   const file = path.join(dataDir, name);
-  fs.writeFileSync(
-    file,
-    buildZip([
+  writeCbz(file, {
+    pages: [
       { name: "001.jpg", data: Buffer.from("image") },
       ...(comicInfo
         ? [{ name: "ComicInfo.xml", data: Buffer.from(comicInfo) }]
         : []),
-    ])
-  );
+    ],
+  });
   return file;
 }
 

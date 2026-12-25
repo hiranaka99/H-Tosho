@@ -1,7 +1,7 @@
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import {
   fakeKavita,
   scanJob,
@@ -146,11 +146,7 @@ test("Auto-match unmatched includes baseline series", async () => {
 });
 
 const saveAutoMatch = (autoMatch: boolean) =>
-  api.request("/libraries/1/override", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ autoMatch }),
-  });
+  sendJson(api, "PUT", "/libraries/1/override", { autoMatch });
 const autoMatchIsOn = async () =>
   (await readJson(await api.request("/libraries/1/override"))).autoMatch;
 

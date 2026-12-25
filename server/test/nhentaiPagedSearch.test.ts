@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 /**
  * Paged nHentai artist searches over HTTP: `POST /api/doujin/search` reads
@@ -153,16 +154,12 @@ beforeEach(() => {
 });
 
 async function pagedSearch(offset: number, limit: number, sort: string) {
-  const response = await api.request("/doujin/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      source: "nhentai",
-      query: 'artist:"prolific"',
-      sort,
-      offset,
-      limit,
-    }),
+  const response = await sendJson(api, "POST", "/doujin/search", {
+    source: "nhentai",
+    query: 'artist:"prolific"',
+    sort,
+    offset,
+    limit,
   });
   assert.equal(response.status, 200, await response.clone().text());
   return (await response.json()) as {
@@ -204,11 +201,7 @@ test("a later page reads only the listing pages up to its window", async () => {
 });
 
 async function post(route: string, body: unknown): Promise<unknown> {
-  const response = await api.request(route, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await sendJson(api, "POST", route, body);
   assert.equal(response.status, 200, await response.clone().text());
   return response.json();
 }

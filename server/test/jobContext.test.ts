@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import type { JobPayload, JobType } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
@@ -6,7 +7,7 @@ import path from "node:path";
 import http from "node:http";
 import { afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
@@ -18,7 +19,6 @@ const { getProvider } = await import("../src/providers/registry.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { coverRepairTiming } =
   await import("../src/services/coverRepairWithinLock.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 initDb();
 Object.assign(coverRepairTiming, { pollMs: 5, settleMs: 10, timeoutMs: 60 });
@@ -73,14 +73,10 @@ test("API target context smoke with temporary DB and fake Kavita server", async 
       baseUrl: `http://127.0.0.1:${address.port}`,
       apiKey: "test",
     });
-    const response = await api.request("/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "match-series",
-        libraryId: 7,
-        seriesIds: [42, 404],
-      }),
+    const response = await sendJson(api, "POST", "/jobs", {
+      type: "match-series",
+      libraryId: 7,
+      seriesIds: [42, 404],
     });
     assert.equal(response.status, 202);
     const { id } = (await readJson(response)) as { id: number };
@@ -212,10 +208,9 @@ test("a task without a stored context takes its series names from the latest his
 
 test("unconfigured Kavita still enqueues explicit unresolved targets", async () => {
   setKavitaConnection({ baseUrl: "", apiKey: "" });
-  const response = await api.request("/jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "delete-series", seriesId: 900 }),
+  const response = await sendJson(api, "POST", "/jobs", {
+    type: "delete-series",
+    seriesId: 900,
   });
   assert.equal(response.status, 202);
   const { id } = (await readJson(response)) as { id: number };
@@ -317,11 +312,7 @@ test("apply discovers original target before provider failure", async () => {
 test("delete snapshots target before files disappear", async () => {
   const root = path.join(dataDir, "DeleteLibrary");
   const dir = path.join(root, "Removed title");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "chapter.cbz"),
-    buildZip([{ name: "001.jpg", data: Buffer.from("image") }])
-  );
+  writeCbz(path.join(dir, "chapter.cbz"));
   setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test" });
   globalThis.fetch = (async (input) => {
     const url = String(input);
@@ -354,15 +345,10 @@ test("delete snapshots target before files disappear", async () => {
 
 test("edit saves Kavita name before changing archive and series title", async () => {
   const file = path.join(dataDir, "edit.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from("<ComicInfo><Series>Old title</Series></ComicInfo>"),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo: "<ComicInfo><Series>Old title</Series></ComicInfo>",
+    pages: [],
+  });
   setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test" });
   KavitaClient.prototype.isTaskRunning = async () => {
     throw new Error("status unavailable");
@@ -405,14 +391,10 @@ test("unavailable Kavita cannot prevent enqueue and retains locally known target
     .run();
   globalThis.fetch = (async () =>
     Response.json({}, { status: 403 })) as typeof fetch;
-  const response = await api.request("/jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: "match-series",
-      libraryId: 7,
-      seriesIds: [901, 902],
-    }),
+  const response = await sendJson(api, "POST", "/jobs", {
+    type: "match-series",
+    libraryId: 7,
+    seriesIds: [901, 902],
   });
   assert.equal(response.status, 202);
   const { id } = (await readJson(response)) as { id: number };
@@ -429,17 +411,10 @@ test("merge saves existing target and source names before moving and deleting so
   fs.mkdirSync(sourceDir, { recursive: true });
   fs.mkdirSync(targetDir, { recursive: true });
   const source = path.join(sourceDir, "chapter.cbz");
-  fs.writeFileSync(
-    source,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Series>Source title</Series></ComicInfo>"
-        ),
-      },
-    ])
-  );
+  writeCbz(source, {
+    comicInfo: "<ComicInfo><Series>Source title</Series></ComicInfo>",
+    pages: [],
+  });
   setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test" });
   KavitaClient.prototype.isTaskRunning = async () => {
     throw new Error("status unavailable");

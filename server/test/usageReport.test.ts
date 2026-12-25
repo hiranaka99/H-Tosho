@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -77,11 +78,7 @@ async function sendsUnderSetting(): Promise<boolean> {
 }
 
 const putUsageData = (body: unknown) =>
-  api.request("/settings/usage-data", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "PUT", "/settings/usage-data", body);
 
 describe("the usage report", () => {
   test("of a new install sets out the defaults, with reports on", async () => {

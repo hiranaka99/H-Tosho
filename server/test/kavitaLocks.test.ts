@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,7 +24,6 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 Object.assign(kavitaScanTiming, { pollMs: 1, graceMs: 2 });
 
 const provider = getProvider("anilist")!;
@@ -217,16 +217,9 @@ test("a title locked in Kavita is not written into CBZ files either", async () =
   // The chosen language would replace the title even though the provider's default agrees.
   provided.title = name;
   provided.titlesByLanguage = { english: "Berserk" };
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "1.jpg", data: Buffer.from("page") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(`<ComicInfo><Series>${name}</Series></ComicInfo>`),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo: `<ComicInfo><Series>${name}</Series></ComicInfo>`,
+  });
   const seriesInFile = async () =>
     parseComicInfo((await readComicInfo(file))!).fields.Series;
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: folder });

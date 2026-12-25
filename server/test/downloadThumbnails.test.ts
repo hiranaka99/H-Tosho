@@ -1,3 +1,4 @@
+import { onePageGallery } from "./helpers/downloads.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -65,18 +66,14 @@ function stubGalleries(
     ...originalProviders.nhentai,
     async getGallery(idOrUrl) {
       const galleryId = idOrUrl;
-      return {
+      return onePageGallery(galleryId, {
         source: "nhentai",
-        galleryId,
-        title: `Gallery ${galleryId}`,
         coverUrl: `https://t3.nhentai.net/galleries/${galleryId}/thumb.jpg`,
-        tags: [],
-        artists: [],
         pages: [
           `https://cdn.test/${galleryId}/1.jpg`,
           `https://cdn.test/${galleryId}/2.jpg`,
         ],
-      };
+      });
     },
   };
   globalThis.fetch = (async (input: string | URL | Request) => {

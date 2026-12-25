@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -101,15 +102,11 @@ async function terminal(id: number) {
   throw new Error(`Restore Task ${id} did not finalize`);
 }
 test("generic job enqueue cannot bypass review or enqueue a gallery download", async () => {
-  const response = await api.request("/jobs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      type: "restore-metadata",
-      seriesId: 1,
-      connectionKey: "https://restore-jobs.test",
-      planId: "00000000-0000-0000-0000-000000000001",
-    }),
+  const response = await sendJson(api, "POST", "/jobs", {
+    type: "restore-metadata",
+    seriesId: 1,
+    connectionKey: "https://restore-jobs.test",
+    planId: "00000000-0000-0000-0000-000000000001",
   });
   assert.equal(response.status, 409);
   assert.equal(jobQueue.list().length, 0);
@@ -172,13 +169,9 @@ test("a restore approved through the API names its series' library", async () =>
     snapshot: "before",
     fields: ["summary"],
   });
-  const response = await api.request("/series/40/metadata-restore", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      previewId: preview.id,
-      idempotencyKey: "library-context-restore",
-    }),
+  const response = await sendJson(api, "POST", "/series/40/metadata-restore", {
+    previewId: preview.id,
+    idempotencyKey: "library-context-restore",
   });
   assert.equal(response.status, 202);
   const { id } = (await response.json()) as { id: number };

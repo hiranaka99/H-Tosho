@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -514,15 +515,16 @@ test("strict allowlists reject client values, paths, duplicate fields, and unbou
     () => approve(f.id, preview.id, "/server/path"),
     /Invalid idempotency/
   );
-  const badBody = await api.request(`/series/${f.id}/metadata-restore`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  const badBody = await sendJson(
+    api,
+    "POST",
+    `/series/${f.id}/metadata-restore`,
+    {
       previewId: preview.id,
       idempotencyKey: "valid",
       desired: { summary: "attack" },
-    }),
-  });
+    }
+  );
   assert.equal(badBody.status, 400);
 });
 

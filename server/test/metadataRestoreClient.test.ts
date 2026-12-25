@@ -10,6 +10,7 @@ import {
   getMetadataRestoreFieldAvailability,
   metadataValueKey,
   RESTORE_FIELD_MAPPINGS,
+  type ExactMetadataRestoreOptions,
   type ExactMetadataRestoreValues,
   type RestorableMetadataField,
 } from "../src/contracts/metadataRestore.js";
@@ -41,7 +42,6 @@ interface FixtureOptions {
     payload: MetadataDto,
     index: number
   ) => void;
-  beforeMetadataRead?: (fixture: RestoreFixture, index: number) => void;
   nullMetadataRead?: number;
   people?: Record<string, { id: number; name: string } | null>;
   onPerson?: (fixture: RestoreFixture, name: string) => void;
@@ -141,7 +141,6 @@ async function fixture(
       }
       if (method === "GET" && url.pathname === "/api/Series/metadata") {
         metadataReads++;
-        options.beforeMetadataRead?.(state, metadataReads);
         res.end(
           JSON.stringify(
             metadataReads === options.nullMetadataRead ? null : state.metadata
@@ -295,6 +294,18 @@ async function fixture(
   return state;
 }
 
+/** Restore onto the state the fixture has now, with no lock fields named. */
+const restore = (
+  f: RestoreFixture,
+  values: ExactMetadataRestoreValues,
+  options: Partial<ExactMetadataRestoreOptions> = {}
+) =>
+  f.client.restoreSeriesMetadataExact(42, values, {
+    expected: f.snapshot(),
+    nativeLockFields: [],
+    ...options,
+  });
+
 test("exact restoration clears summary, tags, genres and both people lists instead of additive/provider behavior", async (t) => {
   const f = await fixture(t);
   const before = f.snapshot();
@@ -416,11 +427,7 @@ for (const kind of ["no-op", "lost-response", "partial-error"] as const)
             : { status: 502 },
     });
     await assert.rejects(
-      f.client.restoreSeriesMetadataExact(
-        42,
-        { title: { present: true, value: "Saved" } },
-        { expected: f.snapshot(), nativeLockFields: [] }
-      )
+      restore(f, { title: { present: true, value: "Saved" } })
     );
     assert.equal(
       f.requests.filter((request) => request.method === "POST").length,
@@ -485,20 +492,16 @@ test("exact restore shares six person lookups across writers and artists", async
       }
     }
   );
-  await f.client.restoreSeriesMetadataExact(
-    42,
-    {
-      writers: {
-        present: true,
-        value: Array.from({ length: 8 }, (_, id) => ({ name: "Writer" + id })),
-      },
-      artists: {
-        present: true,
-        value: Array.from({ length: 8 }, (_, id) => ({ name: "Artist" + id })),
-      },
+  await restore(f, {
+    writers: {
+      present: true,
+      value: Array.from({ length: 8 }, (_, id) => ({ name: "Writer" + id })),
     },
-    { expected: f.snapshot(), nativeLockFields: [] }
-  );
+    artists: {
+      present: true,
+      value: Array.from({ length: 8 }, (_, id) => ({ name: "Artist" + id })),
+    },
+  });
   assert.equal(f.requests.filter((r) => r.path === "/api/Person").length, 16);
   assert.equal(peak, 6);
 });
@@ -576,11 +579,7 @@ test("fresh relock DTO preserves external inter-post edits to unrelated metadata
       }
     },
   });
-  await f.client.restoreSeriesMetadataExact(
-    42,
-    { summary: { present: true, value: "Historical" } },
-    { expected: f.snapshot(), nativeLockFields: [] }
-  );
+  await restore(f, { summary: { present: true, value: "Historical" } });
   assert.equal(f.posts[1].webLinks, "https://external.example");
   assert.deepEqual(f.posts[1].publishers, [
     { id: 88, name: "Externally edited publisher" },
@@ -613,11 +612,7 @@ for (const [label, change] of [
       },
     });
     await assert.rejects(
-      f.client.restoreSeriesMetadataExact(
-        42,
-        { summary: { present: true, value: "Historical" } },
-        { expected: f.snapshot(), nativeLockFields: [] }
-      ),
+      restore(f, { summary: { present: true, value: "Historical" } }),
       /review required.*not confirmed/
     );
     assert.equal(f.posts.length, 1);
@@ -683,11 +678,9 @@ test("selected state is freshly checked after name resolution", async (t) => {
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { writers: { present: true, value: [{ id: 1, name: "Historical" }] } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, {
+      writers: { present: true, value: [{ id: 1, name: "Historical" }] },
+    }),
     /changed after preview/
   );
   assert.equal(f.posts.length, 0);
@@ -695,17 +688,13 @@ test("selected state is freshly checked after name resolution", async (t) => {
 
 test("genuine empty scalar text and supported numeric history are restored exactly", async (t) => {
   const f = await fixture(t);
-  await f.client.restoreSeriesMetadataExact(
-    42,
-    {
-      summary: { present: true, value: "" },
-      language: { present: true, value: "" },
-      url: { present: true, value: "" },
-      releaseDate: { present: true, value: 1999 },
-      status: { present: true, value: 4 },
-    },
-    { expected: f.snapshot(), nativeLockFields: [] }
-  );
+  await restore(f, {
+    summary: { present: true, value: "" },
+    language: { present: true, value: "" },
+    url: { present: true, value: "" },
+    releaseDate: { present: true, value: 1999 },
+    status: { present: true, value: 4 },
+  });
   for (const key of ["summary", "language", "webLinks"])
     assert.equal(f.metadata[key], "");
   assert.equal(f.metadata.releaseYear, 1999);
@@ -719,11 +708,7 @@ test("null readback is not treated as an empty summary", async (t) => {
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { summary: { present: true, value: "" } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { summary: { present: true, value: "" } }),
     /not confirmed/
   );
   assert.equal(f.posts.length, 1);
@@ -736,11 +721,7 @@ test("successful HTTP no-op does not silently succeed", async (t) => {
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { summary: { present: true, value: "Historical" } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { summary: { present: true, value: "Historical" } }),
     /not confirmed/
   );
   assert.equal(f.posts.length, 1);
@@ -755,14 +736,10 @@ test("remote partial 502 is observed, not retried or reported as success", async
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      {
-        summary: { present: true, value: "Historical" },
-        tags: { present: true, value: [] },
-      },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, {
+      summary: { present: true, value: "Historical" },
+      tags: { present: true, value: [] },
+    }),
     /outcome is unverified.*HTTP 502/
   );
   assert.equal(f.posts.length, 1);
@@ -778,11 +755,7 @@ test("lost write response still restores proven native flags but remains a faile
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { summary: { present: true, value: "Historical" } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { summary: { present: true, value: "Historical" } }),
     /request failed despite observed readback/
   );
   assert.equal(
@@ -802,11 +775,7 @@ test("failed relock remains an inspectable failure even when the remote post app
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { summary: { present: true, value: "Historical" } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { summary: { present: true, value: "Historical" } }),
     /native-lock request failed.*HTTP 503/
   );
   assert.equal(f.posts.length, 2);
@@ -816,11 +785,7 @@ test("failed relock remains an inspectable failure even when the remote post app
 test("missing metadata readback fails without replaying writes", async (t) => {
   const f = await fixture(t, { nullMetadataRead: 2 });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { summary: { present: true, value: "Historical" } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { summary: { present: true, value: "Historical" } }),
     /verifiable full series metadata DTO/
   );
   assert.equal(f.posts.length, 1);
@@ -830,12 +795,10 @@ test("cancellation before side effects stops writes", async (t) => {
   const f = await fixture(t);
   const cancelled = new Error("Cancelled by user");
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
+    restore(
+      f,
       { summary: { present: true, value: "" } },
       {
-        expected: f.snapshot(),
-        nativeLockFields: [],
         checkCancelled() {
           throw cancelled;
         },
@@ -855,12 +818,10 @@ test("cancellation after a value write restores native flags before respecting c
   });
   const error = new Error("Cancelled by user");
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
+    restore(
+      f,
       { summary: { present: true, value: "" } },
       {
-        expected: f.snapshot(),
-        nativeLockFields: [],
         checkCancelled() {
           if (cancelled) throw error;
         },
@@ -876,11 +837,9 @@ test("cancellation after a value write restores native flags before respecting c
 test("people lookup failures are not swallowed into creation using historical ids", async (t) => {
   const f = await fixture(t, { personStatus: 500 });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { writers: { present: true, value: [{ id: 999, name: "Historical" }] } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, {
+      writers: { present: true, value: [{ id: 999, name: "Historical" }] },
+    }),
     /HTTP 500/
   );
   assert.equal(f.posts.length, 0);
@@ -926,11 +885,7 @@ test("unavailable historical shapes and forbidden DTO paths fail before HTTP wri
       false
     );
     await assert.rejects(
-      f.client.restoreSeriesMetadataExact(
-        42,
-        { [field]: cell } as ExactMetadataRestoreValues,
-        { expected: f.snapshot(), nativeLockFields: [] }
-      ),
+      restore(f, { [field]: cell } as ExactMetadataRestoreValues),
       /Cannot restore/
     );
   }
@@ -983,16 +938,12 @@ test("captured installation identity prevents identical numeric IDs on a replace
 
 test("missing current person names use Kavita creation semantics without historical ids", async (t) => {
   const f = await fixture(t);
-  await f.client.restoreSeriesMetadataExact(
-    42,
-    {
-      writers: {
-        present: true,
-        value: [{ id: 9911, name: "Recreated historical writer" }],
-      },
+  await restore(f, {
+    writers: {
+      present: true,
+      value: [{ id: 9911, name: "Recreated historical writer" }],
     },
-    { expected: f.snapshot(), nativeLockFields: [] }
-  );
+  });
   assert.deepEqual(f.posts[0].writers, [
     { id: 0, name: "Recreated historical writer" },
   ]);
@@ -1045,11 +996,7 @@ test("server-derived unselected age rating changes reject an otherwise exact tag
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { tags: { present: true, value: [] } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { tags: { present: true, value: [] } }),
     /review required.*ageRating/
   );
   assert.equal(f.posts.length, 1);
@@ -1063,11 +1010,7 @@ test("collateral unselected values changed during relock are not reported as pre
     },
   });
   await assert.rejects(
-    f.client.restoreSeriesMetadataExact(
-      42,
-      { summary: { present: true, value: "Historical" } },
-      { expected: f.snapshot(), nativeLockFields: [] }
-    ),
+    restore(f, { summary: { present: true, value: "Historical" } }),
     /review required.*language/
   );
   assert.equal(f.posts.length, 2);

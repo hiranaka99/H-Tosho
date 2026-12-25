@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
@@ -82,11 +83,7 @@ async function save(body: {
   apiKey: string;
   sameServer?: boolean;
 }): Promise<Record<string, unknown>> {
-  const response = await api.request("/kavita/connection", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await sendJson(api, "POST", "/kavita/connection", body);
   assert.equal(response.status, 200);
   return (await response.json()) as Record<string, unknown>;
 }

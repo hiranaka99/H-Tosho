@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir as directory } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +7,6 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import type { KavitaClient } from "../src/kavita/client.js";
-import { buildZip } from "../src/downloader/zip.js";
 import {
   captureArchiveSnapshot,
   setComicInfoFields,
@@ -196,10 +196,7 @@ test("silent remote no-ops and failed readback are unverified instead of complet
 test("archive XML is committed before editing; browse shows field changes without exposing paths", async () => {
   const { client } = fixture(5);
   const file = path.join(directory, "original.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([{ name: "001.jpg", data: Buffer.from("image") }])
-  );
+  writeCbz(file);
   await withMetadataHistory(
     client,
     5,
@@ -249,18 +246,12 @@ test("archive XML is committed before editing; browse shows field changes withou
 function chapterArchives(prefix: string, count: number): string[] {
   return Array.from({ length: count }, (_, index) => {
     const file = path.join(directory, `${prefix}-${index + 1}.cbz`);
-    fs.writeFileSync(
-      file,
-      buildZip([
+    writeCbz(file, {
+      comicInfo: `<ComicInfo><Series>Old Name</Series><Number>${index + 1}</Number></ComicInfo>`,
+      pages: [
         { name: "001.jpg", data: Buffer.from(`${prefix} page ${index}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Series>Old Name</Series><Number>${index + 1}</Number></ComicInfo>`
-          ),
-        },
-      ])
-    );
+      ],
+    });
     return file;
   });
 }
