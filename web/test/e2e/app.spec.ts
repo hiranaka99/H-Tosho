@@ -1902,7 +1902,7 @@ test("nHentai search keeps quoted exclusions, website sorts and selections acros
   expect(searches.at(-1)?.offset).toBe(0);
 });
 
-test("provider switching translates current queries, reports losses and preserves round trips", async ({
+test("provider switching translates current queries and reports losses", async ({
   page,
 }, testInfo) => {
   const requests: { source: string; query: string; sort?: string }[] = [];
@@ -1959,7 +1959,9 @@ test("provider switching translates current queries, reports losses and preserve
     page.getByRole("status", { name: "Search query translation" })
   ).toHaveCount(0);
   await hitomi.click();
-  await expect(query).toHaveValue(original);
+  await expect(query).toHaveValue(
+    "artist:sample_name -group:other_group language:japanese"
+  );
   await nhentai.click();
   const advanced =
     'artists:"New Name" -groups:"Other Group" pages:>20 favorites:>=100 uploaded:<7d';
@@ -1987,7 +1989,7 @@ test("provider switching translates current queries, reports losses and preserve
   await page.reload();
   await expect(notice).toContainText("pages:>20 is unsupported");
   await nhentai.click();
-  await expect(query).toHaveValue(advanced);
+  await expect(query).toHaveValue('artist:"new name" -group:"other group"');
   await expect(sort).toHaveValue("popular-week");
   await expect(notice).toHaveCount(0);
   await hitomi.click();
@@ -2004,7 +2006,7 @@ test("provider switching translates current queries, reports losses and preserve
     });
 });
 
-test("watched provider switching shares translation and retains unsupported filters on return", async ({
+test("watched provider switching shares translation and reports unsupported filters", async ({
   page,
 }) => {
   await page.route("**/api/doujin/suggestions", (route) =>
@@ -2025,7 +2027,7 @@ test("watched provider switching shares translation and retains unsupported filt
   const notice = page.getByRole("status", { name: "Watch query translation" });
   await expect(notice).toContainText("pages:>20 is unsupported");
   await source.selectOption("nhentai");
-  await expect(query).toHaveValue('artists:"New Name" pages:>20');
+  await expect(query).toHaveValue('artist:"new name"');
   await expect(notice).toHaveCount(0);
 });
 

@@ -57,8 +57,6 @@ export function createWatchRows() {
     toggleExpanded(id: number) {
       update(id, { expanded: !get(id).expanded });
     },
-    // A refresh may have removed the watch that owned the editor.
-    isEditing: () => editing !== null && listeners.has(editing.id),
     openEditor(id: number, focus: Editor["focus"] = "name") {
       if (editing) update(editing.id, { editor: null });
       restoreFocus = null;

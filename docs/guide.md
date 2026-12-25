@@ -462,8 +462,8 @@ preserving shared artist/group/parody/character/language filters and exclusions.
 Compatible committed searches run automatically; unfinished drafts stay drafts.
 Filters or sort modes without an equivalent are listed beside the translated
 query for review before searching. Catalog IDs and URLs cannot transfer across
-providers. Switching back without editing restores the exact original query,
-including unsupported filters. The watched-query source selector uses the same
+providers. Switching back translates the current query again, so a filter that
+was left out does not return. The watched-query source selector uses the same
 translation rules. Both providers retain their English default.
 
 Hitomi search uses the website's query syntax: spaces combine required terms,
@@ -621,10 +621,9 @@ artist on the source most of their galleries came from; its first check is
 silent. The **×** button stops suggesting that artist. Muted artists are never
 suggested.
 
-Use **Search** beside a suggested artist to open Discover's Search tab and run
-an artist search on Hitomi, nHentai, E-Hentai, or **All sources**. Browser **Back**
-returns you to your place in Following. If you choose E-Hentai before saving an
-account, Search keeps the artist filled in and links to the account settings.
+Use **Search** beside a suggested artist to open Discover's Search tab and
+search **All sources** for that artist. To search only one, choose it above the
+results. Browser **Back** returns you to your place in Following.
 
 Watch controls stay above the feed. **Manage watches** opens saved searches and
 the add form. Check progress and outcomes remain visible, with a link to the job.

@@ -22,6 +22,7 @@ import {
 } from "../../components/ui";
 import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
+import type { TranslationNotice } from "../../lib/searchTranslation";
 import { EHENTAI_ACCOUNT_SETTINGS_URL, SOURCE_LABELS, sortsFor } from "./state";
 import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
 import { useBufferedDraft } from "./useBufferedDraft";
@@ -33,8 +34,6 @@ import type { GalleryGridProps } from "./galleryGrid";
 
 /** Galleries per page of single-source results. */
 export const RESULTS_PAGE_SIZE = 25;
-
-export type TranslationNotice = { query: string; issues: string[] };
 
 const NativeSearchCard = React.memo(function NativeSearchCard({
   query,

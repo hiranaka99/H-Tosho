@@ -195,26 +195,19 @@ test("Hitomi OR is reported as a semantic change", () => {
   assert.match(translated.issues[0], /OR/);
 });
 
-test("Hitomi inline sort directives become the target sort control", () => {
-  assert.deepEqual(
-    translateSearch(
-      "artist:sample orderby:popular orderbykey:week",
-      "hitomi",
-      "nhentai"
-    ),
-    {
-      query: 'artist:"sample"',
-      sort: "popular-week",
-      issues: [],
-    }
-  );
-  const ascending = translateSearch(
-    "artist:sample sortby:popular sortbykey:today orderbydirection:asc",
+test("a sort command typed into a Hitomi query is reported, and the menu's sort is kept", () => {
+  const translated = translateSearch(
+    "artist:sample orderby:popular orderbykey:week",
     "hitomi",
-    "nhentai"
+    "nhentai",
+    "popular-month"
   );
-  assert.equal(ascending.sort, "popular-today");
-  assert.match(ascending.issues[0], /ascending/);
+  assert.equal(translated.query, 'artist:"sample"');
+  assert.equal(translated.sort, "popular-month");
+  assert.deepEqual(translated.issues, [
+    "orderby:popular is unsupported by nHentai and was left out.",
+    "orderbykey:week is unsupported by nHentai and was left out.",
+  ]);
 });
 
 test("sorts without an exact equivalent reset explicitly instead of guessing a popularity period", () => {
@@ -254,14 +247,6 @@ test("a sort both providers offer carries over, including the monthly ranking", 
     );
     assert.deepEqual({ sort, issues }, { sort: "popular-month", issues: [] });
   }
-  assert.equal(
-    translateSearch(
-      "artist:sample orderby:popular orderbykey:month",
-      "hitomi",
-      "nhentai"
-    ).sort,
-    "popular-month"
-  );
 });
 
 test("E-Hentai, which has no popularity order, resets a popularity sort", () => {
@@ -354,42 +339,18 @@ test("unsaved drafts translate but do not start a new search", () => {
   assert.equal(result.search.searchKey, null);
 });
 
-test("lossy translations pause automatic searching and unchanged round trips restore the exact input", () => {
-  const current = {
-    query: 'artists:"Sample Name" pages:>20',
-    searchKey: 'artists:"Sample Name" pages:>20',
-    sort: "popular" as const,
-  };
-  const forward = switchProviderSearch(current, "nhentai", "hitomi");
+test("a lossy translation waits for review, and switching back translates what is left", () => {
+  const query = 'artists:"Sample Name" pages:>20';
+  const forward = switchProviderSearch(
+    { query, searchKey: query, sort: "popular" },
+    "nhentai",
+    "hitomi"
+  );
   assert.equal(forward.search.searchKey, null);
   assert.equal(forward.issues.length, 2);
-  const back = switchProviderSearch(
-    forward.search,
-    "hitomi",
-    "nhentai",
-    forward.link
-  );
-  assert.deepEqual(back.search, current);
-  assert.deepEqual(back.issues, []);
-  assert.equal(back.link, null);
-});
-
-test("edited destination queries always translate the current query rather than restoring stale saved searches", () => {
-  const forward = switchProviderSearch(
-    { query: "artist:original", searchKey: null, sort: "default" },
-    "hitomi",
-    "nhentai"
-  );
-  const back = switchProviderSearch(
-    { ...forward.search, query: 'artists:"New Name"', sort: "popular-week" },
-    "nhentai",
-    "hitomi",
-    forward.link
-  );
-  assert.deepEqual(back.search, {
-    query: "artist:new_name",
-    searchKey: null,
-    sort: "popular-week",
+  assert.deepEqual(switchProviderSearch(forward.search, "hitomi", "nhentai"), {
+    search: { query: 'artist:"sample name"', searchKey: null, sort: "default" },
+    issues: [],
   });
 });
 
@@ -523,15 +484,6 @@ test("a note about what the target lacks names the destination Doujin Provider",
   assert.match(either.issues[0], /OR/);
   assert.match(either.issues[0], /E-Hentai/);
   assert.doesNotMatch(either.issues[0], /nHentai/);
-
-  const ascending = translateSearch(
-    "keyword orderbydirection:asc",
-    "hitomi",
-    "ehentai"
-  );
-  assert.deepEqual(ascending.issues, [
-    "E-Hentai does not offer ascending order. Results use descending order.",
-  ]);
 });
 
 test("an exact phrase stays exact between Doujin Providers that both have one", () => {
