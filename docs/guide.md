@@ -76,7 +76,7 @@ list position are preserved. Applying stays disabled until both current and
 proposed metadata are available. Failed requests offer a retry.
 The comparison footer keeps the selected-field count and apply action visible
 while you scroll. A match records identification, not whether metadata is up to
-date; the retired alignment status is no longer calculated or stored.
+date.
 
 The match's link is added to the web links the series already has in Kavita.
 When you change the match, its new link replaces the old one. Unmatch removes
@@ -96,14 +96,11 @@ field the sync would otherwise have written, the task summary lists it under
 **Kept protected**. That is the outcome you asked for, so it is not a warning and
 the task does not need attention.
 
-Before a merge is queued, H-Tosho checks the indexed source and target series for
-locked fields and shows any that the merge affects or inherits, along with any
-warnings. A protected title change is blocked until you unlock it. Source/target
-protection is retained on the verified merged series, including a new numeric ID
-or an interrupted merge recovered after restart. Paths and client IDs alone are
-not authority to bypass protection. This preserves policies, not whole-merge undo.
-The ComicInfo editor shows protection scope but still permits deliberate authoring;
-series-associated edits retain protection and enter metadata history.
+Before a merge is queued, H-Tosho shows the protected fields of the source and
+target series that it affects. A protected title change is blocked until you
+unlock it. The merged series keeps the protection of both. Protection does not
+undo a merge. The ComicInfo editor shows protection but still lets you edit
+protected fields.
 
 Open a finished matching Task in **Tasks** and choose **Preview undo** to
 see earlier values. This option appears for runs
@@ -123,47 +120,39 @@ the Task synced or replaced it. Otherwise Undo clears the new match. Restored
 series join the library’s Baseline. Scans can suggest cleared matches again.
 Only a manual action such as **Auto-match unmatched** can reapply them.
 
-Expand **Metadata history** in the comparison dialog to browse saved updates,
-including before/observed-after values, native Kavita locks, and captured archive
-field changes. History covers provider updates, unmatch, series-associated
-ComicInfo edits, merges into an existing series, and selective restores.
-Choose **Before** or **After (observed)**, select available scalar/list fields,
-then use **Preview restore** to compare current and saved values. Confirm the
-review before **Queue restore**; **Tasks** reports the verified result. Restores
-replace selected lists exactly, including empty tags/contributors and empty text,
-without fetching the original provider, changing identification, or downloading.
-Protected fields require an explicit unlock and a refreshed preview. Native
-Kavita locks are preserved unless their captured flags are explicitly selected.
-Provider **Apply & Sync** and Unmatch are disabled while Metadata history is open;
-close history before returning to those separate mutation workflows.
-Previews expire after 15 minutes; confirmed plans and their snapshots remain
-pinned through queue delays. New selected edits, protection changes, or changed
-series/installation identity require a new review. External Kavita clients cannot
-be guarded atomically: fresh reads and readback verification are best effort.
-Interrupted or partially applied restores remain inspectable and cannot be
-retried blindly; review current values and create a fresh preview instead.
-Snapshots are retained for 180 days plus the latest 20 finished updates per
-series, independently of Task/activity cleanup. Earlier activity, path-only edits,
-and newly created merge targets have no snapshots. Null/absent Kavita fields and
-values Kavita normalizes or ignores are shown as unsupported rather than coerced
-into empty values. Covers are not saved and cannot be restored.
+Expand **Metadata history** in the comparison dialog to see values from before
+and after each change. It covers provider updates, unmatch, ComicInfo edits made
+for a series, merges into an existing series, and restores. To go back:
 
-Title restoration updates **ComicInfo.Series in every indexed CBZ** before the
-Kavita title. It requires complete agreement between Kavita's file index and the
-readable series folder, configured library mappings, and supported native locks.
-In a folder that several series share, the other series' files are left alone.
-It preserves current sort/localized names and their locks. Missing files,
-unsupported formats, changed file fingerprints, or incomplete indexing block
-the restore and require a fresh review.
+1. Choose **Before** or **After (observed)** and select the fields to restore.
+2. Choose **Preview restore** to compare them with the current values.
+3. Confirm the review, then choose **Queue restore**. **Tasks** reports the
+   result.
 
-Expand a file under **ComicInfo.xml to restore** to select individual recorded
-fields. Other current XML, including root attributes, comments and nested page
-metadata, is preserved. **Replace complete ComicInfo.xml** explicitly replaces
-the entire document, or removes the ZIP entry if it was originally absent;
-grouping conflicts block this action. Archive restores require content identity
-captured by this version: older snapshots remain browseable but cannot authorize
-an XML restore. Moves and whole merges are not reversed. XML-only changes reach
-Kavita on its next library scan; restoration does not start a scan or a download.
+- A restore replaces lists such as tags exactly, also with an empty one. It
+  never contacts the provider, changes the match or downloads anything.
+- Protected fields need an explicit unlock and a new preview. Kavita's own locks
+  stay as they are unless you select them.
+- A preview expires after 15 minutes. If the series changes meanwhile, H-Tosho
+  asks for a new review. Don't edit the series in Kavita while a restore runs.
+- A restore that was interrupted or only partly applied is not repeated. Review
+  the current values and create a new preview.
+- **Apply & Sync** and Unmatch are disabled while Metadata history is open.
+- History is kept for 180 days, and always for the latest 20 updates of a
+  series. Merges into a new series and changes from before history existed have
+  none. Values that Kavita would change or ignore are shown as unsupported.
+- Covers are not saved and cannot be restored.
+
+Restoring a title also writes it into every CBZ file Kavita lists for the
+series; other series' files in the same folder are left alone. Sort and
+localized names keep their values and locks. A missing, changed or unsupported
+file blocks the restore until you review again.
+
+Expand a file under **ComicInfo.xml to restore** to select single fields; the
+rest of the file's XML is kept. **Replace complete ComicInfo.xml** replaces all
+of it, or removes it if the archive had none. Some older snapshots can be viewed
+but not restored to files. Moves and whole merges can't be reversed. Kavita sees
+these changes on its next library scan, which a restore does not start.
 
 ### Choose the title language
 
@@ -464,7 +453,7 @@ Filters or sort modes without an equivalent are listed beside the translated
 query for review before searching. Catalog IDs and URLs cannot transfer across
 providers. Switching back translates the current query again, so a filter that
 was left out does not return. The watched-query source selector uses the same
-translation rules. Both providers retain their English default.
+translation rules. All three default to English.
 
 Hitomi search uses the website's query syntax: spaces combine required terms,
 `OR` combines alternatives, `-artist:sample` excludes a term, and underscores
@@ -481,8 +470,7 @@ quoted phrases, `-tag:"full color"`, `artist:"sample name"`, `pages:>20`,
 `favorites:>=100`, and `uploaded:<7d`. Plural namespaces such as `artists:` and
 `parodies:` are supported. Autocomplete follows the typed tag namespace and
 retains exclusions. The website's newest and popular all-time/week/today sorts
-are available. nHentai results use native pages with the full matching count,
-replacing the old 250-result browsing limit.
+are available. nHentai results show the full matching count.
 
 **Unified search** runs one query on all three sources at once. The shared
 syntax — `artist:`, `group:`, `parody:`, `character:`, `language:`, `tag:`,
@@ -511,42 +499,28 @@ appear below older cards.
 Following a search with a phrase watches the other sources but not Hitomi.la.
 
 The sort menu next to the search box offers **Newest** (the default) and
-**Popular — today**, **Popular — this week** and **Popular — this month**, the
-popular periods both Hitomi.la and nHentai offer. Each source is asked for the
-chosen order itself. Under **Newest** the sources' results are merged into one
-newest-first list, where newest means newest on that source: date added on
-Hitomi.la, upload date on nHentai and posted date on E-Hentai/ExHentai. Each
-source's own order is kept. nHentai's search results don't include a date, so
-H-Tosho estimates one from nearby galleries to place them; the estimate is
-never shown as the upload date. When it can't be estimated, for example while
-nHentai is limiting requests, the sources take turns. The first page
-appears once every source has answered (or timed out), so the chips show **Searching** until then. A page can end with
-fewer than 25 entries when one source needs more requests before the order is
-certain; **Load more** carries on from there. A card stays where it first appeared even when
-an edition from another source joins it later. Under a Popular sort the
-sources take turns instead, and each source's results appear as soon as it
-answers. E-Hentai/ExHentai has no popular order, so under a
-Popular sort it is skipped and its chip reads **Sort not supported**. Changing
-the sort re-runs the current search from the first page. Typed `sortby:` and
-`orderby:` directives are still refused here; use the sort menu instead.
-Following a sorted search follows the same queries as a Newest one: watched
-searches always check for the newest galleries.
-Results load 25 unique entries at a time with **Load more**. When the same
-work appears on several sources it shows once, with an **Also on** badge on
-the card and an **Available from** list in the details view; choosing a variant re-targets
-the preview, source link, and download at that concrete gallery. Two galleries
-count as the same work when they share a title, an artist or circle, the
-language, the page count, and the same censorship and colour marking. Event,
-circle, parody, language and translator labels around the title don't matter,
-and either side of a `Japanese | English` title can match. Copies naming
-different translators stay on separate cards, as do chapters and volumes, and
-so does any gallery missing one of these details. If a source
-fails, the others' results stay visible and a one-time **Retry** re-runs only
-the failed source. Its results are added together below the cards already
-shown, in that source's own order; under **Newest** the rest of its results
-then merge with the other sources by date as you load more. E-Hentai/ExHentai
-is searched only when an account is saved, and saving a different account or changing downloader settings
-invalidates an in-flight unified search, which then asks you to start again.
+**Popular — today**, **Popular — this week** and **Popular — this month**. Under
+**Newest** the sources' results are merged into one newest-first list by the
+date each source gives. nHentai's search results don't include a date, so
+H-Tosho estimates one to place them and never shows it as the upload date. The
+first page appears once every source has answered or timed out. A page can end
+with fewer than 25 entries; **Load more** carries on from there. Under a Popular
+sort the sources take turns instead. E-Hentai/ExHentai has no popular order, so
+it is skipped and its chip reads **Sort not supported**. Typed `sortby:` and
+`orderby:` directives are refused here; use the sort menu instead. Following a
+sorted search always checks for the newest galleries.
+
+When the same work appears on several sources it shows once, with an **Also on**
+badge on the card and an **Available from** list in the details view; choosing a
+variant re-targets the preview, source link and download at that gallery. Two
+galleries count as the same work when they share a title, an artist or circle,
+the language, the page count, and the same censorship and colour marking. Copies
+naming different translators stay on separate cards, as do chapters and volumes,
+and so does any gallery missing one of these details. If a source fails, the
+others' results stay visible and a one-time **Retry** re-runs only the failed
+source and adds its results below. E-Hentai/ExHentai is searched only when an
+account is saved. After you save a different account or change downloader
+settings, start the search again.
 
 H-Tosho prevents duplicate queued downloads and remembers galleries downloaded
 through the app. **For you** also leaves out works you already have in another
@@ -642,9 +616,8 @@ or **Immediate Discord**. Discord requires global enablement.
 
 Each watch shows its last successful check, last failed attempt, effective
 cadence and next due time.
-Due times persist through restart, and bounded sweeps select at most 20 watches
-every 15 seconds. Checks inspect up to 50 provider results, not a complete
-catch-up after a long pause.
+A check reads up to 50 results, so it does not catch up fully after a long
+pause.
 
 The first check records existing results quietly. Later checks save finds to
 **Inbox** and send eligible Discord notifications during the check Task.
@@ -707,79 +680,57 @@ list of finds. What to expect:
 
 - Only copies with a title and at least one artist in their metadata can be
   searched for. The Task says how many were left out. Copies already marked
-  uncensored are skipped, and a work you also own uncensored produces no
-  find.
+  uncensored are skipped, and a work you also own uncensored produces no find.
 - Copies outside every Kavita library folder, such as downloads not yet moved
   into a library, are not searched for.
 - A search reads up to 100 results per artist and source. The Task names the
   artists that have more, so you can search those by hand.
-- A search skips copies it searched in the last 30 days, so running it again
-  is quick, and a search that was cancelled or failed continues where it
-  stopped. A copy you added or whose title, artist or language you edited is
-  searched again. After an update that improves how better editions are
-  recognised, the next search covers every copy once more, so it takes longer.
-  Choose **Search everything again** to ignore what was searched and send
-  every query. A search for one series always searches everything. Covers and
-  pages compared before are not fetched or read again, unless your copy's file
-  has changed: H-Tosho keeps a short fingerprint of each, never the image.
-- While a search runs, the tab shows how many artists each source has
-  searched out of how many it has to search. A source with nothing to search
-  says it was skipped and why. When the search ends, the tab says how it ended
-  and how many new finds it made. Both link to the Task, which shows the same
-  progress.
-- Only one Better Edition Search runs at a time. While one is queued or
-  running, or while Kavita cannot be reached, the buttons are disabled and
-  say why. Better editions already found stay listed and can still be
-  downloaded, dismissed and restored.
-- A gallery is found by its title, artist, language and page count, and a
-  source is only asked about galleries it marks as uncensored. The search then
-  compares each find's cover with the cover of your copy. If they don't match,
-  it also looks for six pages of your copy among small versions of the
-  gallery's pages, which Hitomi and nHentai offer.
+- A search skips copies it searched in the last 30 days, so a search that was
+  cancelled or failed continues where it stopped. A copy you added or whose
+  title, artist or language you edited is searched again. After an update that
+  improves how better editions are recognised, the next search covers every copy
+  once more. Choose **Search everything again** to send every query. A search
+  for one series always searches everything.
+- While a search runs, the tab shows how many artists each source has searched.
+  A source with nothing to search says it was skipped and why.
+- Only one Better Edition Search runs at a time. While one is queued or running,
+  or while Kavita cannot be reached, the buttons are disabled and say why.
+  Better editions already found stay usable.
+- A gallery is found by its title, artist, language and page count, and a source
+  is only asked about galleries it marks as uncensored. The search then compares
+  covers and, on Hitomi and nHentai, some of the inside pages.
 - A gallery by the same artist and in the same language is also found when its
   title is different but its cover is the same as your copy's. On Hitomi and
   nHentai its pages must match too, and it can be much longer than your copy,
   such as an extended release. On E-Hentai it may have at most 30% more or fewer
-  pages than your copy. A work you already own uncensored under another title is left out
-  in the same way, on Hitomi and nHentai also when your copy is a much longer
-  release that contains it.
-- Images are compared on your server, and yours are sent nowhere. E-Hentai pages
-  count against your image quota, so none are requested. If H-Tosho can't load its image decoder, the search runs
-  without comparing images and the Task says so.
-- When covers or pages can't be fetched or read, the title matches are listed
-  all the same, and the Task says how many galleries could not be fully
-  compared. That is not a warning. If a source answered none of the image
-  requests for an artist, the next search tries that artist's copies again
-  instead of skipping them for 30 days. An image the source no longer has
-  doesn't cause that.
-- nHentai limits how fast images can be requested, so H-Tosho asks for about two
-  a second. If nHentai still refuses one, the search goes on by title alone there
-  and compares no nHentai images for 15 minutes. If it refuses the details that
-  list a gallery's pages, only covers are compared there for as long. Browsing
-  and downloads go on meanwhile. The next search tries the
-  artists this affected again.
+  pages than your copy. A work you already own uncensored under another title is
+  left out in the same way.
+- Images are compared on your server, and yours are sent nowhere. H-Tosho keeps
+  a short fingerprint of each, never the image. E-Hentai pages count against
+  your image quota, so none are requested.
+- When images can't be fetched, read or compared, the title matches are listed
+  all the same, and the Task says so. That is not a warning. If nHentai refuses
+  a request, its images are not compared for 15 minutes. The next search tries
+  the affected artists again.
 
 E-Hentai/ExHentai has rules of its own:
 
-- It is searched only while an E-Hentai account is saved under
-  **Settings → Sources → E-Hentai account**, on the site that account
-  selects. Without an account it is skipped, and the Task says so; that is
-  not a warning.
+- It is searched only while an E-Hentai account is saved under **Settings →
+  Sources → E-Hentai account**, on the site that account selects. Without an
+  account it is skipped; that is not a warning.
 - E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search
-  shares that limit with downloads, searches and Following, so those are
-  slower while it runs; the tab says so while an account is saved. One request
-  asks for several artists at once, so their count on the tab moves in steps.
-  A first search of a large library still takes several minutes. Cancel the search when you need E-Hentai for something else:
-  it stops at once, and the next search continues where it stopped.
-- If E-Hentai reports an exhausted quota, a temporary ban, too many requests
-  or a rejected account, the search stops asking E-Hentai at once. The other
+  shares that limit with downloads, searches and Following, so those are slower
+  while it runs. A first search of a large library takes several minutes. Cancel
+  the search when you need E-Hentai for something else: the next search
+  continues where it stopped.
+- If E-Hentai reports an exhausted quota, a temporary ban, too many requests or
+  a rejected account, the search stops asking E-Hentai at once. The other
   sources finish, the Task completes with a warning that says why, and the
   artists that were left are searched the next time.
-- An E-Hentai find keeps the link of the site it was found on. A find from
-  ExHentai still downloads from ExHentai after you switch the account to
-  E-Hentai, as long as the account can open it. A search does not tell the
-  two sites apart when it skips recently searched copies, so after switching
-  sites choose **Search everything again**.
+- A find from ExHentai still downloads from ExHentai after you switch the
+  account to E-Hentai, as long as the account can open it. After switching sites
+  choose **Search everything again**: a search does not tell the two apart when
+  it skips copies.
 
 What a search finds is listed in the **Better editions** tab until you act on
 it. Each card names the gallery of yours it improves on (**Improves on**) and
