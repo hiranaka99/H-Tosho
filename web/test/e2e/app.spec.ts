@@ -2159,6 +2159,9 @@ test("Libraries searches saved tags across pages alongside titles and artists", 
 test("daily recommendations stay fixed and returning from Libraries restores For you", async ({
   page,
 }) => {
+  // The page opened by beforeEach loads its own picks after a short delay. Leave
+  // it first, so its request is not counted below.
+  await page.goto("about:blank");
   await page.clock.install({ time: new Date("2026-10-12T12:00:00Z") });
   let day = "2026-10-12";
   let reads = 0,
@@ -2210,7 +2213,7 @@ test("daily recommendations stay fixed and returning from Libraries restores For
     route.fulfill({ json: { items: [], total: 0 } })
   );
   // App startup loads the day's picks while Libraries is still open.
-  await page.reload();
+  await page.goto("/libraries");
   await expect.poll(() => reads).toBe(1);
   await navigate(page, "Discover");
   const recommended = page.getByRole("tab", { name: "For you", exact: true });
