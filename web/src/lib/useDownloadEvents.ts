@@ -26,25 +26,14 @@ export type DownloadStreamState =
   "disabled" | "connecting" | "live" | "offline";
 
 /**
- * Subscribe to the download Server-Sent Events stream and fold updates straight
- * into the react-query `['downloads']` cache so the UI is live without polling.
+ * Fold the download event stream into the `['downloads']` cache, so the UI is
+ * live without polling. Progress-only ticks are buffered, and held while the
+ * tab is hidden; they move just the counters, so a Download Phase shown ahead
+ * of the server waits for the frame that really changes it.
  *
- * - `snapshot`: replaces the whole list (sent first on every connect).
- * - `task`: upserts a single task by id. Progress-only ticks are buffered and
- *   flushed every PROGRESS_FLUSH_MS (held entirely while the tab is hidden);
- *   any other change flushes the buffer immediately along with itself and
- *   triggers `onStateChange`.
- * - `removed`: drops tasks by id, triggers `onStateChange` and hands the ids
- *   and the dropped tasks to `onRemoved`, which updates history.
- *
- * Progress-only ticks move just the progress counters of the cached task, so
- * a Download Phase shown ahead of the server (an optimistic control) waits for
- * the frame that really changes it.
- *
- * EventSource reconnects automatically after a dropped connection; while it is
- * down the state is `offline` so callers can fall back to polling. It gives up
- * for good on an HTTP error (a proxy answering for a server that is
- * restarting), so a stream closed that way is opened again.
+ * EventSource reconnects by itself after a dropped connection (`offline`
+ * meanwhile, so callers can poll). It gives up for good on an HTTP error, such
+ * as a proxy answering for a restarting server, so such a stream is reopened.
  */
 export function useDownloadEvents(
   onStateChange: (tasks: DownloadTask[]) => void,

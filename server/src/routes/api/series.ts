@@ -196,7 +196,7 @@ api.put("/series/:id/field-locks", async (c) => {
 });
 api.get("/series/low-confidence", (c) => {
   // SQL count instead of loading the table and filtering in JS; a NULL score
-  // fails the `<` comparison, matching the old `matchScore !== null` guard.
+  // fails the `<` comparison.
   const row = getDb()
     .select({ n: sql<number>`count(*)` })
     .from(schema.seriesMatches)
@@ -628,5 +628,3 @@ function previewableMetadata(meta: SeriesMetadata): SeriesMetadata {
     })),
   };
 }
-
-// ---------------- Providers & settings ----------------

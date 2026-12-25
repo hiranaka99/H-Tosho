@@ -46,9 +46,7 @@ interface TriageOptions<TData, TItem> {
   keyOf: (item: TItem) => string;
   remove: (data: TData, items: readonly TItem[]) => TData;
   add: (data: TData, items: readonly TItem[]) => TData;
-  /** Send the decision. */
   decide: (items: readonly TItem[]) => Promise<unknown>;
-  /** Take it back. */
   undo: (items: readonly TItem[]) => Promise<unknown>;
   /** Shown as soon as the decision is made, with an Undo action. */
   decidedToast: (items: readonly TItem[], undo: () => void) => void;

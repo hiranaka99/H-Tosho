@@ -38,7 +38,6 @@ interface MergeFile {
   chapter: string;
 }
 
-/** Per-series resolution result shown in the dialog. */
 interface SeriesFiles {
   series: SeriesRow;
   files: string[];
@@ -185,7 +184,6 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
             </div>
           </div>
 
-          {/* Series name + target folder */}
           <div className="flex flex-col gap-3 rounded-lg border border-border-2 bg-surface-2 p-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="merge-name">Merged series name</Label>
@@ -228,7 +226,6 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
             </div>
           </div>
 
-          {/* File list with chapter numbers */}
           <div className="flex flex-col gap-2 rounded-lg border border-border-2 bg-surface-2 p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-muted">

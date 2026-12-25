@@ -66,15 +66,11 @@ function sharedType(type: string, asked: string | null): string {
 }
 
 /**
- * Ask every Doujin Provider at once and collect the answers that arrive in
- * time, one lane per provider (failed, skipped or late lanes are empty). Each
- * provider is told the deadline as its wait budget, so a throttled one skips
- * at once instead of queueing for a slot it could not use in time. Once a lane
- * really answers (even with no suggestions: "nothing matches" is an answer),
- * the others get a short grace window to join in; skips and failures say
- * nothing about the query, so they do not start it.
- * Lanes cut off by the grace window keep running (and fill their provider's
- * caches for the next keystroke) until the deadline aborts them.
+ * Ask every Doujin Provider at once, one lane each (failed, skipped or late
+ * lanes are empty). The deadline is each one's wait budget, so a throttled one
+ * skips at once. A real answer, even an empty one, starts a short grace window
+ * for the others. Lanes it cuts off keep running until the deadline, filling
+ * their caches for the next keystroke.
  */
 function answeredLanes(
   lookup: string,

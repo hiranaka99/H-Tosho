@@ -555,7 +555,7 @@ export function Downloader() {
   const pageItems = results ?? EMPTY_GALLERIES;
 
   // Galleries with a completed download task — powers the duplicate badges.
-  // The downloads context invalidates this key when a task completes.
+  // The Settle tracker refreshes this key when a task completes.
   const { data: completed } = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: downloadsCompleted,
@@ -852,12 +852,8 @@ export function Downloader() {
   }
 
   /**
-   * Run a fresh search for a single tag/artist clicked in the details card.
-   * Replaces the search bar with just that fragment and commits it immediately,
-   * then closes the modal so the new results are visible. The fragment is built
-   * for the gallery's own source, so jump to that source's search tab — the
-   * details card also opens from the For you tab, where the active source
-   * may be the other one.
+   * Search for one tag or artist from the details card. The fragment is in its
+   * gallery's source syntax, so it opens that source's search tab.
    */
   const searchTagFragment = useStableCallback(
     (fragment: string, nextScope: SearchScope = source) => {
@@ -1210,7 +1206,6 @@ export function Downloader() {
           </>
         )}
 
-        {/* Daily recommendations */}
         {tab === "recommend" && (
           <RecommendationsTab
             {...galleryGrid}
@@ -1263,7 +1258,6 @@ export function Downloader() {
           )}
         </React.Suspense>
 
-        {/* Merge selected galleries into an existing Kavita series */}
         <React.Suspense fallback={null}>
           {mergeIntoItems && (
             <MergeIntoSeriesDialog
@@ -1298,7 +1292,6 @@ export function Downloader() {
           )}
         </React.Suspense>
 
-        {/* Gallery detail modal */}
         <React.Suspense fallback={null}>
           {detail && detailKey && (
             <GalleryDetailModal

@@ -1,14 +1,6 @@
 /**
- * Discover → Search, scoped to every source.
- *
- * One query fans out to Hitomi.la, nHentai and E-Hentai/ExHentai; repeated
- * editions come back as a single card that keeps every source it was found
- * on. Pagination is a Load-more button over the loaded unique count — there
- * is no summed-total pager. Failed lanes stay visible with scoped retries;
- * successful results remain fully usable while a lane recovers. A new search
- * shows each source's cards as soon as that source answers, with a Searching
- * chip for the ones still running. The form, results header and selection
- * share their shape with single-source search.
+ * Discover → Search, scoped to every source. Results page through Load more:
+ * the count is of loaded unique galleries, never a summed total.
  */
 import * as React from "react";
 import { Link } from "react-router";

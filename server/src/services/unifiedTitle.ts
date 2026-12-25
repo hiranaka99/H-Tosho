@@ -235,7 +235,6 @@ export function censorshipEdition(
   return labels.size > 1 ? "mixed" : ([...labels].at(0) ?? "unmarked");
 }
 
-/** An edition a gallery states. */
 export type StatedEdition = "uncensored" | "censored";
 
 /** The one edition a gallery's tags state; undefined when they state none, or both. */
@@ -356,7 +355,6 @@ export function labelProviderTitle(input: {
     : { title: providerTitle, label: null };
 }
 
-/** What a source states about a gallery, as far as its titles need it. */
 export interface TitledGallery {
   title: string;
   titleAlt?: string;

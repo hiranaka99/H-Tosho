@@ -118,12 +118,7 @@ function unreachableReason(error: unknown): string {
     : "Kavita is unreachable, so a search cannot start. The better editions already found are still listed.";
 }
 
-/**
- * The library picker of the Better editions tab, with **Find better editions**
- * and **Search everything again**. Either button starts one Task for all the
- * ticked libraries; while it cannot, it is disabled and the reason is shown
- * beside it.
- */
+/** The Better editions tab's library picker and its two search buttons. */
 export function BetterEditionSearchControls({
   searching,
 }: {

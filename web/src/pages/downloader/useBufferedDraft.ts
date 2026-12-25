@@ -5,13 +5,9 @@ import { useStableCallback } from "../../lib/useStableCallback";
 const DRAFT_SYNC_MS = 250;
 
 /**
- * Keeps a search box's draft local to its card so typing re-renders only the
- * card, not the whole Discover page. The page learns the draft once typing
- * pauses, when focus leaves the form, on submit (`flush`) and on unmount, so
- * every page action that reads the draft (scope and Doujin Provider switches,
- * session persistence) still sees what was typed. A new draft from the page
- * (a Doujin Provider switch, a suggested-artist search, a restored session) replaces
- * the local one.
+ * Keeps a search box's draft local so typing re-renders only its card. The page
+ * learns it once typing pauses, on blur, on submit (`flush`) and on unmount, so
+ * page actions still see what was typed. A new draft from the page wins.
  */
 export function useBufferedDraft(
   draft: string,

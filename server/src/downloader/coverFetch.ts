@@ -728,10 +728,8 @@ async function loadMediaUncached(
     return storeMedia(key, file, out.type, out.buf, keep);
   }
 
-  // Hitomi cover URLs embed a routing prefix from gg.js that rotates every
-  // few minutes, while Recommendation sets and other stored covers are kept
-  // for a day: rebuild a stale URL against warm routing before fetching, and
-  // again on demand if the CDN still refuses it.
+  // Stored Hitomi covers outlive the CDN routing in their URL: rebuild before
+  // fetching, and again if the CDN still refuses it.
   const source = routedSource(parsed);
   let res: Response;
   try {

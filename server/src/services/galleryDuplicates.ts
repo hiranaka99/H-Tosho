@@ -1638,11 +1638,7 @@ function libraryArchives(): LibraryArchives {
   return { copies, missingMetadata: [...untaggedStamps.keys()] };
 }
 
-/**
- * Run the duplicate-library scan (within its cache window) and report what it
- * holds. Read-only: nothing is invalidated, and the identities are the stored
- * ones, not copies.
- */
+/** Run the duplicate-library scan (within its cache window) and report it. */
 export async function scanLibraryArchives(): Promise<LibraryArchives> {
   await scanLibrary();
   return libraryArchives();
@@ -1691,18 +1687,12 @@ export async function snapshotLibrary(): Promise<LibrarySnapshot> {
   };
 }
 
-/* ---------------------------------------------------------------------------
- * Ownership and tag profiles, held in memory.
- *
- * Both tables have one writer, recordGalleryTags in the recommendations
- * module, which calls noteGalleryTagsRecorded after its writes commit. A
- * profile also takes the edition kept in gallery_editions, whose one writer,
- * noteFullTagList, refreshes it. Rows
- * written any other way (legacy-database migration, tests) are only seen
- * after the database is reopened: a new handle drops both copies, and the next
- * check loads them again. Profiles keep the table's row order, which is the
- * order a fresh read reports them in.
- * ------------------------------------------------------------------------- */
+/* Ownership and tag profiles, held in memory. `gallery_tags` and
+ * `owned_galleries` have one writer, recordGalleryTags in the recommendations
+ * module, which calls noteGalleryTagsRecorded after its writes commit;
+ * `gallery_editions` has noteFullTagList. Rows written any other way are seen
+ * only after the database is reopened. Profiles keep the table's row order.
+ * See docs/architecture.md. */
 interface TagRow {
   source: string;
   galleryId: string;
@@ -1877,7 +1867,6 @@ function withEdition(
     : identity;
 }
 
-/** The gallery an archive's `cutOffFrom` names. */
 function cutOffRef(identity: GalleryIdentity): CutOffGallery | null {
   const [source, galleryId] = identity.cutOffFrom?.split(":") ?? [];
   return galleryId && isCutOffSource(source) ? { source, galleryId } : null;

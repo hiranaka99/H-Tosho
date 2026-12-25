@@ -98,23 +98,16 @@ function putBack(
 }
 
 /**
- * Dismissing and restoring the finds of the Better editions tab. The card
- * leaves the page it is on at once, with the totals and Home's count of
- * waiting finds, keyboard focus moves off it, and a dismissal can be undone
- * straight away. A refused request puts back only its own find. Once no
- * request is left on its way, both lists and Home's count are read again from
- * the server (not the search status, which a dismissal does not change), so
- * the page fills up again from the next.
- *
- * Requests for the same find are sent one after the other, so an Undo made
- * while its dismissal is on its way reaches the server after it.
+ * Dismissing and restoring the finds of the Better editions tab, shown at once
+ * and undone per find when refused. Requests for the same find are sent one
+ * after the other, so an Undo reaches the server after its dismissal. Once none
+ * is left, both lists and Home's count are read again, which refills the page.
  *
  * `cards` is the list on screen. `rootRef` goes on the element that holds the
  * cards and the filter.
  */
 export function useFindDismissal(cards: readonly { key: string }[]) {
   const qc = useQueryClient();
-  /** Finds whose dismissal or restore is on its way. */
   const [changing, markChanging] = usePendingSet<string>();
   const rootRef = React.useRef<HTMLDivElement>(null);
   /** The find whose Dismiss or Restore was used, until its card has left the list. */
@@ -128,7 +121,6 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
   /** How many requests are on their way; the lists are read again when none is left. */
   const inFlight = React.useRef(0);
 
-  /** Leave a view: the card goes off its page. */
   const leave = (view: BetterEditionFindView, key: string) => {
     let place: Place | null = null;
     const move = {
@@ -145,7 +137,6 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
     };
     return move;
   };
-  /** Return to a view: the card comes back where it was. */
   const returnTo = (view: BetterEditionFindView, place: Place | null): Move => {
     let returned = false;
     return {

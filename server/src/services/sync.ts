@@ -67,7 +67,6 @@ export interface ApplyResult {
   warnings: string[];
 }
 
-/** Map a unified SeriesMetadata onto a Kavita series metadata payload. */
 export function buildSeriesPayload(
   meta: SeriesMetadata
 ): SeriesMetadataPayload {
@@ -89,12 +88,7 @@ export function buildSeriesPayload(
   if (meta.url) payload.webLinks = meta.url;
   return payload;
 }
-/**
- * Apply matched metadata to a Kavita series:
- * 1. Read/merge/write identity and metadata fields
- * 2. Stage, apply, and lock the cover image (if enabled + available)
- * 3. Push and lock per-volume covers on matching Kavita volumes (if enabled + available)
- */
+/** Apply matched metadata, and any covers, to a Kavita series. */
 export async function applyToKavita(
   client: KavitaClient,
   seriesId: number,
@@ -181,7 +175,7 @@ export async function applyToKavita(
   }
 
   // The series cover and volume covers are independent writes, so they run
-  // together; results are reported series-first as before.
+  // together; results are reported series-first.
   const coversProtected = protectedFields.includes("cover");
   const applySeriesCover = async (url: string): Promise<string | null> => {
     try {
@@ -442,8 +436,7 @@ function keptProtectedFields(
  * the record through /Series/update, push the remaining metadata + covers,
  * and update the local match row. Runs as a background job:
  * the CBZ rewrites touch every chapter of the series, far longer than any HTTP
- * gateway tolerates on a held-open request (that is what used to surface as
- * "HTTP 504").
+ * gateway tolerates on a held-open request.
  */
 export async function applySeriesMatch(
   client: KavitaClient,

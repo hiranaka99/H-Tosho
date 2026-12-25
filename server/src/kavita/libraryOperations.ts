@@ -26,7 +26,6 @@ function normLocalPath(targetPath: string): string {
 }
 
 /** Best-effort Kavita refresh after a local ComicInfo edit. */
-
 export async function rescanLibraryContainingDir(
   dir: string,
   log: LogFn,
@@ -146,13 +145,10 @@ const SCAN_WAIT_TIMEOUT_MS = 30 * 60_000;
 // Leave time for a deferred series scan to run before requesting another one.
 const EDIT_RESCAN_RETRY_MS = 10 * 60_000;
 /**
- * Kavita task-queue polling cadence. `graceMs`: Kavita enqueues scans
- * asynchronously (Hangfire), so an idle isTaskRunning answer right after the
- * request is not proof the scan finished; allow this much time for the task to
- * appear in the queue before trusting an idle read. `settleMs`: how long after
- * the request an idle read may be confirmed early by checking what Kavita has
- * indexed. Tests shorten these values so scan waits do not sleep for real;
- * production never changes them.
+ * Kavita task-queue polling cadence, see `waitForScan`. `graceMs`: how long
+ * after the request an idle answer is not trusted unless a task was seen.
+ * `settleMs`: how soon `verify` may confirm an idle answer. Tests shorten these
+ * values.
  */
 export const kavitaScanTiming = {
   pollMs: 5_000,
@@ -162,13 +158,7 @@ export const kavitaScanTiming = {
   editVerifyTimeoutMs: 20 * 60_000,
 };
 
-/**
- * Poll Kavita's task queue until no scan task is running or queued. An idle
- * answer right after a scan request is not proof the scan finished — the task
- * may not have appeared yet — so an idle reading only counts once a task was
- * observed, once the grace window has passed, or once `verify` confirms that
- * Kavita already shows the expected change.
- */
+/** Wait until no Kavita scan task is running or queued (`waitForScan`). */
 export async function waitForKavitaTasksToDrain(
   client: KavitaClient,
   log: LogFn,
@@ -235,10 +225,10 @@ function indexedChapter(
  * Rescan a series until Kavita indexes `file` under the chapter number we just
  * wrote into its ComicInfo. A bare scan request is not enough: Kavita defers a
  * series scan by 10 minutes when another scan (a download-triggered or periodic
- * library scan) is still in flight, so "requested" can stay stale for a long
- * time — exactly how a renumbered archive kept its old chapter and merged into
- * a neighbor's. The wait must outlive that deferral; the check reads the
- * chapters-by-series list, which reflects what Kavita actually has.
+ * library scan) is still in flight, so a renumbered archive could keep its old
+ * chapter and merge into a neighbor's. The wait must outlive that deferral; the
+ * check reads the chapters-by-series list, which reflects what Kavita actually
+ * has.
  */
 export async function rescanAndVerifyChapter(
   client: KavitaClient,
@@ -404,15 +394,11 @@ export async function rescanAfterArchiveDeletion(
 }
 
 /**
- * Trigger a Kavita library scan and wait for it to finish so newly ingested
- * folders become series before the matching pass runs. The scan covers every
- * in-scope library regardless of H-Tosho's per-library auto-match override —
- * that setting gates matching, not keeping Kavita's database fresh.
- * Completion is detected with GET /api/Server/is-task-running (true while any
- * task is running or queued): the wait ends once the flag turns off after
- * having been seen, or once the task never appeared within the grace window,
- * or at the deadline with a warning — matching proceeds either way, but a
- * library's baseline is recorded only after a "completed" scan.
+ * Scan Kavita's libraries and wait, so new folders become series before
+ * matching. Every in-scope library is scanned whatever its auto-match override:
+ * that gates matching, not keeping Kavita's database fresh. Matching proceeds
+ * even at the deadline, but a library's baseline is recorded only after a
+ * "completed" scan.
  */
 export async function runKavitaLibraryScan(
   client: KavitaClient,

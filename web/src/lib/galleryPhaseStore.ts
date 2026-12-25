@@ -5,7 +5,6 @@ import {
   type SettledPhase,
 } from "../../../server/src/contracts/downloads";
 
-/** The Download Phase of a gallery's Unsettled download. */
 export type GalleryDownloadPhase = Exclude<DownloadPhase, SettledPhase>;
 
 export interface GalleryPhaseStore {

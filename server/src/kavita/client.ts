@@ -99,8 +99,8 @@ const legacyTaskHosts = new Map<string, boolean>();
 const isPersonLookup = maybe(isKavitaPersonDto);
 /**
  * Kavita's library list, shared by every client of one connection: requests and
- * Tasks each build short-lived clients, so a per-client cache never hit. Keyed
- * by `${baseUrl}\0${apiKey}`. Kavita's latest answer is kept for 30 seconds
+ * Tasks each build short-lived clients, so a per-client cache would never hit.
+ * Keyed by `${baseUrl}\0${apiKey}`. Kavita's latest answer is kept for 30 seconds
  * from when it came; a caller with no answer to use shares the request in
  * flight. A failed request leaves the earlier answer as it was, and a
  * connection change clears every entry.
@@ -118,10 +118,9 @@ const libraryCache = new Map<string, ConnectionLibraries>();
 
 /**
  * Kavita's server info (`installId` and version), shared by every client of
- * one connection and kept for 60 seconds from when Kavita answered. Keyed by
- * `${baseUrl}\0${apiKey}`. Concurrent lookups share the request in flight; a
- * failed request is not kept, and a connection change clears every entry
- * (an answer arriving after the change is not kept either).
+ * one connection and kept for 60 seconds from when Kavita answered. A failed
+ * request is not kept, nor is an answer that arrives after the connection
+ * changed.
  */
 const SERVER_INFO_CACHE_TTL_MS = 60_000;
 interface ConnectionServerInfo {
@@ -470,20 +469,16 @@ export class KavitaClient {
   }
 
   /**
-   * GET /api/Server/is-task-running — true while any of Kavita's scan tasks is
-   * running or queued. Since 0.9.1 the endpoint requires a `methodName` query
-   * parameter and reports one task method at a time (a bare call answers 400),
-   * so the answer ORs all three scan methods on both Hangfire queues: processing
-   * jobs are visible regardless of queue, enqueued jobs only within their own.
-   * The endpoint answers a bare JSON boolean on current builds but has also been
-   * observed as a quoted string, so both shapes map to a real boolean. When no
-   * scoped call is answered (pre-0.9.1 builds expose the endpoint without the
-   * parameter) the legacy bare call is used instead.
+   * GET /api/Server/is-task-running: true while any of Kavita's scan tasks is
+   * running or queued. Since 0.9.1 the endpoint requires a `methodName` and
+   * reports one task method at a time (a bare call answers 400), so the answer
+   * ORs all three scan methods on both Hangfire queues: processing jobs are
+   * visible regardless of queue, enqueued jobs only within their own. It answers
+   * a bare JSON boolean or a quoted string.
    *
-   * `methods` asks about other task methods instead, such as
-   * `COVER_REFRESH_TASK_METHODS`. The legacy bare call only knows scan tasks,
-   * so for other methods a host that answers no scoped call rejects: their
-   * status is unavailable there, and callers fall back accordingly.
+   * `methods` asks about others, such as `COVER_REFRESH_TASK_METHODS`. Before
+   * 0.9.1 only the bare call answers, and it only knows scan tasks, so asking
+   * such a host about other methods rejects and callers fall back.
    */
   async isTaskRunning(
     methods: readonly string[] = SCAN_TASK_METHODS
@@ -1394,9 +1389,8 @@ export class KavitaClient {
     fields: readonly string[]
   ): Promise<void> {
     const remove = new Set(fields);
-    // When both removal kinds are requested the series and metadata reads are
-    // independent — start both up front instead of serializing them (branch
-    // order and error behavior below stay unchanged).
+    // The series and metadata reads are independent, so start both at once when
+    // both removal kinds are requested.
     const removeName = remove.has("name") && applied.name !== undefined;
     const currentDto = removeName ? this.getSeriesDto(seriesId) : undefined;
     const metadataDto = [...remove].some((field) => field !== "name")

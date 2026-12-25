@@ -16,17 +16,17 @@ import { DOWNLOADER_SETTINGS_URL, type DownloadSetup } from "./state";
 import { DownloadDestination } from "./DownloadSetup";
 import { useMergeProtectionReview } from "../../components/MergeProtectionReview";
 
-/**
- * Confirm dialog for queued merged downloads: all selected galleries land in one
- * shared folder (one Kavita series). Chapter numbers are prefilled with the
- * selection order but editable by hand; an empty field skips numbering that file.
- */
 export interface MergeDownloadResult {
   queuedKeys: string[];
   skippedKeys: string[];
   failures: { key: string; message: string }[];
 }
 
+/**
+ * Confirm dialog for queued merged downloads: all selected galleries land in one
+ * shared folder (one Kavita series). Chapter numbers are prefilled with the
+ * selection order but editable by hand; an empty field skips numbering that file.
+ */
 export function MergeDownloadDialog({
   items,
   defaultFolder,

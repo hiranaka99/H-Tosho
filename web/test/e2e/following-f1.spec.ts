@@ -73,7 +73,7 @@ test("Following renames watches, recovers revisions and retains readable provena
     )
       acquisitions.push(request.url());
   });
-  // Catalog-independent Home/sidebar setup; F1 routes and Task execution are real.
+  // Catalog-independent Home/sidebar setup; Following routes and Task execution are real.
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
       json: recommendationSet(),

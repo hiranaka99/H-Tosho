@@ -397,7 +397,7 @@ function watchedSearchVotes(): PreferenceVote[] {
     // Every watch's terms add weight. Only Hitomi and nHentai queries use the
     // `namespace:value` syntax parsed below, so only they record the namespace
     // per source. This is query syntax, not a watch gate: E-Hentai watches
-    // count with no namespace, as before.
+    // count with no namespace.
     const source =
       watch.source === "hitomi" || watch.source === "nhentai"
         ? (watch.source as DoujinSource)

@@ -30,7 +30,7 @@ function pollInterval(basePollMs: number, poll: number, afterGrace: boolean) {
  * idle. `verify` lets a caller end the wait early: once Kavita reports idle and
  * `settleMs` has passed since the wait began, a true answer (Kavita already
  * shows the expected change) counts as completed. A false or failed check keeps
- * waiting for the grace window as before.
+ * waiting until the grace window ends.
  */
 export async function waitForScan(
   client: ScanClient,

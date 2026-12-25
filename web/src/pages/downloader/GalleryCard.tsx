@@ -100,7 +100,6 @@ export function OwnershipChip({
   );
 }
 
-/** Galleries per page, matching both official search APIs. */
 export function formatDate(iso?: string | null): string | undefined {
   if (!iso) return undefined;
   const d = new Date(toIsoUtc(iso));

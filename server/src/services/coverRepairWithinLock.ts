@@ -164,7 +164,6 @@ export async function repairMissingCoverWithinLock(
   }
 }
 
-/** Report an automatic repair that could not run or failed. */
 export function coverRepairFailed(
   series: { name: string },
   error: string,

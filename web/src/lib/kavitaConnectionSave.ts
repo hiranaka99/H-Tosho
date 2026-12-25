@@ -34,12 +34,10 @@ const kavitaQuery = (query: { queryKey: readonly unknown[] }) =>
   KAVITA_QUERIES.has(String(query.queryKey[0]));
 
 /**
- * Applies a saved Kavita connection to the client caches. The save response
- * already carries the connection test the server cached for `/kavita/status`,
- * so the status is set from it rather than refetched. Kavita data is refreshed
- * in the background when only the Auth Key changed, and reset when the address
- * now points at another server. The reply names the address the save replaced,
- * because the cached status may be missing or out of date.
+ * Applies a saved Kavita connection to the client caches. Kavita data is
+ * refreshed when only the Auth Key changed, and reset when the address points
+ * at another server. The reply names the replaced address, because the cached
+ * status may be missing or out of date.
  */
 export async function applyKavitaConnectionSave(
   qc: QueryClient,

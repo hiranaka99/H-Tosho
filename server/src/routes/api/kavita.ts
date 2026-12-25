@@ -330,16 +330,12 @@ api.get("/kavita/libraries", async (c) => {
   try {
     const libs = await client.getLibraries();
     rememberDuplicateLibraryRoots(libs);
-    // Library pickers only need names and paths. Per-library series counts used to
-    // download every series of every library on each request; the series list
-    // endpoint below loads one library when it is actually opened.
     return c.json<LibraryReply[]>(libs);
   } catch (e) {
     return upstreamFailure(c, e);
   }
 });
 
-/** Stable until a successful sync, then changes so browsers decode the new cover. */
 api.get("/kavita/libraries/:id/series", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
@@ -469,7 +465,3 @@ api.get("/kavita/volumes/:id/cover", async (c) => {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
-
-// ---------------- Series detail / identify / apply ----------------
-
-/** Matched series whose confidence is below the review threshold (local DB only). */

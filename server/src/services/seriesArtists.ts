@@ -20,14 +20,10 @@ export interface MetadataSource {
 }
 
 /**
- * Searchable artists and tags, sourced from Kavita's own series metadata.
- *
- * Matched series carry provider artists in the local match row (and H-Tosho
- * pushes them into Kavita's penciller role), but unmatched entries have no
- * match row at all — their people live only in Kavita metadata. `/Series/all-v2`
- * does not embed metadata, so names are fetched per series, cached in memory
- * and saved per Kavita connection (`series_search_metadata`) so a restart does
- * not repeat the fan-out.
+ * Searchable artists and tags from Kavita's own series metadata: unmatched
+ * series have no match row, so their people live only there. `/Series/all-v2`
+ * does not embed metadata, so it is fetched per series and saved per Kavita
+ * connection (`series_search_metadata`).
  */
 
 /** How long a fetched (or definitively empty) result stays fresh, in memory and saved. */
@@ -343,16 +339,11 @@ async function readOne(
 }
 
 /**
- * Artists and tags for the given series from Kavita metadata, read from
- * memory, then the saved rows for the current Kavita connection, then Kavita.
- * Remembered and saved entries are served immediately; ones older than the
- * refresh window are re-read in the background (stale-while-revalidate), so
- * only series never seen before wait on Kavita, and concurrent requests for
- * the same uncached series share one fetch. The first-ever load of a large
- * library still takes a few seconds; restarts and later visits do not repeat
- * that fan-out. 404s (series without a metadata row) are saved as empty so
- * they are not re-fetched on every poll; other errors are not saved and retry
- * next time.
+ * Artists and tags for the given series: from memory, then the saved rows,
+ * then Kavita. Entries older than the refresh window are served at once and
+ * re-read in the background, so only series never seen before wait. 404s
+ * (series without a metadata row) are saved as empty; other errors are not
+ * saved and retry next time.
  */
 export async function kavitaSeriesSearchMetadata(
   client: MetadataSource,

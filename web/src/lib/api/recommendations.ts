@@ -71,7 +71,6 @@ export const recommendationLibraryArchives = (
   );
 };
 
-/** Reallow a previously dismissed gallery. */
 export const undoDismissGallery = (body: {
   source: DoujinSource;
   galleryId: string;

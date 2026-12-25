@@ -1,8 +1,6 @@
 /**
- * Unified doujinshi model for the downloader module. All providers normalize
- * their raw API/HTML responses into `DoujinGallery` and `DoujinPage` objects;
- * the queue engine only ever consumes these shapes. The registered source set
- * lives in `../contracts/doujin.js`.
+ * The gallery model every Doujin Provider normalizes its responses into; the
+ * download engine consumes only these shapes.
  */
 
 import type { DoujinSource, EhentaiSite } from "../contracts/doujin.js";
@@ -13,13 +11,7 @@ import type {
 import type { PageSize } from "../contracts/pageSize.js";
 import type { EhentaiListGallery } from "./ehentai.js";
 
-/**
- * Optional result ordering for a source search. nHentai mirrors nhentai.net's
- * `sort=popular[-week|-today|-month]`; Hitomi mirrors hitomi.la's
- * `orderby:popular orderbykey:<period>`, resolved server-side against the
- * popularity index and never appended to the user's query text. Each Doujin
- * Provider's descriptor lists the sorts it offers; adapters ignore others.
- */
+/** A search's result order. Adapters ignore sorts their descriptor lacks. */
 export type { DoujinSort };
 
 /** A tag/artist/group autocomplete suggestion (as shown by the source's own search box). */
@@ -93,11 +85,8 @@ export interface DoujinSearchResult {
    */
   tagNamespaces?: (string | undefined)[];
   artists: string[];
-  /** Parody/series names when exposed by the provider during search hydration. */
   parodies?: string[];
-  /** Circle/group names when exposed by the provider during search hydration. */
   groups?: string[];
-  /** Character names when exposed by the provider during search hydration. */
   characters?: string[];
   pageCount?: number;
   /** The typical size of its pages (`typicalPageSize()`), when the search states page sizes. */
@@ -135,7 +124,6 @@ export interface SmallPage {
   pageSize?: PageSize;
 }
 
-/** Full gallery metadata + image list resolved by a provider fetcher. */
 export interface DoujinGallery extends DoujinSearchResult {
   /** Ordered list of full-resolution (or best available) image URLs. */
   pages: string[];
@@ -188,18 +176,15 @@ export interface DoujinGallery extends DoujinSearchResult {
  */
 export interface DoujinSearchOptions {
   /**
-   * Language name in the provider's own vocabulary (e.g. hitomi `japanese`,
-   * E-Hentai `Japanese` — case-insensitive). Providers without a language
-   * filter ignore it; the unified aggregator checks provider capability
-   * before relying on it.
+   * Language name in the provider's own vocabulary (Hitomi `japanese`,
+   * E-Hentai `Japanese`), case-insensitive.
    */
   language?: string;
   /** Gallery types to omit from the results (provider-specific type names, e.g. hitomi's `artistcg`). */
   excludeTypes?: string[];
   /**
-   * Number of leading results to skip before collecting up to `limit` — a
-   * seeded window into a static ranking so repeated rolls sample different
-   * slices instead of the same top N. Providers that cannot skip ignore it.
+   * Leading results to skip, so repeated rolls sample different slices of a
+   * static ranking.
    */
   skip?: number;
   /** Wrap `skip` within available results so small artist/tag pools never return empty. */
@@ -217,28 +202,19 @@ export interface ListContinuation {
   nextUrl: string | null;
 }
 
-/** Modifiers of a paged search. */
 export interface DoujinSearchPageOptions {
   signal?: AbortSignal;
   /**
-   * Fail the search when the Doujin Provider could not be asked for a
-   * result's metadata (its artists, tags and language). Without it, such a
-   * result is returned with what the listing gave, or left out, so a search
-   * someone is looking at keeps its results through an outage. A caller that
-   * records a query as having covered its results sets it.
+   * Fail the search when a result's metadata (artists, tags, language) could
+   * not be read. Without it the result is returned incomplete or left out. Set
+   * by callers that record a query as having covered its results.
    */
   requireMetadata?: boolean;
-  /**
-   * Give each result its `searchText`, for a caller that checks phrases
-   * itself. A Doujin Provider whose results already carry all of it ignores
-   * this.
-   */
+  /** Give each result its `searchText`, unless it already carries all of it. */
   searchText?: boolean;
   /**
-   * Return results without waiting for metadata that needs another request.
-   * Such a result is marked `detailsPending` and has no artists or tags until
-   * the caller asks `searchDetails` for it. Doujin Providers without
-   * `searchDetails` ignore it.
+   * Return results without waiting for metadata that needs another request,
+   * marked `detailsPending` until `searchDetails` is asked for it.
    */
   deferMetadata?: boolean;
 }
@@ -260,17 +236,11 @@ export function descriptorIdentity({
   return { id, name, color };
 }
 
-/**
- * The provider contract each doujin source implements. Analogous to the
- * metadata `MetadataProvider`, but focused on gallery fetch + image list
- * resolution rather than series metadata.
- */
+/** The contract each Doujin Provider's adapter implements. */
 export interface DoujinProvider {
   id: DoujinSource;
   name: string;
   color: string;
-  /** Verified capabilities advertised to the UI and the unified aggregator. */
-  /** Lookup by gallery id or URL string. */
   getGallery(idOrUrl: string): Promise<DoujinGallery>;
   /** Optional lookup for duplicate checks without resolving the image list. */
   getGalleryMetadata?(idOrUrl: string): Promise<DoujinSearchResult>;

@@ -250,14 +250,11 @@ const isCoverList = objectOf({
 });
 
 /**
- * Remove the tag-list block(s) a description embeds, so the summary pushed
- * to Kavita is clean prose (the tags themselves land in the Tags field via
- * parseDescriptionTags). Drops whole contiguous table runs and bold-label
- * runs that contain at least one known-namespace line — including their
- * `| Namespace | Tags |` headers, separator rows, and bare `**TAGS**`
- * headers — plus standalone `Tags:` lines. Returns the cleaned text ('' when
- * the description consisted solely of tag blocks), or undefined when no tag
- * block was present (description stays untouched).
+ * Remove the tag-list blocks a description embeds, so Kavita gets clean prose
+ * (`parseDescriptionTags` reads the tags). Drops table and bold-label runs
+ * holding at least one known namespace, with their headers, and standalone
+ * `Tags:` lines. '' when the description was only tag blocks; undefined when
+ * it had none.
  */
 export function stripDescriptionTagLines(
   description: string | null | undefined
@@ -454,10 +451,8 @@ class MangaDexProvider extends BaseProvider {
   }
 
   /**
-   * Resolve Volume 1 covers for many manga IDs in batched `/cover` collection
-   * queries, caching both hits and confirmed `null` misses for 10 minutes.
-   * Transient failures leave those IDs uncached and undefined so callers
-   * keep their main-cover fallback.
+   * Volume 1 covers for many manga. Hits and confirmed `null` misses are
+   * cached for 10 minutes; a transient failure is left undefined.
    */
   async preferredSeriesCoverUrls(
     mangaIds: readonly string[],
@@ -671,13 +666,9 @@ class MangaDexProvider extends BaseProvider {
     ];
     if (!titleOptions.includes(title)) titleOptions.unshift(title);
 
-    // Doujinshi uploaders often leave `tags` sparse and put the real list in
-    // the description text. Extract it once: parsed tags are appended after
-    // the structured ones (existing spellings win on case-insensitive
-    // collisions), and the tag block itself is stripped from the summary so
-    // Kavita receives clean prose. Only tags MangaDex classifies as `genre`
-    // feed the genres field — themes, format tags, and description-extracted
-    // tags land in tags only, mirroring the page's Genres/Themes/Format split.
+    // Doujinshi uploaders often put the tag list in the description. Parsed
+    // tags follow the structured ones, whose spelling wins. Only tags MangaDex
+    // classifies as `genre` feed the genres field.
     const rawDescription = a.description?.en;
     const tags: string[] = [];
     const genres: string[] = [];
@@ -723,8 +714,7 @@ class MangaDexProvider extends BaseProvider {
       }
     }
 
-    // The series cover is always the Volume 1 cover when one exists; otherwise
-    // the manga's main cover_art.
+    // The series cover is the Volume 1 cover when one exists.
     const coverUrl =
       volumeCovers?.find((v) => v.number === 1)?.url ??
       (coverFileName
@@ -770,8 +760,7 @@ class MangaDexProvider extends BaseProvider {
           providerSeriesId,
           fetchSignal
         ).catch(() => undefined);
-        // MangaDex v5's relationship type is `cover_art` (not `cover`); including
-        // it inlines the main cover's fileName, so no /cover/{id} lookup is needed.
+        // `cover_art` (not `cover`) inlines the main cover's fileName.
         const data = await this.get(
           `/manga/${providerSeriesId}?${this.includesParam(["cover_art", "author", "artist"])}`,
           objectOf({ data: optional(isMangaDexManga) }),

@@ -46,7 +46,6 @@ export interface SettleTracker {
   subscribe: (listener: () => void) => () => void;
 }
 
-/** How a download settled. */
 export type DownloadOutcome = SettledPhase;
 
 /** A download that settled since the previous report. */

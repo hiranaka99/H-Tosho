@@ -77,6 +77,7 @@ export function intParam(raw: string | undefined): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+/** Stable until a successful sync, so browsers then decode the new cover. */
 export function kavitaCoverUrl(
   seriesId: number,
   coverImage: string,

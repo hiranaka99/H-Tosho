@@ -54,7 +54,6 @@ export const dismissAllJobs = () =>
     method: "POST",
   });
 
-/** Restore a dismissed task to Needs attention. */
 export const undismissJob = (id: number) =>
   request<OkReply>(`/jobs/${id}/dismiss`, { method: "DELETE" });
 

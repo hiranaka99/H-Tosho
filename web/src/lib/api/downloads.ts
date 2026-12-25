@@ -160,7 +160,6 @@ export const downloadLibrary = (ids: number[], options?: GetRequestOptions) =>
     options
   );
 
-/** Completed galleries for the duplicate-download badges. */
 export const downloadsCompleted = (options?: GetRequestOptions) =>
   requestGet<DownloadedGallery[]>("/downloads/completed", options);
 

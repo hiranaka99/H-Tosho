@@ -1,27 +1,15 @@
 /**
- * Unified search across Hitomi.la, nHentai, and the E-Hentai/ExHentai family.
+ * Unified search across every Doujin Provider: one parsed query, compiled per
+ * provider and fetched through concurrent lanes (docs/architecture.md).
  *
- * One query is parsed into a provider-agnostic form once, compiled to each
- * provider's real syntax, and fetched through bounded lanes that run
- * concurrently with explicit per-lane failure states. Results are
- * interleaved in deterministic source order (a streamed first page instead
- * appends each lane's share as it answers), grouped conservatively by exact
- * identity and matching works (see `sameWork`), and paged through a small
- * in-memory session store with opaque cursors.
+ * A cursor names the search state after the page that issued it. The first
+ * request with a cursor produces the next page and pins that page to it;
+ * repeating the cursor replays the response. Any cursor that is neither the
+ * pending one nor the last served one is stale.
  *
- * Cursor semantics: a cursor names the search state after the page that issued
- * it. The first request with a cursor produces the next page and pins that
- * page to the cursor; repeating the same cursor replays the same response.
- * Any cursor that is neither the pending one nor the last served one is stale.
- *
- * Details: a provider that needs another request for artists and tags (nHentai)
- * returns its cards first when the caller can take the details later. Such a
- * card can't be matched, so it stands alone until its details arrive; it
- * then joins the card it matches, if there is one (see `fillDetails`).
- *
- * Honesty constraints: provider relevance/recall legitimately differ; "N
- * unique galleries loaded" is never a summed provider total; uncertain
- * editions stay separate rather than being merged.
+ * A card whose details are pending (nHentai) can't be matched, so it stands
+ * alone until they arrive (`fillDetails`). Provider totals are never summed,
+ * and uncertain editions stay separate rather than being merged.
  */
 
 import { randomBytes } from "node:crypto";
@@ -736,7 +724,6 @@ async function dateCandidates(
   for (const cand of cands) date = cand.date ??= date;
 }
 
-/** How many items one chunk asks the lane's provider for. */
 function laneChunkLimit(
   lane: LaneState,
   limit: number,

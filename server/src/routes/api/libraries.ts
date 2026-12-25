@@ -94,5 +94,3 @@ api.put("/libraries/:id/override", async (c) => {
   });
   return c.json({ ok: true });
 });
-
-// ---------------- Watched searches ----------------

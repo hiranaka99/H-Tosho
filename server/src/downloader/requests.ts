@@ -156,11 +156,8 @@ function hasUrl(value: unknown): value is string {
 }
 
 /**
- * Build the ordered list of candidate URLs for a page, re-resolving them against
- * the provider's *current* CDN routing state when it supports a live resolver
- * (Hitomi/nHentai). Providers without one fall back to the static URL captured at
- * resolve time. `forceRefresh` asks the provider to re-fetch its routing table
- * first — used after a failure that may be caused by a rotated/stale base path.
+ * A page's candidate URLs in order, from the provider's live resolver when it
+ * has one. `forceRefresh` makes it reload its routing first.
  */
 export async function resolvePageCandidates(
   gallery: DoujinGallery,

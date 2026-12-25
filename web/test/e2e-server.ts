@@ -12,9 +12,9 @@ import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
 import { WEB_APP_HEADER } from "../../server/src/contracts/webApp.js";
 import { E2E_ORIGIN, E2E_PORT } from "./e2ePort.js";
 
-// A fresh DB, no download workers or schedulers. Only explicitly targeted F1
-// fixture checks and fixture Better Edition Searches may execute through the
-// real Task handler; all other jobs fail closed.
+// A fresh DB, no download workers or schedulers. Only explicitly targeted
+// Following fixture checks and fixture Better Edition Searches may execute
+// through the real Task handler; all other jobs fail closed.
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-e2e-")
 );
@@ -47,7 +47,7 @@ db.insert(schema.watchedSearchNew)
   )
   .run();
 
-// Only the F1 browser scenario's isolated queries use this local provider fixture.
+// Only the Following browser scenario's isolated queries use this local provider fixture.
 // All Following HTTP routes, Tasks, revisions and persistence remain genuine.
 // Dynamic import preserves the test module-loading boundary: providers import
 // settings/DB modules that must snapshot the temporary data directory above.

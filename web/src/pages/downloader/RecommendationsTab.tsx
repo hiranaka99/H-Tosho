@@ -1,8 +1,6 @@
 /**
- * Discover → For you: the daily recommendation picks, the libraries they are
- * drawn from, what shapes them, and dismissed galleries to undo. The Discover
- * page owns the recommendation state (it also feeds ownership, selection and
- * the feedback dialog); this tab renders it.
+ * Discover → For you. The Discover page owns the recommendation state, which
+ * also feeds ownership, selection and the feedback dialog.
  */
 import * as React from "react";
 import { CheckSquare, Loader2, RotateCcw, Sparkles } from "lucide-react";

@@ -33,13 +33,11 @@ export const queryKeys = {
   kavitaStatus: () => ["kavita-status"] as const,
   /** Metadata Providers with their switches and credentials. */
   providers: () => ["providers"] as const,
-  /** The saved E-Hentai account. */
   ehentaiAccount: () => ["ehentai-account"] as const,
   /** The folders Kavita libraries store archives in. */
   cbzRoots: () => ["cbz-roots"] as const,
   /** The Task list (`GET /jobs`), polled by the Settle tracker. */
   jobs: () => ["jobs"] as const,
-  /** One Task's details and logs. */
   job: (id?: number | null) => scoped("job", id),
   taskUndo: (id: number, after: number) => ["task-undo", id, after] as const,
   libraries: () => ["libraries"] as const,
@@ -50,9 +48,7 @@ export const queryKeys = {
     scoped("library-override", libraryId),
   /** The count of low-confidence matches shown beside Libraries. */
   lowConfidence: () => ["low-confidence"] as const,
-  /** One series' Kavita metadata and stored match. */
   series: (id?: number | null) => scoped("series", id),
-  /** One series' Field Policy (Protected Fields and revision). */
   fieldPolicy: (seriesId?: number | null) => scoped("field-policy", seriesId),
   /** The series archive listing, with any variants under the same prefix. */
   cbzSeriesFiles: (seriesId?: number | null) =>
@@ -62,7 +58,6 @@ export const queryKeys = {
     [...queryKeys.cbzSeriesFiles(seriesId), "preview"] as const,
   /** The editable ComicInfo.xml document in an archive. */
   cbzComicInfo: (file?: string | null) => scoped("cbz-comicinfo", file),
-  /** Candidate search results for a series in the Identify dialog. */
   identify: (seriesId?: number | null) => scoped("identify", seriesId),
   /** Series-scoped candidate preview metadata. */
   identifyPreview: (
@@ -78,7 +73,6 @@ export const queryKeys = {
     providerId?: string,
     providerSeriesId?: string
   ) => scoped("volume-covers", seriesId, providerId, providerSeriesId),
-  /** Paginated Metadata History list for a series. */
   metadataHistory: (seriesId?: number | null, cursor?: number) =>
     scoped("metadata-history", seriesId, cursor),
   /** Single Metadata History operation detail. */
@@ -89,7 +83,6 @@ export const queryKeys = {
   homeMatches: () => ["home-matches"] as const,
   homeUpdates: () => ["home-updates"] as const,
   homeActivity: () => ["home-activity"] as const,
-  /** Completed galleries, for Downloaded badges. */
   downloadsCompleted: () => ["downloads-completed"] as const,
   downloadsHistory: () => ["downloads-history"] as const,
   /** Kavita import state for one completed download. */

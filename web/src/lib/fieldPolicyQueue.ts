@@ -6,7 +6,6 @@ import type {
 export interface FieldPolicyQueueOptions {
   /** Reads the latest policy from the query cache (may contain optimistic toggles). */
   getCurrent: () => FieldPolicy | undefined;
-  /** Writes an optimistic or authoritative policy into the query cache. */
   setPolicy: (policy: FieldPolicy) => void;
   /** Persists one Field Policy update against an expected server revision. */
   save: (
@@ -20,7 +19,6 @@ export interface FieldPolicyQueueOptions {
 }
 
 export interface FieldPolicyQueue {
-  /** Optimistically toggles one Protected Field and queues its serialized save. */
   toggle: (field: ProtectedField) => void;
   /** Resolves once all pending saves succeed, or rejects if the chain fails. */
   flush: () => Promise<void>;

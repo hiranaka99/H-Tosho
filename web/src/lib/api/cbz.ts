@@ -13,14 +13,12 @@ import { type GetRequestOptions, requestGet } from "./core";
 export const cbzRoots = (options?: GetRequestOptions) =>
   requestGet<CbzRootsReply>("/cbz/roots", options);
 
-/** List a directory's subdirectories and .cbz files. */
 export const cbzBrowse = (dir: string, options?: GetRequestOptions) =>
   requestGet<CbzBrowseReply>(
     `/cbz/browse?path=${encodeURIComponent(dir)}`,
     options
   );
 
-/** Read + parse the ComicInfo.xml embedded in a .cbz. */
 export const cbzComicInfo = (file: string, options?: GetRequestOptions) =>
   requestGet<CbzComicInfoReply>(
     `/cbz/comicinfo?path=${encodeURIComponent(file)}`,

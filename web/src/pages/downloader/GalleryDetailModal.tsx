@@ -238,7 +238,6 @@ function TagGroups({
   );
 }
 
-/** Where an in-progress download stands, with the way to the queue. */
 function DownloadProgressNotice({
   source,
   galleryId,
@@ -776,13 +775,3 @@ function GalleryDetailModalView({
 }
 
 export const GalleryDetailModal = React.memo(GalleryDetailModalView);
-
-// ---------------- Queue row ----------------
-
-/**
- * Cover for a finished download — the first image of the saved file, served
- * locally by /downloads/:id/cover. Stretches to the full height of its row so
- * completed downloads are identifiable at a glance; lazy-loaded and hidden
- * when the file is gone or holds no image, so rows never show a broken
- * placeholder.
- */

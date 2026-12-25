@@ -29,10 +29,6 @@ import {
 const MIN_SEARCH_LENGTH = 3;
 const MAX_SEARCH_LENGTH = 64;
 
-/**
- * MyAnimeList - REST API v2. Requires a Client ID (obtain at
- * https://myanimelist.net/devs). Auth uses `X-MAL-CLIENT-ID`.
- */
 const isMalImageSet = objectOf({
   large_image_url: maybe(isString),
   image_url: maybe(isString),
@@ -86,6 +82,10 @@ const isMalDetail = anyOf(objectOf({ data: isMalNode }), isMalNode);
 const LOOKUP_CACHE_TTL_MS = 3 * 60_000;
 const LOOKUP_CACHE_MAX = 200;
 
+/**
+ * MyAnimeList - REST API v2. Requires a Client ID (obtain at
+ * https://myanimelist.net/devs). Auth uses `X-MAL-CLIENT-ID`.
+ */
 class MyAnimeListProvider extends BaseProvider {
   private readonly searchCache = new ProviderLookupCache<SearchResult[]>({
     ttlMs: LOOKUP_CACHE_TTL_MS,

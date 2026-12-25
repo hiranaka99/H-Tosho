@@ -100,8 +100,6 @@ function currentSession(): ResolvedSession {
     throw error;
   }
   if (!session) {
-    // An explicit configuration error, never an anonymous fallback: silent
-    // public-site access would surface a subset of the account catalog.
     throw new EhentaiUpstreamError(
       "No E-Hentai account is saved. Add your account under Settings → Sources → E-Hentai account.",
       "denied"
@@ -159,7 +157,6 @@ const EHENTAI_NAMESPACE_ALIASES: Record<string, string> = {
   o: "other",
 };
 
-/** The full namespace name for a namespace or one of its aliases. */
 function ehentaiNamespace(name: string): string {
   const lower = name.toLowerCase();
   return EHENTAI_NAMESPACE_ALIASES[lower] ?? lower;
@@ -1683,12 +1680,9 @@ export const ehentaiProvider: DoujinProvider = {
 };
 
 // ---------------- media proxy lane ----------------
-//
-// The /media route never fetches E-Hentai hosts generically: viewer refs are
-// resolved server-side through the same gated, session-aware client the
-// downloader uses, and the image bytes come only from the URL the viewer page
-// itself exposed (magic-byte validation, no cookies on
-// image hosts). Quota/denial HTML can therefore never be published as an image.
+// Viewer refs are resolved through the gated, session-aware client, and image
+// bytes come only from the URL the viewer page exposed (magic-byte checked, no
+// cookies on image hosts), so quota or denial HTML is never published.
 
 /** True for an exact family-host viewer reference (`/s/<page-token>/<gid>-N`). */
 export function isEhentaiViewerUrl(url: URL): boolean {

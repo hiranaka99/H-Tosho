@@ -65,10 +65,8 @@ interface Change {
   live: boolean;
 }
 
-/** What a control shows before the server answers. */
 interface Plan {
   tasks: Change[];
-  /** Downloads it takes out of the list or history. */
   removals?: number[];
   history?: (
     data: DownloadHistoryData | undefined
@@ -111,7 +109,6 @@ function insertById(list: DownloadTask[], task: DownloadTask): DownloadTask[] {
 }
 
 export interface OptimisticDownloads {
-  /** Downloads with a control in flight. */
   pending: PendingDownloads;
   /** Claim one download for a control; false while another is in flight. */
   claim: (id: number) => boolean;
@@ -119,7 +116,6 @@ export interface OptimisticDownloads {
   claimBulk: (bulk: BulkControl) => number[] | null;
   /** Show a single-download control's result now. */
   showControl: (id: number, control: DownloadControl) => Optimistic;
-  /** Take one download out of the list and history now. */
   showRemove: (id: number) => Optimistic;
   /** Show a bulk control's result for the downloads it claimed. */
   showBulk: (bulk: BulkControl, ids: readonly number[]) => Optimistic;

@@ -1,8 +1,6 @@
 /**
- * Discover → Following: the inbox of finds from watched searches leads, with
- * keyboard triage and filters; watch upkeep lives in a side sheet. The
- * Discover page owns the feed (it also feeds selection and the inbox count);
- * this tab renders it and owns the triage focus and the Manage watches sheet.
+ * Discover → Following. The Discover page owns the feed, which also feeds
+ * selection and the inbox count; this tab owns the triage focus.
  */
 import * as React from "react";
 import {

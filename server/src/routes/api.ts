@@ -30,8 +30,6 @@ api.get("/health", (c) =>
   c.json({ ok: true, name: "h-tosho", time: new Date().toISOString() })
 );
 
-// ---------------- Kavita connection ----------------
-
 api.route("/", kavita);
 api.route("/", series);
 api.route("/", settings);

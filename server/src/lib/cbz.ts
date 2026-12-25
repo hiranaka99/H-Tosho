@@ -39,12 +39,14 @@ function archiveChanged(file: string): void {
  *
  * The reader walks End-Of-Central-Directory -> central directory -> local
  * headers per the PKZIP spec, so it works on archives written by any tool
- * (not just our own writer in downloader/zip.ts). Rewriting re-emits every
- * entry: unchanged entries are copied verbatim (compressed payload + CRC
- * reused from the central directory — no inflate/deflate round-trip), while
- * the target entry is replaced or appended. Output goes to a temp file in the
- * same directory and atomically renames over the original on success, so a
- * crash mid-rewrite never corrupts the source archive.
+ * (not just our own writer in downloader/zip.ts). Its reads are positional:
+ * only the central directory and the payloads asked for are touched, never the
+ * whole archive. Rewriting re-emits every entry: unchanged entries are copied
+ * verbatim (compressed payload + CRC reused from the central directory — no
+ * inflate/deflate round-trip), while the target entry is replaced or appended.
+ * Output goes to a temp file in the same directory and atomically renames over
+ * the original on success, so a crash mid-rewrite never corrupts the source
+ * archive.
  *
  * ZIP64 archives (>4 GB or >65535 entries) are rejected with a clear error;
  * comic archives do not approach those limits.
@@ -737,11 +739,7 @@ export async function restoreComicInfoArchive(
   };
 }
 
-/**
- * Read the ComicInfo.xml entry of a CBZ, or null when absent. Positional
- * reads: only the central directory and this one entry's payload are touched,
- * never the whole archive.
- */
+/** The ComicInfo.xml entry of a CBZ, or null when absent. */
 export async function readComicInfo(
   source: string | OpenZipFile
 ): Promise<string | null> {
@@ -816,10 +814,7 @@ function comparePageNames(a: string, b: string): number {
   return PAGE_NAME_COLLATOR.compare(a, b);
 }
 
-/**
- * Image entries of a CBZ in reading order. Positional read: only the central
- * directory is touched, never the payloads.
- */
+/** Image entries of a CBZ in reading order. */
 export async function listCbzImages(
   source: string | OpenZipFile
 ): Promise<string[]> {
@@ -863,10 +858,7 @@ function checkPayloadBounds(
     throw new Error(`Corrupt ZIP (entry "${e.name}" extends past end of file)`);
 }
 
-/**
- * Read one CBZ entry as raw bytes. Positional read: only the central directory
- * and this entry's payload are touched, never the whole archive.
- */
+/** One CBZ entry as raw bytes, without reading the rest of the archive. */
 export async function readZipEntryFromDisk(
   source: string | OpenZipFile,
   entryName: string,
@@ -910,10 +902,7 @@ export interface PageImages {
   read: (position: number) => Promise<Buffer>;
 }
 
-/**
- * Open an archive once to read some of its pages. Positional reads: the
- * central directory and the payloads asked for are touched, nothing else.
- */
+/** Open an archive once to read some of its pages. */
 export async function withPageImages<T>(
   archivePath: string,
   work: (pages: PageImages) => Promise<T>
@@ -945,11 +934,9 @@ async function withOpenZip<T>(
 }
 
 /**
- * Resolve a cover image for a download output path: the first image entry of a
- * .cbz archive (archive order), or the first image file of an output folder
- * (name order — page names are zero-padded, so lexicographic is page order).
- * Positional reads: only the central directory and one payload are touched.
- * Returns null when the path is missing or holds no image.
+ * The cover of a download output path: a .cbz's first image in archive order,
+ * or a folder's first image by name (page names are zero-padded). Null when
+ * the path is missing or holds no image.
  */
 export async function readCoverImage(
   outputPath: string

@@ -34,15 +34,10 @@ function outcomeOf(task: Job): string {
 }
 
 /**
- * The Better editions tab's line about its search. While the Task is queued or
- * running: its progress per Doujin Provider. Once it has settled: how it ended
- * and how many new finds it stored. Either way it links to the Task.
- *
- * Both come from the Task itself, which keeps its last progress report
- * whichever way it settles, so a reload shows the same and a cancelled or
- * failed search still has its count. They share one status region, which
- * stays in place when the search settles so that the outcome is read out;
- * while the search runs only the line that changed is.
+ * The Better editions tab's line about its search: progress, then the outcome,
+ * both read from the Task so that a reload shows the same. They share one
+ * status region, kept in place when the search settles so that the outcome is
+ * read out.
  */
 function SearchStatus() {
   const { data: task } = useJobsSelector(latestSearch);

@@ -14,7 +14,6 @@ export function eventElement(target: EventTarget | null): Element | null {
   return target instanceof Element ? target : null;
 }
 
-/** Merge Tailwind classes. */
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
@@ -66,7 +65,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   myanimelist: "MyAnimeList",
 };
 
-/** Human-facing names for background job types (raw types are snake_case). */
+/** Human-facing names for background job types. */
 export const JOB_LABELS: Record<string, string> = {
   "scan-matchable": "Find matchable galleries",
   "refresh-matched": "Check matched series for provider updates",
