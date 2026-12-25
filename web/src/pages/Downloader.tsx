@@ -1141,11 +1141,6 @@ export function Downloader() {
       <PageHeader
         icon={<Compass className="h-5 w-5" />}
         title="Discover galleries"
-        subtitle={
-          tab === "manager"
-            ? "Follow each download from the queue into your Kavita library."
-            : undefined
-        }
       />
       {/* The folder is shown where downloads start (selection bar, gallery details);
           up here it only appears when it needs fixing before anything can download. */}

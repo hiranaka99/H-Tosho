@@ -774,7 +774,10 @@ test("unchanged protected target permits adding a genuinely unassociated archive
   });
   assert.equal(preview.canQueue, true);
   assert.deepEqual(preview.inheritedFields, ["title", "cover"]);
-  assert.match(preview.warnings.join(" "), /no indexed series policy/);
+  assert.match(
+    preview.warnings.join(" "),
+    /1 incoming archive is not in Kavita yet/
+  );
 });
 
 test("invalid requests, escaping symlinks, ambiguous ownership, unmapped sources, and corrupt archives fail closed", async () => {
@@ -2268,7 +2271,7 @@ test("cancelling a merge stops only owned downloads and waiting on an independen
   });
   await assert.rejects(
     f.merge.executeMergeJob(jobQueue.get(conflictJobId)!, () => {}),
-    /already assigned to merge job/
+    /already assigned to merge task/
   );
 });
 

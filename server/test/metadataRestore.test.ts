@@ -388,11 +388,11 @@ test("absence, malformed values, null scalars/lists, and unverified After are vi
   assert.deepEqual(preview.effectiveFields, ["summary"]);
   assert.match(
     preview.fields.find((field) => field.field === "language")!.reason!,
-    /absent/
+    /was empty/
   );
   assert.match(
     preview.fields.find((field) => field.field === "genres")!.reason!,
-    /null/
+    /was empty/
   );
   assert.equal(
     preview.fields.find((field) => field.field === "url")!.restoreTo.value,
@@ -404,9 +404,9 @@ test("absence, malformed values, null scalars/lists, and unverified After are vi
   );
   assert.match(
     preview.fields.find((field) => field.field === "url")!.reason!,
-    /null/
+    /was empty/
   );
-  assert.match(preview.fields[0].reason!, /baseline is unverified/);
+  assert.match(preview.fields[0].reason!, /were not confirmed/);
   const detail = metadataHistoryDetail(f.id, f.operationId)!;
   assert.equal(
     detail.restoreAvailability.after.every((field) => !field.available),

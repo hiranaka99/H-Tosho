@@ -110,7 +110,7 @@ export function jobRecovery(job: {
   if (code === "kavita-connection") {
     return {
       explanation:
-        "Verify the Kavita address and admin Auth Key, then use Save & test connection before retrying.",
+        "Check the Kavita server address and admin Auth Key, choose Test connection, then Save changes before retrying.",
       actions: [
         {
           label: "Check Kavita connection",

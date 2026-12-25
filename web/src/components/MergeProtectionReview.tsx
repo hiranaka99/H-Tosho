@@ -5,11 +5,18 @@ import type {
   MergeProtectionRequest,
   MergeProtectionSeries,
 } from "../../../server/src/contracts/mergeProtection";
+import {
+  PROTECTED_FIELD_LABELS,
+  type ProtectedField,
+} from "../../../server/src/contracts/metadata";
 import { saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { mergeProtectionPreview } from "../lib/api/mergeProtection";
 import { queryKeys } from "../lib/queryKeys";
 import { Button, Loading } from "./ui";
 import { errorMessage } from "../lib/utils";
+
+const fieldNames = (fields: ProtectedField[]) =>
+  fields.map((field) => PROTECTED_FIELD_LABELS[field]).join(", ") || "none";
 
 /**
  * Checks which locked fields a merge affects. The merge can be queued once the
@@ -139,30 +146,18 @@ export function useMergeProtectionReview(
       ) : (
         relevant && (
           <>
-            {!query.data.series.length && (
-              <p className="text-xs text-muted">
-                No indexed series policy covers these archives or this new
-                target yet.
-              </p>
-            )}
             <ul className="space-y-2 text-xs">
               {query.data.series.map((series) => (
                 <li key={series.seriesId} className="space-y-1">
                   <p className="break-words font-medium">
-                    {series.name}{" "}
-                    <span className="font-normal text-muted">
-                      · {series.role} · revision {series.revision}
-                    </span>
+                    {series.name}
+                    {series.role === "target" && (
+                      <span className="font-normal text-muted"> · Target</span>
+                    )}
                   </p>
                   <p className="break-words text-muted">
-                    Protected fields:{" "}
-                    {series.lockedFields.length
-                      ? series.lockedFields.join(", ")
-                      : "none"}
-                    .{" "}
-                    {series.titleChange
-                      ? "ComicInfo.Series or Kavita title will change."
-                      : "Title grouping stays unchanged."}
+                    Protected fields: {fieldNames(series.lockedFields)}.
+                    {series.titleChange && " This merge changes the title."}
                   </p>
                   {series.titleChange &&
                     series.lockedFields.includes("title") && (
@@ -180,11 +175,8 @@ export function useMergeProtectionReview(
               ))}
             </ul>
             <p className="break-words text-xs text-muted">
-              The verified merged series inherits:{" "}
-              {query.data.inheritedFields.length
-                ? query.data.inheritedFields.join(", ")
-                : "no protected fields"}
-              . Existing target protection is retained.
+              The merged series keeps these fields protected:{" "}
+              {fieldNames(query.data.inheritedFields)}.
             </p>
             {query.data.warnings.map((warning) => (
               <p key={warning} className="break-words text-xs text-warning">
@@ -192,12 +184,7 @@ export function useMergeProtectionReview(
               </p>
             ))}
             <p className="text-xs text-muted">
-              Source metadata history is not a whole-merge undo: it cannot
-              reverse moves, downloads, or regrouping.
-            </p>
-            <p className="text-xs text-muted">
-              Protection is based on indexed series. New downloads and
-              unassociated archives have no source policy until indexed.
+              A merge cannot be undone from metadata history.
             </p>
           </>
         )

@@ -1078,7 +1078,7 @@ export function createProtectedMerge(
       const dl = getDownloaderSettings();
       if (!dl.downloadDirectory.trim()) {
         throw new ProtectedMergeError(
-          "Set an output folder in Downloader settings before starting merged downloads",
+          "Set an output folder in Settings → Downloads before starting merged downloads",
           400
         );
       }

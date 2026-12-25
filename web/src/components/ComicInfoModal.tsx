@@ -20,6 +20,7 @@ import {
   EmptyState,
   Disclosure,
 } from "./ui";
+import { PROTECTED_FIELD_LABELS } from "../../../server/src/contracts/metadata";
 import { ArchiveFolderBrowser } from "./ArchiveFolderBrowser";
 import {
   Dialog,
@@ -324,8 +325,8 @@ export function ComicInfoEditor({
           <h3 className="text-sm font-semibold">Protection scope</h3>
           {associatedSeriesId === undefined ? (
             <p className="text-muted">
-              Series protection is unavailable for this path. No series
-              association or series metadata history is claimed.
+              This file is not linked to a series, so the edit is not kept in
+              metadata history.
             </p>
           ) : protection.isPending ? (
             <p role="status" className="text-muted">
@@ -347,18 +348,13 @@ export function ComicInfoEditor({
             </div>
           ) : (
             <p className="break-words text-muted">
-              Protected from H-Tosho sync and automated merge changes:{" "}
-              {protection.data.lockedFields.length
-                ? protection.data.lockedFields.join(", ")
-                : "none"}
-              .
+              H-Tosho will not overwrite:{" "}
+              {protection.data.lockedFields
+                .map((field) => PROTECTED_FIELD_LABELS[field])
+                .join(", ") || "none"}
+              . You can still edit protected fields here.
             </p>
           )}
-          <p className="text-muted">
-            Deliberate manual ComicInfo editing is allowed and does not clear
-            protection. Series-associated metadata edits are journaled;
-            path-only edits are not.
-          </p>
         </section>
         {pickerOpen && (
           <div className="flex flex-col gap-3 border-b border-border pb-4">
@@ -532,9 +528,9 @@ export function ComicInfoEditor({
           </p>
           {file && queuedFiles[file] && (
             <p className="mt-1">
-              Save queued as job #{queuedFiles[file]}.{" "}
+              Save queued as task #{queuedFiles[file]}.{" "}
               <a
-                href="/jobs"
+                href={`/jobs?job=${queuedFiles[file]}`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-primary underline underline-offset-4"

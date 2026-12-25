@@ -943,16 +943,14 @@ export function Skeleton({ className }: { className?: string }) {
   return <div className={cn("skeleton", className)} />;
 }
 
-/** Standard page heading: icon chip, title, subtitle, and an optional right-side action slot. */
+/** Standard page heading: icon chip, title, and an optional right-side action slot. */
 export function PageHeader({
   icon,
   title,
-  subtitle,
   children,
 }: {
   icon?: React.ReactNode;
   title: string;
-  subtitle?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -967,9 +965,6 @@ export function PageHeader({
           <h1 className="break-words text-2xl font-semibold tracking-tight">
             {title}
           </h1>
-          {subtitle && (
-            <p className="mt-0.5 break-words text-sm text-muted">{subtitle}</p>
-          )}
         </div>
       </div>
       {children ? (

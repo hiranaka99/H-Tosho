@@ -1317,7 +1317,6 @@ export function ManagerTab() {
                   id="downloads-completed"
                   title="Completed"
                   count={completedTotal}
-                  description="Newest first."
                   clear={{
                     ...clearControl("completed"),
                     keepLabel: "Keep history",
