@@ -133,8 +133,7 @@ containers have only loopback networking and set `DO_NOT_TRACK=1`.
 Publishing a GitHub release (not just pushing a tag or saving a draft) runs the
 [release workflow](.github/workflows/docker-release.yml). It builds the tagged
 commit and checks the image on both `linux/amd64` and `linux/arm64` before
-pushing that multi-platform image to `ghcr.io/<owner>/h-tosho`. It also attaches
-the in-app update bundle to the release. It signs in with the built-in
+pushing that multi-platform image to `ghcr.io/<owner>/h-tosho`. It signs in with the built-in
 `GITHUB_TOKEN`, so no repository secrets are needed.
 
 A stable release tagged `v2.14.0`, for example, publishes the image tags

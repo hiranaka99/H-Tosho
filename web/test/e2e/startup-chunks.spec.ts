@@ -30,7 +30,7 @@ async function openStartup(page: Page) {
 // Distinct response fields from restore, updates, Better Editions and CBZ
 // validators, plus the volume cover endpoint used by Identify.
 const featureCode =
-  /nativeLockFields:|canUpdateInApp:|ownedCopies:|chapterNumbers:|\/volume-covers/;
+  /nativeLockFields:|updateAvailable:|ownedCopies:|chapterNumbers:|\/volume-covers/;
 
 test("AuthScreen loads without feature validators", async ({ page }) => {
   const paths = await openStartup(page);
@@ -52,6 +52,6 @@ test("signed-in Home loads without feature validators", async ({ page }) => {
   expect(chunksMatching(paths, featureCode)).toEqual([]);
   await page.clock.runFor(1000);
   await expect
-    .poll(() => chunksMatching(paths, /canUpdateInApp:/))
+    .poll(() => chunksMatching(paths, /updateAvailable:/))
     .not.toEqual([]);
 });

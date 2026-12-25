@@ -928,12 +928,14 @@ Setting `DO_NOT_TRACK=1` in H-Tosho's environment also stops reports. The README
 [Anonymous usage data](../README.md#anonymous-usage-data) section lists every
 field.
 
-## How in-app updates work
+## How updates work
 
-H-Tosho can check for new GitHub releases and update itself from **Settings → Account → App updates** (a notice also appears in the sidebar when a newer version is available):
+H-Tosho checks GitHub for new releases and shows them in **Settings → Account → App updates** and the sidebar, with the command that installs them, ready to copy:
 
-- **Git checkout (source install):** fetches the release tag, runs `npm ci` (or `npm install`) and `npm run build`, and restarts H-Tosho automatically. The working tree must be clean and active tasks/downloads must be idle.
-- **Docker:** when only application code changed (same `Dockerfile`, Node.js requirement, and server runtime dependencies), H-Tosho downloads the verified release bundle into `/data/updates` and restarts automatically, rolling back to the base image if startup fails. If the failed version had already copied the database to upgrade it, the rollback notice names that copy ([how to restore it](../README.md#restore-a-database-copy)). Whenever a release changes the `Dockerfile`, Node.js requirement, or server runtime/native dependencies — or ships without a compatible bundle — H-Tosho warns that the **Docker image must be completely replaced**, lists the exact reasons, and provides copyable commands.
+- **Docker:** run it in the folder with your Compose file.
+- **Git checkout (source install):** stop H-Tosho, run it in the `H-Tosho` folder, then start H-Tosho again.
+
+H-Tosho never updates itself.
 
 You stay signed in across restarts and updates, for up to 30 days after signing
 in. Changing your username or password signs out every other browser.

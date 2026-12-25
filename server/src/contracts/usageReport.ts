@@ -39,7 +39,7 @@ export interface UsageReport {
   schema: typeof USAGE_REPORT_SCHEMA;
   /** A random UUID made on first report and kept in the data directory; turning reports off deletes it. */
   install_id: string;
-  /** The running app's version, which an in-app update can move ahead of the image's. */
+  /** The running app's version. */
   version: string;
   /** How H-Tosho was installed, as **App updates** detects it. */
   install_mode: (typeof INSTALL_MODES)[number];

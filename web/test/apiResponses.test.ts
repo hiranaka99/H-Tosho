@@ -295,21 +295,3 @@ test("every API request names the web app, including sign-in and the streamed se
     "GET /api/series/5",
   ]);
 });
-
-test("restart polling accepts a rolled-back server's idle or signed-out reply without caching", async () => {
-  const { updateRestarted } = await import("../src/lib/api/appUpdates.js");
-  for (const [status, phase, expected] of [
-    [200, "idle", true],
-    [401, null, true],
-    [503, "idle", false],
-    [200, "restarting", false],
-  ] as const) {
-    globalThis.fetch = async (url, options) => {
-      assert.equal(url, "/api/app-update/status");
-      assert.equal(options?.cache, "no-store");
-      assert.equal(options?.credentials, "same-origin");
-      return Response.json({ progress: { phase } }, { status });
-    };
-    assert.equal(await updateRestarted(), expected);
-  }
-});

@@ -21,7 +21,6 @@ import {
   Sun,
   Moon,
   ArrowUpCircle,
-  AlertTriangle,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { kavitaStatus, lowConfidenceCount } from "./lib/api/libraries";
@@ -167,12 +166,6 @@ function UpdateIndicator() {
     retry: false,
   });
   if (!data?.updateAvailable || !data.latestRelease) return null;
-  const replaceImage = Boolean(
-    data.installMode === "docker" && data.docker?.requiresImageReplacement
-  );
-  const label = replaceImage
-    ? `v${data.latestRelease.version} · Replace image`
-    : `Update available · v${data.latestRelease.version}`;
   const target = "/settings?tab=account#app-updates";
   const warm = () => prefetchRoute(target, qc);
   return (
@@ -180,22 +173,13 @@ function UpdateIndicator() {
       to={target}
       onPointerEnter={warm}
       onFocus={warm}
-      className={cn(
-        "flex items-center gap-2 border-t border-border px-4 py-2.5 text-xs font-medium transition-colors hover:bg-surface-2",
-        replaceImage ? "text-warning" : "text-primary"
-      )}
-      title={
-        replaceImage
-          ? `v${data.latestRelease.version} requires replacing the Docker image`
-          : `Update H-Tosho to v${data.latestRelease.version}`
-      }
+      className="flex items-center gap-2 border-t border-border px-4 py-2.5 text-xs font-medium text-primary transition-colors hover:bg-surface-2"
+      title={`Update H-Tosho to v${data.latestRelease.version}`}
     >
-      {replaceImage ? (
-        <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      ) : (
-        <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      )}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">
+        Update available · v{data.latestRelease.version}
+      </span>
     </Link>
   );
 }
