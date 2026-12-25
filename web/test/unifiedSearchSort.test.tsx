@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
@@ -84,7 +83,7 @@ function renderUnified() {
   };
 }
 
-void test("All sources sends each variant's matching evidence to the library check", async () => {
+test("All sources sends each variant's matching evidence to the library check", async () => {
   const entry = page(null).items[0];
   entry.primary.tags = ["uncensored"];
   const alternate = {
@@ -113,21 +112,10 @@ void test("All sources sends each variant's matching evidence to the library che
   assert.equal(check.mock.callCount(), 1);
 });
 
-void test("All sources searches Newest until another sort is chosen", async () => {
+test("changing the sort re-runs the committed search from the first page and leaves the draft alone", async () => {
   const server = stubServer();
   const { unified } = renderUnified();
   assert.equal(unified().sort, "default");
-
-  act(() => unified().startSearch("artist:foo"));
-
-  await waitFor(() =>
-    assert.deepEqual(server.starts, [{ query: "artist:foo", sort: "default" }])
-  );
-});
-
-void test("changing the sort re-runs the committed search from the first page and leaves the draft alone", async () => {
-  const server = stubServer();
-  const { unified } = renderUnified();
   act(() => unified().startSearch("artist:foo"));
   await waitFor(() => assert.equal(unified().cursor, "c-1"));
   act(() => unified().setDraft("artist:bar"));
@@ -135,6 +123,7 @@ void test("changing the sort re-runs the committed search from the first page an
   act(() => unified().setSort("popular-week"));
 
   await waitFor(() => assert.equal(server.starts.length, 2));
+  assert.deepEqual(server.starts[0], { query: "artist:foo", sort: "default" });
   assert.deepEqual(server.starts[1], {
     query: "artist:foo",
     sort: "popular-week",
@@ -152,7 +141,7 @@ void test("changing the sort re-runs the committed search from the first page an
   );
 });
 
-void test("choosing a sort with only a draft runs nothing", async () => {
+test("choosing a sort with only a draft runs nothing", async () => {
   const server = stubServer();
   const { unified } = renderUnified();
   act(() => unified().setDraft("artist:foo"));
@@ -164,7 +153,7 @@ void test("choosing a sort with only a draft runs nothing", async () => {
   assert.deepEqual(server.starts, []);
 });
 
-void test("the chosen sort is remembered and the restored search uses it", async () => {
+test("the chosen sort is remembered and the restored search uses it", async () => {
   const server = stubServer();
   const first = renderUnified();
   act(() => first.unified().startSearch("artist:foo"));
@@ -184,7 +173,7 @@ void test("the chosen sort is remembered and the restored search uses it", async
   });
 });
 
-void test("cards show before their tags, and loading more doesn't cut the tags off", async () => {
+test("cards show before their tags, and loading more doesn't cut the tags off", async () => {
   const { items } = page("c-1");
   const [entry] = items;
   const pending = {
@@ -234,7 +223,7 @@ void test("cards show before their tags, and loading more doesn't cut the tags o
   stream.close();
 });
 
-void test("cards stop waiting for tags when the stream breaks off", async () => {
+test("cards stop waiting for tags when the stream breaks off", async () => {
   const [entry] = page("c-1").items;
   const pending = {
     ...entry,

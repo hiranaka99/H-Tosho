@@ -1,6 +1,6 @@
+import { watchedSearch } from "./fixtures";
 import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
-import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
 
 /** A route the test answers later, so the UI can be checked mid-request. */
@@ -36,29 +36,8 @@ function suggestion(artist: string) {
   };
 }
 
-function watchFor(artist: string, id: number): WatchedSearch {
-  return {
-    id,
-    source: "hitomi",
-    query: `artist:${artist}`,
-    displayName: null,
-    pausedAt: null,
-    intervalMinutes: null,
-    notificationMode: "in-app",
-    effectiveIntervalMinutes: 15,
-    nextCheckAt: null,
-    revision: 1,
-    coverageLimit: 25,
-    lastCheckedAt: null,
-    lastNewCount: null,
-    lastFindsAt: null,
-    lastFailedAt: null,
-    lastError: null,
-    needsAccount: false,
-    lastResults: [],
-  };
-}
-
+const watchFor = (artist: string, id: number) =>
+  watchedSearch({ id, query: `artist:${artist}`, revision: 1 });
 async function openFollowing(page: Page) {
   await authenticate(page);
   await page.goto("/downloader?tab=watched");

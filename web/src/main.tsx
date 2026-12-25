@@ -17,7 +17,6 @@ import {
   prefetchLandingRouteData,
   readAuthSessionHint,
 } from "./lib/authBootstrap";
-// oxlint-disable-next-line import/no-unassigned-import -- loads global styles before React renders
 import "./index.css";
 
 // Fetch the landing page's chunk in parallel with the auth check instead of

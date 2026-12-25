@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
@@ -10,52 +9,36 @@ import {
 } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import type { WatchedSearch } from "../../server/src/contracts/following.ts";
+import { jobFixture, watchedSearch } from "./e2e/fixtures.ts";
 import { FollowingCheckStatus } from "../src/pages/downloader/FollowingCheckStatus.tsx";
 import { jobs as fetchJobs, type Job } from "../src/lib/api/jobs.ts";
 import { queryKeys } from "../src/lib/queryKeys.ts";
 import { createSettleTracker } from "../src/lib/settleTracker.ts";
 
-const watch: WatchedSearch = {
+const watch = watchedSearch({
   id: 1,
-  source: "hitomi",
   query: "artist:example",
-  displayName: null,
-  pausedAt: null,
-  intervalMinutes: null,
-  notificationMode: "immediate",
-  effectiveIntervalMinutes: 15,
   nextCheckAt: "2026-12-06T12:15:00Z",
-  revision: 0,
-  coverageLimit: 50,
   lastCheckedAt: "2026-12-06T09:00:00Z",
   lastNewCount: 0,
-  lastFindsAt: null,
-  lastFailedAt: null,
-  lastError: null,
-  needsAccount: false,
-  lastResults: [],
-};
+});
 
 const check = (
   id: number,
   status: Job["status"],
   progressCurrent = 0,
   result: Job["result"] = null
-): Job => ({
-  id,
-  type: "check-watched-searches",
-  payload: {},
-  status,
-  progressCurrent,
-  progressTotal: 52,
-  result,
-  errorMessage: null,
-  createdAt: "2026-12-06T10:00:00.000Z",
-  startedAt: null,
-  finishedAt: status === "completed" ? "2026-12-06T10:01:00.000Z" : null,
-  dismissedAt: null,
-});
+) =>
+  jobFixture({
+    id,
+    type: "check-watched-searches",
+    status,
+    progressCurrent,
+    progressTotal: 52,
+    result,
+    createdAt: "2026-12-06T10:00:00.000Z",
+    finishedAt: status === "completed" ? "2026-12-06T10:01:00.000Z" : null,
+  });
 
 const { serve, requests: apiRequests } = mockPageApi();
 const stops: (() => void)[] = [];
@@ -132,7 +115,7 @@ async function following(initial: Job[]) {
 const statusRequests = (requests: readonly string[]) =>
   requests.filter((url) => url.includes("check-status"));
 
-void test("check progress follows the Task poll with no polling of its own", async () => {
+test("check progress follows the Task poll with no polling of its own", async () => {
   const { poll, requests, timers } = await following([
     check(9000, "running", 3),
   ]);
@@ -144,7 +127,7 @@ void test("check progress follows the Task poll with no polling of its own", asy
   assert.deepEqual(statusRequests(requests), []);
 });
 
-void test("a settled check refetches the feed and the watch list once each", async () => {
+test("a settled check refetches the feed and the watch list once each", async () => {
   const { poll, refetches } = await following([check(9000, "running", 51)]);
   await screen.findByText("Checking 51 of 52 watches…");
   await poll([check(9000, "completed", 52, { newGalleries: 3 })]);
@@ -154,7 +137,7 @@ void test("a settled check refetches the feed and the watch list once each", asy
   assert.deepEqual(refetches, { feed: 1, watches: 1 });
 });
 
-void test("with no check running, Following makes no check-status requests", async () => {
+test("with no check running, Following makes no check-status requests", async () => {
   const { requests } = await following([
     check(8999, "completed", 52, { newGalleries: 3 }),
   ]);
@@ -165,7 +148,7 @@ void test("with no check running, Following makes no check-status requests", asy
   assert.deepEqual(statusRequests(requests), []);
 });
 
-void test("Check now shows the queued check from the Task list", async () => {
+test("Check now shows the queued check from the Task list", async () => {
   const { poll } = await following([]);
   await screen.findByText(/Checked/);
   await act(async () => {

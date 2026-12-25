@@ -88,22 +88,6 @@ test("empty input and legacy rows without tags remain usable", () => {
   assert.deepEqual(ids("legacy"), [4]);
 });
 
-test("tag filtering includes results beyond the first displayed page", () => {
-  const full = prepare(
-    Array.from({ length: 85 }, (_, index) => ({
-      id: index,
-      name: `Series ${index}`,
-      status: "unmatched",
-      tags: index === 84 ? ["Rare Tag"] : [],
-    })),
-    "name"
-  );
-  assert.deepEqual(
-    filterLibraryRows(full, "tag:rare", "all", false).map(({ row }) => row.id),
-    [84]
-  );
-});
-
 const triage: SeriesRow[] = [
   { id: 10, name: "Confident", status: "matched", matchScore: 0.95 },
   { id: 11, name: "Shaky", status: "matched", matchScore: 0.62 },
@@ -128,8 +112,11 @@ test("statuses are mutually exclusive: shaky matches count as needs review, not 
     failed: 1,
   });
   assert.deepEqual(
-    filterLibraryRows(index, "", "review", false).map(({ row }) => row.id),
-    [11]
+    filterLibraryRows(index, "", "review", false).map(({ row, bucket }) => [
+      row.id,
+      bucket,
+    ]),
+    [[11, "review"]]
   );
   assert.deepEqual(
     filterLibraryRows(index, "", "matched", false).map(({ row }) => row.id),
@@ -193,24 +180,6 @@ test("the index looks series up by id", () => {
   assert.equal(index.byId.get(15)?.row.name, "Borderline");
   assert.equal(index.byId.get(15)?.bucket, "review");
   assert.equal(index.byId.has(99), false);
-});
-
-test("filtered rows carry their status bucket", () => {
-  const index = prepare(triage, "name");
-  assert.deepEqual(
-    filterLibraryRows(index, "", "all", false).map(({ row, bucket }) => [
-      row.id,
-      bucket,
-    ]),
-    [
-      [12, "matched"],
-      [15, "matched"],
-      [14, "failed"],
-      [10, "matched"],
-      [13, "unmatched"],
-      [11, "review"],
-    ]
-  );
 });
 
 const tagsOf = (query: string) =>

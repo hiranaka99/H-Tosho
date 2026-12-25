@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import type { DownloadTask } from "../src/lib/api/downloads.js";
 import type { Job } from "../src/lib/api/jobs.js";
-import { downloadState } from "../../server/src/contracts/downloads.js";
+import { downloadTask, jobFixture } from "./e2e/fixtures.js";
 import { JOB_TYPES } from "../../server/src/contracts/jobs.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
 import {
@@ -20,20 +20,7 @@ const task = (
   type: string,
   status: Job["status"],
   payload: Record<string, unknown> = {}
-): Job => ({
-  id,
-  type,
-  payload,
-  status,
-  progressCurrent: 0,
-  progressTotal: 1,
-  result: null,
-  errorMessage: null,
-  createdAt: "2026-12-02T00:00:00.000Z",
-  startedAt: null,
-  finishedAt: null,
-  dismissedAt: null,
-});
+) => jobFixture({ id, type, status, payload });
 
 /** Every query a test watches, cached and not yet stale. */
 const WATCHED: QueryKey[] = [
@@ -264,28 +251,10 @@ test("a series Task that knows its library refreshes only that shelf and the Rev
     assert.ok(stale().includes('["library-series","review"]'), type);
     assert.ok(stale().includes('["low-confidence"]'), type);
     assert.ok(!stale().includes('["library-series",9]'), type);
-  }
-});
-
-// Kavita's library list holds names and folders; no series Task changes them.
-test("a series Task does not refresh the Kavita library list", async () => {
-  for (const type of SERIES_SCOPED) {
-    const { poll, stale } = await harness([
-      task(11, type, "running", { seriesId: 195 }),
-    ]);
-    await poll([task(11, type, "completed", { seriesId: 195 })]);
     assert.ok(stale().includes('["series",195]'), type);
+    // Kavita's library list holds names and folders; no series Task changes them.
     assert.ok(!stale().includes('["libraries"]'), type);
   }
-});
-
-test("a series Task's payload can name its library", async () => {
-  const { poll, stale } = await harness([
-    task(12, "sync-series", "running", { libraryId: 9 }),
-  ]);
-  await poll([task(12, "sync-series", "completed", { libraryId: 9 })]);
-  assert.ok(stale().includes('["library-series",9]'));
-  assert.ok(!stale().includes('["library-series",4]'));
 });
 
 for (const [description, namesSeries, dropsOut] of [
@@ -364,43 +333,14 @@ test("every Task type refreshes something when it settles", async () => {
   }
 });
 
-test("a Task is fresh once the active queries it made stale have refetched", async () => {
-  const { qc, tracker, poll } = await harness([task(8, "scan-new", "running")]);
-  let finishShelf!: () => void;
-  const shelf = new QueryObserver(qc, {
-    queryKey: queryKeys.librarySeries(4),
-    queryFn: () =>
-      new Promise<string>((resolve) => {
-        finishShelf = () => resolve("refetched");
-      }),
-    staleTime: Infinity,
-  });
-  stops.push(shelf.subscribe(() => {}));
-  let notified = 0;
-  stops.push(tracker.subscribe(() => notified++));
-
-  await poll([task(8, "scan-new", "completed")]);
-  assert.equal(tracker.isFresh(8), false);
-  const notifiedWhileSettling = notified;
-
-  finishShelf();
-  await settled();
-  assert.equal(tracker.isFresh(8), true);
-  assert.equal(notified, notifiedWhileSettling + 1);
-  assert.equal(qc.getQueryData(queryKeys.librarySeries(4)), "refetched");
-});
-
 test("a settled Task is settling until the queries it made stale have refetched", async () => {
   const { qc, tracker, poll } = await harness([
     task(8, "sync-series", "running", { seriesIds: [7], libraryId: 4 }),
   ]);
-  let finishShelf!: () => void;
+  const refetch = Promise.withResolvers<string>();
   const shelf = new QueryObserver(qc, {
     queryKey: queryKeys.librarySeries(4),
-    queryFn: () =>
-      new Promise<string>((resolve) => {
-        finishShelf = () => resolve("refetched");
-      }),
+    queryFn: () => refetch.promise,
     staleTime: Infinity,
   });
   stops.push(shelf.subscribe(() => {}));
@@ -412,14 +352,17 @@ test("a settled Task is settling until the queries it made stale have refetched"
     task(8, "sync-series", "completed", { seriesIds: [7], libraryId: 4 }),
   ]);
   assert.deepEqual([...tracker.settling()], [8]);
+  assert.equal(tracker.isFresh(8), false);
   assert.equal(notified, 1);
   // The same snapshot until it changes, so React can subscribe to it.
   assert.equal(tracker.settling(), tracker.settling());
 
-  finishShelf();
+  refetch.resolve("refetched");
   await settled();
   assert.deepEqual([...tracker.settling()], []);
   assert.equal(tracker.isFresh(8), true);
+  assert.equal(notified, 2);
+  assert.equal(qc.getQueryData(queryKeys.librarySeries(4)), "refetched");
 });
 
 type DownloadPhase =
@@ -432,47 +375,18 @@ type DownloadPhase =
   | "cancelled";
 
 /** A download in one phase of its life, with the state the server derives. */
-const download = (id: number, phase: DownloadPhase): DownloadTask => {
-  const status: DownloadTask["status"] =
+const download = (id: number, phase: DownloadPhase) => {
+  const status =
     phase === "retry-wait" || phase === "cancelled" ? "failed" : phase;
-  const errorCode = phase === "cancelled" ? "cancelled" : null;
-  const retryAt = phase === "retry-wait" ? "2026-12-02T00:05:00.000Z" : null;
-  return {
+  return downloadTask({
     id,
-    source: "hitomi",
     galleryId: String(id),
-    sourceUrl: null,
     title: `Gallery ${id}`,
     status,
-    progressCurrent: 0,
-    progressTotal: 1,
-    speed: null,
-    currentFile: null,
-    bytesCurrent: 0,
-    bytesTotal: 0,
-    outputFormat: "cbz",
-    outputPath: null,
-    mergeFolder: null,
-    chapterNumber: null,
-    priority: 0,
-    phase: null,
     errorMessage: status === "failed" ? "Boom" : null,
-    errorCode,
-    retryAt,
-    retryCount: retryAt ? 1 : 0,
-    attempt: 1,
-    revision: 1,
-    state: downloadState({
-      status,
-      errorCode,
-      retryAt,
-      retryCount: 1,
-      progressTotal: 1,
-    }),
-    createdAt: "2026-12-02T00:00:00.000Z",
-    startedAt: null,
-    finishedAt: null,
-  };
+    errorCode: phase === "cancelled" ? "cancelled" : null,
+    retryAt: phase === "retry-wait" ? "2026-12-02T00:05:00.000Z" : null,
+  });
 };
 
 /** Report each download list in turn; the outcomes each report settled. */

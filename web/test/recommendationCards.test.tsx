@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
@@ -97,7 +96,7 @@ function section(
   );
 }
 
-void test("on Home, acting on one card leaves the other cards usable and unrendered", () => {
+test("on Home, acting on one card leaves the other cards usable and unrendered", () => {
   const qc = queryClient();
   const view = render(section(qc, NO_KEYS));
   const readsBefore = b.counter.reads;
@@ -109,15 +108,13 @@ void test("on Home, acting on one card leaves the other cards usable and unrende
   assert.equal(b.counter.reads, readsBefore, "card b did not re-render");
 });
 
-void test("on Home, a refresh disables every card's actions", () => {
+test("on Home, a refresh disables every card's actions", () => {
   render(section(queryClient(), NO_KEYS, true));
   assert.equal(tune("a").disabled, true);
   assert.equal(tune("b").disabled, true);
 });
 
 const picks: RecommendationSet = recommendationSet({
-  date: "2026-12-06",
-  generatedAt: "2026-12-06T08:00:00Z",
   mode: "library",
   items,
 });
@@ -174,7 +171,7 @@ function renderDiscoverTab(libraries: { id: number; name: string }[] = []) {
   };
 }
 
-void test("on Discover, acting on one card leaves the other cards usable and unrendered", async () => {
+test("on Discover, acting on one card leaves the other cards usable and unrendered", async () => {
   const request = deferred<{
     feedback: { liked: []; mutedArtists: []; mutedTags: [] };
     recommendations: RecommendationSet;
@@ -204,7 +201,7 @@ void test("on Discover, acting on one card leaves the other cards usable and unr
   assert.equal(tune("a").disabled, false);
 });
 
-void test("on Discover, a refresh disables every card's actions", async () => {
+test("on Discover, a refresh disables every card's actions", async () => {
   const request = deferred<RecommendationSet>();
   serve("POST /api/recommendations/refresh", () => request.promise);
   const recommendations = renderDiscoverTab();
@@ -217,7 +214,7 @@ void test("on Discover, a refresh disables every card's actions", async () => {
   assert.equal(tune("b").disabled, false);
 });
 
-void test("on Discover, toggling a library holds only that library, not the cards", async () => {
+test("on Discover, toggling a library holds only that library, not the cards", async () => {
   const save = deferred<{ excludedLibraryIds: number[] }>();
   serve("POST /api/recommendations/settings", () => save.promise);
   renderDiscoverTab([

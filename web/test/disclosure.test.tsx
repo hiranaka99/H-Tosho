@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +12,7 @@ async function toggle(details: HTMLDetailsElement, open: boolean) {
   });
 }
 
-void test("a lazy disclosure mounts its content on first open and keeps it afterwards", async () => {
+test("a lazy disclosure mounts its content on first open and keeps it afterwards", async () => {
   render(
     <Disclosure label="Logs" lazy>
       <p>Log history</p>
@@ -30,7 +29,7 @@ void test("a lazy disclosure mounts its content on first open and keeps it after
   assert.equal(details.textContent, "LogsLog history");
 });
 
-void test("a lazy disclosure that starts open shows its content immediately", () => {
+test("a lazy disclosure that starts open shows its content immediately", () => {
   render(
     <Disclosure label="Logs" lazy open>
       <p>Log history</p>
@@ -39,7 +38,7 @@ void test("a lazy disclosure that starts open shows its content immediately", ()
   assert.equal(document.body.textContent, "LogsLog history");
 });
 
-void test("a disclosure without lazy mounts its collapsed content", () => {
+test("a disclosure without lazy mounts its collapsed content", () => {
   render(
     <Disclosure label="Timing">
       <p>Took five minutes</p>

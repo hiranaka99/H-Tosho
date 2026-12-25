@@ -1,37 +1,25 @@
 import { expect, test } from "@playwright/test";
-import type { WatchedSearch } from "../../../server/src/contracts/following";
-import { jobFixture } from "./fixtures";
+import { jobFixture, watchedSearch } from "./fixtures";
 import { authenticate } from "./auth";
 
 test("Watched keeps large saved lists cheap and follows checks promptly", async ({
   page,
 }) => {
   test.setTimeout(60_000);
-  const watches = Array.from({ length: 52 }, (_, index): WatchedSearch => ({
-    id: index + 1000,
-    source: "hitomi",
-    query: `artist:performance_${index}`,
-    displayName: null,
-    pausedAt: null,
-    intervalMinutes: null,
-    notificationMode: "immediate",
-    effectiveIntervalMinutes: 15,
-    nextCheckAt: "2026-11-16T12:15:00Z",
-    revision: 0,
-    coverageLimit: 50,
-    lastCheckedAt: null,
-    lastNewCount: 20,
-    lastFindsAt: null,
-    lastFailedAt: null,
-    lastError: null,
-    needsAccount: false,
-    lastResults: Array.from({ length: 20 }, (_result, find) => ({
-      galleryId: `sample-${index}-${find}`,
-      title: `Saved find ${index}-${find}`,
-      pageCount: 28,
-      url: "https://example.com/gallery",
-    })),
-  }));
+  const watches = Array.from({ length: 52 }, (_, index) =>
+    watchedSearch({
+      id: index + 1000,
+      query: `artist:performance_${index}`,
+      nextCheckAt: "2026-11-16T12:15:00Z",
+      lastNewCount: 20,
+      lastResults: Array.from({ length: 20 }, (_result, find) => ({
+        galleryId: `sample-${index}-${find}`,
+        title: `Saved find ${index}-${find}`,
+        pageCount: 28,
+        url: "https://example.com/gallery",
+      })),
+    })
+  );
   // Following reads check progress from the Settle tracker's Task list poll.
   let jobsRequests = 0;
   let active = false;

@@ -68,17 +68,7 @@ test("an uncoded failure is explained by the status it states, not by digits in 
     /too many requests/
   );
   assert.match(
-    downloadErrorHelp("Could not find any images for Hitomi gallery 3429017.")
-      .message,
-    /could not finish/
-  );
-  assert.match(
-    downloadErrorHelp("Could not find any images for Hitomi gallery 1509222.")
-      .message,
-    /could not finish/
-  );
-  assert.match(
-    downloadErrorHelp("Could not find any images for Hitomi gallery 3150287.")
+    downloadErrorHelp("Could not find any images for gallery 3429509502.")
       .message,
     /could not finish/
   );

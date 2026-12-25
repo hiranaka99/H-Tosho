@@ -6,26 +6,22 @@ import {
   mergeDownloadSnapshot,
 } from "../src/lib/downloadEventBuffer.js";
 import type { DownloadTask } from "../src/lib/api/downloads.js";
+import { downloadTask } from "./e2e/fixtures.js";
 
 const task = (overrides: Partial<DownloadTask> = {}) =>
-  ({
+  downloadTask({
     id: 1,
-    attempt: 1,
-    revision: 1,
-    status: "downloading",
+    galleryId: "1",
     phase: "downloading",
-    state: { type: "downloading" },
     progressCurrent: 1,
     progressTotal: 10,
     bytesCurrent: 100,
     bytesTotal: 1000,
     speed: 5,
     currentFile: "1.webp",
-    errorMessage: null,
-    retryAt: null,
     title: "A",
     ...overrides,
-  }) as DownloadTask;
+  });
 
 test("byte/page ticks are progress-only; status, phase and state changes are not", () => {
   const base = task();

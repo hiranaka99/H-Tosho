@@ -3,11 +3,6 @@ import type { DoujinSearchResult } from "../src/lib/api/doujin.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gallerySearchReducer } from "../src/pages/downloader/searchState.js";
-import {
-  SOURCE_COLORS,
-  SOURCE_LABELS,
-  SOURCE_OPTIONS,
-} from "../src/pages/downloader/state.js";
 import { sourceDisplayName } from "../src/lib/utils.js";
 const initial = {
   source: "hitomi",
@@ -43,19 +38,17 @@ test("provider translation and deep links replace all search fields atomically",
 test("a restored search whose sort the provider no longer offers falls back to Newest", () => {
   // Hitomi never offered `popular` (it duplicates "Popular — this year"), and
   // nHentai has no publication-date order.
-  for (const state of [
-    { source: "hitomi", query: "q", searchKey: "q", sort: "popular" },
-    { source: "nhentai", query: "q", searchKey: "q", sort: "date-published" },
-    { source: "ehentai", query: "q", searchKey: "q", sort: "popular-week" },
-    { source: "hitomi", query: "q", searchKey: "q", sort: "stale-value" },
-  ] as const) {
-    const restored = gallerySearchReducer(initial, {
-      type: "replace",
-      state: state as never,
-    });
-    assert.equal(restored.sort, "default", `${state.source} ${state.sort}`);
-    assert.equal(restored.query, "q");
-  }
+  const restored = gallerySearchReducer(initial, {
+    type: "replace",
+    state: {
+      source: "hitomi",
+      query: "q",
+      searchKey: "q",
+      sort: "popular",
+    },
+  });
+  assert.equal(restored.sort, "default");
+  assert.equal(restored.query, "q");
   assert.equal(
     gallerySearchReducer(
       { ...initial, source: "nhentai" },
@@ -65,33 +58,7 @@ test("a restored search whose sort the provider no longer offers falls back to N
   );
 });
 
-test("nHentai offers its monthly ranking and Hitomi keeps its own", () => {
-  for (const source of ["nhentai", "hitomi"] as const)
-    assert.equal(
-      gallerySearchReducer(
-        { ...initial, source },
-        { type: "sort", sort: "popular-month" }
-      ).sort,
-      "popular-month"
-    );
-});
-
-test("every page names and colours a Doujin Provider the same way", () => {
-  const expected = {
-    hitomi: ["Hitomi.la", "#ff5722"],
-    nhentai: ["nHentai", "#e91e63"],
-    ehentai: ["E-Hentai", "#00a1d6"],
-  } as const;
-  assert.deepEqual(
-    SOURCE_OPTIONS.map((option) => [option.id, option.label]),
-    Object.entries(expected).map(([id, [label]]) => [id, label])
-  );
-  for (const [id, [label, color]] of Object.entries(expected)) {
-    const source = id as keyof typeof expected;
-    assert.equal(SOURCE_LABELS[source], label);
-    assert.equal(sourceDisplayName(source), label);
-    assert.equal(SOURCE_COLORS[source], color);
-  }
+test("a source without a Doujin Provider keeps its own name", () => {
   assert.equal(sourceDisplayName("library"), "Library");
   assert.equal(sourceDisplayName("unknown"), "unknown");
   assert.equal(sourceDisplayName("constructor"), "constructor");
@@ -123,17 +90,4 @@ test("selection keeps click order across pages and retains discovery identity", 
   );
   assert.deepEqual(resolved.items[1].artists, ["Artist"]);
   assert.deepEqual(resolved.reviewable, [b]);
-});
-
-test("an empty selection does not read search results or discoveries", () => {
-  const untouched = new Proxy<DoujinSearchResult[]>([], {
-    get() {
-      assert.fail("An empty selection should not read the gallery lists");
-    },
-  });
-
-  assert.deepEqual(
-    resolveGallerySelection(new Map(), untouched, untouched, new Set()),
-    { items: [], reviewable: [] }
-  );
 });

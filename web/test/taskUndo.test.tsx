@@ -1,11 +1,14 @@
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, fireEvent } from "@testing-library/react";
 import TaskUndoPreview from "../src/components/TaskUndoPreview";
 
-test("a failed page can be retried without losing the previous page", async (t) => {
+const { serve } = mockPageApi();
+
+test("a failed page can be retried without losing the previous page", async () => {
   const item = {
     seriesId: 10,
     name: "Morning",
@@ -16,15 +19,14 @@ test("a failed page can be retried without losing the previous page", async (t) 
     keptCovers: 1,
     archiveCount: 0,
   };
-  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
   let failed = false;
-  t.mock.method(globalThis, "fetch", async (url: string) => {
-    if (url.endsWith("after=10")) {
+  serve("GET /api/jobs/1/undo-preview", ({ url }) => {
+    if (url.searchParams.get("after") === "10") {
       if (!failed) {
         failed = true;
         return Response.json({ error: "Offline" }, { status: 503 });
       }
-      return Response.json({
+      return {
         items: [
           {
             ...item,
@@ -35,9 +37,9 @@ test("a failed page can be retried without losing the previous page", async (t) 
           },
         ],
         nextCursor: null,
-      });
+      };
     }
-    return Response.json({ items: [item], nextCursor: 10 });
+    return { items: [item], nextCursor: 10 };
   });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },

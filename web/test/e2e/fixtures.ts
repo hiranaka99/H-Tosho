@@ -14,6 +14,11 @@ import type {
   SeriesMetadata,
 } from "../../src/lib/api/series";
 import type { DownloaderSettings } from "../../src/lib/api/settings";
+import type {
+  WatchedNewGallery,
+  WatchedSearch,
+} from "../../../server/src/contracts/following";
+import type { UnifiedSearchPage } from "../../../server/src/contracts/doujin";
 import { downloadState } from "../../../server/src/contracts/downloads";
 
 export function downloaderSettings(
@@ -103,6 +108,78 @@ export function downloadTask(
   };
   // The phase the server would send for these fields, unless a test sets one.
   return { ...task, state: overrides.state ?? downloadState(task) };
+}
+
+/** One saved watch, never checked unless a test says otherwise. */
+export function watchedSearch(
+  overrides: Partial<WatchedSearch> & Pick<WatchedSearch, "id" | "query">
+): WatchedSearch {
+  return {
+    source: "hitomi",
+    displayName: null,
+    pausedAt: null,
+    intervalMinutes: null,
+    notificationMode: "in-app",
+    effectiveIntervalMinutes: 15,
+    nextCheckAt: null,
+    revision: 0,
+    coverageLimit: 50,
+    lastCheckedAt: null,
+    lastNewCount: null,
+    lastFindsAt: null,
+    lastFailedAt: null,
+    lastError: null,
+    needsAccount: false,
+    lastResults: [],
+    ...overrides,
+  };
+}
+
+/** One find of a watch. */
+export function watchedFind(
+  overrides: Partial<WatchedNewGallery> & Pick<WatchedNewGallery, "galleryId">
+): WatchedNewGallery {
+  return {
+    source: "hitomi",
+    title: `Find ${overrides.galleryId}`,
+    query: "artist:a",
+    watchLabel: "artist:a",
+    watchRemoved: false,
+    foundAt: "2026-12-01T00:00:00Z",
+    searchId: 1,
+    artists: [],
+    reviewedAt: null,
+    ...overrides,
+  };
+}
+
+/** One page of an all-sources search, with one card. */
+export function unifiedPage(cursor: string | null): UnifiedSearchPage {
+  return {
+    items: [
+      {
+        entryId: `e-${cursor}`,
+        primary: {
+          source: "hitomi",
+          galleryId: `g-${cursor}`,
+          title: "Card",
+          coverUrl: null,
+          tags: [],
+          artists: [],
+          language: "english",
+          pageCount: 1,
+          url: null,
+          uploadedAt: null,
+        },
+        variants: [],
+      },
+    ],
+    updates: [],
+    nextCursor: cursor,
+    hasMore: cursor !== null,
+    loadedUniqueCount: 1,
+    providers: [],
+  };
 }
 
 /** `GET /series/:id`: a series view plus whatever match and metadata a test needs. */

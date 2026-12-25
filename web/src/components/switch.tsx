@@ -16,7 +16,6 @@ export function Switch({
     <SwitchPrimitive.Root
       checked={checked}
       onCheckedChange={onCheckedChange}
-      aria-label={props["aria-label"] ?? "Toggle"}
       className={cn(
         "group inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full bg-transparent transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
         className

@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -48,7 +47,7 @@ function renderList(initial: readonly Row[], active: boolean) {
 
 const rows = (...ids: number[]) => ids.map((id) => ({ id }));
 
-void test("pointer entry and exit on an idle list do not re-render it", () => {
+test("pointer entry and exit on an idle list do not re-render it", () => {
   const list = renderList(rows(3, 2, 1), false);
   const before = list.counter.renders;
   fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
@@ -56,7 +55,7 @@ void test("pointer entry and exit on an idle list do not re-render it", () => {
   assert.equal(list.counter.renders, before);
 });
 
-void test("while Tasks are active, rows hold their order under the pointer and catch up on exit", () => {
+test("while Tasks are active, rows hold their order under the pointer and catch up on exit", () => {
   const list = renderList(rows(3, 2, 1), true);
   fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
   list.update(rows(1, 3, 2));
@@ -65,21 +64,21 @@ void test("while Tasks are active, rows hold their order under the pointer and c
   assert.deepEqual(list.order(), [1, 3, 2]);
 });
 
-void test("rows new to the list while held go after the held ones, newest first", () => {
+test("rows new to the list while held go after the held ones, newest first", () => {
   const list = renderList(rows(3, 2), true);
   fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
   list.update(rows(4, 5, 2, 3));
   assert.deepEqual(list.order(), [3, 2, 5, 4]);
 });
 
-void test("touch never holds the order", () => {
+test("touch never holds the order", () => {
   const list = renderList(rows(3, 2, 1), true);
   fireEvent.pointerEnter(list.list, { pointerType: "touch" });
   list.update(rows(1, 3, 2));
   assert.deepEqual(list.order(), [1, 3, 2]);
 });
 
-void test("rows start holding their order when a Task becomes active under a pointer already over the list", () => {
+test("rows start holding their order when a Task becomes active under a pointer already over the list", () => {
   const list = renderList(rows(3, 2, 1), false);
   fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
   list.update(rows(1, 3, 2), true);
@@ -90,7 +89,7 @@ void test("rows start holding their order when a Task becomes active under a poi
   assert.deepEqual(list.order(), [2, 1, 3]);
 });
 
-void test("a pointer that left an idle list does not hold it once a Task becomes active", () => {
+test("a pointer that left an idle list does not hold it once a Task becomes active", () => {
   const list = renderList(rows(3, 2, 1), false);
   fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
   fireEvent.pointerLeave(list.list, { pointerType: "mouse" });

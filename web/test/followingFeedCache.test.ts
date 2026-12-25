@@ -10,21 +10,10 @@ import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
 } from "../../server/src/contracts/following.js";
+import { watchedFind } from "./e2e/fixtures.js";
 
 const find = (n: number, extra: Partial<WatchedNewGallery> = {}) =>
-  ({
-    source: "hitomi",
-    galleryId: String(n),
-    title: `Find ${n}`,
-    query: "artist:a",
-    watchLabel: "artist:a",
-    watchRemoved: false,
-    foundAt: "2026-12-01T00:00:00Z",
-    searchId: 1,
-    artists: [],
-    reviewedAt: null,
-    ...extra,
-  }) satisfies WatchedNewGallery;
+  watchedFind({ galleryId: String(n), ...extra });
 
 const WATCHES: WatchedGalleryFeed["watches"] = [
   {
@@ -67,7 +56,7 @@ const after = (
 ): WatchedGalleryFeed | undefined =>
   changed.find(([k]) => JSON.stringify(k) === JSON.stringify(key))?.[1];
 
-void test("a dismissal shifts later cached pages up and counts everywhere", () => {
+test("a dismissal shifts later cached pages up and counts everywhere", () => {
   const page1 = queryKeys.followingFeed(inbox, 1);
   const page2 = queryKeys.followingFeed(inbox, 2);
   const home = queryKeys.watchedGalleryFeed("home");
@@ -98,7 +87,7 @@ void test("a dismissal shifts later cached pages up and counts everywhere", () =
   assert.equal(after(changed, count)?.items.length, 1);
 });
 
-void test("undo puts a find back where it was, even among finds found together", () => {
+test("undo puts a find back where it was, even among finds found together", () => {
   const page1 = queryKeys.followingFeed(inbox, 1);
   const page2 = queryKeys.followingFeed(inbox, 2);
   const entries = [
@@ -123,7 +112,7 @@ void test("undo puts a find back where it was, even among finds found together",
   assert.equal(after(restored, page1)?.inboxCount, 30);
 });
 
-void test("filtered pages and All finds follow the find's watch", () => {
+test("filtered pages and All finds follow the find's watch", () => {
   const own = queryKeys.followingFeed({ view: "inbox", searchId: 1 }, 1);
   const other = queryKeys.followingFeed({ view: "inbox", searchId: 2 }, 1);
   const history = queryKeys.followingFeed({ view: "history" }, 1);

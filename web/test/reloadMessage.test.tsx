@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,7 +17,7 @@ import { lazyDialog, lazyPart } from "../src/lib/lazyPart.tsx";
 const missingFile = () =>
   Promise.reject(new TypeError("Failed to fetch dynamically imported module"));
 
-void test("a card that can't load is replaced by the reload message, and the page around it stays", async () => {
+test("a card that can't load is replaced by the reload message, and the page around it stays", async () => {
   const Card = lazyPart<object>(missingFile);
   render(
     <PageErrorBoundary resetKey="/settings">
@@ -34,7 +33,7 @@ void test("a card that can't load is replaced by the reload message, and the pag
   assert.ok(screen.getByText("Other settings"));
 });
 
-void test("an error in a part that did load keeps the page's own message and Try again", async (t) => {
+test("an error in a part that did load keeps the page's own message and Try again", async (t) => {
   t.mock.method(console, "error", () => {});
   let broken = true;
   const Page = lazyPart(() =>
@@ -92,7 +91,7 @@ async function openSecond() {
   return screen.getByText("Not now");
 }
 
-void test("putting the message away leaves the dialog underneath open", async () => {
+test("putting the message away leaves the dialog underneath open", async () => {
   render(<ReviewPage />);
   // Radix starts listening for presses outside in a timer of its own.
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -112,7 +111,7 @@ void test("putting the message away leaves the dialog underneath open", async ()
 const refusal = (body: object) => () =>
   Promise.resolve(Response.json(body, { status: 403 }));
 
-void test("a change refused because the tab is out of date shows the reload message", async (t) => {
+test("a change refused because the tab is out of date shows the reload message", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", refusal({ error: "No" }));
   render(<ReloadPrompt />);
   await act(() => assert.rejects(login("owner", "correct horse"), /No/));

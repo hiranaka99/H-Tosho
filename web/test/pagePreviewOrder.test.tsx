@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
@@ -46,7 +45,7 @@ beforeEach(() => {
   Object.assign(globalThis, { Image: FakeImage });
 });
 
-void test("on a paced source, skipping ahead asks only for the page on screen, then for its neighbours", async () => {
+test("on a paced source, skipping ahead asks only for the page on screen, then for its neighbours", async () => {
   const reader = openReader(true);
   assert.deepEqual(pagesLoading(), [1]);
   await finish(1);
@@ -64,7 +63,7 @@ void test("on a paced source, skipping ahead asks only for the page on screen, t
   assert.deepEqual(pagesLoading(), [8, 9]);
 });
 
-void test("other sources load the nearby pages alongside the page on screen", () => {
+test("other sources load the nearby pages alongside the page on screen", () => {
   const reader = openReader(false);
   assert.deepEqual(pagesLoading(), [1, 2, 3]);
   reader.rerender({ page: 2 });

@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -43,7 +42,7 @@ function Field({ id }: { id: "test-first" | "test-second" }) {
   );
 }
 
-void test("a draft change marks its tab without re-rendering the other panels", async () => {
+test("a draft change marks its tab without re-rendering the other panels", async () => {
   const commits: string[] = [];
   const count = (id: string) => () => commits.push(id);
   function Page() {
@@ -89,7 +88,7 @@ void test("a draft change marks its tab without re-rendering the other panels", 
   assert.deepEqual(commits, ["second"]);
 });
 
-void test("a first visit mounts its panel in one render, and visited panels keep their drafts", async () => {
+test("a first visit mounts its panel in one render, and visited panels keep their drafts", async () => {
   let renders = 0;
   function Page() {
     renders++;

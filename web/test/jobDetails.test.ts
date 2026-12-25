@@ -4,21 +4,17 @@ import { QueryClient } from "@tanstack/react-query";
 import type { Job, JobLog } from "../src/lib/api/jobs.js";
 import { jobDetailsQuery, prefetchJobDetails } from "../src/lib/jobDetails.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
+import { jobFixture } from "./e2e/fixtures.js";
 
-const task = (id: number, status: Job["status"] = "running"): Job => ({
-  id,
-  type: "scan-new",
-  payload: {},
-  status,
-  progressCurrent: 0,
-  progressTotal: 1,
-  result: null,
-  errorMessage: null,
-  createdAt: "2026-12-06T00:00:00.000Z",
-  startedAt: "2026-12-06T00:00:01.000Z",
-  finishedAt: status === "running" ? null : "2026-12-06T00:00:09.000Z",
-  dismissedAt: null,
-});
+const task = (id: number, status: Job["status"] = "running") =>
+  jobFixture({
+    id,
+    type: "scan-new",
+    status,
+    progressTotal: 1,
+    startedAt: "2026-12-06T00:00:01.000Z",
+    finishedAt: status === "running" ? null : "2026-12-06T00:00:09.000Z",
+  });
 
 const line = (id: number, jobId: number, message = `line ${id}`): JobLog => ({
   id,

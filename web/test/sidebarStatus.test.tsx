@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
@@ -8,24 +7,19 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { SidebarStatus } from "../src/components/SidebarStatus.tsx";
 import type { Job } from "../src/lib/api/jobs.ts";
-
+import { jobFixture } from "./e2e/fixtures.ts";
 afterEach(() => mock.restoreAll());
 
-const task = (id: number, overrides: Partial<Job> = {}): Job => ({
-  id,
-  type: "scan-new",
-  payload: {},
-  status: "completed",
-  progressCurrent: 1,
-  progressTotal: 1,
-  result: null,
-  errorMessage: null,
-  createdAt: "2026-11-29T00:00:00.000Z",
-  startedAt: "2026-11-29T00:00:00.000Z",
-  finishedAt: "2026-11-29T00:00:01.000Z",
-  dismissedAt: null,
-  ...overrides,
-});
+const task = (id: number, overrides: Partial<Job> = {}) =>
+  jobFixture({
+    id,
+    type: "scan-new",
+    progressCurrent: 1,
+    progressTotal: 1,
+    startedAt: "2026-11-29T00:00:00.000Z",
+    finishedAt: "2026-11-29T00:00:01.000Z",
+    ...overrides,
+  });
 
 function renderSidebar(jobs: Job[]) {
   const qc = new QueryClient({
@@ -59,7 +53,7 @@ async function setJobs(qc: QueryClient, jobs: Job[]) {
 /** Let a started mutation reach its request. */
 const settle = () => act(async () => {});
 
-void test("sidebar Cancel sends one request for a Task however often it is clicked", async () => {
+test("sidebar Cancel sends one request for a Task however often it is clicked", async () => {
   let release!: () => void;
   const cancels: string[] = [];
   const { qc } = renderSidebar([
@@ -91,7 +85,7 @@ void test("sidebar Cancel sends one request for a Task however often it is click
   assert.deepEqual(cancels, ["/api/jobs/1/cancel", "/api/jobs/1/cancel"]);
 });
 
-void test("edits to Settled Tasks that keep the active summaries and attention count leave the sidebar steady", async () => {
+test("edits to Settled Tasks that keep the active summaries and attention count leave the sidebar steady", async () => {
   const running = task(1, {
     status: "running",
     startedAt: null,

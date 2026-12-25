@@ -1,14 +1,13 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { watchedFind } from "./e2e/fixtures.ts";
 import type {
   FollowingFeedOptions,
   WatchedGalleryFeed,
-  WatchedNewGallery,
 } from "../../server/src/contracts/following.ts";
 import {
   useWatchedFeed,
@@ -19,20 +18,7 @@ const { serve } = mockPageApi();
 
 const PAGE_SIZE = 12;
 
-function find(index: number): WatchedNewGallery {
-  return {
-    source: "hitomi",
-    galleryId: String(index),
-    title: `Find ${index}`,
-    query: "artist:fixture",
-    watchLabel: "artist:fixture",
-    watchRemoved: false,
-    foundAt: "2026-12-01T00:00:00Z",
-    searchId: 1,
-    artists: [],
-    reviewedAt: null,
-  };
-}
+const find = (index: number) => watchedFind({ galleryId: String(index) });
 
 function feedPage(options: FollowingFeedOptions, total: number) {
   const offset = options.offset ?? 0;
@@ -112,7 +98,7 @@ function renderFeed() {
 const titles = (feed: WatchedFeedValue) =>
   feed.feedPageItems.map((item) => item.title);
 
-void test("changing a filter keeps the current finds until the new ones arrive", async () => {
+test("changing a filter keeps the current finds until the new ones arrive", async () => {
   const server = controlledFeed(30);
   const { feed } = renderFeed();
   await waitFor(() => assert.equal(server.requests.length, 1));
@@ -128,7 +114,7 @@ void test("changing a filter keeps the current finds until the new ones arrive",
   assert.equal(feed().feedLoading, true);
 });
 
-void test("the next page is fetched ahead, so stepping to it shows finds at once", async () => {
+test("the next page is fetched ahead, so stepping to it shows finds at once", async () => {
   const server = controlledFeed(30);
   const { feed } = renderFeed();
   await waitFor(() => assert.deepEqual(server.offsets(), [0]));
@@ -149,7 +135,7 @@ void test("the next page is fetched ahead, so stepping to it shows finds at once
   assert.deepEqual(server.offsets(), []);
 });
 
-void test("a new page of finds renders once and keeps earlier finds reviewable", async () => {
+test("a new page of finds renders once and keeps earlier finds reviewable", async () => {
   const server = controlledFeed(30);
   const { feed, latest } = renderFeed();
   await waitFor(() => assert.deepEqual(server.offsets(), [0]));
