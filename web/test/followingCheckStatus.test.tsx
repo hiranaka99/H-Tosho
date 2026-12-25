@@ -21,7 +21,6 @@ const watch: WatchedSearch = {
   source: "hitomi",
   query: "artist:example",
   displayName: null,
-  folderId: null,
   pausedAt: null,
   intervalMinutes: null,
   notificationMode: "immediate",

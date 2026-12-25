@@ -20,7 +20,6 @@ import { useStableCallback } from "../../lib/useStableCallback";
 import {
   Button,
   EmptyState,
-  ErrorState,
   Pager,
   SegmentedControl,
   Select,
@@ -93,9 +92,6 @@ export function FollowingTab({
     setFeedSource,
     feedWatch,
     setFeedWatch,
-    feedFolder,
-    setFeedFolder,
-    foldersQuery,
     setFeedPage,
     galleryFeed,
     feedWatches,
@@ -123,8 +119,6 @@ export function FollowingTab({
     setManageWatchesOpen(true);
   };
 
-  const folderCount = foldersQuery.data?.length ?? 0;
-  const showFolderFilter = folderCount > 0 || feedFolder !== "";
   // Filters appear once there is something to choose between, and stay put while narrowing.
   const showWatchFilter = (watches?.length ?? 0) > 1 || feedWatch !== "";
   const showSourceFilter = React.useMemo(
@@ -299,32 +293,8 @@ export function FollowingTab({
             <FollowingCheckStatus watches={watches} />
           )}
         </div>
-        {(showFolderFilter || showWatchFilter || showSourceFilter) && (
+        {(showWatchFilter || showSourceFilter) && (
           <div className="flex min-w-0 flex-wrap items-end gap-3">
-            {showFolderFilter && (
-              <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-xs">
-                Folder
-                <Select
-                  className="h-11"
-                  aria-label="Filter discoveries by folder"
-                  value={feedFolder}
-                  onChange={(event) => {
-                    setFeedFolder(event.target.value);
-                    setFeedWatch("");
-                    setFeedPage(1);
-                  }}
-                  disabled={!foldersQuery.isSuccess}
-                >
-                  <option value="">All folders</option>
-                  <option value="unfiled">Unfiled</option>
-                  {(foldersQuery.data ?? []).map((folder) => (
-                    <option key={folder.id} value={folder.id}>
-                      {folder.name}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
             {showWatchFilter && (
               <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-xs">
                 Watch
@@ -376,13 +346,6 @@ export function FollowingTab({
               </Button>
             )}
           </div>
-        )}
-        {foldersQuery.error && (
-          <ErrorState
-            title="Could not load folder filters"
-            description={foldersQuery.error.message}
-            onRetry={() => void foldersQuery.refetch()}
-          />
         )}
         {showSelection && <GallerySelectionBar {...selectionActions} />}
         {feedFailed ? (

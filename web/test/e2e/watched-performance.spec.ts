@@ -13,7 +13,6 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     source: "hitomi",
     query: `artist:performance_${index}`,
     displayName: null,
-    folderId: null,
     pausedAt: null,
     intervalMinutes: null,
     notificationMode: "immediate",
@@ -44,11 +43,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   const listings: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    if (
-      pathname === "/api/watched-searches" ||
-      pathname === "/api/watched-search-folders"
-    )
-      listings.push(pathname);
+    if (pathname === "/api/watched-searches") listings.push(pathname);
   });
   // Following asks for the slim listing; Manage watches for the full one.
   await page.route(
@@ -158,7 +153,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   const beforeIdle = listings.length;
   const beforeJobs = jobsRequests;
   await page.clock.fastForward(31_000);
-  // The Task tracker still polls. Neither of the two listings should.
+  // The Task tracker still polls. The listings should not.
   await expect.poll(() => jobsRequests).toBeGreaterThan(beforeJobs);
   expect(listings.slice(beforeIdle)).toEqual([]);
   await expect(rows.first()).toHaveCSS("content-visibility", "auto");

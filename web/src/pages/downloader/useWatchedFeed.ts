@@ -8,7 +8,6 @@ import type { DoujinSearchResult } from "../../lib/api/doujin";
 import {
   reviewWatchedGalleries,
   watchedGalleryFeed,
-  watchedSearchFolders,
 } from "../../lib/api/following";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
@@ -87,38 +86,14 @@ export function useWatchedFeed(
   const [feedView, setFeedView] = React.useState<"inbox" | "history">("inbox");
   const [feedSource, setFeedSource] = React.useState("");
   const [feedWatch, setFeedWatch] = React.useState("");
-  const [feedFolder, setFeedFolder] = React.useState("");
-  const foldersQuery = useQuery({
-    queryKey: queryKeys.watchedSearchFolders(),
-    queryFn: watchedSearchFolders,
-    enabled: tab === "watched",
-    staleTime: 30_000,
-  });
   const [feedPage, setFeedPage] = React.useState(1);
-  // A deleted folder drops out of the filters.
-  if (
-    foldersQuery.isSuccess &&
-    feedFolder &&
-    feedFolder !== "unfiled" &&
-    !foldersQuery.data.some((folder) => String(folder.id) === feedFolder)
-  ) {
-    setFeedFolder("");
-    setFeedWatch("");
-    setFeedPage(1);
-  }
   const feedFilters = React.useMemo<FollowingFeedFilters>(
     () => ({
       view: feedView,
       source: feedSource || undefined,
       searchId: feedWatch ? Number(feedWatch) : undefined,
-      folderId:
-        feedFolder === "unfiled"
-          ? "unfiled"
-          : feedFolder
-            ? Number(feedFolder)
-            : undefined,
     }),
-    [feedView, feedSource, feedWatch, feedFolder]
+    [feedView, feedSource, feedWatch]
   );
   const {
     data: galleryFeed,
@@ -135,30 +110,20 @@ export function useWatchedFeed(
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
-  // The Watch filter only offers watches the other filters can still match.
+  // The Watch filter only offers watches on the chosen source.
   const feedWatches = React.useMemo(() => {
     if (!galleryFeed) return undefined;
-    const bySource = feedSource
+    return feedSource
       ? galleryFeed.watches.filter((watch) => watch.source === feedSource)
       : galleryFeed.watches;
-    if (!feedFolder) return bySource;
-    if (feedFolder === "unfiled")
-      return bySource.filter(
-        (watch) => watch.folderId === null || watch.removed
-      );
-    const folderId = Number(feedFolder);
-    return bySource.filter(
-      (watch) => watch.folderId === folderId && !watch.removed
-    );
-  }, [galleryFeed, feedFolder, feedSource]);
-  const filtersActive = Boolean(feedWatch || feedSource || feedFolder);
+  }, [galleryFeed, feedSource]);
+  const filtersActive = Boolean(feedWatch || feedSource);
   const clearFilters = React.useCallback(() => {
     setFeedWatch("");
     setFeedSource("");
-    setFeedFolder("");
     setFeedPage(1);
   }, []);
-  // So does a watch the other filters no longer match.
+  // A watch the source filter no longer matches drops out of the filters.
   if (
     feedSucceeded &&
     !feedLoading &&
@@ -327,14 +292,6 @@ export function useWatchedFeed(
       setFeedSource,
       feedWatch,
       setFeedWatch,
-      feedFolder,
-      setFeedFolder,
-      foldersQuery: {
-        data: foldersQuery.data,
-        error: foldersQuery.error,
-        refetch: foldersQuery.refetch,
-        isSuccess: foldersQuery.isSuccess,
-      },
       feedPage,
       setFeedPage,
       galleryFeed,
@@ -361,12 +318,6 @@ export function useWatchedFeed(
       setFeedSource,
       feedWatch,
       setFeedWatch,
-      feedFolder,
-      setFeedFolder,
-      foldersQuery.data,
-      foldersQuery.error,
-      foldersQuery.refetch,
-      foldersQuery.isSuccess,
       feedPage,
       setFeedPage,
       galleryFeed,

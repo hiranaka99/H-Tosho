@@ -434,9 +434,6 @@ app.delete("/api/__test/following/:project", (c) => {
     tx.delete(schema.watchedSearches)
       .where(eq(schema.watchedSearches.query, query))
       .run();
-    tx.delete(schema.watchedSearchFolders)
-      .where(like(schema.watchedSearchFolders.name, `F1 ${project} %`))
-      .run();
   });
   followingChecks.delete(query);
   return c.json({ ok: true });

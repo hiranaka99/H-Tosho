@@ -32,7 +32,6 @@ const WATCHES: WatchedGalleryFeed["watches"] = [
     query: "artist:a",
     source: "hitomi",
     watchLabel: "artist:a",
-    folderId: 7,
     removed: false,
   },
   {
@@ -40,7 +39,6 @@ const WATCHES: WatchedGalleryFeed["watches"] = [
     query: "artist:b",
     source: "hitomi",
     watchLabel: "artist:b",
-    folderId: null,
     removed: false,
   },
 ];
@@ -126,29 +124,26 @@ void test("undo puts a find back where it was, even among finds found together",
   assert.equal(after(restored, page1)?.inboxCount, 30);
 });
 
-void test("filtered pages and All finds follow the find's watch and folder", () => {
-  const folder = queryKeys.followingFeed({ view: "inbox", folderId: 7 }, 1);
-  const unfiled = queryKeys.followingFeed(
-    { view: "inbox", folderId: "unfiled" },
-    1
-  );
+void test("filtered pages and All finds follow the find's watch", () => {
+  const own = queryKeys.followingFeed({ view: "inbox", searchId: 1 }, 1);
+  const other = queryKeys.followingFeed({ view: "inbox", searchId: 2 }, 1);
   const history = queryKeys.followingFeed({ view: "history" }, 1);
   const better = find(50, { betterEditionOf: { title: "Owned" } });
   const entries = [
-    [folder, feed([find(1)], 5)],
-    [unfiled, feed([find(9, { searchId: 2 })], 3)],
+    [own, feed([find(1)], 5)],
+    [other, feed([find(9, { searchId: 2 })], 3)],
     [history, feed([find(1), better], 40, { inboxCount: 8 })],
   ] as const;
-  // A find off every cached page still leaves its folder's count.
+  // A find off every cached page still leaves its watch's count.
   const changed = reviewedFeeds(entries, {
     finds: [better],
     reviewed: true,
     reviewedAt: "2026-12-03T00:00:00Z",
     followers: new Map(),
   });
-  assert.equal(after(changed, folder)?.inboxCount, 4);
-  assert.equal(after(changed, folder)?.betterEditionCount, 0);
-  assert.equal(after(changed, unfiled), undefined);
+  assert.equal(after(changed, own)?.inboxCount, 4);
+  assert.equal(after(changed, own)?.betterEditionCount, 0);
+  assert.equal(after(changed, other), undefined);
   const all = after(changed, history);
   assert.equal(all?.total, 40);
   assert.equal(all?.inboxCount, 7);

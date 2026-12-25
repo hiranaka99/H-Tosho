@@ -43,7 +43,6 @@ function watchFor(artist: string, id: number): WatchedSearch {
     source: "hitomi",
     query: `artist:${artist}`,
     displayName: null,
-    folderId: null,
     pausedAt: null,
     intervalMinutes: null,
     notificationMode: "in-app",

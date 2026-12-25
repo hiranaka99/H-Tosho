@@ -630,21 +630,20 @@ the add form. Check progress and outcomes remain visible, with a link to the job
 The query field offers the same tag and artist autocomplete as Search; choose
 a suggestion with the pointer or arrow keys and Enter, then select Add watch.
 
-Use **Edit** to give a watch a readable name, move it into a folder, or choose a
-cadence: inherit **Check every**, or select 15 minutes, 1 hour, 6 hours, or daily.
+Use **Edit** to give a watch a readable name or choose a cadence: inherit
+**Check every**, or select 15 minutes, 1 hour, 6 hours, or daily.
 Setting the global **Check every** control to **Off** disables automatic checks
-even for watches with a custom cadence. Pause/resume and organization changes
-preserve seen galleries and review history. Changing the source or query means
-adding a new watch, not renaming the existing one.
+even for watches with a custom cadence. Pause/resume and renaming preserve seen
+galleries and review history. Changing the source or query means adding a new
+watch.
 
 Use **Notification delivery** in each watch's editor to choose **In-app only**
 or **Immediate Discord**. Discord requires global enablement. Existing digest
 watches switch to immediate notifications for future finds when upgrading; old
 notification backlog is not replayed.
 
-Folders can be renamed, reordered, and deleted. Deleting a folder moves its
-watches to **Unfiled**; it does not remove discoveries. Each watch shows its last
-successful check, last failed attempt, effective cadence and next due time.
+Each watch shows its last successful check, last failed attempt, effective
+cadence and next due time.
 Due times persist through restart, and bounded sweeps select at most 20 watches
 every 15 seconds. Checks inspect up to 50 provider results, not a complete
 catch-up after a long pause.
@@ -667,11 +666,8 @@ takes several seconds and shares that limit with downloads and searches, so many
 E-Hentai watches slow those down.
 
 Watches find galleries for you; choose the ones you want to download from the
-feed. Filter discoveries by folder, watch or source. Folder filters use current
-membership before gallery deduplication; removed watches remain under **Unfiled /
-removed watches**, with their readable name and original query retained.
-If a watch no longer belongs to the selected folder, its exact-watch filter
-clears to **All watches** and restarts at the first page.
+feed. Filter discoveries by watch or source. Removed watches stay in the watch
+filter, with their readable name and original query retained.
 **Dismiss**, next to Download, removes a find from Inbox while keeping it in
 **History**; **Return to inbox** reverses that choice. Review state is saved
 across sessions and shared by watches that found the same gallery. Stopping a

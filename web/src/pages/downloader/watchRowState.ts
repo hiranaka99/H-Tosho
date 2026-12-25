@@ -2,7 +2,6 @@ import { useCallback, useSyncExternalStore } from "react";
 
 interface Editor {
   id: number;
-  focus: "name" | "folder";
 }
 
 interface WatchRowState {
@@ -19,12 +18,11 @@ const initial: WatchRowState = {
   error: null,
 };
 
-/** One store per drawer. A watch keeps its state when it moves between folders. */
+/** One store per drawer, so a change to one watch re-renders only its row. */
 export function createWatchRows() {
   const states = new Map<number, WatchRowState>();
   const listeners = new Map<number, Set<() => void>>();
   let editing: Editor | null = null;
-  let restoreFocus: { id: number; folderId: number | null } | null = null;
 
   function get(id: number) {
     return states.get(id) ?? initial;
@@ -57,23 +55,17 @@ export function createWatchRows() {
     toggleExpanded(id: number) {
       update(id, { expanded: !get(id).expanded });
     },
-    openEditor(id: number, focus: Editor["focus"] = "name") {
+    openEditor(id: number) {
       if (editing) update(editing.id, { editor: null });
-      restoreFocus = null;
-      editing = { id, focus };
+      editing = { id };
       update(id, { editor: editing });
     },
-    closeEditor(editor: Editor, folderId: number | null) {
+    /** Closes this editor and says whether it was still the open one. */
+    closeEditor(editor: Editor) {
       // An earlier save may finish after a different draft has opened.
-      if (editor !== editing) return;
+      if (editor !== editing) return false;
       editing = null;
-      restoreFocus = { id: editor.id, folderId };
       update(editor.id, { editor: null });
-    },
-    takeFocus(id: number, folderId: number | null) {
-      if (restoreFocus?.id !== id || restoreFocus.folderId !== folderId)
-        return false;
-      restoreFocus = null;
       return true;
     },
   };

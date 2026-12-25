@@ -45,7 +45,6 @@ export interface WatchedSearchSummary {
   source: DoujinSource;
   query: string;
   displayName: string | null;
-  folderId: number | null;
   pausedAt: string | null;
   intervalMinutes: FollowingInterval | null;
   notificationMode: NotificationMode;
@@ -76,25 +75,9 @@ export interface WatchedSearch extends WatchedSearchSummary {
 export interface WatchedSearchPatch {
   expectedRevision: number;
   displayName?: string | null;
-  folderId?: number | null;
   paused?: boolean;
   intervalMinutes?: FollowingInterval | null;
   notificationMode?: NotificationMode;
-}
-
-export interface WatchedSearchFolder {
-  id: number;
-  name: string;
-  position: number;
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface WatchedSearchFolderPatch {
-  expectedRevision: number;
-  name?: string;
-  position?: number;
 }
 
 export interface WatchedNewGallery {
@@ -128,7 +111,6 @@ export interface WatchedGalleryFeed {
     query: string;
     source: DoujinSource;
     watchLabel: string;
-    folderId: number | null;
     removed: boolean;
   }[];
 }
@@ -137,7 +119,6 @@ export interface FollowingFeedOptions {
   view?: "inbox" | "history";
   source?: string;
   searchId?: number;
-  folderId?: number | "unfiled";
   offset?: number;
   limit?: number;
 }

@@ -726,7 +726,6 @@ function migrateFollowing(sqlite: Database.Database): void {
     addColumnIfMissing(sqlite, table, column, definition);
   for (const [column, definition] of [
     ["display_name", "TEXT"],
-    ["folder_id", "INTEGER"],
     ["paused_at", "TEXT"],
     ["interval_minutes", "INTEGER"],
     ["revision", "INTEGER NOT NULL DEFAULT 0"],

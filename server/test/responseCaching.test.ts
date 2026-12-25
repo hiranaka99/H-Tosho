@@ -86,11 +86,10 @@ test("completed gallery badges revalidate until completion, retry or removal", a
   assert.deepEqual(await removed.json(), baseline);
 });
 
-test("Following polls skip SQLite reads until a watch, folder or discovery changes", async (t) => {
+test("Following polls skip SQLite reads until a watch or discovery changes", async (t) => {
   const paths = [
     "/watched-searches",
     "/watched-searches?includeResults=false",
-    "/watched-search-folders",
     "/watched-searches/feed",
     "/watched-searches/feed?view=history",
     "/watched-searches/new?limit=1",
@@ -136,12 +135,6 @@ test("Following polls skip SQLite reads until a watch, folder or discovery chang
   await poll();
   db.update(schema.watchedSearches).set({ lastResultsJson: "[]" }).run();
   await poll();
-  db.insert(schema.watchedSearchFolders)
-    .values({ name: "Folder", position: 0 })
-    .run();
-  await poll();
-  db.update(schema.watchedSearchFolders).set({ name: "Renamed" }).run();
-  await poll();
   db.insert(schema.watchedSearchNew)
     .values({
       ...watch,
@@ -163,7 +156,6 @@ test("Following polls skip SQLite reads until a watch, folder or discovery chang
   await poll();
   assert.equal((await feed()).betterEditionCount, 0);
   db.delete(schema.watchedSearchNew).run();
-  db.delete(schema.watchedSearchFolders).run();
   db.delete(schema.watchedSearches).run();
   await poll();
 });

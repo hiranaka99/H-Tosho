@@ -21,10 +21,6 @@ const {
   getWatchedSearch,
   updateWatchedSearch,
   removeWatchedSearch,
-  addWatchedSearchFolder,
-  listWatchedSearchFolders,
-  patchWatchedSearchFolder,
-  removeWatchedSearchFolder,
   initializeWatchedSchedule,
   rescheduleWatchedSearches,
   dueWatchedSearchIds,
@@ -92,7 +88,6 @@ beforeEach((context) => {
     schema.watchedSearchSeen,
     schema.watchedSearchNew,
     schema.watchedSearches,
-    schema.watchedSearchFolders,
     schema.jobLogs,
     schema.jobs,
     schema.downloadQueue,
@@ -120,16 +115,14 @@ after(() => {
   doujinProviders.hitomi = original;
 });
 
-test("cadence inherits, global-off overrides custom intervals, and organization preserves due time", () => {
+test("cadence inherits, global-off overrides custom intervals, and renaming preserves due time", () => {
   const watch = addWatchedSearch("hitomi", "artist:cadence");
   assert.equal(watch.effectiveIntervalMinutes, 15);
   assert.equal(watch.coverageLimit, 50);
   assert.equal(watch.nextCheckAt, new Date(now + 15 * 60_000).toISOString());
-  const folder = addWatchedSearchFolder(" Favorites ");
   const edited = updateWatchedSearch(watch.id, {
     expectedRevision: watch.revision,
     displayName: " My artist ",
-    folderId: folder.id,
   });
   assert.equal(edited.displayName, "My artist");
   assert.equal(edited.nextCheckAt, watch.nextCheckAt);
@@ -337,21 +330,10 @@ test("per-watch ownership prevents overlapping due/manual work but allows indepe
   );
 });
 
-for (const change of [
-  "pause",
-  "rename",
-  "move",
-  "delete",
-  "folder-delete",
-] as const) {
+for (const change of ["pause", "rename", "delete"] as const) {
   test(`in-flight ${change} discards obsolete responses without modifying discoveries, seen IDs or schedule`, async (t) => {
     const messages = captureDiscord(t);
-    const folder = addWatchedSearchFolder("Folder");
-    const originalWatch = addWatchedSearch("hitomi", `artist:race-${change}`);
-    const watch = updateWatchedSearch(originalWatch.id, {
-      expectedRevision: originalWatch.revision,
-      folderId: folder.id,
-    });
+    const watch = addWatchedSearch("hitomi", `artist:race-${change}`);
     respond = async () => [gallery("seed")];
     await checkWatchedSearches(log, undefined, undefined, {
       watchIds: [watch.id],
@@ -363,16 +345,10 @@ for (const change of [
       watchIds: [watch.id],
     });
     if (change === "delete") removeWatchedSearch(watch.id, before.revision);
-    else if (change === "folder-delete")
-      removeWatchedSearchFolder(folder.id, folder.revision);
     else
       updateWatchedSearch(watch.id, {
         expectedRevision: before.revision,
-        ...(change === "pause"
-          ? { paused: true }
-          : change === "rename"
-            ? { displayName: "Renamed" }
-            : { folderId: null }),
+        ...(change === "pause" ? { paused: true } : { displayName: "Renamed" }),
       });
     const afterEdit = getWatchedSearch(watch.id);
     gate.resolve([gallery("obsolete")]);
@@ -523,74 +499,23 @@ test("discoveries commit before notification and a pause at the dispatch boundar
   assert.equal(listGalleryFeed({ searchId: watch.id }).items.length, 1);
 });
 
-test("folder reorder is atomic and revisioned; deletion unfiles watches without losing history or due time", async () => {
-  const a = addWatchedSearchFolder("A"),
-    b = addWatchedSearchFolder("B"),
-    c = addWatchedSearchFolder("C");
-  const watch = addWatchedSearch("hitomi", "artist:folder");
-  const filed = updateWatchedSearch(watch.id, {
-    expectedRevision: watch.revision,
-    folderId: b.id,
-  });
-  respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
-  respond = async () => [gallery("retained")];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
-  setGalleriesReviewed([{ source: "hitomi", galleryId: "retained" }], true);
-  patchWatchedSearchFolder(c.id, { expectedRevision: c.revision, position: 0 });
-  const folders = listWatchedSearchFolders();
-  assert.deepEqual(
-    folders.map((folder) => [folder.id, folder.position, folder.revision]),
-    [
-      [c.id, 0, 1],
-      [a.id, 1, 1],
-      [b.id, 2, 1],
-    ]
-  );
-  assert.throws(
-    () =>
-      patchWatchedSearchFolder(a.id, {
-        expectedRevision: a.revision,
-        position: 0,
-      }),
-    /changed/
-  );
-  assert.deepEqual(listWatchedSearchFolders(), folders);
-  const beforeDelete = getWatchedSearch(watch.id)!;
-  assert.throws(() => removeWatchedSearchFolder(b.id, b.revision), /changed/);
-  assert.equal(removeWatchedSearchFolder(b.id, folders[2].revision), true);
-  const unfiled = getWatchedSearch(watch.id)!;
-  assert.equal(unfiled.folderId, null);
-  assert.equal(unfiled.revision, filed.revision + 1);
-  assert.equal(unfiled.nextCheckAt, beforeDelete.nextCheckAt);
-  assert.ok(listGalleryFeed({ folderId: "unfiled" }).items[0].reviewedAt);
-});
-
-test("folder membership filters before deduplication/paging and retained removed-watch provenance remains readable", () => {
-  const folderA = addWatchedSearchFolder("A"),
-    folderB = addWatchedSearchFolder("B");
+test("watch filters apply before deduplication/paging and retained removed-watch provenance remains readable", () => {
   const a = addWatchedSearch("hitomi", "artist:a"),
     b = addWatchedSearch("hitomi", "artist:b");
   updateWatchedSearch(a.id, {
     expectedRevision: a.revision,
     displayName: "Artist A",
-    folderId: folderA.id,
   });
   const namedB = updateWatchedSearch(b.id, {
     expectedRevision: b.revision,
     displayName: "Artist B",
-    folderId: folderB.id,
   });
   const rows = Array.from({ length: 17 }, (_, i) => ({
     searchId: a.id,
     source: "hitomi",
     query: a.query,
     watchLabel: "Old A",
-    galleryId: `folder-${i}`,
+    galleryId: `find-${i}`,
     title: `Find ${i}`,
     foundAt: new Date(now + i * 1000).toISOString(),
   }));
@@ -607,31 +532,21 @@ test("folder membership filters before deduplication/paging and retained removed
       },
     ])
     .run();
-  const feed = listGalleryFeed({ folderId: folderA.id, limit: 12 });
+  const feed = listGalleryFeed({ searchId: a.id, limit: 12 });
   assert.equal(feed.total, 17);
   assert.equal(feed.items[0].searchId, a.id);
   assert.equal(feed.items[0].watchLabel, "Artist A");
   assert.equal(feed.items[0].watchRemoved, false);
   assert.equal(
-    listGalleryFeed({ folderId: folderA.id, offset: 12, limit: 12 }).items
-      .length,
+    listGalleryFeed({ searchId: a.id, offset: 12, limit: 12 }).items.length,
     5
   );
-  assert.equal(
-    listGalleryFeed({ folderId: folderB.id }).items[0].searchId,
-    b.id
-  );
-  setGalleriesReviewed([{ source: "hitomi", galleryId: "folder-16" }], true);
-  assert.equal(
-    listGalleryFeed({ folderId: folderA.id, view: "inbox" }).total,
-    16
-  );
-  assert.equal(
-    listGalleryFeed({ folderId: folderB.id, view: "inbox" }).total,
-    0
-  );
+  assert.equal(listGalleryFeed({ searchId: b.id }).items[0].searchId, b.id);
+  setGalleriesReviewed([{ source: "hitomi", galleryId: "find-16" }], true);
+  assert.equal(listGalleryFeed({ searchId: a.id, view: "inbox" }).total, 16);
+  assert.equal(listGalleryFeed({ searchId: b.id, view: "inbox" }).total, 0);
   removeWatchedSearch(b.id, namedB.revision);
-  const retained = listGalleryFeed({ folderId: "unfiled" });
+  const retained = listGalleryFeed();
   assert.equal(retained.items[0].watchLabel, "Artist B");
   assert.equal(retained.items[0].watchRemoved, true);
   assert.ok(retained.items[0].reviewedAt);
@@ -642,12 +557,11 @@ test("folder membership filters before deduplication/paging and retained removed
       query: b.query,
       source: "hitomi",
       watchLabel: "Artist B",
-      folderId: null,
       removed: true,
     }
   );
-  assert.equal(listGalleryFeed({ folderId: folderB.id }).total, 0);
-  assert.equal(listGalleryFeed({ folderId: folderA.id }).total, 17);
+  assert.equal(listGalleryFeed({ searchId: b.id }).total, 1);
+  assert.equal(listGalleryFeed({ searchId: a.id }).total, 17);
 });
 
 test("the slim watch listing leaves out latest finds and keeps every other field", async () => {
@@ -692,14 +606,15 @@ test("the slim watch listing leaves out latest finds and keeps every other field
   );
 });
 
-test("watch/folder HTTP mutations validate shape and reject stale revisions and missing identities", async () => {
+const sendJson = (url: string, method: string, body: unknown) =>
+  api.request(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+test("watch HTTP mutations validate shape and reject stale revisions and missing identities", async () => {
   const watch = addWatchedSearch("hitomi", "artist:api");
-  const request = (url: string, method: string, body: unknown) =>
-    api.request(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
   for (const body of [
     null,
     {},
@@ -709,25 +624,16 @@ test("watch/folder HTTP mutations validate shape and reject stale revisions and 
     { expectedRevision: 0, displayName: "x".repeat(121) },
     { expectedRevision: 0, intervalMinutes: 45 },
     { expectedRevision: 0, paused: "yes" },
-    { expectedRevision: 0, folderId: 0 },
+    { expectedRevision: 0, folderId: null },
   ]) {
     assert.equal(
-      (await request(`/watched-searches/${watch.id}`, "PATCH", body)).status,
+      (await sendJson(`/watched-searches/${watch.id}`, "PATCH", body)).status,
       400
     );
   }
   assert.equal(
     (
-      await request(`/watched-searches/${watch.id}`, "PATCH", {
-        expectedRevision: 0,
-        folderId: 999999,
-      })
-    ).status,
-    404
-  );
-  assert.equal(
-    (
-      await request("/watched-searches/999999", "PATCH", {
+      await sendJson("/watched-searches/999999", "PATCH", {
         expectedRevision: 0,
       })
     ).status,
@@ -735,7 +641,7 @@ test("watch/folder HTTP mutations validate shape and reject stale revisions and 
   );
   assert.equal(
     (
-      await request(`/watched-searches/${watch.id}`, "PATCH", {
+      await sendJson(`/watched-searches/${watch.id}`, "PATCH", {
         expectedRevision: 0,
         displayName: "Name",
       })
@@ -744,7 +650,7 @@ test("watch/folder HTTP mutations validate shape and reject stale revisions and 
   );
   assert.equal(
     (
-      await request(`/watched-searches/${watch.id}`, "PATCH", {
+      await sendJson(`/watched-searches/${watch.id}`, "PATCH", {
         expectedRevision: 0,
         paused: true,
       })
@@ -752,12 +658,12 @@ test("watch/folder HTTP mutations validate shape and reject stale revisions and 
     409
   );
   assert.equal(
-    (await request(`/watched-searches/${watch.id}`, "DELETE", {})).status,
+    (await sendJson(`/watched-searches/${watch.id}`, "DELETE", {})).status,
     400
   );
   assert.equal(
     (
-      await request(`/watched-searches/${watch.id}`, "DELETE", {
+      await sendJson(`/watched-searches/${watch.id}`, "DELETE", {
         expectedRevision: 0,
       })
     ).status,
@@ -765,68 +671,10 @@ test("watch/folder HTTP mutations validate shape and reject stale revisions and 
   );
   assert.equal(
     (
-      await request(`/watched-searches/${watch.id}`, "DELETE", {
+      await sendJson(`/watched-searches/${watch.id}`, "DELETE", {
         expectedRevision: 1,
       })
     ).status,
-    200
-  );
-  for (const name of ["", " ", "x".repeat(121), 1])
-    assert.equal(
-      (await request("/watched-search-folders", "POST", { name })).status,
-      400
-    );
-  const created = await request("/watched-search-folders", "POST", {
-    name: " Folder ",
-  });
-  assert.equal(created.status, 201);
-  const folder = (await created.json()) as { id: number; revision: number };
-  assert.equal(
-    (
-      await request(`/watched-search-folders/${folder.id}`, "PATCH", {
-        expectedRevision: 0,
-        position: 1,
-      })
-    ).status,
-    400
-  );
-  assert.equal(
-    (
-      await request(`/watched-search-folders/${folder.id}`, "PATCH", {
-        expectedRevision: 0,
-        name: "Updated",
-      })
-    ).status,
-    200
-  );
-  assert.equal(
-    (
-      await request(`/watched-search-folders/${folder.id}`, "DELETE", {
-        expectedRevision: 0,
-      })
-    ).status,
-    409
-  );
-  assert.equal(
-    (
-      await request(`/watched-search-folders/${folder.id}`, "DELETE", {
-        expectedRevision: 1,
-      })
-    ).status,
-    200
-  );
-  for (const filter of [
-    "folderId=0",
-    "folderId=-1",
-    "folderId=bad",
-    "folderId=1.5",
-  ])
-    assert.equal(
-      (await api.request(`/watched-searches/feed?${filter}`)).status,
-      400
-    );
-  assert.equal(
-    (await api.request("/watched-searches/feed?folderId=unfiled")).status,
     200
   );
 });
@@ -878,13 +726,11 @@ test("HTTP derives manual mode, validates targets and refuses to misidentify unr
   assert.equal((await request({})).status, 202);
 });
 
-test("restart preserves persisted future schedule, organization, seen IDs, finds and gallery review", async () => {
-  const folder = addWatchedSearchFolder("Persisted folder");
+test("restart preserves persisted future schedule, name, seen IDs, finds and gallery review", async () => {
   const watch = addWatchedSearch("hitomi", "artist:restart");
   updateWatchedSearch(watch.id, {
     expectedRevision: watch.revision,
     displayName: "Persisted label",
-    folderId: folder.id,
     intervalMinutes: 60,
   });
   respond = async () => [];
@@ -902,7 +748,7 @@ test("restart preserves persisted future schedule, organization, seen IDs, finds
   const expected = getWatchedSearch(watch.id)!;
   const service = new URL("../src/services/watchedSearches.ts", import.meta.url)
     .href;
-  const script = `const m = await import(${JSON.stringify(service)}); m.initializeWatchedSchedule(${now}); console.log(JSON.stringify({ watch: m.getWatchedSearch(${watch.id}), folders: m.listWatchedSearchFolders(), feed: m.listGalleryFeed({searchId:${watch.id}}) }));`;
+  const script = `const m = await import(${JSON.stringify(service)}); m.initializeWatchedSchedule(${now}); console.log(JSON.stringify({ watch: m.getWatchedSearch(${watch.id}), feed: m.listGalleryFeed({searchId:${watch.id}}) }));`;
   const child = spawnSync(
     process.execPath,
     [
@@ -917,12 +763,9 @@ test("restart preserves persisted future schedule, organization, seen IDs, finds
   assert.equal(child.status, 0, child.stderr);
   const persisted = JSON.parse(child.stdout) as {
     watch: typeof expected;
-    folders: { id: number; name: string }[];
     feed: WatchedGalleryFeed;
   };
   assert.deepEqual(persisted.watch, expected);
-  assert.equal(persisted.folders[0].id, folder.id);
-  assert.equal(persisted.folders[0].name, "Persisted folder");
   assert.equal(persisted.feed.items[0].watchLabel, "Persisted label");
   assert.ok(persisted.feed.items[0].reviewedAt);
 });
@@ -1119,23 +962,14 @@ function inboxCounts(options: FollowingFeedOptions = {}): [number, number] {
   return [feed.historyCount, feed.inboxCount];
 }
 
-/** Overlapping watches across folders and providers, a removed watch, and a mix of reviewed finds. */
+/** Overlapping watches across providers, a removed watch, and a mix of reviewed finds. */
 function seedOverlappingFeed() {
-  const folder = addWatchedSearchFolder("Overlap");
-  const added = [
+  const [a, b, c, gone] = [
     addWatchedSearch("hitomi", "artist:overlap-a"),
     addWatchedSearch("hitomi", "artist:overlap-b"),
     addWatchedSearch("hitomi", "artist:overlap-c"),
     addWatchedSearch("hitomi", "artist:overlap-gone"),
   ];
-  const [a, b, c, gone] = added.map((watch, index) =>
-    index < 2
-      ? updateWatchedSearch(watch.id, {
-          expectedRevision: watch.revision,
-          folderId: folder.id,
-        })
-      : watch
-  );
   // Each watch finds a gallery at a different moment, so the winner varies per gallery.
   const finders = (i: number) =>
     [
@@ -1169,21 +1003,19 @@ function seedOverlappingFeed() {
       })),
     true
   );
-  return { folder, a, b, c, gone };
+  return { a, b, c, gone };
 }
 
 test("inbox pages, counts and winners match the all-time history for every filter and offset", () => {
-  const { folder, a, b, c, gone } = seedOverlappingFeed();
+  const { a, b, c, gone } = seedOverlappingFeed();
   const filters = [
     {},
-    { folderId: folder.id },
-    { folderId: "unfiled" as const },
     { searchId: a.id },
     { searchId: b.id },
     { searchId: c.id },
     { searchId: gone.id },
     { source: "nhentai" as const },
-    { source: "hitomi" as const, folderId: folder.id },
+    { source: "hitomi" as const, searchId: b.id },
   ];
   let overlappingWinners = 0;
   for (const filter of filters) {
@@ -1300,16 +1132,6 @@ test("history count stays correct across checks, reviews, restores and watch rem
   assert.deepEqual(inboxCounts({ searchId: watch.id }), [3, 3]);
   removeWatchedSearch(watch.id, getWatchedSearch(watch.id)!.revision);
   assert.deepEqual(inboxCounts(), [4, 4]);
-  assert.deepEqual(inboxCounts({ folderId: "unfiled" }), [4, 4]);
-  const folder = addWatchedSearchFolder("Later");
-  updateWatchedSearch(other.id, {
-    expectedRevision: getWatchedSearch(other.id)!.revision,
-    folderId: folder.id,
-  });
-  assert.deepEqual(inboxCounts({ folderId: folder.id }), [2, 2]);
-  assert.deepEqual(inboxCounts({ folderId: "unfiled" }), [3, 3]);
-  removeWatchedSearchFolder(folder.id, listWatchedSearchFolders()[0].revision);
-  assert.deepEqual(inboxCounts({ folderId: "unfiled" }), [4, 4]);
 });
 
 test("a removed watch is listed as removed right after removal", async () => {
