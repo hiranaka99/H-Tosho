@@ -2,6 +2,7 @@ import { inArray } from "drizzle-orm";
 import { getDb, isDbInTransaction, schema, type Db } from "../db/index.js";
 import { trackTopic } from "../db/revisions.js";
 import { galleryKey } from "../contracts/doujinProviders/index.js";
+import { batches } from "../lib/collections.js";
 
 const TASK_STATUSES = ["completed", "queued", "downloading", "paused"];
 const statusesSql = TASK_STATUSES.map((status) => `'${status}'`).join(", ");
@@ -131,8 +132,7 @@ function currentIndex(): TaskIndex {
 
   const ids = [...changedIds];
   const affected = new Set<string>();
-  for (let offset = 0; offset < ids.length; offset += 500) {
-    const chunk = ids.slice(offset, offset + 500);
+  for (const chunk of batches(ids)) {
     const current = db
       .select(TASK_ROW)
       .from(queue)

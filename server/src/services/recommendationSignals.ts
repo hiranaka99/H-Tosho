@@ -34,7 +34,6 @@ let listing: {
   series: KavitaSeries[];
   excludedLibraryPaths: string[];
 } | null = null;
-const metadata = new Map<number, { at: number; signal: KavitaSeriesSignal }>();
 /** Series edited since the listing was read; re-read individually instead of re-listing every library. */
 const staleListingSeries = new Set<number>();
 const listeners = new Set<() => void>();
@@ -51,7 +50,6 @@ export function onRecommendationSeriesChange(listener: () => void): () => void {
 export { invalidateSeriesArtists as invalidateRecommendationSeries } from "./seriesArtists.js";
 
 onSeriesArtistsInvalidated((seriesId) => {
-  metadata.delete(seriesId);
   // One series' sync can rename it, but leaves the rest of the listing valid.
   if (listing) staleListingSeries.add(seriesId);
   for (const listener of listeners) listener();
@@ -66,7 +64,6 @@ onSettingChange("kavita-connection", () => {
   connectionKey = "";
   listing = null;
   staleListingSeries.clear();
-  metadata.clear();
 });
 
 /** Re-read edited series in place; any failure falls back to a full re-list. */
@@ -144,9 +141,7 @@ export async function startKavitaSignals(): Promise<{
       );
       const excludedLibraryPaths = allLibraries
         .filter((library) => excluded.has(library.id))
-        .flatMap(
-          (library) => library.paths ?? (library.path ? [library.path] : [])
-        );
+        .flatMap((library) => library.paths);
       let failed = false;
       const lists = await mapLimit(libraries, 4, async (library) => {
         try {
@@ -159,9 +154,6 @@ export async function startKavitaSignals(): Promise<{
       const series = balancedSeries(lists);
       if (connectionKey !== key) return { signals: Promise.resolve([]) };
       listing = { at: failed ? 0 : Date.now(), series, excludedLibraryPaths };
-      const retained = new Set(series.map((item) => item.id));
-      for (const id of metadata.keys())
-        if (!retained.has(id)) metadata.delete(id);
     } catch (error) {
       console.warn("[recommendations] Kavita library scan skipped:", error);
       return { signals: Promise.resolve([]) };
@@ -174,60 +166,43 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
   return (await startKavitaSignals()).signals;
 }
 
-const remembered = (series: KavitaSeries) => {
-  const cached = metadata.get(series.id);
-  return cached &&
-    Date.now() - cached.at < TTL_MS &&
-    cached.signal.name === series.name
-    ? cached
-    : undefined;
-};
-
 async function readSignals(
   client: KavitaClient,
   sample: KavitaSeries[]
 ): Promise<KavitaSeriesSignal[]> {
   // Start from the series search metadata saved by library browsing, so a
   // restart or an expired signal does not read every series from Kavita again.
-  const saved = loadSavedSignalMetadata(
-    sample.filter((series) => !remembered(series)).map((series) => series.id)
-  );
+  const ids = sample.map((series) => series.id);
+  const saved = loadSavedSignalMetadata(ids);
   const batch = beginSignalMetadataBatch(client);
   const signals = await mapLimit(sample, 8, async (series) => {
-    const engagement = {
+    const signal: KavitaSeriesSignal = {
       pages: series.pages,
       pagesRead: series.pagesRead,
       totalReads: series.totalReads,
       userRating: series.userRating,
       hasUserRated: series.hasUserRated,
-    };
-    const fresh = remembered(series);
-    if (fresh) return { ...fresh.signal, ...engagement };
-    const cached = metadata.get(series.id);
-    const blank = {
-      ...engagement,
       name: series.name,
       tags: [],
       genres: [],
       artists: [],
     };
-    try {
-      const loaded = saved.get(series.id) ?? (await batch.read(series.id));
-      if (!loaded) return blank;
-      const signal: KavitaSeriesSignal = {
-        ...engagement,
-        name: series.name,
-        tags: [...loaded.genres, ...loaded.tags],
-        genres: loaded.genres,
-        artists: loaded.artists,
-        webLinks: loaded.webLinks,
-      };
-      // As fresh as the Kavita read behind the row, not the seeding.
-      metadata.set(series.id, { at: loaded.readAt, signal });
-      return signal;
-    } catch {
-      return cached ? { ...cached.signal, ...engagement } : blank;
-    }
+    const loaded =
+      saved.get(series.id) ??
+      (await batch
+        .read(series.id)
+        // Kavita is down: an old answer is better than none.
+        .catch(() =>
+          loadSavedSignalMetadata([series.id], true).get(series.id)
+        ));
+    if (!loaded) return signal;
+    return {
+      ...signal,
+      tags: [...loaded.genres, ...loaded.tags],
+      genres: loaded.genres,
+      artists: loaded.artists,
+      webLinks: loaded.webLinks,
+    };
   });
   batch.persist();
   return signals;

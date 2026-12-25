@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { seriesRevision } from "../db/revisions.js";
 import type { JobLogEntry, LogFn } from "../jobs/queue.js";
-import { KavitaClient } from "../kavita/client.js";
 import { mapLimit } from "../lib/http.js";
 import {
   fetchProviderMetadata,
@@ -24,18 +23,19 @@ import {
 } from "../contracts/matchUpdates.js";
 import type { FieldPolicy } from "../contracts/metadata.js";
 import { getFieldPolicies } from "./fieldPolicies.js";
-import { currentMatchConnection } from "./matchSuggestions.js";
 import {
   titleInLanguage,
   type TitleLanguage,
 } from "../contracts/titleLanguage.js";
 import {
   getCredentialMap,
-  getKavitaConnection,
   titleLanguageFor,
+  currentConnectionKey,
 } from "./settings.js";
 import { proposedTitle } from "./titleChoices.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
+import { batches } from "../lib/collections.js";
+import { requireKavitaClient } from "./kavitaClient.js";
 
 /**
  * Scheduled refresh of matched series. Each series is re-read from exactly the
@@ -95,7 +95,6 @@ interface MatchedRow {
   score: number | null;
   applied: SeriesMetadata;
 }
-/** Current exact matches, with the provider metadata last applied to each. */
 /** A match whose series is still in a Kavita library, with that live series. */
 type LiveMatch = MatchedRow & {
   series: {
@@ -106,77 +105,46 @@ type LiveMatch = MatchedRow & {
   };
 };
 
+/** Current exact matches, with the provider metadata last applied to each. */
 function matchedSeries(ids?: number[]): Map<number, MatchedRow> {
   const table = schema.seriesMatches;
   const out = new Map<number, MatchedRow>();
-  const ingest = (
-    rows: {
-      seriesId: number;
-      status: string;
-      providerId: string | null;
-      providerSeriesId: string | null;
-      matchScore: number | null;
-      metadataJson: string | null;
-    }[]
-  ) => {
-    for (const row of rows) {
-      const applied = parseMetadata(row.metadataJson);
-      if (
-        row.status !== "matched" ||
-        !row.providerId ||
-        !row.providerSeriesId ||
-        !applied
-      )
-        continue;
-      // The stored metadata must describe this very candidate.
-      if (
-        applied.providerId !== row.providerId ||
-        applied.providerSeriesId !== row.providerSeriesId
-      )
-        continue;
-      out.set(row.seriesId, {
-        seriesId: row.seriesId,
-        providerId: row.providerId,
-        providerSeriesId: row.providerSeriesId,
-        score: row.matchScore,
-        applied,
-      });
-    }
-  };
-  if (ids) {
-    const unique = [...new Set(ids)];
-    for (let i = 0; i < unique.length; i += 500) {
-      ingest(
-        getDb()
-          .select({
-            seriesId: table.kavitaSeriesId,
-            status: table.status,
-            providerId: table.providerId,
-            providerSeriesId: table.providerSeriesId,
-            matchScore: table.matchScore,
-            metadataJson: table.metadataJson,
-          })
-          .from(table)
-          .where(inArray(table.kavitaSeriesId, unique.slice(i, i + 500)))
-          .all()
-      );
-    }
-    return out;
-  }
-  ingest(
-    getDb()
+  const ingest = (where?: SQL) => {
+    for (const row of getDb()
       .select({
         seriesId: table.kavitaSeriesId,
-        status: table.status,
         providerId: table.providerId,
         providerSeriesId: table.providerSeriesId,
-        matchScore: table.matchScore,
+        score: table.matchScore,
         metadataJson: table.metadataJson,
       })
       .from(table)
-      .where(eq(table.status, "matched"))
-      .all()
-  );
+      .where(and(eq(table.status, "matched"), where))
+      .all()) {
+      const { seriesId, providerId, providerSeriesId, score } = row;
+      const applied = parseMetadata(row.metadataJson);
+      // The stored metadata must describe this very candidate.
+      if (
+        providerId &&
+        providerSeriesId &&
+        applied?.providerId === providerId &&
+        applied.providerSeriesId === providerSeriesId
+      )
+        out.set(seriesId, {
+          seriesId,
+          providerId,
+          providerSeriesId,
+          score,
+          applied,
+        });
+    }
+  };
+  if (!ids) ingest();
+  else {
+    const unique = [...new Set(ids)];
+    for (const batch of batches(unique))
+      ingest(inArray(table.kavitaSeriesId, batch));
+  }
   return out;
 }
 
@@ -265,6 +233,20 @@ const diffKey = (
     seriesRevision(row.seriesId),
   ]);
 
+const memoize = (
+  key: string,
+  changes: MatchUpdateChange[],
+  latest: SeriesMetadata | null,
+  titleLanguage: ReturnType<typeof rowTitleLanguage>,
+  match: MatchedRow | undefined
+): MemoizedDiff => ({
+  key,
+  changes,
+  candidateTitle: latest ? titleInLanguage(latest, titleLanguage) : null,
+  candidateCoverUrl: latest?.coverUrl ?? null,
+  score: match?.score ?? null,
+});
+
 /** Recompute the diffs `memoizedDiffs` does not hold for these rows. */
 function computeDiffs(
   connectionKey: string,
@@ -287,14 +269,14 @@ function computeDiffs(
     rows.map((row) => [row.seriesId, diffKey(connectionKey, row)])
   );
   const latestJson = new Map<number, string>();
-  for (let i = 0; i < seriesIds.length; i += 500) {
+  for (const batch of batches(seriesIds)) {
     for (const row of getDb()
       .select({ seriesId: table.seriesId, latestJson: table.latestJson })
       .from(table)
       .where(
         and(
           eq(table.connectionKey, connectionKey),
-          inArray(table.seriesId, seriesIds.slice(i, i + 500))
+          inArray(table.seriesId, batch)
         )
       )
       .all())
@@ -305,26 +287,27 @@ function computeDiffs(
   for (const row of rows) {
     const match = matches.get(row.seriesId);
     const latest = parseMetadata(latestJson.get(row.seriesId));
-    out.set(row.seriesId, {
-      key: keys.get(row.seriesId) ?? "",
-      changes: pendingChanges(
-        row,
-        match,
+    out.set(
+      row.seriesId,
+      memoize(
+        keys.get(row.seriesId) ?? "",
+        pendingChanges(
+          row,
+          match,
+          latest,
+          policies.get(row.seriesId)?.lockedFields ?? []
+        ),
         latest,
-        policies.get(row.seriesId)?.lockedFields ?? []
-      ),
-      candidateTitle: latest
-        ? titleInLanguage(latest, rowTitleLanguage(row))
-        : null,
-      candidateCoverUrl: latest?.coverUrl ?? null,
-      score: match?.score ?? null,
-    });
+        rowTitleLanguage(row),
+        match
+      )
+    );
   }
   return out;
 }
 
 function collectMatchUpdates(
-  connectionKey = currentMatchConnection()
+  connectionKey = currentConnectionKey()
 ): CollectedMatchUpdate[] {
   const db = getDb(),
     table = schema.matchUpdates;
@@ -363,12 +346,12 @@ function collectMatchUpdates(
     });
   }
   if (resolved.length) {
-    for (let i = 0; i < resolved.length; i += 500) {
+    for (const batch of batches(resolved)) {
       db.delete(table)
         .where(
           and(
             eq(table.connectionKey, connectionKey),
-            inArray(table.seriesId, resolved.slice(i, i + 500))
+            inArray(table.seriesId, batch)
           )
         )
         .run();
@@ -393,7 +376,7 @@ export function dismissMatchUpdate(
 ): boolean {
   const table = schema.matchUpdates,
     where = and(
-      eq(table.connectionKey, currentMatchConnection()),
+      eq(table.connectionKey, currentConnectionKey()),
       eq(table.seriesId, seriesId)
     );
   const row = getDb()
@@ -427,15 +410,12 @@ export async function refreshMatchedSeries(options: {
   logBatch?: (entries: readonly JobLogEntry[]) => void;
   signal?: AbortSignal;
 }): Promise<MatchRefreshResult> {
-  const connection = getKavitaConnection(),
-    connectionKey = currentMatchConnection();
-  if (!connection.baseUrl || !connection.apiKey)
-    throw new Error("Kavita is not configured");
-  const client = new KavitaClient(connection.baseUrl, connection.apiKey),
+  const client = requireKavitaClient(),
+    connectionKey = currentConnectionKey(),
     db = getDb();
   const check = () => {
     options.checkCancelled();
-    if (currentMatchConnection() !== connectionKey)
+    if (currentConnectionKey() !== connectionKey)
       throw new Error(
         "Kavita connection changed during refresh. Refresh again."
       );
@@ -470,12 +450,12 @@ export async function refreshMatchedSeries(options: {
     .all()
     .map((row) => row.seriesId)
     .filter((id) => !matchIds.has(id));
-  for (let i = 0; i < gone.length; i += 500) {
+  for (const batch of batches(gone)) {
     db.delete(table)
       .where(
         and(
           eq(table.connectionKey, connectionKey),
-          inArray(table.seriesId, gone.slice(i, i + 500))
+          inArray(table.seriesId, batch)
         )
       )
       .run();
@@ -503,20 +483,12 @@ export async function refreshMatchedSeries(options: {
   const initialPolicies = getFieldPolicies(
     matches.map((match) => match.seriesId)
   );
-  const byProvider = new Map<string, LiveMatch[]>();
-  for (const match of matches) {
-    check();
-    if (!enabledProviders.includes(match.providerId)) {
-      result.skipped++;
-      continue;
-    }
-    let group = byProvider.get(match.providerId);
-    if (!group) {
-      group = [];
-      byProvider.set(match.providerId, group);
-    }
-    group.push(match);
-  }
+  check();
+  const enabled = matches.filter((match) =>
+    enabledProviders.includes(match.providerId)
+  );
+  result.skipped = matches.length - enabled.length;
+  const byProvider = Map.groupBy(enabled, (match) => match.providerId);
   if (result.skipped) chunkDone(result.skipped);
   /** One provider's matches, in chunks; providers are independent and run at once. */
   const refreshProvider = async (providerId: string, group: LiveMatch[]) => {
@@ -527,15 +499,10 @@ export async function refreshMatchedSeries(options: {
       const uniqueIds = [
         ...new Set(chunk.map((match) => match.providerSeriesId)),
       ];
-      const matchesByProviderId = new Map<string, LiveMatch[]>();
-      for (const match of chunk) {
-        let list = matchesByProviderId.get(match.providerSeriesId);
-        if (!list) {
-          list = [];
-          matchesByProviderId.set(match.providerSeriesId, list);
-        }
-        list.push(match);
-      }
+      const matchesByProviderId = Map.groupBy(
+        chunk,
+        (match) => match.providerSeriesId
+      );
       const skipVolumeCovers = new Set<string>();
       for (const [providerSeriesId, items] of matchesByProviderId) {
         if (
@@ -548,7 +515,6 @@ export async function refreshMatchedSeries(options: {
       }
 
       let batch: Map<string, SeriesMetadata> | null = null;
-      let chunkFailed = false;
       try {
         batch = await fetchProviderMetadataBatch(
           providerId,
@@ -560,10 +526,7 @@ export async function refreshMatchedSeries(options: {
       } catch (error) {
         check();
         const msg = error instanceof Error ? error.message : String(error);
-        if (chunk.length > 1 && /\b400\b/.test(msg)) {
-          batch = null;
-        } else {
-          chunkFailed = true;
+        if (chunk.length === 1 || !/\b400\b/.test(msg)) {
           result.failed += chunk.length;
           logChunk(
             chunk.map((match) => ({
@@ -572,9 +535,9 @@ export async function refreshMatchedSeries(options: {
             }))
           );
           chunkDone(chunk.length);
+          continue;
         }
       }
-      if (chunkFailed) continue;
 
       // Entries the batch read did not return are read one by one; MyAnimeList
       // has no batch read, so it reads a few at once.
@@ -607,7 +570,6 @@ export async function refreshMatchedSeries(options: {
       check();
 
       const latestBySeriesId = new Map<number, SeriesMetadata>();
-      const failedInChunk = new Set<number>();
       const chunkLogs: JobLogEntry[] = [];
       for (const match of chunk) {
         const latest =
@@ -618,7 +580,6 @@ export async function refreshMatchedSeries(options: {
           latestBySeriesId.set(match.seriesId, latest);
           continue;
         }
-        failedInChunk.add(match.seriesId);
         result.failed++;
         chunkLogs.push({
           level: "warn",
@@ -631,22 +592,6 @@ export async function refreshMatchedSeries(options: {
       // read stays dismissed.
       const currentMatches = matchedSeries(chunkIds);
       const currentPolicies = getFieldPolicies(chunkIds);
-      // Only MangaDex derives the series cover from a volume list. If the
-      // list was unavailable, recover just the previous covers in SQLite.
-      const missingCovers =
-        providerId === "mangadex"
-          ? [...latestBySeriesId]
-              .filter(([, latest]) => latest.volumeCovers === undefined)
-              .map(([id]) => id)
-          : [];
-      const coversJson = missingCovers.length
-        ? sql<string | null>`case when ${inArray(table.seriesId, missingCovers)}
-            then case when json_valid(${table.latestJson}) then json_object(
-              'providerId', json_extract(${table.latestJson}, '$.providerId'),
-              'coverUrl', json_extract(${table.latestJson}, '$.coverUrl'),
-              'volumeCovers', json_extract(${table.latestJson}, '$.volumeCovers')
-            ) end end`
-        : sql<null>`null`;
       const stored = new Map(
         db
           .select({
@@ -654,7 +599,7 @@ export async function refreshMatchedSeries(options: {
             providerId: table.providerId,
             providerSeriesId: table.providerSeriesId,
             latestHash: table.latestHash,
-            coversJson,
+            latestJson: table.latestJson,
             detectedAt: table.detectedAt,
             dismissedHash: table.dismissedHash,
             notifiedHash: table.notifiedHash,
@@ -672,7 +617,6 @@ export async function refreshMatchedSeries(options: {
       const updatedDiffs = new Map<number, MemoizedDiff>();
       db.transaction((tx) => {
         for (const match of chunk) {
-          if (failedInChunk.has(match.seriesId)) continue;
           const read = latestBySeriesId.get(match.seriesId);
           if (!read) continue;
           const { series } = match;
@@ -681,8 +625,6 @@ export async function refreshMatchedSeries(options: {
             eq(table.seriesId, match.seriesId)
           );
           const current = currentMatches.get(match.seriesId);
-          const lockedFields =
-            currentPolicies.get(match.seriesId)?.lockedFields ?? [];
           const previous = stored.get(match.seriesId);
           const sameEntry =
             previous?.providerId === match.providerId &&
@@ -693,7 +635,7 @@ export async function refreshMatchedSeries(options: {
           const latest =
             matched && providerId === "mangadex"
               ? withKnownCovers(read, () => [
-                  sameEntry ? parseMetadata(previous.coversJson) : null,
+                  sameEntry ? parseMetadata(previous.latestJson) : null,
                   current.applied,
                 ])
               : read;
@@ -703,19 +645,12 @@ export async function refreshMatchedSeries(options: {
               message: `${series.name}: could not read the volume covers of ${providerName(match.providerId)} entry ${match.providerSeriesId}; this check kept the covers seen last`,
             });
           const titleLanguage = rowTitleLanguage(series);
-          const changes = matched
-            ? diffMatchedMetadata(
-                current.applied,
-                latest,
-                lockedFields,
-                proposedTitle(
-                  current.applied,
-                  latest,
-                  series.name,
-                  titleLanguage
-                )
-              )
-            : [];
+          const changes = pendingChanges(
+            { ...match, ...series },
+            current,
+            latest,
+            currentPolicies.get(match.seriesId)?.lockedFields ?? []
+          );
           if (!changes.length) {
             tx.delete(table).where(where).run();
             result.unchanged++;
@@ -748,13 +683,16 @@ export async function refreshMatchedSeries(options: {
               .run();
             // The notification pass needs this same diff. Publish it only
             // after commit so a rollback cannot leave a valid-looking hit.
-            updatedDiffs.set(match.seriesId, {
-              key: diffKey(connectionKey, value),
-              changes,
-              candidateTitle: titleInLanguage(latest, titleLanguage),
-              candidateCoverUrl: latest.coverUrl ?? null,
-              score: current?.score ?? null,
-            });
+            updatedDiffs.set(
+              match.seriesId,
+              memoize(
+                diffKey(connectionKey, value),
+                changes,
+                latest,
+                titleLanguage,
+                current
+              )
+            );
             result.updates++;
             chunkLogs.push({
               level: "info",
@@ -806,13 +744,13 @@ async function notifyNewUpdates(
   if (!fresh.length) return;
   const freshIds = fresh.map((item) => item.seriesId);
   const markNotified = () => {
-    for (let i = 0; i < freshIds.length; i += 500) {
+    for (const batch of batches(freshIds)) {
       db.update(table)
         .set({ notifiedHash: sql`${table.latestHash}` })
         .where(
           and(
             eq(table.connectionKey, connectionKey),
-            inArray(table.seriesId, freshIds.slice(i, i + 500))
+            inArray(table.seriesId, batch)
           )
         )
         .run();

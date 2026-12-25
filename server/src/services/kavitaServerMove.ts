@@ -4,12 +4,12 @@ import { getDb, schema } from "../db/index.js";
 import { isRecord, parseJsonRecord } from "../contracts/guards.js";
 import {
   stashKavitaState,
-  kavitaConnectionKey,
   deleteConnectionState,
   restoreConnectionState,
   saveConnectionState,
   savedConnectionState,
 } from "./kavitaState.js";
+import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
 /** Every table whose rows belong to one Kavita server address. */
 const CONNECTION_TABLES = Object.values(schema)

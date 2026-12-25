@@ -1341,7 +1341,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
   const draft = folders.value;
   const setDraft = folders.setValue;
   const libraryPaths = (libs.data ?? []).flatMap((lib) =>
-    (lib.paths ?? (lib.path ? [lib.path] : [])).map((remote) => ({
+    lib.paths.map((remote) => ({
       id: lib.id,
       name: lib.name,
       remote,

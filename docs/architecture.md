@@ -366,10 +366,10 @@ behaviour is documented in the [README](../README.md) and the
   wired `protectedMerge` instance (`preview`, `registerMergedDownloads`,
   `guardDownloadPublication`, `executeMergeJob`, `recoverSeries` /
   `recoverSeriesWithinLock`, `jobLifecycleHook`), `ProtectedMergeError` for
-  HTTP status mapping, and the types in `merge/types.ts`. Kavita, settings,
-  the download queue, jobs and the library index reach the module through the
-  ports defined there; tests build their own instance with
-  `createProtectedMerge()` and in-memory adapters.
+  HTTP status mapping, and the types in `merge/types.ts`. Kavita, the download
+  queue, cover repair and the library index reach the module through the ports
+  defined there; tests build their own instance with `createProtectedMerge()`
+  and in-memory adapters.
 - Inside the module, `authority.ts` resolves indexed source/target **Field
   Policies** and XML title effects for library, path-only and gallery merges
   before publication. `stateStore.ts` keeps server-derived identity, policy

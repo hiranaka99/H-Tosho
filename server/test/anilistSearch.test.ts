@@ -27,7 +27,6 @@ function provider() {
 }
 const options = {
   providerOrder: ["anilist"],
-  enabledProviders: ["anilist"],
   credentials: {},
   searchAll: true,
 };

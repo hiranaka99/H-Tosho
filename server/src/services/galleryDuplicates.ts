@@ -68,7 +68,7 @@ import {
   type DownloadedArchives,
 } from "./statedEditions.js";
 import { createBackoff } from "../lib/backoff.js";
-import { deleteOldest } from "../lib/collections.js";
+import { batches, deleteOldest } from "../lib/collections.js";
 import { similarity } from "../match/normalize.js";
 import {
   errnoCode,
@@ -992,14 +992,12 @@ function saveLibraryScan(
         .values({ path: file, stamp })
         .onConflictDoUpdate({ target: table.path, set: { stamp } })
         .run();
-    for (let i = 0; i < removed.length; i += 500)
-      db.delete(table)
-        .where(inArray(table.path, removed.slice(i, i + 500)))
-        .run();
+    for (const batch of batches(removed))
+      db.delete(table).where(inArray(table.path, batch)).run();
     for (const [key, { json }] of updated) writeStoredValue(key, json);
-    for (let i = 0; i < stale.length; i += 500)
+    for (const batch of batches(stale))
       db.delete(schema.keyValueStore)
-        .where(inArray(schema.keyValueStore.key, stale.slice(i, i + 500)))
+        .where(inArray(schema.keyValueStore.key, batch))
         .run();
   });
   for (const key of [...stale, ...updated.keys()]) {
@@ -1140,9 +1138,7 @@ export function rememberDuplicateLibraryRoots(
 ): void {
   const valueJson = JSON.stringify({
     baseUrl: getKavitaConnection().baseUrl,
-    paths: libraries.flatMap(
-      (library) => library.paths ?? (library.path ? [library.path] : [])
-    ),
+    paths: libraries.flatMap((library) => library.paths),
   });
   if (readStoredValue("library-duplicate-roots") === valueJson) return;
   writeStoredValue("library-duplicate-roots", valueJson);

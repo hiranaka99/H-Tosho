@@ -13,6 +13,8 @@ import type {
 } from "../contracts/metadataRestore.js";
 import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
+import { batches } from "../lib/collections.js";
+import { errMsg } from "../lib/errors.js";
 import { mapLimit } from "../lib/http.js";
 import { pathContains, safeRealpathAsync } from "../lib/paths.js";
 import {
@@ -25,7 +27,7 @@ import {
   type ArchiveSnapshot,
 } from "../lib/cbz.js";
 import {
-  comicInfoFieldValue,
+  comicInfoFieldValues,
   comicInfoSeries,
   restoreComicInfoFields,
   restoreComicInfoSeries,
@@ -200,7 +202,7 @@ export async function resolveRestoreArchiveTargets(
     !chapters.length
   )
     throw new Error("Complete indexed archive membership is unavailable");
-  const roots = (library.paths ?? (library.path ? [library.path] : []))
+  const roots = library.paths
     .map(paths.toHost)
     .filter((root) => path.isAbsolute(root));
   const directory = path.resolve(paths.toHost(snapshot.series.folderPath));
@@ -279,11 +281,8 @@ export async function resolveRestoreArchiveTargets(
     .map((item) => item.file);
 }
 
-const STEP_QUERY_CHUNK = 500;
-const cell = (xml: string | null, field: string): RecordedValue => {
-  const value = comicInfoFieldValue(xml, field);
-  return { present: value !== null, ...(value !== null ? { value } : {}) };
-};
+const cell = (value: string | null): RecordedValue =>
+  value === null ? { present: false } : { present: true, value };
 export async function prepareArchiveRestores(
   client: KavitaClient,
   current: MetadataSnapshot,
@@ -296,34 +295,29 @@ export async function prepareArchiveRestores(
   if (!selections.length && title === undefined)
     return { approved: [], previews: [] };
   const targets = await resolveRestoreArchiveTargets(client, current);
-  // Precomputed identities: first indexed file wins, as a linear search would.
-  const targetKeys = await mapLimit(targets, 16, archiveResourceAsync);
-  const targetByKey = new Map<string, string>();
-  targets.forEach((file, index) => {
-    if (!targetByKey.has(targetKeys[index]))
-      targetByKey.set(targetKeys[index], file);
-  });
+  const targetByKey = new Map(
+    await mapLimit(
+      targets,
+      16,
+      async (file) => [await archiveResourceAsync(file), file] as const
+    )
+  );
   const steps = new Map<
     number,
     typeof schema.metadataOperationSteps.$inferSelect
   >();
-  const ids = [...new Set(selections.map((selection) => selection.id))];
-  for (let index = 0; index < ids.length; index += STEP_QUERY_CHUNK) {
+  for (const ids of batches(selections.map((selection) => selection.id)))
     for (const step of getDb()
       .select()
       .from(schema.metadataOperationSteps)
       .where(
         and(
           eq(schema.metadataOperationSteps.operationId, operationId),
-          inArray(
-            schema.metadataOperationSteps.id,
-            ids.slice(index, index + STEP_QUERY_CHUNK)
-          )
+          inArray(schema.metadataOperationSteps.id, ids)
         )
       )
       .all())
       steps.set(step.id, step);
-  }
   const byTarget = new Map<string, ApprovedArchiveRestore>();
   const previews: ArchiveRestorePreview[] = [];
   let beforeBytes = 0,
@@ -338,40 +332,36 @@ export async function prepareArchiveRestores(
     beforeBytes = nextBefore;
     desiredBytes = nextDesired;
   };
-  interface SelectionPrep {
-    saved?: ReturnType<typeof parseSavedArchive>;
-    target?: string;
-    expected?: ArchiveSnapshot;
-    error?: unknown;
-  }
-  const selectionPrep = new Map<number, SelectionPrep>();
-  const snapTargets: { index: number; target: string; prep: SelectionPrep }[] =
-    [];
-  for (const [index, selection] of selections.entries()) {
-    const step = steps.get(selection.id);
-    if (!step) continue;
-    if (side === "after" && step.status !== "observed") continue;
+  /** The saved snapshot of a selection and the archive it still belongs to, as it is now. */
+  const prepareSelection = async ({ id }: ArchiveRestoreSelection) => {
+    const step = steps.get(id);
+    if (!step)
+      throw new Error("Archive does not belong to this history operation");
+    if (side === "after" && step.status !== "observed")
+      throw new Error("Archive After snapshot was not verified");
     const json = side === "before" ? step.beforeJson : step.afterJson;
-    if (!json) continue;
-    try {
-      const saved = parseSavedArchive(json);
-      if (!saved.contentHash) continue;
-      const target = targetByKey.get(await archiveResourceAsync(step.target));
-      if (!target) continue;
-      const prep: SelectionPrep = { saved, target };
-      selectionPrep.set(index, prep);
-      snapTargets.push({ index, target, prep });
-    } catch {
-      /* Handled identically inside the sequential validation loop below. */
-    }
-  }
-  await mapLimit(snapTargets, 4, async ({ target, prep }) => {
-    try {
-      prep.expected = await captureArchiveSnapshot(target);
-    } catch (error) {
-      prep.error = error;
-    }
-  });
+    if (!json) throw new Error("Archive snapshot was not captured");
+    const saved = parseSavedArchive(json);
+    if (!saved.contentHash)
+      throw new Error(
+        "This older snapshot has no archive content identity; archive restoration is unavailable"
+      );
+    const key = await archiveResourceAsync(step.target);
+    const target = targetByKey.get(key);
+    if (!target)
+      throw new Error(
+        "Saved archive is no longer indexed at its original location; file moves cannot be reversed"
+      );
+    const expected = await captureArchiveSnapshot(target);
+    if (expected.contentHash !== saved.contentHash)
+      throw new Error(
+        "Archive page/content identity differs from the saved snapshot"
+      );
+    return { step, saved, key, target, expected };
+  };
+  const prepared = await mapLimit(selections, 4, (selection) =>
+    prepareSelection(selection).catch((error: unknown) => errMsg(error))
+  );
   for (const [index, selection] of selections.entries()) {
     const step = steps.get(selection.id);
     const preview: ArchiveRestorePreview = {
@@ -384,39 +374,13 @@ export async function prepareArchiveRestores(
       changes: [],
     };
     previews.push(preview);
+    const ready = prepared[index];
+    if (typeof ready === "string") {
+      preview.reason = ready;
+      continue;
+    }
+    const { saved, key, target, expected } = ready;
     try {
-      if (!step)
-        throw new Error("Archive does not belong to this history operation");
-      if (side === "after" && step.status !== "observed")
-        throw new Error("Archive After snapshot was not verified");
-      const json = side === "before" ? step.beforeJson : step.afterJson;
-      if (!json) throw new Error("Archive snapshot was not captured");
-      const prep = selectionPrep.get(index);
-      const saved = prep?.saved ?? parseSavedArchive(json);
-      if (!saved.contentHash)
-        throw new Error(
-          "This older snapshot has no archive content identity; archive restoration is unavailable"
-        );
-      const target =
-        prep?.target ??
-        targetByKey.get(await archiveResourceAsync(step.target));
-      if (!target)
-        throw new Error(
-          "Saved archive is no longer indexed at its original location; file moves cannot be reversed"
-        );
-      if (prep?.error)
-        throw prep.error instanceof Error
-          ? prep.error
-          : new Error(
-              typeof prep.error === "string"
-                ? prep.error
-                : (JSON.stringify(prep.error) ?? "Archive preparation failed")
-            );
-      const expected = prep?.expected ?? (await captureArchiveSnapshot(target));
-      if (expected.contentHash !== saved.contentHash)
-        throw new Error(
-          "Archive page/content identity differs from the saved snapshot"
-        );
       validateRestoreXml(saved.xml);
       validateRestoreXml(expected.xml);
       const currentSeries = comicInfoSeries(expected.xml);
@@ -435,7 +399,7 @@ export async function prepareArchiveRestores(
         fields.push("Series");
       }
       const approved: ApprovedArchiveRestore = {
-        sourceId: step.id,
+        sourceId: selection.id,
         target,
         expected,
         desiredXml,
@@ -463,8 +427,11 @@ export async function prepareArchiveRestores(
           "Selected XML conflicts with the paired title; restore Series separately through Title"
         );
       preview.laterEdit =
-        !!step.afterJson &&
-        expected.xml !== parseSavedArchive(step.afterJson).xml;
+        !!ready.step.afterJson &&
+        expected.xml !== parseSavedArchive(ready.step.afterJson).xml;
+      const [now, restored] = [expected.xml, desiredXml].map((xml) =>
+        comicInfoFieldValues(xml, fields)
+      );
       preview.changes =
         selection.mode === "document"
           ? [
@@ -477,29 +444,29 @@ export async function prepareArchiveRestores(
                 restoreTo: { present: desiredXml !== null, value: desiredXml },
               },
             ]
-          : fields.map((field) => ({
+          : fields.map((field, at) => ({
               field,
-              current: cell(expected.xml, field),
-              restoreTo: cell(desiredXml, field),
+              current: cell(now[at]),
+              restoreTo: cell(restored[at]),
             }));
       account(expected.xml, desiredXml);
-      byTarget.set(await archiveResourceAsync(target), approved);
+      byTarget.set(key, approved);
       preview.available = true;
     } catch (error) {
-      preview.available = false;
-      preview.reason = error instanceof Error ? error.message : String(error);
+      preview.reason = errMsg(error);
     }
   }
   if (title !== undefined) {
-    const missing = targets
-      .map((target, index) => ({ target, key: targetKeys[index] }))
-      .filter((item) => !byTarget.has(item.key));
-    const missingSnapshots = await mapLimit(missing, 4, async (item) => ({
-      ...item,
-      expected: await captureArchiveSnapshot(item.target),
-    }));
-    for (const { target, key, expected } of missingSnapshots) {
-      if (byTarget.has(key)) continue;
+    const missing = await mapLimit(
+      [...targetByKey].filter(([key]) => !byTarget.has(key)),
+      4,
+      async ([key, target]) => ({
+        key,
+        target,
+        expected: await captureArchiveSnapshot(target),
+      })
+    );
+    for (const { target, key, expected } of missing) {
       const desiredXml = restoreComicInfoSeries(expected.xml, title);
       account(expected.xml, desiredXml);
       byTarget.set(key, {
@@ -520,8 +487,8 @@ export async function prepareArchiveRestores(
         changes: [
           {
             field: "Series",
-            current: cell(expected.xml, "Series"),
-            restoreTo: { present: true, value: title },
+            current: cell(comicInfoSeries(expected.xml)),
+            restoreTo: cell(title),
           },
         ],
       });

@@ -8,8 +8,7 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { DownloadQueue } = await import("../src/downloader/engine.js");
 const { DEFAULT_DOWNLOADER, setKavitaConnection } =
   await import("../src/services/settings.js");
-const { currentMatchConnection } =
-  await import("../src/services/matchSuggestions.js");
+const { currentConnectionKey } = await import("../src/services/settings.js");
 const { downloadLibraryStates } =
   await import("../src/services/downloadLibraryState.js");
 initDb();
@@ -133,7 +132,7 @@ test("library state follows the newest import task for each completed download",
         status,
         payloadJson: JSON.stringify({
           path: path.join(out, file),
-          connectionKey: currentMatchConnection(),
+          connectionKey: currentConnectionKey(),
         }),
         stateJson: JSON.stringify(context ? { context } : {}),
         errorMessage: errorMessage ?? null,
@@ -155,7 +154,7 @@ test("library state follows the newest import task for each completed download",
   );
   db.insert(schema.matchSuggestions)
     .values({
-      connectionKey: currentMatchConnection(),
+      connectionKey: currentConnectionKey(),
       seriesId: 41,
       name: "Series A",
       libraryId: 1,

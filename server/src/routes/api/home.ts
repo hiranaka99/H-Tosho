@@ -8,7 +8,6 @@ import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { jobQueue } from "../../jobs/queue.js";
 import {
-  currentMatchConnection,
   listMatchSuggestions,
   rejectMatchCandidate,
   restoreMatchCandidate,
@@ -17,7 +16,8 @@ import {
   dismissMatchUpdate,
   listMatchUpdates,
 } from "../../services/matchRefresh.js";
-import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
+import { connectedClient } from "../../services/kavitaClient.js";
+import { intParam, kavitaCoverUrl } from "./helpers.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { hasFields, textList } from "../../contracts/guards.js";
 import { parseHistoryDetails } from "../../services/unmatch.js";
@@ -27,6 +27,7 @@ import {
   doujinFeaturesOn,
   getKavitaConnection,
   getTitleLanguage,
+  currentConnectionKey,
 } from "../../services/settings.js";
 import { revalidated, revisionTag } from "./revalidation.js";
 
@@ -71,7 +72,7 @@ async function readCandidate(
 function connectionState(): { connection: string; configured: boolean } {
   const { baseUrl, apiKey } = getKavitaConnection();
   return {
-    connection: currentMatchConnection(),
+    connection: currentConnectionKey(),
     configured: !!baseUrl && !!apiKey,
   };
 }

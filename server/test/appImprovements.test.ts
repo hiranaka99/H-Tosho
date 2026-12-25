@@ -68,6 +68,7 @@ function mockLibraries() {
       {
         id: 7,
         name: "External downloads",
+        paths: [],
         mediaFormat: "manga",
       },
     ];
@@ -487,8 +488,8 @@ test("the library picker lists libraries without downloading their series", asyn
   });
   let seriesCalls = 0;
   KavitaClient.prototype.getLibraries = async () => [
-    { id: 7, name: "Manga", mediaFormat: "manga" },
-    { id: 8, name: "Doujinshi", mediaFormat: "manga" },
+    { id: 7, name: "Manga", paths: [], mediaFormat: "manga" },
+    { id: 8, name: "Doujinshi", paths: [], mediaFormat: "manga" },
   ];
   KavitaClient.prototype.getSeries = async () => {
     seriesCalls++;

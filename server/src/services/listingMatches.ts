@@ -1,8 +1,6 @@
 import { inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { seriesRevision } from "../db/revisions.js";
-import { onSettingChange } from "./settings.js";
-import { boundedSet } from "../lib/collections.js";
+import { batches } from "../lib/collections.js";
 
 export const matchColumns = {
   kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
@@ -19,9 +17,6 @@ interface MatchMeta {
   artists: string[];
   tags: string[];
 }
-const MATCH_META_CACHE_MAX = 50_000;
-const matchMetaCache = new Map<number, { stamp: number; meta: MatchMeta }>();
-onSettingChange("kavita-connection", () => matchMetaCache.clear());
 
 const stringList = (values: unknown): string[] =>
   Array.isArray(values)
@@ -44,49 +39,19 @@ function parseMatchMeta(metadataJson: string | null): MatchMeta {
   return { artists: [], tags: [] };
 }
 
-/** Shelves and Review Queue share parsed metadata. A row revision also
- * catches writes in the same millisecond and reused ids after deletion. */
+/** The artists and tags of the matched series, by series id. */
 export function listingMatchMetadata(
   seriesIds: number[]
 ): Map<number, MatchMeta> {
-  const db = getDb();
-  const result = new Map<number, MatchMeta>();
-  const misses: { seriesId: number; stamp: number }[] = [];
-  for (const seriesId of seriesIds) {
-    const stamp = seriesRevision(seriesId);
-    const cached = matchMetaCache.get(seriesId);
-    if (cached?.stamp === stamp) {
-      boundedSet(matchMetaCache, MATCH_META_CACHE_MAX, seriesId, cached);
-      result.set(seriesId, cached.meta);
-    } else misses.push({ seriesId, stamp });
-  }
-  // Only changed or unseen rows load their metadata blob (same synchronous read, so no write can interleave).
-  for (let i = 0; i < misses.length; i += 400) {
-    const batch = misses.slice(i, i + 400);
-    const blobs = new Map(
-      db
-        .select({
-          kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
-          metadataJson: schema.seriesMatches.metadataJson,
-        })
+  const { kavitaSeriesId, metadataJson } = schema.seriesMatches;
+  return new Map(
+    batches(seriesIds).flatMap((batch) =>
+      getDb()
+        .select({ kavitaSeriesId, metadataJson })
         .from(schema.seriesMatches)
-        .where(
-          inArray(
-            schema.seriesMatches.kavitaSeriesId,
-            batch.map((miss) => miss.seriesId)
-          )
-        )
+        .where(inArray(kavitaSeriesId, batch))
         .all()
-        .map((row) => [row.kavitaSeriesId, row.metadataJson])
-    );
-    for (const { seriesId, stamp } of batch) {
-      const meta = parseMatchMeta(blobs.get(seriesId) ?? null);
-      boundedSet(matchMetaCache, MATCH_META_CACHE_MAX, seriesId, {
-        stamp,
-        meta,
-      });
-      result.set(seriesId, meta);
-    }
-  }
-  return result;
+        .map((row) => [row.kavitaSeriesId, parseMatchMeta(row.metadataJson)])
+    )
+  );
 }

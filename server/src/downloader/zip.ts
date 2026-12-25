@@ -95,7 +95,7 @@ function encodeEntry(
   return encodeEntryWithPayload(name, data, payload, method, offset, now);
 }
 
-async function encodeEntryAsync(
+export async function encodeEntryAsync(
   name: string,
   data: Buffer,
   offset: number,

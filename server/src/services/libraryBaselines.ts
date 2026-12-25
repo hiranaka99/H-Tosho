@@ -2,13 +2,14 @@ import type { KavitaClient } from "../kavita/client.js";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { SCANNED_BEFORE_BASELINES } from "../db/upgradeBaselines.js";
-import { currentMatchConnection } from "./matchSuggestions.js";
+import { currentConnectionKey } from "./settings.js";
+import { batches } from "../lib/collections.js";
 
 const { libraryBaselines, libraryBaselineSeries } = schema;
 
 /** The series in a library's baseline, or null when no scan has seen the library yet. */
 export function libraryBaseline(libraryId: number): Set<number> | null {
-  const connectionKey = currentMatchConnection();
+  const connectionKey = currentConnectionKey();
   const recorded = getDb()
     .select({ libraryId: libraryBaselines.libraryId })
     .from(libraryBaselines)
@@ -46,7 +47,7 @@ export function scannedBeforeBaselines(seriesIds: Iterable<number>): boolean {
     .from(libraryBaselines)
     .where(
       and(
-        eq(libraryBaselines.connectionKey, currentMatchConnection()),
+        eq(libraryBaselines.connectionKey, currentConnectionKey()),
         eq(libraryBaselines.libraryId, SCANNED_BEFORE_BASELINES)
       )
     )
@@ -71,7 +72,7 @@ export function recordLibraryBaseline(
   libraryId: number,
   seriesIds: Iterable<number>
 ): void {
-  const connectionKey = currentMatchConnection();
+  const connectionKey = currentConnectionKey();
   const recordedAt = new Date().toISOString();
   const rows = [...new Set(seriesIds)].map((seriesId) => ({
     connectionKey,
@@ -94,10 +95,8 @@ export function recordLibraryBaseline(
         )
       )
       .run();
-    for (let i = 0; i < rows.length; i += 500)
-      tx.insert(libraryBaselineSeries)
-        .values(rows.slice(i, i + 500))
-        .run();
+    for (const batch of batches(rows))
+      tx.insert(libraryBaselineSeries).values(batch).run();
   });
 }
 
@@ -108,22 +107,12 @@ export async function prepareBaselineAddition(
   libraryId: number,
   seriesId: number
 ) {
-  const connectionKey = currentMatchConnection();
-  const recorded = getDb()
-    .select({ id: libraryBaselines.libraryId })
-    .from(libraryBaselines)
-    .where(
-      and(
-        eq(libraryBaselines.connectionKey, connectionKey),
-        eq(libraryBaselines.libraryId, libraryId)
-      )
-    )
-    .get();
-  const initial = recorded
+  const connectionKey = currentConnectionKey();
+  const initial = libraryBaseline(libraryId)
     ? null
     : (await client.getSeries(libraryId)).map((s) => s.id);
   return () => {
-    if (currentMatchConnection() !== connectionKey)
+    if (currentConnectionKey() !== connectionKey)
       throw new Error("Kavita connection changed during undo");
     if (initial)
       recordLibraryBaseline(

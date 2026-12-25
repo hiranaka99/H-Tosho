@@ -3,7 +3,6 @@ import { getDb, schema } from "../db/index.js";
 import { downloadQueue } from "../downloader/engine.js";
 import { registerDownloadPublicationGuard } from "../downloader/publishGuard.js";
 import { registerJobLifecycleHook } from "../jobs/lifecycle.js";
-import { jobQueue } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import {
   coverRepairFailed,
@@ -15,9 +14,8 @@ import {
   invalidateDuplicateArchive,
   prepareDuplicateCheck,
 } from "../services/galleryDuplicates.js";
-import { kavitaConnectionKey } from "../services/kavitaState.js";
 import {
-  getDownloaderSettings,
+  currentConnectionKey,
   getKavitaConnection,
 } from "../services/settings.js";
 import {
@@ -27,9 +25,8 @@ import {
   type KavitaMergeSession,
   type MergeLibraryIndexPort,
   type MergeDownloadPort,
-  type MergeJobPort,
-  type MergeSettingsPort,
 } from "./protectedMerge.js";
+import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
 export { createProtectedMerge, ProtectedMergeError } from "./protectedMerge.js";
 export type * from "./types.js";
@@ -37,28 +34,13 @@ export type * from "./types.js";
 /** Production HTTP adapter over live Kavita connection settings. */
 function createHttpKavitaMergeAdapter(): KavitaMergePort {
   return {
-    connectionKey: () => kavitaConnectionKey(getKavitaConnection().baseUrl),
+    connectionKey: currentConnectionKey,
     current: (): KavitaMergeSession | null => {
       const conn = getKavitaConnection();
       if (!conn.baseUrl || !conn.apiKey) return null;
-      const client = new KavitaClient(conn.baseUrl, conn.apiKey);
-      const connectionKey = kavitaConnectionKey(conn.baseUrl);
-      return {
-        connectionKey,
-        getLibraries: () => client.getLibraries(),
-        getSeries: (libraryId) => client.getSeries(libraryId),
-        getSeriesById: (seriesId) => client.getSeriesById(seriesId),
-        getChaptersBySeries: (seriesId) => client.getChaptersBySeries(seriesId),
-        scanLibrary: (libraryId) => client.scanLibrary(libraryId),
-        scanSeries: (libraryId, seriesId) =>
-          client.scanSeries(libraryId, seriesId),
-        deleteSeries: (seriesId) => client.deleteSeries(seriesId),
-        updateSeriesMetadata: (seriesId, patch) =>
-          client.updateSeriesMetadata(seriesId, patch),
-        isTaskRunning: () => client.isTaskRunning(),
-        getSeriesDto: (seriesId) => client.getSeriesDto(seriesId),
-        getSeriesMetadata: (seriesId) => client.getSeriesMetadata(seriesId),
-      };
+      return Object.assign(new KavitaClient(conn.baseUrl, conn.apiKey), {
+        connectionKey: kavitaConnectionKey(conn.baseUrl),
+      });
     },
   };
 }
@@ -77,13 +59,37 @@ const productionCovers: MergeCoverPort = {
   },
 };
 
-const productionSettings: MergeSettingsPort = {
-  getDownloaderPaths: () => {
-    const dl = getDownloaderSettings();
-    return {
-      downloadDirectory: dl.downloadDirectory,
-      libraryPathMappings: dl.libraryPathMappings ?? [],
-    };
+/** The download rows a merge claims and moves; tests run these too. */
+export const mergeDownloadLinks: Pick<
+  MergeDownloadPort,
+  "attachToMergeJob" | "reassignMergeJob" | "markOutputPublished"
+> = {
+  attachToMergeJob: (downloadIds, mergeJobId) => {
+    if (!downloadIds.length) return;
+    getDb()
+      .update(schema.downloadQueue)
+      .set({ mergeJobId })
+      .where(inArray(schema.downloadQueue.id, [...downloadIds]))
+      .run();
+  },
+  reassignMergeJob: (downloadId, fromMergeJobId, toMergeJobId) => {
+    getDb()
+      .update(schema.downloadQueue)
+      .set({ mergeJobId: toMergeJobId })
+      .where(
+        and(
+          eq(schema.downloadQueue.id, downloadId),
+          eq(schema.downloadQueue.mergeJobId, fromMergeJobId)
+        )
+      )
+      .run();
+  },
+  markOutputPublished: (oldPath, newPath) => {
+    getDb()
+      .update(schema.downloadQueue)
+      .set({ outputPath: newPath, mergeJobId: null })
+      .where(eq(schema.downloadQueue.outputPath, oldPath))
+      .run();
   },
 };
 
@@ -119,48 +125,9 @@ const productionDownloads: MergeDownloadPort = {
       downloadQueue.cancel(task.id);
     }
   },
-  attachToMergeJob: (downloadIds, mergeJobId) => {
-    if (!downloadIds.length) return;
-    getDb()
-      .update(schema.downloadQueue)
-      .set({ mergeJobId })
-      .where(inArray(schema.downloadQueue.id, [...downloadIds]))
-      .run();
-  },
-  reassignMergeJob: (downloadId, fromMergeJobId, toMergeJobId) => {
-    getDb()
-      .update(schema.downloadQueue)
-      .set({ mergeJobId: toMergeJobId })
-      .where(
-        and(
-          eq(schema.downloadQueue.id, downloadId),
-          eq(schema.downloadQueue.mergeJobId, fromMergeJobId)
-        )
-      )
-      .run();
-  },
-  markOutputPublished: (oldPath, newPath) => {
-    getDb()
-      .update(schema.downloadQueue)
-      .set({ outputPath: newPath, mergeJobId: null })
-      .where(eq(schema.downloadQueue.outputPath, oldPath))
-      .run();
-  },
+  ...mergeDownloadLinks,
   subscribe: (listener) => downloadQueue.subscribe((task) => listener(task)),
   subscribeRemovals: (listener) => downloadQueue.subscribeRemovals(listener),
-};
-
-const productionJobs: MergeJobPort = {
-  get: (id) => jobQueue.get(id),
-  enqueueMergeJob: (command, initialState) =>
-    jobQueue.enqueue("merge-series", command, initialState),
-  setProgress: (jobId, current, total) =>
-    jobQueue.setProgress(jobId, current, total),
-  isCancelRequested: (jobId) => jobQueue.isCancelRequested(jobId),
-  updateContext: (jobId, context) => {
-    jobQueue.updateContext(jobId, context);
-  },
-  log: (jobId, level, message) => jobQueue.log(jobId, level, message),
 };
 
 const productionLibraryIndex: MergeLibraryIndexPort = {
@@ -180,9 +147,7 @@ const productionLibraryIndex: MergeLibraryIndexPort = {
 /** Default wired Protected Merge module for server runtime callers. */
 export const protectedMerge = createProtectedMerge({
   kavita: createHttpKavitaMergeAdapter(),
-  settings: productionSettings,
   downloads: productionDownloads,
-  jobs: productionJobs,
   covers: productionCovers,
   libraryIndex: productionLibraryIndex,
 });

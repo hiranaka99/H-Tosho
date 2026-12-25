@@ -26,7 +26,6 @@ import {
   getEhentaiAccountSite,
   isAccountConfigured,
 } from "./ehentaiAccount.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
 import {
   getDownloaderSettings,
   getKavitaConnection,
@@ -37,6 +36,7 @@ import {
   getSendUsageData,
   usageNoticeState,
 } from "./settings.js";
+import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
 /**
  * Where reports go: H-Tosho's entry in the shared usage Worker. Released

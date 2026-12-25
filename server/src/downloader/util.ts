@@ -60,21 +60,14 @@ export function fitFilename(stem: string, ending: string): string {
 }
 
 /** Path separators and illegal characters removed, with no length limit. */
-function stripIllegalFilenameChars(
-  name: string | null | undefined,
-  fallback: string
-): string {
-  let out = (name ?? "")
+function stripIllegalFilenameChars(name: string, fallback: string): string {
+  const out = name
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[.\s]+|[.\s]+$/g, "")
     .trim();
-  if (!out) out = fallback;
-  // Avoid filesystem path traversal via ".." or leading dots.
-  out = out.replace(/\.\.+/g, ".");
-  if (out.startsWith(".")) out = out.replace(/^\.+/, "");
-  if (!out) out = fallback;
-  return out;
+  // Avoid filesystem path traversal via "..".
+  return (out || fallback).replace(/\.\.+/g, ".");
 }
 
 /**
@@ -325,8 +318,6 @@ export function toIsoDate(raw: unknown): string | undefined {
     // Treat small numbers as unix seconds, large ones as milliseconds.
     const ms = raw < 1e12 ? raw * 1000 : raw;
     d = new Date(ms);
-  } else if (raw instanceof Date) {
-    d = raw;
   } else if (typeof raw === "string") {
     let norm = raw.trim().replace(" ", "T");
     // Only expand an offset on a time; a date-only YYYY-MM-DD ends in -DD.

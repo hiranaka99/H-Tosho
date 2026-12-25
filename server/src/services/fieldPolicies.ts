@@ -2,11 +2,10 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { PROTECTABLE_FIELDS, type FieldPolicy } from "../contracts/metadata.js";
 import { libraryMutations } from "../lib/mutations.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
-import { getKavitaConnection } from "./settings.js";
+import { currentConnectionKey } from "./settings.js";
+import { batches } from "../lib/collections.js";
 
 export class FieldPolicyConflict extends Error {}
-const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
 const isProtectable = (
   field: unknown
@@ -33,19 +32,10 @@ function parseFieldPolicyRow(
   };
 }
 
+const NO_POLICY: FieldPolicy = { lockedFields: [], revision: 0 };
+
 export function getFieldPolicy(seriesId: number): FieldPolicy {
-  const row = getDb()
-    .select()
-    .from(schema.seriesFieldPolicies)
-    .where(
-      and(
-        eq(schema.seriesFieldPolicies.connectionKey, connection()),
-        eq(schema.seriesFieldPolicies.seriesId, seriesId)
-      )
-    )
-    .get();
-  if (!row) return { lockedFields: [], revision: 0 };
-  return parseFieldPolicyRow(row);
+  return getFieldPolicies([seriesId]).get(seriesId) ?? NO_POLICY;
 }
 
 /** Batch-load field protection policies for many series without N+1 SQLite queries. */
@@ -53,27 +43,49 @@ export function getFieldPolicies(
   seriesIds: number[]
 ): Map<number, FieldPolicy> {
   const out = new Map<number, FieldPolicy>();
-  if (!seriesIds.length) return out;
   const unique = [...new Set(seriesIds)];
   const db = getDb(),
-    key = connection();
-  for (let i = 0; i < unique.length; i += 500) {
+    key = currentConnectionKey();
+  for (const batch of batches(unique)) {
     const rows = db
       .select()
       .from(schema.seriesFieldPolicies)
       .where(
         and(
           eq(schema.seriesFieldPolicies.connectionKey, key),
-          inArray(schema.seriesFieldPolicies.seriesId, unique.slice(i, i + 500))
+          inArray(schema.seriesFieldPolicies.seriesId, batch)
         )
       )
       .all();
     for (const row of rows) out.set(row.seriesId, parseFieldPolicyRow(row));
   }
   for (const seriesId of unique)
-    if (!out.has(seriesId))
-      out.set(seriesId, { lockedFields: [], revision: 0 });
+    if (!out.has(seriesId)) out.set(seriesId, NO_POLICY);
   return out;
+}
+
+function writePolicy(
+  connectionKey: string,
+  seriesId: number,
+  { lockedFields, revision }: FieldPolicy
+): FieldPolicy {
+  const table = schema.seriesFieldPolicies;
+  const values = {
+    connectionKey,
+    seriesId,
+    lockedFieldsJson: JSON.stringify(lockedFields),
+    revision,
+    updatedAt: new Date().toISOString(),
+  };
+  getDb()
+    .insert(table)
+    .values(values)
+    .onConflictDoUpdate({
+      target: [table.connectionKey, table.seriesId],
+      set: values,
+    })
+    .run();
+  return { lockedFields, revision };
 }
 
 export function saveFieldPolicy(
@@ -88,10 +100,10 @@ export function saveFieldPolicy(
     Number(expectedRevision) < 0
   )
     throw new Error("Invalid field policy");
-  const key = connection();
+  const key = currentConnectionKey();
   if (!key) throw new Error("Kavita not configured");
   return libraryMutations.run([`series:${seriesId}`], async () => {
-    if (connection() !== key)
+    if (currentConnectionKey() !== key)
       throw new FieldPolicyConflict(
         "Kavita connection changed; reload protection settings"
       );
@@ -103,26 +115,10 @@ export function saveFieldPolicy(
     const lockedFields = PROTECTABLE_FIELDS.filter((field) =>
       (fields as unknown[]).includes(field)
     );
-    const revision = current.revision + 1;
-    const values = {
-      connectionKey: key,
-      seriesId,
-      lockedFieldsJson: JSON.stringify(lockedFields),
-      revision,
-      updatedAt: new Date().toISOString(),
-    };
-    getDb()
-      .insert(schema.seriesFieldPolicies)
-      .values(values)
-      .onConflictDoUpdate({
-        target: [
-          schema.seriesFieldPolicies.connectionKey,
-          schema.seriesFieldPolicies.seriesId,
-        ],
-        set: values,
-      })
-      .run();
-    return { lockedFields, revision };
+    return writePolicy(key, seriesId, {
+      lockedFields,
+      revision: current.revision + 1,
+    });
   });
 }
 
@@ -133,7 +129,7 @@ export function inheritFieldPoliciesOwned(
   expectedConnectionKey: string,
   evidence?: { seriesId: number; lockedFields: FieldPolicy["lockedFields"] }[]
 ): FieldPolicy {
-  if (connection() !== expectedConnectionKey)
+  if (currentConnectionKey() !== expectedConnectionKey)
     throw new FieldPolicyConflict(
       "Kavita connection changed before protection could be transferred"
     );
@@ -144,10 +140,7 @@ export function inheritFieldPoliciesOwned(
       : undefined;
     const sourceFields = evidence
       ? evidence.flatMap((policy) => {
-          const latest = sourcePolicies?.get(policy.seriesId) ?? {
-            lockedFields: [],
-            revision: 0,
-          };
+          const latest = sourcePolicies?.get(policy.seriesId) ?? NO_POLICY;
           return latest.revision === 0
             ? policy.lockedFields
             : latest.lockedFields;
@@ -158,25 +151,9 @@ export function inheritFieldPoliciesOwned(
         current.lockedFields.includes(field) || sourceFields.includes(field)
     );
     if (lockedFields.length === current.lockedFields.length) return current;
-    const revision = current.revision + 1;
-    const values = {
-      connectionKey: expectedConnectionKey,
-      seriesId,
-      lockedFieldsJson: JSON.stringify(lockedFields),
-      revision,
-      updatedAt: new Date().toISOString(),
-    };
-    getDb()
-      .insert(schema.seriesFieldPolicies)
-      .values(values)
-      .onConflictDoUpdate({
-        target: [
-          schema.seriesFieldPolicies.connectionKey,
-          schema.seriesFieldPolicies.seriesId,
-        ],
-        set: values,
-      })
-      .run();
-    return { lockedFields, revision };
+    return writePolicy(expectedConnectionKey, seriesId, {
+      lockedFields,
+      revision: current.revision + 1,
+    });
   });
 }

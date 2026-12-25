@@ -85,7 +85,6 @@ test("commits actual before values before mutation and retains null, absent, emp
     nativeLocked: true,
   });
   assert.deepEqual(entry.changedFields, ["summary"]);
-  assert.match(detail.availability.restore, /preview and approval required/);
   assert.equal(detail.restoredFromOperationId, null);
   assert.equal(
     detail.restoreAvailability.before.find(

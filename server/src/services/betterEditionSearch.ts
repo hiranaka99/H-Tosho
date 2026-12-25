@@ -69,7 +69,6 @@ import type {
   DoujinSearchResult,
 } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
-import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
@@ -112,10 +111,10 @@ import {
   type ImageRequests,
   type ImageVerdict,
 } from "./imageComparison.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
+import { requireKavitaClient } from "./kavitaClient.js";
 import { listOwnSeriesArchives } from "./seriesFiles.js";
 import { pruneStoredFingerprints } from "./storedFingerprints.js";
-import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
+import { getDownloaderSettings, currentConnectionKey } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
 type InScope = (archivePath: string) => boolean;
@@ -202,20 +201,11 @@ const findsTable = schema.betterEditionFinds;
 
 /** A write transaction: everything a query stores goes through one. */
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
 /** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
 function pathKey(file: string): string {
   const resolved = path.resolve(file);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
-/** A Kavita client, or a plain reason when no Kavita server is saved. */
-function kavitaClient(): KavitaClient {
-  const conn = getKavitaConnection();
-  if (!conn.baseUrl || !conn.apiKey)
-    throw new Error("Kavita is not configured");
-  return new KavitaClient(conn.baseUrl, conn.apiKey);
 }
 
 /** Kavita's failure to answer, as the reason a search could not start. */
@@ -235,7 +225,7 @@ export function seriesScope(seriesId: number): BetterEditionSearchScope {
 }
 
 async function resolveSeries(seriesId: number): Promise<InScope> {
-  const client = kavitaClient();
+  const client = requireKavitaClient();
   let series: KavitaSeries;
   let libraries: KavitaLibrary[];
   try {
@@ -280,7 +270,7 @@ async function resolveLibraries(
   libraryIds: readonly number[],
   log: LogFn
 ): Promise<FolderScope> {
-  const client = kavitaClient();
+  const client = requireKavitaClient();
   let libraries: KavitaLibrary[];
   try {
     libraries = await client.getLibraries();
@@ -471,7 +461,7 @@ function readMemory(): Memory {
     .from(memoryTable)
     .where(
       and(
-        eq(memoryTable.connectionKey, connection()),
+        eq(memoryTable.connectionKey, currentConnectionKey()),
         eq(memoryTable.ruleVersion, MATCHING_RULE_VERSION),
         gte(memoryTable.searchedAt, oldest)
       )
@@ -517,7 +507,7 @@ function rememberSearched(
     };
     tx.insert(memoryTable)
       .values({
-        connectionKey: connection(),
+        connectionKey: currentConnectionKey(),
         source,
         archivePath: copy.path,
         artist,
@@ -668,7 +658,7 @@ function matchStands(
 /** The row of a stored find on the current Kavita server. */
 const rowOfFind = ({ source, galleryId }: DoujinSearchResult) =>
   and(
-    eq(findsTable.connectionKey, connection()),
+    eq(findsTable.connectionKey, currentConnectionKey()),
     eq(findsTable.source, source),
     eq(findsTable.galleryId, galleryId)
   );
@@ -809,7 +799,7 @@ function storeFind(
   }
   tx.insert(findsTable)
     .values({
-      connectionKey: connection(),
+      connectionKey: currentConnectionKey(),
       source: result.source,
       galleryId: result.galleryId,
       foundAt: new Date().toISOString(),
@@ -1677,7 +1667,7 @@ function archivesTaken(): ReadonlyMap<string, ReadonlySet<string>> {
       ownedCopiesJson: findsTable.ownedCopiesJson,
     })
     .from(findsTable)
-    .where(eq(findsTable.connectionKey, connection()))
+    .where(eq(findsTable.connectionKey, currentConnectionKey()))
     .all();
   for (const row of rows) {
     const key = keyOf(row);
@@ -1752,7 +1742,7 @@ export async function listBetterEditionFinds(
     .from(findsTable)
     .where(
       and(
-        eq(findsTable.connectionKey, connection()),
+        eq(findsTable.connectionKey, currentConnectionKey()),
         view === "dismissed"
           ? isNotNull(findsTable.dismissedAt)
           : isNull(findsTable.dismissedAt)
@@ -1831,7 +1821,7 @@ export async function listBetterEditionFinds(
 
 /** A view's list, worked out once for Home's count and every page (`betterEditionFindsCache.ts`). */
 const cachedView = (view: BetterEditionFindView) =>
-  cachedBetterEditionFinds(`${connection()}\n${view}`, () =>
+  cachedBetterEditionFinds(`${currentConnectionKey()}\n${view}`, () =>
     listBetterEditionFinds(view)
   );
 

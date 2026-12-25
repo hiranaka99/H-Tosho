@@ -320,6 +320,9 @@ export interface FetchToFileOptions {
   rejectHtml?: boolean;
 }
 
+/** Target size of coalesced writes while streaming a body to disk. */
+const STREAM_WRITE_COALESCE_BYTES = 256 * 1024;
+
 /**
  * Fetch a URL straight to a file, streaming the body to disk so page-sized
  * images never transit RAM twice. Writes to `destPath + '.part'` and atomically renames on success so
@@ -395,9 +398,7 @@ export async function fetchToFileStreaming(
       if (done) break;
       if (value instanceof Uint8Array) {
         armTimer(); // bytes arrived — reset the idle window
-        await writer.write(
-          Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-        );
+        await writer.write(value);
         handlers.onProgress?.(writer.offset, totalBytes);
       }
     }
@@ -423,6 +424,3 @@ export async function fetchToFileStreaming(
     clearTimeout(timer);
   }
 }
-
-/** Target size of coalesced writes while streaming a body to disk. */
-const STREAM_WRITE_COALESCE_BYTES = 256 * 1024;

@@ -7,7 +7,7 @@ import { oneOf, parseJson } from "../contracts/guards.js";
 import { onSettingChange } from "../services/settings.js";
 import { readJobPayload, readStateObject } from "./storage.js";
 import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
-import { and, asc, desc, eq, gt, inArray, isNull, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { jobRecovery, type JobRecovery } from "./recovery.js";
 import {
@@ -15,7 +15,7 @@ import {
   type AttentionJob,
 } from "../contracts/jobAttention.js";
 import { needsAttentionSql } from "../db/jobAttention.js";
-import { deleteOldest } from "../lib/collections.js";
+import { batches, deleteOldest } from "../lib/collections.js";
 import { createEmitter } from "../lib/emitter.js";
 import { topicRevision } from "../db/revisions.js";
 import { onTaskRowChange } from "./revision.js";
@@ -138,24 +138,17 @@ function sampleContext(
   };
 }
 
-/** Ids per IN (...) list, well under SQLite's bound-variable limit. */
-const ID_CHUNK = 500;
-const chunks = <T>(values: T[]): T[][] =>
-  Array.from({ length: Math.ceil(values.length / ID_CHUNK) }, (_, index) =>
-    values.slice(index * ID_CHUNK, (index + 1) * ID_CHUNK)
-  );
-
 /** The latest name sync history recorded for each of these series, if any. */
 function latestHistoryNames(seriesIds: number[]): Map<number, string> {
   const { id, kavitaSeriesId, seriesTitle } = schema.syncHistory;
   return new Map(
-    chunks(seriesIds).flatMap((chunk) =>
+    batches(seriesIds).flatMap((batch) =>
       getDb()
         // SQLite takes the name from the row that holds the newest id.
         .select({ seriesId: kavitaSeriesId, name: seriesTitle, id: max(id) })
         .from(schema.syncHistory)
         .where(
-          and(inArray(kavitaSeriesId, chunk), sql`trim(${seriesTitle}) <> ''`)
+          and(inArray(kavitaSeriesId, batch), sql`trim(${seriesTitle}) <> ''`)
         )
         .groupBy(kavitaSeriesId)
         .all()
@@ -536,7 +529,7 @@ class JobQueue {
       if (cached) jobs.set(head.id, cached);
       else missing.push(head.id);
     }
-    for (const chunk of chunks(missing))
+    for (const chunk of batches(missing))
       for (const row of db
         .select()
         .from(schema.jobs)
@@ -646,26 +639,20 @@ class JobQueue {
    */
   cancel(id: number): boolean {
     const job = this.get(id);
-    if (!job) return false;
-    if (job.status === "queued") {
-      // Conditional update: the job may be claimed as running between the read
-      // and the write — in that case fall through to the checkpoint path.
-      const res = getDb()
+    if (job?.status === "queued") {
+      getDb()
         .update(schema.jobs)
         .set({ status: "cancelled", finishedAt: new Date().toISOString() })
-        .where(and(eq(schema.jobs.id, id), eq(schema.jobs.status, "queued")))
+        .where(eq(schema.jobs.id, id))
         .run();
-      if (res.changes > 0) {
-        this.log(id, "info", "Job cancelled before start");
-        const hook = getJobLifecycleHook(job.type);
-        hook?.onSettled?.(id, "cancelled", "Cancelled before start");
-        hook?.onStopped?.(id);
-        this.settledEvents.emit({ id, type: job.type, status: "cancelled" });
-        return true;
-      }
+      this.log(id, "info", "Job cancelled before start");
+      const hook = getJobLifecycleHook(job.type);
+      hook?.onSettled?.(id, "cancelled", "Cancelled before start");
+      hook?.onStopped?.(id);
+      this.settledEvents.emit({ id, type: job.type, status: "cancelled" });
+      return true;
     }
-    const current = this.get(id);
-    if (current?.status === "running") {
+    if (job?.status === "running") {
       this.cancelRequested.add(id);
       this.controllers.get(id)?.abort(new JobCancelled());
       this.log(
@@ -673,7 +660,7 @@ class JobQueue {
         "info",
         "Cancellation requested; stopping at next checkpoint"
       );
-      getJobLifecycleHook(current.type)?.onStopped?.(id);
+      getJobLifecycleHook(job.type)?.onStopped?.(id);
       return true;
     }
     return false;
@@ -702,28 +689,17 @@ class JobQueue {
    * recorded.
    */
   dismiss(id: number): DismissResult {
-    const db = getDb();
     const row = this.attentionRow(id);
     if (!row) return { ok: false, reason: "missing" };
     if (!isAttentionEligible(row)) return { ok: false, reason: "ineligible" };
     if (row.dismissedAt) return { ok: true, dismissedAt: row.dismissedAt };
     const dismissedAt = new Date().toISOString();
-    // Guarded by status so a concurrent transition never dismisses other work.
-    db.update(schema.jobs)
+    getDb()
+      .update(schema.jobs)
       .set({ dismissedAt })
-      .where(
-        and(
-          eq(schema.jobs.id, id),
-          eq(schema.jobs.status, row.status),
-          isNull(schema.jobs.dismissedAt)
-        )
-      )
+      .where(eq(schema.jobs.id, id))
       .run();
-    const current = this.attentionRow(id);
-    if (!current) return { ok: false, reason: "missing" };
-    if (!isAttentionEligible(current) || !current.dismissedAt)
-      return { ok: false, reason: "ineligible" };
-    return { ok: true, dismissedAt: current.dismissedAt };
+    return { ok: true, dismissedAt };
   }
 
   /**
@@ -751,7 +727,7 @@ class JobQueue {
       getDb()
         .update(schema.jobs)
         .set({ dismissedAt: null })
-        .where(and(eq(schema.jobs.id, id), eq(schema.jobs.status, row.status)))
+        .where(eq(schema.jobs.id, id))
         .run();
     return { ok: true };
   }
@@ -809,7 +785,7 @@ class JobQueue {
       number,
       { type: string; payloadJson: string; stateJson: string }
     >();
-    for (const chunk of chunks(guarded))
+    for (const chunk of batches(guarded))
       for (const row of evidence(chunk))
         if (await getJobLifecycleHook(row.type)?.canClearFailed?.(row))
           checked.set(row.id, row);
@@ -818,7 +794,7 @@ class JobQueue {
     return db.transaction((tx) => {
       // A retry can replace retained evidence while the disk checks await.
       // Only remove the exact failed attempts we inspected.
-      for (const chunk of chunks([...checked.keys()]))
+      for (const chunk of batches([...checked.keys()]))
         for (const row of evidence(chunk)) {
           const prior = checked.get(row.id);
           if (
@@ -829,7 +805,7 @@ class JobQueue {
             candidates.set(row.id, row.type);
         }
       let removed = 0;
-      for (const chunk of chunks([...candidates.keys()])) {
+      for (const chunk of batches([...candidates.keys()])) {
         const failedIds = tx
           .select({ id: jobs.id, type: jobs.type })
           .from(jobs)

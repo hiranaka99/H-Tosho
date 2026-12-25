@@ -1,7 +1,6 @@
 import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { getKavitaConnection } from "./settings.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
+import { currentConnectionKey } from "./settings.js";
 import { isRecord, readField } from "../contracts/guards.js";
 
 const APPLY_ORIGINS = new Set(["provider-apply", "automatic-sync"]);
@@ -55,10 +54,7 @@ export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
     .where(
       and(
         eq(ops.seriesId, seriesId),
-        eq(
-          ops.connectionKey,
-          kavitaConnectionKey(getKavitaConnection().baseUrl)
-        ),
+        eq(ops.connectionKey, currentConnectionKey()),
         eq(covers.writeAcknowledged, true)
       )
     )

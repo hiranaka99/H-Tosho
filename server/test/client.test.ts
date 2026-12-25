@@ -531,7 +531,6 @@ describe("KavitaClient", () => {
     };
     const result = await applyToKavita(client, 42, metadata, {
       coverUrl: "https://cdn.example/cover.jpg",
-      title: "Test Series",
     });
 
     assert.equal(result.coverUpdated, true);

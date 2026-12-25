@@ -64,7 +64,6 @@ import {
   storedNotificationMode,
   FOLLOWING_INTERVAL_MINUTES,
   FOLLOWING_SEARCH_LIMIT,
-  FOLLOWING_TARGET_LIMIT,
   type CheckWatchedSearchesCommand,
   type FollowingFeedOptions,
   type WatchedGalleryFeed,
@@ -314,27 +313,17 @@ export function addWatchedSearch(
     .all()
     .find((row) => sameWatchQuery(source, row.query, query));
   if (existing) return requireWatchedSearch(existing.id);
-  db.insert(schema.watchedSearches)
+  const { id } = db
+    .insert(schema.watchedSearches)
     .values({
       source,
       query,
       nextCheckAt: nextCheck(getWatchedSearchIntervalMinutes()),
     })
-    .onConflictDoNothing()
-    .run();
-  const row = db
-    .select()
-    .from(schema.watchedSearches)
-    .where(
-      and(
-        eq(schema.watchedSearches.source, source),
-        eq(schema.watchedSearches.query, query)
-      )
-    )
+    .returning({ id: schema.watchedSearches.id })
     .get();
-  if (!row) throw new Error(`Watch for ${source} "${query}" was not saved`);
   scheduleChange.emit();
-  return requireWatchedSearch(row.id);
+  return requireWatchedSearch(id);
 }
 
 /** Check a client's watch patch field by field; anything malformed is a 400. */
@@ -438,12 +427,7 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
             }
           : {}),
       })
-      .where(
-        and(
-          eq(schema.watchedSearches.id, id),
-          eq(schema.watchedSearches.revision, patch.expectedRevision)
-        )
-      )
+      .where(eq(schema.watchedSearches.id, id))
       .run();
   });
   if (changedSchedule) scheduleChange.emit();
@@ -455,8 +439,6 @@ export function removeWatchedSearch(
   id: number,
   expectedRevision: number
 ): boolean {
-  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
-    throw new FollowingError("Provide expectedRevision.", 400);
   const removed = getDb().transaction((tx) => {
     const row = tx
       .select()
@@ -550,12 +532,7 @@ export function dueWatchedSearchIds(
   now = Date.now(),
   limit = SCHEDULE_BATCH_SIZE
 ): number[] {
-  if (
-    getWatchedSearchIntervalMinutes() === 0 ||
-    !Number.isSafeInteger(limit) ||
-    limit < 1
-  )
-    return [];
+  if (getWatchedSearchIntervalMinutes() === 0) return [];
   const table = schema.watchedSearches;
   return getDb()
     .select({ id: table.id })
@@ -569,7 +546,7 @@ export function dueWatchedSearchIds(
       )
     )
     .orderBy(asc(table.nextCheckAt), asc(table.id))
-    .limit(Math.min(limit, FOLLOWING_TARGET_LIMIT))
+    .limit(limit)
     .all()
     .map((row) => row.id);
 }
@@ -649,15 +626,13 @@ export async function checkWatchedSearches(
   const table = schema.watchedSearches;
   const targets = explicit
     ? [...new Set(command.watchIds)]
-    : mode === "due"
-      ? dueWatchedSearchIds()
-      : db
-          .select({ id: table.id })
-          .from(table)
-          .where(sql`${table.pausedAt} IS NULL`)
-          .orderBy(asc(table.id))
-          .all()
-          .map((row) => row.id);
+    : db
+        .select({ id: table.id })
+        .from(table)
+        .where(sql`${table.pausedAt} IS NULL`)
+        .orderBy(asc(table.id))
+        .all()
+        .map((row) => row.id);
   const isAwaitingAccount = accountWaitCheck();
   const result: CheckResult = {
     checked: 0,
@@ -733,7 +708,7 @@ export async function checkWatchedSearches(
             lastFailedAt: new Date(now).toISOString(),
             nextCheckAt: nextCheck(watchInterval(latest), now),
           })
-          .where(and(eq(table.id, id), eq(table.revision, watch.revision)))
+          .where(eq(table.id, id))
           .run();
         result.failed++;
         log("error", `Watch ${id} "${watch.query}" failed: ${message}`);
@@ -896,7 +871,7 @@ export async function checkWatchedSearches(
               : {}),
             ...(freshIds.length ? { lastFindsAt: checkedAt } : {}),
           })
-          .where(and(eq(table.id, id), eq(table.revision, latest.revision)))
+          .where(eq(table.id, id))
           .run();
       });
       result.checked++;

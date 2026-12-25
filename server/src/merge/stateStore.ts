@@ -148,6 +148,41 @@ export function stateForMergeRetry(failedJob: Job): Record<string, unknown> {
   };
 }
 
+type MovedPaths = ReadonlyMap<string, string>;
+
+/** Where each published move of a merge put its archive. */
+export const publishedMoves = (state: MergeProtectionState): MovedPaths =>
+  new Map(
+    (state.moves ?? [])
+      .filter((move) => move.status === "published")
+      .map((move) => [move.source, move.destination])
+  );
+
+/** The merge's file list and chapter numbers, with moved archives at their new path. */
+export function relocate(
+  moved: MovedPaths,
+  { sourceFiles, chapters }: Pick<JobPayload, "sourceFiles" | "chapters">
+): Pick<JobPayload, "sourceFiles" | "chapters"> {
+  const at = (file: string) => moved.get(file) ?? file;
+  return {
+    sourceFiles: sourceFiles?.map(at),
+    chapters:
+      chapters &&
+      Object.fromEntries(
+        Object.entries(chapters).map(([file, number]) => [at(file), number])
+      ),
+  };
+}
+
+export const relocateArchives = (
+  moved: MovedPaths,
+  archives: MergeProtectionState["archives"]
+): MergeProtectionState["archives"] =>
+  archives.map((archive) => ({
+    ...archive,
+    path: moved.get(archive.path) ?? archive.path,
+  }));
+
 /** Preserve independent checkpoints and complete every Retry Family sibling atomically. */
 export function persistMergeState(
   jobId: number,
@@ -172,11 +207,7 @@ export function persistMergeState(
       .run();
     const protection = update.mergeProtection;
     if (!protection?.completedTargetSeriesId || !protection.rootJobId) return;
-    const moved = new Map(
-      (protection.moves ?? [])
-        .filter((move) => move.status === "published")
-        .map((move) => [move.source, move.destination])
-    );
+    const moved = publishedMoves(protection);
     const siblings = db
       .select({
         id: schema.jobs.id,
@@ -208,14 +239,6 @@ export function persistMergeState(
         previous.connectionKey !== protection.connectionKey
       )
         continue;
-      const chapters = decoded.chapters
-        ? Object.fromEntries(
-            Object.entries(decoded.chapters).map(([file, number]) => [
-              moved.get(file) ?? file,
-              number,
-            ])
-          )
-        : undefined;
       const mergeProtection: MergeProtectionState = {
         ...previous,
         targetSeriesId: protection.targetSeriesId,
@@ -226,19 +249,13 @@ export function persistMergeState(
         inheritedFields: protection.inheritedFields,
         identities: protection.identities,
         moves: protection.moves,
-        archives: previous.archives.map((archive) => ({
-          ...archive,
-          path: moved.get(archive.path) ?? archive.path,
-        })),
+        archives: relocateArchives(moved, previous.archives),
       };
       db.update(schema.jobs)
         .set({
           stateJson: JSON.stringify({
             ...saved,
-            sourceFiles: decoded.sourceFiles?.map(
-              (file) => moved.get(file) ?? file
-            ),
-            chapters,
+            ...relocate(moved, decoded),
             mergeProtection,
           }),
         })

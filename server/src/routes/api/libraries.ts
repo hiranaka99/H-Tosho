@@ -4,14 +4,15 @@ import {
   getLibraryOverride,
   getProviderPriorities,
   setLibraryOverride,
+  currentConnectionKey,
 } from "../../services/settings.js";
 
 import { getDb } from "../../db/index.js";
 import { errMsg } from "../../lib/errors.js";
 import { getProvider } from "../../providers/registry.js";
 import { recordLibraryBaseline } from "../../services/libraryBaselines.js";
-import { currentMatchConnection } from "../../services/matchSuggestions.js";
-import { connectedClient, intParam } from "./helpers.js";
+import { connectedClient } from "../../services/kavitaClient.js";
+import { intParam } from "./helpers.js";
 import { isStringArray } from "../../contracts/guards.js";
 import {
   isTitleLanguage,
@@ -84,7 +85,7 @@ api.put("/libraries/:id/override", async (c) => {
         { error: "Connect Kavita before turning on Auto-match new series." },
         503
       );
-    const connection = currentMatchConnection();
+    const connection = currentConnectionKey();
     try {
       baseline = (await client.getSeries(id)).map((series) => series.id);
     } catch (error) {
@@ -95,7 +96,7 @@ api.put("/libraries/:id/override", async (c) => {
         502
       );
     }
-    if (currentMatchConnection() !== connection)
+    if (currentConnectionKey() !== connection)
       return c.json({ error: "The Kavita server changed. Try again." }, 409);
   }
   getDb().transaction(() => {

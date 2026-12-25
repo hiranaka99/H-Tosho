@@ -3,7 +3,6 @@ import { hasPendingMigrations, migrateSchema } from "./migrations.js";
 import { trackChanges } from "./revisions.js";
 import { trackJobWarnings } from "./jobAttention.js";
 import { writeUpgradeCopy } from "./upgradeCopy.js";
-import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
 import {
   drizzle,
@@ -189,27 +188,14 @@ function pruneOldData(sqlite: Database.Database): void {
   const jobCutoff = cutoff(JOB_RETENTION_DAYS);
   const historyCutoff = cutoff(HISTORY_RETENTION_DAYS);
   sqlite.transaction(() => {
-    const expiredJobIds = rowsOf(
+    const expired = `status IN ('completed','failed','cancelled') AND finished_at < ?`;
+    for (const table of ["job_logs", "task_matches"])
       sqlite
         .prepare(
-          `SELECT id FROM jobs WHERE status IN ('completed','failed','cancelled') AND finished_at < ?`
+          `DELETE FROM ${table} WHERE job_id IN (SELECT id FROM jobs WHERE ${expired})`
         )
-        .all(jobCutoff),
-      { id: "number" }
-    ).map((row) => row.id);
-    for (let i = 0; i < expiredJobIds.length; i += 400) {
-      const chunk = expiredJobIds.slice(i, i + 400);
-      const placeholders = chunk.map(() => "?").join(",");
-      sqlite
-        .prepare(`DELETE FROM job_logs WHERE job_id IN (${placeholders})`)
-        .run(...chunk);
-      sqlite
-        .prepare(`DELETE FROM task_matches WHERE job_id IN (${placeholders})`)
-        .run(...chunk);
-      sqlite
-        .prepare(`DELETE FROM jobs WHERE id IN (${placeholders})`)
-        .run(...chunk);
-    }
+        .run(jobCutoff);
+    sqlite.prepare(`DELETE FROM jobs WHERE ${expired}`).run(jobCutoff);
     sqlite
       .prepare(`DELETE FROM sync_history WHERE created_at < ?`)
       .run(historyCutoff);

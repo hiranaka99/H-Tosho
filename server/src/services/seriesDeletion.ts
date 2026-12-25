@@ -56,7 +56,7 @@ export async function resolveSeriesDeletion(
   const [realDir, ...trustedRoots] = await Promise.all(
     [
       dir,
-      ...(lib?.paths ?? (lib?.path ? [lib.path] : [])).map(paths.toHost),
+      ...(lib?.paths ?? []).map(paths.toHost),
       ...paths.hostRoots(),
       ...(downloadDirectory ? [path.resolve(downloadDirectory)] : []),
     ].map((value) => canonicalPathAsync(value))

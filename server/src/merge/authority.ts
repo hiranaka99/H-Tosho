@@ -26,11 +26,11 @@ import {
   realpathJs,
 } from "../lib/paths.js";
 import { getFieldPolicies } from "../services/fieldPolicies.js";
+import { getDownloaderSettings } from "../services/settings.js";
 import {
   ProtectedMergeError,
   type KavitaMergePort,
   type KavitaMergeSession,
-  type MergeSettingsPort,
 } from "./types.js";
 import { errnoCode, isPositiveId, isRecord } from "../contracts/guards.js";
 
@@ -61,8 +61,7 @@ async function filterAsync<T>(
   return items.filter((_, index) => kept[index]);
 }
 
-const libraryFolders = (library?: { paths?: string[]; path?: string }) =>
-  library?.paths ?? (library?.path ? [library.path] : []);
+const libraryFolders = (library?: { paths: string[] }) => library?.paths ?? [];
 
 export function parseMergeProtectionRequest(
   value: unknown
@@ -149,15 +148,16 @@ export class MergeAuthorityCache {
     string,
     { stat: fs.Stats; xml: string | null }
   >();
-  private readonly librariesStore: ReuseStore<MergeLibraries>;
-  private readonly seriesStore: ReuseStore<MergeSeriesList>;
-  private readonly chaptersStore: ReuseStore<KavitaChapterDto[]>;
+  /** One entry, under key 0. */
+  readonly libraries: ReuseStore<MergeLibraries>;
+  readonly series: ReuseStore<MergeSeriesList>;
+  readonly chapters: ReuseStore<KavitaChapterDto[]>;
   constructor(ttlMs = 5_000, now: () => number = Date.now) {
     // Outside the locked commit, links can change while preparing downloads.
     if (ttlMs === Infinity) this.plainFolder = onceEach(isPlainFolder);
-    this.librariesStore = new ReuseStore(ttlMs, now);
-    this.seriesStore = new ReuseStore(ttlMs, now);
-    this.chaptersStore = new ReuseStore(ttlMs, now);
+    this.libraries = new ReuseStore(ttlMs, now);
+    this.series = new ReuseStore(ttlMs, now);
+    this.chapters = new ReuseStore(ttlMs, now);
   }
 
   /** A lexical mismatch can rule out a folder only if no component is a link. */
@@ -209,32 +209,9 @@ export class MergeAuthorityCache {
 
   clearKavita(): void {
     this.plainFolder = onceEach(isPlainFolder);
-    this.librariesStore.clear();
-    this.seriesStore.clear();
-    this.chaptersStore.clear();
-  }
-
-  load(
-    connection: string,
-    seriesId: number,
-    fetch: () => Promise<KavitaChapterDto[]>
-  ): Promise<KavitaChapterDto[]> {
-    return this.chaptersStore.reuse(seriesId, connection, fetch);
-  }
-
-  libraries(
-    connection: string,
-    fetch: () => Promise<MergeLibraries>
-  ): Promise<MergeLibraries> {
-    return this.librariesStore.reuse(0, connection, fetch);
-  }
-
-  series(
-    connection: string,
-    libraryId: number,
-    fetch: () => Promise<MergeSeriesList>
-  ): Promise<MergeSeriesList> {
-    return this.seriesStore.reuse(libraryId, connection, fetch);
+    this.libraries.clear();
+    this.series.clear();
+    this.chapters.clear();
   }
 }
 
@@ -249,10 +226,7 @@ async function isPlainFolder(dir: string): Promise<boolean> {
 
 /** One kind of Kavita response, keyed by id; a failed fetch is never reused. */
 class ReuseStore<T> {
-  private entries = new Map<
-    number,
-    { at: number; connection: string; value: Promise<T> }
-  >();
+  private entries = new Map<number, { at: number; value: Promise<T> }>();
   private readonly ttlMs: number;
   private readonly now: () => number;
 
@@ -265,15 +239,10 @@ class ReuseStore<T> {
     this.entries.clear();
   }
 
-  reuse(key: number, connection: string, fetch: () => Promise<T>): Promise<T> {
+  reuse(key: number, fetch: () => Promise<T>): Promise<T> {
     const hit = this.entries.get(key);
-    if (
-      hit &&
-      hit.connection === connection &&
-      this.now() - hit.at <= this.ttlMs
-    )
-      return hit.value;
-    const entry = { at: this.now(), connection, value: fetch() };
+    if (hit && this.now() - hit.at <= this.ttlMs) return hit.value;
+    const entry = { at: this.now(), value: fetch() };
     this.entries.set(key, entry);
     entry.value.catch(() => {
       if (this.entries.get(key) === entry) this.entries.delete(key);
@@ -293,7 +262,6 @@ export interface ResolvedMergeAuthority {
 export async function resolveMergeAuthority(
   session: KavitaMergeSession,
   kavitaPort: KavitaMergePort,
-  settings: MergeSettingsPort,
   request: MergeProtectionRequest,
   previous?: MergeProtectionState,
   authorityCache = new MergeAuthorityCache()
@@ -304,12 +272,12 @@ export async function resolveMergeAuthority(
       "Kavita connection changed; reload the merge review"
     );
   }
-  const dl = settings.getDownloaderPaths();
+  const dl = getDownloaderSettings();
   const paths = createPathTranslator(() => dl.libraryPathMappings);
   const exists = onceEach(pathExists);
   const canonical = onceEach(canonicalMergePath);
   const cachedResource = onceEach(archiveResourceAsync);
-  const libraries = await authorityCache.libraries(key, () =>
+  const libraries = await authorityCache.libraries.reuse(0, () =>
     session.getLibraries()
   );
   const downloadKey = dl.downloadDirectory
@@ -356,7 +324,7 @@ export async function resolveMergeAuthority(
     await Promise.all(
       libraries.map(async (library) =>
         (
-          await authorityCache.series(key, library.id, () =>
+          await authorityCache.series.reuse(library.id, () =>
             session.getSeries(library.id)
           )
         ).map((series) => ({
@@ -474,36 +442,16 @@ export async function resolveMergeAuthority(
   const targetFiles = await listCbzFilesAsync(targetDir);
   const sourceFiles = [...new Set(request.sourceFiles ?? [])];
   const seriesDirs = new Map<(typeof all)[number], string | null>();
-  const pathsToResolve = new Set<string>([
-    ...roots,
-    targetDir,
-    ...targetFiles,
-    ...sourceFiles,
-    ...sourceFiles.map((file) => path.dirname(file)),
-    ...(previous?.targetDir ? [previous.targetDir] : []),
-    ...(previous?.archives.flatMap((item) => [
-      item.path,
-      path.dirname(item.path),
-    ]) ?? []),
-    ...(previous?.moves?.flatMap((move) => [
-      move.destination,
-      path.dirname(move.destination),
-      path.dirname(move.source),
-    ]) ?? []),
-    ...(previous?.identities.flatMap((identity) =>
-      identity.folderPath ? [identity.folderPath] : []
-    ) ?? []),
-  ]);
-  await mapLimit([...pathsToResolve], 16, cachedResource);
-
   const targetValues = new Set<string>();
   const incoming = new Set(
-    await Promise.all(
+    await mapLimit(
       [
         ...sourceFiles,
         ...(previous?.archives.map((archive) => archive.path) ?? []),
         ...(previous?.moves?.map((move) => move.destination) ?? []),
-      ].map(cachedResource)
+      ],
+      16,
+      cachedResource
     )
   );
   await mapLimit(
@@ -534,7 +482,7 @@ export async function resolveMergeAuthority(
       archive.seriesId !== undefined ? [archive.seriesId] : []
     ) ?? []),
   ]);
-  const relevantDirResources = await Promise.all(
+  const relevantDirResources = await mapLimit(
     [
       ...new Set([
         targetDir,
@@ -544,7 +492,9 @@ export async function resolveMergeAuthority(
         ...(previous?.moves?.map((move) => path.dirname(move.destination)) ??
           []),
       ]),
-    ].map(cachedResource)
+    ],
+    16,
+    cachedResource
   );
   const candidateNames = new Set<string>(
     [
@@ -600,7 +550,7 @@ export async function resolveMergeAuthority(
   const indexed = new Map<string, number>();
   const chapterBatches = await mapLimit(candidateSeries, 8, async (series) => ({
     seriesId: series.id,
-    chapters: await authorityCache.load(key, series.id, () =>
+    chapters: await authorityCache.chapters.reuse(series.id, () =>
       session.getChaptersBySeries(series.id)
     ),
   }));

@@ -1,7 +1,6 @@
 import type { AutomaticCoverRepair } from "../contracts/coverRepair.js";
 import type { DoujinSource } from "../contracts/doujin.js";
 import type { DownloadTask } from "../contracts/downloads.js";
-import type { JobContext, MergeSeriesCommand } from "../contracts/jobs.js";
 import type { MergeProtectionPreview } from "../contracts/mergeProtection.js";
 import type { DownloadPublicationTarget } from "../downloader/publishGuard.js";
 import type { JobTypeLifecycleHook } from "../jobs/lifecycle.js";
@@ -97,13 +96,6 @@ export interface KavitaMergePort {
   connectionKey(): string;
 }
 
-export interface MergeSettingsPort {
-  getDownloaderPaths(): {
-    downloadDirectory: string;
-    libraryPathMappings: { kavitaPath: string; localPath: string }[];
-  };
-}
-
 export interface MergeDownloadPort {
   get(id: number): DownloadTask | null;
   findActive(source: DoujinSource, galleryId: string): DownloadTask | null;
@@ -130,19 +122,6 @@ export interface MergeDownloadPort {
   markOutputPublished(oldPath: string, newPath: string): void;
   subscribe(listener: (task: DownloadTask) => void): () => void;
   subscribeRemovals(listener: (ids: number[]) => void): () => void;
-}
-
-export interface MergeJobPort {
-  get(id: number): Job | null;
-  enqueueMergeJob(
-    command: MergeSeriesCommand,
-    initialState: Record<string, unknown>
-  ): number;
-  setProgress(jobId: number, current: number, total: number): void;
-  isCancelRequested(jobId: number): boolean;
-  updateContext(jobId: number, context: JobContext): void;
-  /** Append a line to a job's log, also after the job has finished. */
-  log(jobId: number, level: "info" | "warn", message: string): void;
 }
 
 /** The local library index a merge keeps in step: duplicate detection and match discovery. */
@@ -178,11 +157,9 @@ export interface MergeCoverPort {
 
 export interface ProtectedMergeDeps {
   kavita: KavitaMergePort;
-  settings: MergeSettingsPort;
   downloads: MergeDownloadPort;
-  jobs: MergeJobPort;
   covers: MergeCoverPort;
-  libraryIndex?: Partial<MergeLibraryIndexPort>;
+  libraryIndex: MergeLibraryIndexPort;
 }
 
 export interface ResolvedMergeTiming {

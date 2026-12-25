@@ -267,7 +267,6 @@ test("a recovered rate limit returns matching candidates without recording a pro
       { id: 1, name: "Sample title" },
       {
         providerOrder: ["anilist"],
-        enabledProviders: ["anilist"],
         credentials: {},
         searchAll: true,
       }
@@ -300,7 +299,6 @@ test("match cancellation during rate-limit recovery propagates instead of becomi
         { id: 1, name: "Sample title" },
         {
           providerOrder: ["anilist"],
-          enabledProviders: ["anilist"],
           credentials: {},
           signal: controller.signal,
         }

@@ -5,13 +5,14 @@
  */
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
-import { getKavitaConnection } from "./settings.js";
+import { currentConnectionKey } from "./settings.js";
 
 const table = schema.seriesPlainTitleChoices;
-const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 const forSeries = (seriesId: number) =>
-  and(eq(table.connectionKey, connection()), eq(table.seriesId, seriesId));
+  and(
+    eq(table.connectionKey, currentConnectionKey()),
+    eq(table.seriesId, seriesId)
+  );
 
 /** Whether the curator last applied a plain title to this series. */
 export function hasPlainTitleChoice(seriesId: number): boolean {
@@ -29,7 +30,7 @@ export function rememberPlainTitleChoice(
   getDb()
     .insert(table)
     .values({
-      connectionKey: connection(),
+      connectionKey: currentConnectionKey(),
       seriesId,
       chosenAt: new Date().toISOString(),
     })

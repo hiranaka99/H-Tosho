@@ -1,5 +1,4 @@
 import type Database from "better-sqlite3";
-import { rowsOf } from "../contracts/guards.js";
 
 /**
  * Covers saved by versions that kept cover history. They stay for as long as
@@ -42,36 +41,20 @@ export function pruneMetadataHistory(
     sqlite
       .prepare("DELETE FROM metadata_restore_previews WHERE expires_at <= ?")
       .run(nowIso);
-    const expiredIds = rowsOf(
-      sqlite.prepare(expiredQuery).all(cutoff, nowIso),
-      {
-        id: "string",
-      }
-    ).map((row) => row.id);
-    for (let i = 0; i < expiredIds.length; i += 400) {
-      const batch = expiredIds.slice(i, i + 400);
-      const placeholders = batch.map(() => "?").join(",");
+    const expiredIds = JSON.stringify(
+      sqlite.prepare(expiredQuery).pluck().all(cutoff, nowIso)
+    );
+    for (const [table, column] of [
+      ["metadata_operation_steps", "operation_id"],
+      ["metadata_series_covers", "operation_id"],
+      ["metadata_volume_covers", "operation_id"],
+      ["metadata_operations", "id"],
+    ])
       sqlite
         .prepare(
-          `DELETE FROM metadata_operation_steps WHERE operation_id IN (${placeholders})`
+          `DELETE FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`
         )
-        .run(...batch);
-      sqlite
-        .prepare(
-          `DELETE FROM metadata_series_covers WHERE operation_id IN (${placeholders})`
-        )
-        .run(...batch);
-      sqlite
-        .prepare(
-          `DELETE FROM metadata_volume_covers WHERE operation_id IN (${placeholders})`
-        )
-        .run(...batch);
-      sqlite
-        .prepare(
-          `DELETE FROM metadata_operations WHERE id IN (${placeholders})`
-        )
-        .run(...batch);
-    }
+        .run(expiredIds);
     // Retain the idempotency receipt, not duplicate XML after both journal sides
     // have aged out. Active plans remain fully pinned through queue/restart delays.
     sqlite

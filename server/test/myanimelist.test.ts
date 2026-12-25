@@ -71,7 +71,6 @@ test("reported long titles use bounded MAL queries while match confidence uses t
       { id: 1, name: title },
       {
         providerOrder: ["myanimelist"],
-        enabledProviders: ["myanimelist"],
         credentials: { myanimelist: { clientId: "fixture-client-id" } },
         searchAll: true,
       }
@@ -173,7 +172,6 @@ test("MAL includes adult results and scores official alternate titles while pres
     { id: 1, name: "Gallery title" },
     {
       providerOrder: ["myanimelist"],
-      enabledProviders: ["myanimelist"],
       credentials: { myanimelist: { clientId: "fixture-client-id" } },
       searchAll: true,
     }

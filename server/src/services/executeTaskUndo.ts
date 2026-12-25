@@ -8,7 +8,6 @@ import type { LogFn } from "../jobs/queue.js";
 import { errMsg } from "../lib/errors.js";
 import { protectedMerge } from "../merge/index.js";
 import { prepareBaselineAddition } from "./libraryBaselines.js";
-import { currentMatchConnection } from "./matchSuggestions.js";
 import { recordHistory, restoreMatchSnapshot } from "./matchRecords.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import {
@@ -18,6 +17,7 @@ import {
   MetadataRestoreError,
 } from "./metadataRestore.js";
 import { previewTaskUndo, type UndoExecution } from "./taskUndo.js";
+import { currentConnectionKey } from "./settings.js";
 
 type Result = {
   seriesId: number;
@@ -43,7 +43,7 @@ async function restoreMatch(
     reason,
   });
   try {
-    if (currentMatchConnection() !== command.connectionKey)
+    if (currentConnectionKey() !== command.connectionKey)
       return skip("Kavita connection changed.");
     await protectedMerge.recoverSeriesWithinLock(seriesId);
     const { installId } = await client.fetchServerInfo();

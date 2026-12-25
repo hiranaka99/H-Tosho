@@ -48,12 +48,7 @@ const listings = new BoundedTtlCache<Listing>({
   maxEntries: MAX_LISTINGS,
 });
 /** Builds in progress, so concurrent requests for one listing share one fan-out. */
-interface PendingListing {
-  result: Promise<Listing>;
-  invalidated: Set<number>;
-}
-const inflight = new Map<string, PendingListing>();
-let generation = 0;
+const inflight = new Map<string, Promise<Listing>>();
 
 onSettingChange("kavita-connection", () => invalidateLibrarySeriesListings());
 
@@ -77,22 +72,15 @@ jobQueue.onSettled(({ type }) => {
 
 /**
  * Drop the cached listings that show any of `seriesIds`, or every listing
- * when no ids are given. A pending build only knows its membership once
- * Kavita answers, so check writes against the returned ids then.
+ * when no ids are given. A pending build does not know its series yet, so any
+ * write makes it stale: it is neither shared further nor kept.
  */
 export function invalidateLibrarySeriesListings(
   seriesIds?: Iterable<number>
 ): void {
-  if (seriesIds === undefined) {
-    generation++;
-    inflight.clear();
-    listings.clear();
-    return;
-  }
+  inflight.clear();
+  if (seriesIds === undefined) return listings.clear();
   const ids = [...seriesIds];
-  for (const pending of inflight.values()) {
-    for (const id of ids) pending.invalidated.add(id);
-  }
   listings.deleteWhere((listing) =>
     ids.some((id) => listing.seriesIds.has(id))
   );
@@ -117,39 +105,17 @@ function listingFor(
   const cached = listings.get(key);
   if (cached) return Promise.resolve(cached);
   const pending = inflight.get(key);
-  if (pending) {
-    if (!pending.invalidated.size) return pending.result;
-    // A caller arriving after a write may share this read only if the
-    // invalidated series turns out to belong to another listing.
-    // Never start a retry with a client from a previous connection.
-    const joinedAt = generation;
-    return pending.result.then((listing) =>
-      joinedAt === generation && intersects(pending.invalidated, listing)
-        ? listingFor(key, build)
-        : listing
-    );
-  }
-  const invalidated = new Set<number>();
+  if (pending) return pending;
   const result = buildListing(build)
     .then(({ listing, complete }) => {
-      if (
-        inflight.get(key)?.result === result &&
-        complete &&
-        !intersects(invalidated, listing)
-      )
-        listings.set(key, listing);
+      if (inflight.get(key) === result && complete) listings.set(key, listing);
       return listing;
     })
     .finally(() => {
-      if (inflight.get(key)?.result === result) inflight.delete(key);
+      if (inflight.get(key) === result) inflight.delete(key);
     });
-  inflight.set(key, { result, invalidated });
+  inflight.set(key, result);
   return result;
-}
-
-function intersects(ids: Set<number>, listing: Listing): boolean {
-  for (const id of ids) if (listing.seriesIds.has(id)) return true;
-  return false;
 }
 
 function encodedBody(

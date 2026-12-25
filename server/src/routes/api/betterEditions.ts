@@ -31,7 +31,8 @@ import {
   listBetterEditionFindsPage,
   restoreBetterEditionFinds,
 } from "../../services/betterEditionSearch.js";
-import { connectedClient, enqueueWithContext } from "./helpers.js";
+import { connectedClient } from "../../services/kavitaClient.js";
+import { enqueueWithContext } from "./helpers.js";
 import { revalidated, revisionTag } from "./revalidation.js";
 
 export const api = new Hono();

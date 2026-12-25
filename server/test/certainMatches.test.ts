@@ -571,7 +571,6 @@ test("a manga's id does not bring it into a light-novel library", async () => {
       type: "NOVEL",
       knownEntries: { anilist: "7" },
       credentials: {},
-      enabledProviders: ["anilist"],
       providerOrder: ["anilist"],
     }
   );

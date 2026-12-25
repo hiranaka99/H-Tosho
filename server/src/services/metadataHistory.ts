@@ -20,6 +20,7 @@ import {
 import {
   parseFieldList,
   parseMetadataSnapshot,
+  recordedCell,
   type MetadataSnapshot,
   type MetadataHistoryEntry,
   type MetadataHistoryDetail,
@@ -33,12 +34,12 @@ import {
 } from "../contracts/guards.js";
 import {
   RESTORABLE_METADATA_FIELDS,
+  RESTORE_FIELD_MAPPINGS,
   getMetadataRestoreFieldAvailability,
   changedMetadataFields,
 } from "../contracts/metadataRestore.js";
 import { matchSnapshot } from "./matchRecords.js";
-import { getKavitaConnection } from "./settings.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
+import { getKavitaConnection, currentConnectionKey } from "./settings.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import {
   acknowledgeCoverWrite,
@@ -46,7 +47,6 @@ import {
   type CoverTarget,
 } from "./metadataCovers.js";
 
-const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 export function describeMetadataPatch(
   payload: object
 ): Record<string, unknown> {
@@ -56,19 +56,10 @@ export function describeMetadataPatch(
       .map(([field, key]) => [field, readField(payload, key)])
   );
 }
-const keys: Record<string, [string, string?]> = {
-  title: ["name", "nameLocked"],
-  summary: ["summary", "summaryLocked"],
-  genres: ["genres", "genresLocked"],
-  tags: ["tags", "tagsLocked"],
-  sortName: ["sortName", "sortNameLocked"],
-  localizedName: ["localizedName", "localizedNameLocked"],
-  writers: ["writers", "writerLocked"],
-  artists: ["pencillers", "pencillerLocked"],
-  releaseDate: ["releaseYear", "releaseYearLocked"],
-  language: ["language", "languageLocked"],
-  status: ["publicationStatus", "publicationStatusLocked"],
-  url: ["webLinks"],
+const mappings: Record<string, { key: string; lock?: string }> = {
+  ...RESTORE_FIELD_MAPPINGS,
+  sortName: { key: "sortName", lock: "sortNameLocked" },
+  localizedName: { key: "localizedName", lock: "localizedNameLocked" },
 };
 export type MetadataSnapshotClient = Pick<
   KavitaClient,
@@ -93,18 +84,11 @@ export async function captureMetadataSnapshotWithRaw(
   if (verifyMetadataIdentity && metadata.seriesId !== seriesId)
     throw new Error("Metadata target identity could not be verified");
   const fields: MetadataSnapshot["fields"] = {};
-  for (const [field, [key, lock]] of Object.entries(keys)) {
-    const source: object = ["title", "sortName", "localizedName"].includes(
-      field
-    )
+  for (const [field, { key, lock }] of Object.entries(mappings)) {
+    const source = ["title", "sortName", "localizedName"].includes(field)
       ? series
       : metadata;
-    const nativeLocked = lock ? readField(source, lock) : undefined;
-    fields[field] = {
-      present: Object.hasOwn(source, key),
-      ...(Object.hasOwn(source, key) ? { value: readField(source, key) } : {}),
-      ...(typeof nativeLocked === "boolean" ? { nativeLocked } : {}),
-    };
+    fields[field] = recordedCell(source, key, lock);
   }
   return {
     snapshot: {
@@ -149,9 +133,9 @@ export async function captureMetadataHistoryBefore(
   client: MetadataSnapshotClient,
   seriesId: number
 ): Promise<MetadataHistoryBefore> {
-  const connectionKey = connection();
+  const connectionKey = currentConnectionKey();
   const captured = await captureMetadataSnapshotWithRaw(client, seriesId);
-  if (connection() !== connectionKey)
+  if (currentConnectionKey() !== connectionKey)
     throw new Error("Kavita connection changed before history capture");
   return { connectionKey, ...captured };
 }
@@ -284,7 +268,7 @@ export async function withMetadataHistory<T>(
   const reused =
     captured?.snapshot.series.id === seriesId ? captured : undefined;
   // A fresh capture checks the connection itself; a reused one may predate a change.
-  if (reused && connection() !== reused.connectionKey)
+  if (reused && currentConnectionKey() !== reused.connectionKey)
     throw new Error("Kavita connection changed before history capture");
   const {
     connectionKey: key,
@@ -578,7 +562,7 @@ export function listMetadataHistory(seriesId: number, cursor?: number) {
     .from(schema.metadataOperations)
     .where(
       and(
-        eq(schema.metadataOperations.connectionKey, connection()),
+        eq(schema.metadataOperations.connectionKey, currentConnectionKey()),
         eq(schema.metadataOperations.seriesId, seriesId),
         cursor ? lt(schema.metadataOperations.sequence, cursor) : undefined
       )
@@ -602,7 +586,7 @@ export function metadataHistoryDetail(
     .from(schema.metadataOperations)
     .where(
       and(
-        eq(schema.metadataOperations.connectionKey, connection()),
+        eq(schema.metadataOperations.connectionKey, currentConnectionKey()),
         eq(schema.metadataOperations.seriesId, seriesId),
         eq(schema.metadataOperations.id, id)
       )
@@ -658,13 +642,6 @@ export function metadataHistoryDetail(
       before: availability(before, "before"),
       after: availability(after, "after"),
     },
-    availability: {
-      metadata: row.afterJson ? "captured" : "unverified",
-      archives:
-        "Captured files only; current identity and fingerprints must pass preview. Moves are not reversible.",
-      restore:
-        "Selected metadata, paired titles and ComicInfo XML; preview and approval required",
-    },
   };
 }
 
@@ -704,22 +681,8 @@ function archiveDetail(
       .filter((field) => !after || beforeFields[field] !== afterFields[field])
       .map((field) => ({
         field,
-        before: {
-          present: Object.hasOwn(beforeFields, field),
-          ...(Object.hasOwn(beforeFields, field)
-            ? { value: beforeFields[field] }
-            : {}),
-        },
-        ...(after
-          ? {
-              after: {
-                present: Object.hasOwn(afterFields, field),
-                ...(Object.hasOwn(afterFields, field)
-                  ? { value: afterFields[field] }
-                  : {}),
-              },
-            }
-          : {}),
+        before: recordedCell(beforeFields, field),
+        ...(after ? { after: recordedCell(afterFields, field) } : {}),
       })),
   };
 }

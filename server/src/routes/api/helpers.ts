@@ -4,8 +4,8 @@ import type {
   JobPayload,
 } from "../../contracts/jobs.js";
 import type { Context } from "hono";
-import { KavitaClient } from "../../kavita/client.js";
-import { getKavitaConnection } from "../../services/settings.js";
+import type { KavitaClient } from "../../kavita/client.js";
+import { connectedClient } from "../../services/kavitaClient.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { mapLimit } from "../../lib/http.js";
 import { errMsg } from "../../lib/errors.js";
@@ -16,12 +16,6 @@ export const CREDENTIAL_FIELDS: Record<
 > = {
   myanimelist: [{ key: "clientId", label: "Client ID" }],
 };
-
-export function connectedClient(): KavitaClient | null {
-  const conn = getKavitaConnection();
-  if (!conn.baseUrl || !conn.apiKey) return null;
-  return new KavitaClient(conn.baseUrl, conn.apiKey);
-}
 
 /** Capture live target identities before execution; outages must not block enqueue. */
 export async function resolveJobContext(

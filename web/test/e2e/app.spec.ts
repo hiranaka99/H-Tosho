@@ -108,7 +108,15 @@ test("changing Kavita servers clears cached library series before returning to L
   );
   await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({
-      json: [{ id: 7, name: "Manga", seriesCount: 1, matchedCount: 0 }],
+      json: [
+        {
+          id: 7,
+          name: "Manga",
+          paths: [],
+          seriesCount: 1,
+          matchedCount: 0,
+        },
+      ],
     })
   );
   await page.route("**/api/kavita/libraries/7/series", async (route) => {

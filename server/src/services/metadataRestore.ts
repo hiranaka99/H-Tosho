@@ -34,14 +34,14 @@ import {
 } from "../contracts/guards.js";
 import { captureMetadataSnapshot } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
-import { getKavitaConnection } from "./settings.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
+import { currentConnectionKey } from "./settings.js";
 import { RESTORABLE_COMICINFO_FIELDS } from "../lib/comicInfoRestore.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { mapLimit } from "../lib/http.js";
 import {
   captureArchiveSnapshot,
   restoreComicInfoArchive,
+  sameFile,
   verifyArchiveSnapshot,
   type ArchiveSnapshot,
 } from "../lib/cbz.js";
@@ -57,7 +57,6 @@ import { protectedMerge } from "../merge/index.js";
 import { registerJobLifecycleHook } from "../jobs/lifecycle.js";
 
 const PREVIEW_LIFETIME_MS = 15 * 60_000;
-const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 const now = () => new Date().toISOString();
 const activeStatuses = ["approved", "running"];
 
@@ -268,6 +267,21 @@ function restorePolicy(seriesId: number, undo?: TaskRestore) {
   };
 }
 
+/** Refuse when a restored field became protected, or its policy changed, after the preview. */
+function requirePreviewedPolicy(
+  seriesId: number,
+  revision: number,
+  fields: readonly string[],
+  undo?: TaskRestore
+): void {
+  const policy = restorePolicy(seriesId, undo);
+  if (
+    policy.revision !== revision ||
+    policy.lockedFields.some((locked) => fields.includes(locked))
+  )
+    conflict("Protection settings changed after preview");
+}
+
 export async function createMetadataRestorePreview(
   client: KavitaClient,
   seriesId: number,
@@ -278,7 +292,7 @@ export async function createMetadataRestorePreview(
   validSeriesId(seriesId);
   validKey(operationId, "operation id");
   const request = parseRestorePreviewRequest(input, !!undo);
-  const key = connection();
+  const key = currentConnectionKey();
   if (!key) throw new MetadataRestoreError("Kavita not configured", 409);
   const source = getDb()
     .select()
@@ -328,7 +342,7 @@ export async function createMetadataRestorePreview(
       502
     );
   }
-  if (connection() !== key)
+  if (currentConnectionKey() !== key)
     conflict("Kavita connection changed during preview");
   if (undo) {
     if (!source.afterJson) conflict("Missing after snapshot");
@@ -431,7 +445,7 @@ export async function createMetadataRestorePreview(
   const db = getDb();
   const createdAt = now();
   const expiresAt = new Date(Date.now() + PREVIEW_LIFETIME_MS).toISOString();
-  if (connection() !== key)
+  if (currentConnectionKey() !== key)
     conflict("Kavita connection changed during preview");
   const preview: MetadataRestorePreview = {
     id: randomUUID(),
@@ -484,7 +498,7 @@ export function enqueueMetadataRestore(
   validSeriesId(seriesId);
   validKey(previewId, "preview id");
   validKey(idempotencyKey, "idempotency key");
-  const key = connection();
+  const key = currentConnectionKey();
   if (!key) throw new MetadataRestoreError("Kavita not configured", 409);
   return getDb().transaction((tx) => {
     const existing = tx
@@ -526,20 +540,14 @@ export function enqueueMetadataRestore(
     const preview = parsePreviewApproval(row.previewJson);
     const archives = parseApprovedArchiveRestores(row.archivesJson);
     refuseCoverPlan(row.coversJson);
-    if (
-      !preview.canRestore ||
-      (!undo && !preview.effectiveFields.length && !archives.length)
-    )
+    if (!preview.canRestore)
       conflict("Restore preview has unavailable fields or conflicts");
-    const policy = restorePolicy(seriesId, undo);
-    if (
-      policy.revision !== preview.policyRevision ||
-      [...preview.effectiveFields, ...archiveProtectedFields(archives)].some(
-        (field) => policy.lockedFields.some((locked) => locked === field)
-      )
-    ) {
-      conflict("Protection settings changed after preview");
-    }
+    requirePreviewedPolicy(
+      seriesId,
+      preview.policyRevision,
+      [...preview.effectiveFields, ...archiveProtectedFields(archives)],
+      undo
+    );
     const planId = randomUUID(),
       createdAt = now();
     tx.insert(schema.metadataRestorePlans)
@@ -559,8 +567,6 @@ export function enqueueMetadataRestore(
       })
       .run();
     const id = enqueue({ seriesId, connectionKey: key, planId });
-    if (!Number.isSafeInteger(id) || id <= 0)
-      throw new Error("Restore queue returned an invalid job id");
     tx.update(schema.metadataRestorePlans)
       .set({ jobId: id })
       .where(eq(schema.metadataRestorePlans.id, planId))
@@ -581,20 +587,29 @@ export async function executeMetadataRestore(
   checkCancelled: () => void,
   undo?: TaskRestore
 ): Promise<MetadataRestoreResult> {
+  validSeriesId(command.seriesId);
+  validKey(command.planId, "plan id");
   const plan = getDb()
     .select()
     .from(schema.metadataRestorePlans)
     .where(eq(schema.metadataRestorePlans.id, command.planId))
     .get();
-  const archives = plan ? parseApprovedArchiveRestores(plan.archivesJson) : [];
+  if (
+    !plan ||
+    plan.seriesId !== command.seriesId ||
+    plan.connectionKey !== command.connectionKey ||
+    plan.jobId !== jobId
+  )
+    conflict("Restore command does not match its approved job");
+  const archives = parseApprovedArchiveRestores(plan.archivesJson);
   const execute = () =>
     executeApprovedMetadataRestore(
       client,
-      command,
+      plan,
+      archives,
       jobId,
       checkCancelled,
-      undo,
-      plan ? { plan, archives } : undefined
+      undo
     );
   return archives.length
     ? archiveMutations.run(
@@ -608,35 +623,13 @@ export async function executeMetadataRestore(
 
 async function executeApprovedMetadataRestore(
   client: KavitaClient,
-  command: RestoreMetadataCommand,
+  plan: typeof schema.metadataRestorePlans.$inferSelect,
+  archives: ApprovedArchiveRestore[],
   jobId: number,
   checkCancelled: () => void,
-  undo?: TaskRestore,
-  preloaded?: {
-    plan: typeof schema.metadataRestorePlans.$inferSelect;
-    archives: ApprovedArchiveRestore[];
-  }
+  undo?: TaskRestore
 ): Promise<MetadataRestoreResult> {
-  validSeriesId(command.seriesId);
-  validKey(command.planId, "plan id");
   const db = getDb();
-  const plan =
-    preloaded?.plan ??
-    db
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, command.planId))
-      .get();
-  if (
-    !plan ||
-    plan.seriesId !== command.seriesId ||
-    plan.connectionKey !== command.connectionKey ||
-    plan.jobId !== jobId
-  ) {
-    conflict("Restore command does not match its approved job");
-  }
-  if (plan.status !== "approved")
-    conflict("Restore plan has already started or was finalized");
   const claimed = db
     .update(schema.metadataRestorePlans)
     .set({ status: "running" })
@@ -648,13 +641,11 @@ async function executeApprovedMetadataRestore(
     )
     .run();
   if (claimed.changes !== 1)
-    conflict("Restore plan was consumed by another execution");
+    conflict("Restore plan has already started or was finalized");
   const expected = parseMetadataSnapshot(plan.expectedJson);
   const desired = parseExactRestoreValues(plan.desiredJson);
   const fields = Object.keys(desired).filter(isRestorableMetadataField);
   const nativeLockFields = parseRestorableFieldList(plan.nativeLockFieldsJson);
-  const archives =
-    preloaded?.archives ?? parseApprovedArchiveRestores(plan.archivesJson);
   const operationId = randomUUID();
   let before: MetadataSnapshot | null = null,
     after: MetadataSnapshot | null = null;
@@ -668,11 +659,11 @@ async function executeApprovedMetadataRestore(
   try {
     refuseCoverPlan(plan.coversJson);
     checkCancelled();
-    if (connection() !== plan.connectionKey)
+    if (currentConnectionKey() !== plan.connectionKey)
       conflict("Kavita connection changed after preview");
-    await protectedMerge.recoverSeriesWithinLock(command.seriesId);
-    before = await capture(client, command.seriesId);
-    if (connection() !== plan.connectionKey)
+    await protectedMerge.recoverSeriesWithinLock(plan.seriesId);
+    before = await capture(client, plan.seriesId);
+    if (currentConnectionKey() !== plan.connectionKey)
       conflict("Kavita connection changed after preview");
     if (
       undo &&
@@ -711,19 +702,15 @@ async function executeApprovedMetadataRestore(
     journaled = true;
     if (!sameIdentity(expected, before))
       conflict("Series or installation identity changed after preview");
-    const policy = restorePolicy(plan.seriesId, undo);
+    requirePreviewedPolicy(
+      plan.seriesId,
+      plan.policyRevision,
+      [...fields, ...archiveProtectedFields(archives)],
+      undo
+    );
     if (
-      policy.revision !== plan.policyRevision ||
-      [...fields, ...archiveProtectedFields(archives)].some((field) =>
-        policy.lockedFields.some((locked) => locked === field)
-      )
-    )
-      conflict("Protection settings changed after preview");
-    if (
-      (!undo && !fields.length && !archives.length) ||
       fields.some(
         (field) =>
-          !isRestorableMetadataField(field) ||
           !getMetadataRestoreFieldAvailability(field, desired[field]).available
       ) ||
       nativeLockFields.some(
@@ -806,7 +793,7 @@ async function executeApprovedMetadataRestore(
   }
   if (journaled) {
     try {
-      if (connection() !== plan.connectionKey)
+      if (currentConnectionKey() !== plan.connectionKey)
         throw new Error("Connection changed");
       after = await captureMetadataSnapshot(client, plan.seriesId, true);
       try {
@@ -827,7 +814,7 @@ async function executeApprovedMetadataRestore(
           }
         : expected;
       if (
-        connection() !== plan.connectionKey ||
+        currentConnectionKey() !== plan.connectionKey ||
         !sameIdentity(finalIdentity, after)
       )
         problems.push(
@@ -883,11 +870,7 @@ async function executeApprovedMetadataRestore(
       if (restored && fields.length === 0) {
         const currentStat = await fs.stat(archive.target);
         observed =
-          currentStat.isFile() &&
-          currentStat.dev === restored.device &&
-          currentStat.ino === restored.inode &&
-          currentStat.size === restored.size &&
-          currentStat.mtimeMs === restored.mtimeMs
+          currentStat.isFile() && sameFile(currentStat, restored)
             ? restored
             : await captureArchiveSnapshot(archive.target);
       } else {
@@ -988,6 +971,31 @@ async function executeApprovedMetadataRestore(
   };
 }
 
+/** End an unfinished plan and the operation it started. */
+function closePlan(
+  plan: { id: string; operationId: string | null },
+  status: "cancelled" | "failed" | "interrupted",
+  message: string
+): void {
+  const end = { status, message, finishedAt: now() };
+  getDb()
+    .update(schema.metadataRestorePlans)
+    .set(end)
+    .where(eq(schema.metadataRestorePlans.id, plan.id))
+    .run();
+  if (plan.operationId)
+    getDb()
+      .update(schema.metadataOperations)
+      .set(end)
+      .where(
+        and(
+          eq(schema.metadataOperations.id, plan.operationId),
+          eq(schema.metadataOperations.status, "running")
+        )
+      )
+      .run();
+}
+
 /** Terminal hooks release pins, including queued cancellations and pre-execution validation failures. */
 export function settleMetadataRestoreJob(
   jobId: number,
@@ -1009,8 +1017,7 @@ export function settleMetadataRestoreJob(
     )
     .all();
   if (!plans.length) return;
-  const finishedAt = now();
-  getDb().transaction((tx) => {
+  getDb().transaction(() => {
     for (const plan of plans) {
       const outcome =
         status === "cancelled"
@@ -1018,23 +1025,12 @@ export function settleMetadataRestoreJob(
           : status === "interrupted" || plan.status === "running"
             ? "interrupted"
             : "failed";
-      const detail =
+      closePlan(
+        plan,
+        outcome,
         message ??
-        "Restore ended before authoritative verification; inspect history before retrying";
-      tx.update(schema.metadataRestorePlans)
-        .set({ status: outcome, message: detail, finishedAt })
-        .where(eq(schema.metadataRestorePlans.id, plan.id))
-        .run();
-      if (plan.operationId)
-        tx.update(schema.metadataOperations)
-          .set({ status: outcome, message: detail, finishedAt })
-          .where(
-            and(
-              eq(schema.metadataOperations.id, plan.operationId),
-              eq(schema.metadataOperations.status, "running")
-            )
-          )
-          .run();
+          "Restore ended before authoritative verification; inspect history before retrying"
+      );
     }
   });
 }
@@ -1051,9 +1047,8 @@ export function interruptMetadataRestore(): void {
     .from(schema.metadataRestorePlans)
     .where(inArray(schema.metadataRestorePlans.status, activeStatuses))
     .all();
-  const finishedAt = now(),
-    message =
-      "Server stopped before restore verification; inspect current values and create a new preview";
+  const message =
+    "Server stopped before restore verification; inspect current values and create a new preview";
   getDb().transaction((tx) => {
     for (const plan of plans) {
       const job =
@@ -1065,34 +1060,16 @@ export function interruptMetadataRestore(): void {
               .where(eq(schema.jobs.id, plan.jobId))
               .get();
       if (plan.status === "approved" && job?.status === "queued") continue;
-      tx.update(schema.metadataRestorePlans)
-        .set({ status: "interrupted", message, finishedAt })
-        .where(eq(schema.metadataRestorePlans.id, plan.id))
-        .run();
-      if (plan.operationId)
-        tx.update(schema.metadataOperations)
-          .set({ status: "interrupted", message, finishedAt })
-          .where(
-            and(
-              eq(schema.metadataOperations.id, plan.operationId),
-              eq(schema.metadataOperations.status, "running")
-            )
-          )
-          .run();
+      closePlan(plan, "interrupted", message);
     }
   });
   expirePreviews();
 }
 
-registerJobLifecycleHook("undo-task", {
+// An approved plan runs once; a failed restore needs a fresh preview, not a copy.
+const restoreJobHook = {
   retryable: false,
-  onSettled: (jobId, status, error) =>
-    settleMetadataRestoreJob(jobId, status, error),
-});
-
-registerJobLifecycleHook("restore-metadata", {
-  // An approved plan runs once; a failed restore needs a fresh preview, not a copy.
-  retryable: false,
-  onSettled: (jobId, status, error) =>
-    settleMetadataRestoreJob(jobId, status, error),
-});
+  onSettled: settleMetadataRestoreJob,
+};
+registerJobLifecycleHook("undo-task", restoreJobHook);
+registerJobLifecycleHook("restore-metadata", restoreJobHook);
