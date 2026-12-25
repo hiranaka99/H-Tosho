@@ -1,28 +1,17 @@
+import "./helpers/dataDir.js";
 /**
  * The daily database maintenance: the retention sweep, then the pruning of the
  * modules that own their tables, which may wait on library storage.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { until } from "./helpers/waiting.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-database-maintenance-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema, startDatabaseMaintenance } =
+const { getDb, initDb, schema, startDatabaseMaintenance } =
   await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 initDb();
-
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 
 test("the daily maintenance reports a module's pruning that fails after waiting", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});

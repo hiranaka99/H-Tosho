@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * A Better Edition Search's E-Hentai lane, observed through the module's own
  * functions, the Task route and the finds route, with stand-in Doujin
@@ -5,36 +6,22 @@
  * through the shared request gate, as the real adapter does.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 import type { BetterEditionLaneProgress } from "../src/contracts/betterEditionSearchProgress.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type {
   DoujinProvider,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
-import { scannedChapters } from "./helpers/kavita.js";
+import type { ArchiveFields } from "./helpers/betterEditionSearch.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-ehentai-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { getDb, initDb, schema } = await import("../src/db/index.js");
 const { libraryScope, listBetterEditionFinds, runBetterEditionSearch } =
   await import("../src/services/betterEditionSearch.js");
 const { describeBetterEditionSearch, readBetterEditionSearchSummary } =
   await import("../src/contracts/betterEditionSearch.js");
-const { invalidateDuplicateLibrary } =
-  await import("../src/services/galleryDuplicates.js");
-const {
-  setDownloaderSettings,
-  setKavitaConnection,
-  DEFAULT_DOWNLOADER,
-  setDoujinFeatures,
-} = await import("../src/services/settings.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -42,7 +29,6 @@ const { EhentaiUpstreamError } =
   await import("../src/downloader/ehentaiClient.js");
 const { getEhentaiGate, resetEhentaiGate } =
   await import("../src/downloader/ehentaiGate.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { downloadQueue } = await import("../src/downloader/engine.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
@@ -50,12 +36,20 @@ const { api } = await import("../src/routes/api.js");
 const { needsAttention } = await import("../src/contracts/jobAttention.js");
 initDb();
 jobQueue.registerHandler(runJob);
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  gallery,
+  kavitaAnswer,
+  newLibrary,
+  originalProviders,
+  resetDatabase,
+  serve,
+  standInProviders,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 
-const SERIES_ID = 42;
 const LIBRARY_ID = 1;
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
-let libraryRoot = "";
 let seriesDir = "";
 /** The queries each stand-in Doujin Provider received, in order. */
 let received: Record<DoujinSource, string[]>;
@@ -82,28 +76,9 @@ function saveAccount(site: "e-hentai" | "exhentai" = "e-hentai"): void {
   });
 }
 
-/** A real archive with ComicInfo metadata in the searched series. */
-function archive(
-  name: string,
-  fields: { title: string; artist: string; language?: string }
-): string {
-  const file = path.join(seriesDir, name);
-  const xml = `<Title>${fields.title}</Title><Artist>${fields.artist}</Artist><LanguageISO>${fields.language ?? "en"}</LanguageISO>`;
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(`<ComicInfo>${xml}</ComicInfo>`),
-      },
-      ...Array.from({ length: 20 }, (_, index) => ({
-        name: `${String(index + 1).padStart(3, "0")}.jpg`,
-        data: Buffer.from("image"),
-      })),
-    ])
-  );
-  return file;
-}
+/** An archive in the searched series. */
+const archive = (name: string, fields: ArchiveFields) =>
+  writeArchive(path.join(seriesDir, name), fields);
 
 /** One censored-or-unmarked copy each by Artist A, Artist B, … */
 function copiesByArtists(count: number): void {
@@ -124,16 +99,9 @@ function uncensoredEdition(
   query: string
 ): DoujinSearchResult {
   const letter = artistIn(query);
-  return {
-    source,
-    galleryId: `${source}-${letter}`,
-    title: `Work ${letter} [Uncensored]`,
+  return gallery(source, `${source}-${letter}`, `Work ${letter} [Uncensored]`, {
     artists: [`Artist ${letter}`],
-    language: "english",
-    pageCount: 20,
-    tags: [],
-    url: `https://${source}.example/g/${letter}`,
-  };
+  });
 }
 
 const ehentaiQuery = (artist: string, language = "english") =>
@@ -172,90 +140,34 @@ const found = async () =>
   (await listBetterEditionFinds()).map((find) => find.galleryId).toSorted();
 
 beforeEach(() => {
-  for (const table of [
-    schema.downloadQueue,
-    schema.ownedGalleries,
-    schema.galleryTags,
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.betterEditionSearched,
-    schema.jobs,
-    schema.jobLogs,
-  ])
-    getDb().delete(table).run();
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
-  setDoujinFeatures(true);
+  resetDatabase();
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   fastGate();
-  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: LIBRARY_ID, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: LIBRARY_ID,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
-    throw new Error(`Unexpected network request: ${url}`);
-  };
+  ({ seriesDir } = newLibrary(dataDir));
+  serve((url) => kavitaAnswer(url, seriesDir));
   received = { hitomi: [], nhentai: [], ehentai: [] };
   answers = {};
   resolved = [];
-  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
-    doujinProviders[source] = {
-      ...originalProviders[source],
-      // No images to compare: these tests are about the queries.
-      getSmallPages: undefined,
-      // One artist at a time, unless a test turns joint searches on.
-      uncensoredArtistsQueries: undefined,
-      async getGallery(idOrUrl) {
-        if (source !== "ehentai")
-          throw new Error("A Better Edition Search fetches no gallery page");
-        resolved.push(idOrUrl);
-        return {
-          ...uncensoredEdition("ehentai", "Artist A"),
-          galleryId: "700001-abcdef0123",
-          pages: [],
-        };
-      },
-      async search() {
-        throw new Error("A Better Edition Search uses the paged search");
-      },
-      async searchPage(query, offset, limit, _sort, opts) {
-        received[source].push(query);
-        // E-Hentai's adapter starts every request through the shared gate.
-        if (source === "ehentai")
-          (await getEhentaiGate().html.acquire(opts?.signal))();
-        const all = answers[source]?.(query) ?? [];
-        return { items: all.slice(offset, offset + limit), total: all.length };
-      },
+  standInProviders(async (source, query, signal) => {
+    received[source].push(query);
+    // E-Hentai's adapter starts every request through the shared gate.
+    if (source === "ehentai") (await getEhentaiGate().html.acquire(signal))();
+    return answers[source]?.(query) ?? [];
+  });
+  // One artist at a time, unless a test turns joint searches on.
+  for (const provider of Object.values(doujinProviders))
+    provider.uncensoredArtistsQueries = undefined;
+  doujinProviders.ehentai.getGallery = async (idOrUrl) => {
+    resolved.push(idOrUrl);
+    return {
+      ...uncensoredEdition("ehentai", "Artist A"),
+      galleryId: "700001-abcdef0123",
+      pages: [],
     };
-  invalidateDuplicateLibrary();
+  };
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  resetEhentaiGate();
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
+after(() => resetEhentaiGate());
 
 test("with an account saved, E-Hentai is sent one query per artist and language, and its finds are stored", async () => {
   saveAccount();
@@ -299,7 +211,7 @@ test("with an account saved, E-Hentai is sent one query per artist and language,
       {
         source: "ehentai",
         galleryId: "ehentai-A",
-        url: "https://ehentai.example/g/A",
+        url: "https://ehentai.example/g/ehentai-A",
         improvesOn: ["Work A"],
       },
     ]

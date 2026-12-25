@@ -1,15 +1,11 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 import { watchArchiveIo } from "./helpers/archiveIo.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cbz-edit-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// Dynamic imports are required because the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");

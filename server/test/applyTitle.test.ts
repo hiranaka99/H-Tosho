@@ -1,19 +1,16 @@
+import { dataDir } from "./helpers/dataDir.js";
 import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { desc, eq } from "drizzle-orm";
 import type { Job } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-apply-title-"));
 const seriesDir = path.join(dataDir, "Live!");
 fs.mkdirSync(seriesDir);
-process.env.HTOSHO_DATA_DIR = dataDir;
 
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");

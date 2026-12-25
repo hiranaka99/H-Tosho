@@ -1,15 +1,11 @@
+import { dataDir as root } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { compareSemver, isNewerVersion } from "../src/contracts/appUpdate.js";
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-app-update-"));
-process.env.HTOSHO_DATA_DIR = root;
 const { AppUpdateManager } = await import("../src/services/appUpdate.js");
-
-after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 test("semver parsing and comparison handle standard and prerelease versions", () => {
   assert.equal(compareSemver("4.2.0", "v4.2.0"), 0);

@@ -1,13 +1,11 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { VERSION_HEADER } from "../src/contracts/webApp.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 delete process.env.DO_NOT_TRACK;
 
 const { initDb } = await import("../src/db/index.js");

@@ -1,13 +1,10 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { SearchResult } from "../src/providers/types.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-home-"));
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setDoujinFeatures, setKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");

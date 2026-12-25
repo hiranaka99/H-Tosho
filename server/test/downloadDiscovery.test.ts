@@ -1,18 +1,15 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-download-discovery-")
-);
 const output = path.join(dataDir, "downloads");
 const unrelatedFolder = path.join(output, "other");
-process.env.HTOSHO_DATA_DIR = dataDir;
+
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const {
   DEFAULT_DOWNLOADER,

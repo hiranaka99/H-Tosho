@@ -1,14 +1,12 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-gallery-files-"));
 const output = path.join(dataDir, "downloads");
-process.env.HTOSHO_DATA_DIR = dataDir;
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
+
 const { initDb } = await import("../src/db/index.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");

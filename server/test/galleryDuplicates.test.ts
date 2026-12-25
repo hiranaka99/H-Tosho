@@ -1,14 +1,12 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import Database from "better-sqlite3";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-duplicates-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, initDb, getDb, schema } = await import("../src/db/index.js");
 const {
   duplicateReasons,
@@ -120,10 +118,7 @@ afterEach(() => {
   downloadQueue.enqueue = originalEnqueue;
   jobQueue.enqueue = originalJobEnqueue;
 });
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+
 function owned(
   source: "hitomi" | "nhentai",
   id = "1",

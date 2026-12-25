@@ -1,13 +1,8 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { after, beforeEach, test, type TestContext } from "node:test";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-following-notifications-")
-);
 const { getDb, schema } = await import("../src/db/index.js");
 const {
   addWatchedSearch,

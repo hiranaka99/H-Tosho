@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * The Better editions routes: listing the stored finds a Better Edition Search
  * left behind, dismissing and restoring them, and starting a search for one
@@ -5,28 +6,16 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import {
-  after,
-  afterEach,
-  beforeEach,
-  test,
-  type TestContext,
-} from "node:test";
+import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import Database from "better-sqlite3";
 import { and, eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
-import { scannedChapters } from "./helpers/kavita.js";
 import { until } from "./helpers/waiting.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-routes-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   betterEditionFindsCache,
   listBetterEditionFinds,
@@ -36,15 +25,23 @@ const {
 } = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary, rememberDuplicateLibraryRoots } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const { setKavitaConnection } = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  gallery: galleryOf,
+  kavitaAnswer,
+  newLibrary,
+  resetDatabase,
+  serve,
+  standInProviders,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 
 const defaultCacheTtl = betterEditionFindsCache.ttlMs;
-const SERIES_ID = 42;
 const HITOMI_COVER =
   "https://a1.gold-usergeneratedcontent.net/webpbigtn/1/23/abc.webp";
 const NHENTAI_COVER = "https://t3.nhentai.net/galleries/987654/cover.jpg";
@@ -52,54 +49,23 @@ const NHENTAI_COVER = "https://t3.nhentai.net/galleries/987654/cover.jpg";
 const proxied = (url: string) =>
   `/media?u=${Buffer.from(url, "utf8").toString("base64url")}`;
 
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
 let seriesDir = "";
 /** What each stand-in Doujin Provider answers every query with. */
 let answers: Partial<Record<DoujinSource, DoujinSearchResult[]>>;
 
-/** A real archive of the searched series, with ComicInfo metadata. */
-function archive(name: string, title: string, artist = "Sample Artist") {
-  const file = path.join(seriesDir, name);
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>en</LanguageISO></ComicInfo>`
-        ),
-      },
-      ...Array.from({ length: 20 }, (_, index) => ({
-        name: `${String(index + 1).padStart(3, "0")}.jpg`,
-        data: Buffer.from("image"),
-      })),
-    ])
-  );
-  return file;
-}
-
-/** A search result as a Doujin Provider's paged search returns it. */
-function gallery(
+/** An archive of the searched series. */
+const archive = (name: string, title: string, artist = "Sample Artist") =>
+  writeArchive(path.join(seriesDir, name), { title, artist });
+const gallery = (
   source: DoujinSource,
   galleryId: string,
   title: string,
   patch: Partial<DoujinSearchResult> = {}
-): DoujinSearchResult {
-  return {
-    source,
-    galleryId,
-    title,
-    artists: ["Sample Artist"],
-    language: "english",
-    pageCount: 20,
-    tags: [],
+) =>
+  galleryOf(source, galleryId, title, {
     coverUrl: `https://covers.example/${source}/${galleryId}.jpg`,
-    url: `https://${source}.example/g/${galleryId}`,
     ...patch,
-  };
-}
-
+  });
 /** Run a Better Edition Search for the series, as its Task would. */
 const search = () =>
   runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
@@ -151,74 +117,17 @@ const searchStatus = async () =>
   readJson(await api.request("/doujin/better-editions/search"));
 
 beforeEach(() => {
-  for (const table of [
-    schema.downloadQueue,
-    schema.ownedGalleries,
-    schema.galleryTags,
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.jobs,
-    schema.jobLogs,
-  ])
-    getDb().delete(table).run();
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
-  const libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
-    throw new Error(`Unexpected network request: ${url}`);
-  };
+  resetDatabase();
+  ({ seriesDir } = newLibrary(dataDir));
+  serve((url) => kavitaAnswer(url, seriesDir));
   answers = {};
-  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
-    doujinProviders[source] = {
-      ...originalProviders[source],
-      // No images to compare: these tests are about the queries.
-      getSmallPages: undefined,
-      async getGallery() {
-        throw new Error("A Better Edition Search fetches no gallery page");
-      },
-      async search() {
-        throw new Error("A Better Edition Search uses the paged search");
-      },
-      async searchPage(_query, offset, limit) {
-        const all = answers[source] ?? [];
-        return { items: all.slice(offset, offset + limit), total: all.length };
-      },
-    };
-  invalidateDuplicateLibrary();
+  standInProviders((source) => answers[source] ?? []);
   // A change made behind H-Tosho's back (an archive deleted, a row written
   // directly) shows once the brief cache of the lists lapses. Most tests read
   // as if it had; those about the cache keep lists as the server does.
   betterEditionFindsCache.ttlMs = 0;
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("the list returns each find with the Owned Copy it improves on and a public cover, while stored finds keep the raw one", async () => {
   const lantern = archive("lantern.cbz", "The Lantern Keeper");

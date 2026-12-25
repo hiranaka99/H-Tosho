@@ -1,7 +1,7 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { DownloadTask } from "../src/contracts/downloads.js";
@@ -9,13 +9,9 @@ import { galleryFilesystemName } from "../src/downloader/util.js";
 
 /** Placeholder until subscribe() returns, since the listener can fire first. */
 const noop = (): void => {};
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-download-queue-")
-);
-const outputDir = path.join(dataDir, "output");
-process.env.HTOSHO_DATA_DIR = dataDir;
 
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
+const outputDir = path.join(dataDir, "output");
+
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { DownloadQueue } = await import("../src/downloader/engine.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");

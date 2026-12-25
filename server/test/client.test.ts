@@ -1,7 +1,5 @@
-import { mkdtempSync } from "node:fs";
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
   KavitaPublicationStatus,
@@ -9,10 +7,6 @@ import {
 } from "../src/kavita/types.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
 
-// The client loads the DB module, which reads HTOSHO_DATA_DIR at module initialization, so these imports must follow the environment setup.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-client-")
-);
 const { COVER_REFRESH_TASK_METHODS, KavitaClient, kavitaNormalizeName } =
   await import("../src/kavita/client.js");
 const { initDb } = await import("../src/db/index.js");

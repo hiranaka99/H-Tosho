@@ -1,14 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, test, type TestContext } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-chapter-verification-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { initDb, closeDb } = await import("../src/db/index.js");
+const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
@@ -29,10 +25,6 @@ const yieldToIo = () =>
 afterEach(() => {
   globalThis.fetch = originalFetch;
   kavitaScanTiming.editVerifyTimeoutMs = originalTimeout;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 interface Request {

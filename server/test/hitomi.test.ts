@@ -1,15 +1,7 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
-
-// Isolate the (lazily created) settings DB from any real data dir before the
-// provider module (and its settings import) is loaded.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-hitomi-test-")
-);
 
 const { hitomiProvider } = await import("../src/downloader/hitomi.js");
 const { ImagesGoneError } = await import("../src/downloader/types.js");

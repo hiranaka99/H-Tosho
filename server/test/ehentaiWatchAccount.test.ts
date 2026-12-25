@@ -1,18 +1,11 @@
+import "./helpers/dataDir.js";
 /**
  * E-Hentai watches need a saved E-Hentai account, observed through the
  * watched-searches module with a stand-in E-Hentai provider (no network).
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { after, beforeEach, test, type TestContext } from "node:test";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-eh-watch-")
-);
-
-// Dynamic imports: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const {
   addWatchedSearch,
   checkWatchedSearches,

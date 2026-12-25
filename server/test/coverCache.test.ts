@@ -1,21 +1,16 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it, type TestContext } from "node:test";
-
-// The cover cache writes under DATA_DIR: keep test covers out of the real one.
-const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-cover-cache-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 /** Every cover in these tests is this many bytes. */
 const COVER_BYTES = 4096;

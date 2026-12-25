@@ -1,6 +1,6 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
@@ -10,11 +10,7 @@ import {
   archiveResourceAsync,
 } from "../src/lib/mutations.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-dl-actions-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
-const { closeDb, initDb, getDb, schema } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { downloadQueue } = await import("../src/downloader/engine.js");
 const { api } = await import("../src/routes/api.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
@@ -34,8 +30,6 @@ globalThis.fetch = (() => {
 }) as typeof fetch;
 after(() => {
   globalThis.fetch = originalFetch;
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 let nextGallery = 0;

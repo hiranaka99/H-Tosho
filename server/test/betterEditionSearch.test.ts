@@ -1,21 +1,18 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type {
   DoujinGallery,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
+import type { ArchiveFields } from "./helpers/betterEditionSearch.js";
 import { scannedChapters } from "./helpers/kavita.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-search-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   dismissBetterEditionFinds,
@@ -24,19 +21,11 @@ const {
   runBetterEditionSearch,
   seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
-const {
-  invalidateDuplicateLibrary,
-  noteGalleryTagsRecorded,
-  recordGalleryIdentity,
-} = await import("../src/services/galleryDuplicates.js");
-const {
-  setDownloaderSettings,
-  setKavitaConnection,
-  DEFAULT_DOWNLOADER,
-  setDoujinFeatures,
-} = await import("../src/services/settings.js");
+const { noteGalleryTagsRecorded, recordGalleryIdentity } =
+  await import("../src/services/galleryDuplicates.js");
+const { setDownloaderSettings, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
@@ -46,10 +35,20 @@ const { setNotificationSettings } = await import("../src/services/settings.js");
 const { notifyInBackground } = await import("../src/notify/dispatcher.js");
 initDb();
 jobQueue.registerHandler(runJob);
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  copiesByArtists: copiesIn,
+  failingFor,
+  gallery,
+  kavitaAnswer,
+  newLibrary,
+  resetDatabase,
+  serve,
+  standInProviders,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 
-const SERIES_ID = 42;
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
 /** The Kavita library's folder, the searched series' folder and another series' folder. */
 let libraryRoot = "";
 let seriesDir = "";
@@ -75,63 +74,10 @@ let answers: Partial<
 >;
 let kavitaReachable = true;
 
-interface ArchiveFields {
-  title?: string;
-  artist?: string;
-  language?: string;
-  tags?: string;
-  pages?: number;
-}
-
-/** A real archive with ComicInfo metadata, in the searched series unless a folder is given. */
-function archive(
-  name: string,
-  fields: ArchiveFields = {},
-  dir = seriesDir
-): string {
-  const { title, artist, language = "en", tags, pages = 20 } = fields;
-  const file = path.join(dir, name);
-  const xml = [
-    title ? `<Title>${title}</Title>` : "",
-    artist ? `<Artist>${artist}</Artist>` : "",
-    language ? `<LanguageISO>${language}</LanguageISO>` : "",
-    tags ? `<Tags>${tags}</Tags>` : "",
-  ].join("");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(`<ComicInfo>${xml}</ComicInfo>`),
-      },
-      ...Array.from({ length: pages }, (_, index) => ({
-        name: `${String(index + 1).padStart(3, "0")}.jpg`,
-        data: Buffer.from("image"),
-      })),
-    ])
-  );
-  return file;
-}
-
-/** A search result as a Doujin Provider's paged search returns it. */
-function gallery(
-  source: DoujinSource,
-  galleryId: string,
-  title: string,
-  patch: Partial<DoujinSearchResult> = {}
-): DoujinSearchResult {
-  return {
-    source,
-    galleryId,
-    title,
-    artists: ["Sample Artist"],
-    language: "english",
-    pageCount: 20,
-    tags: [],
-    url: `https://${source}.example/g/${galleryId}`,
-    ...patch,
-  };
-}
+/** An archive in the searched series unless a folder is given. */
+const archive = (name: string, fields: ArchiveFields = {}, dir = seriesDir) =>
+  writeArchive(path.join(dir, name), fields);
+const copiesByArtists = (count: number) => copiesIn(seriesDir, count);
 
 const run = () =>
   runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
@@ -159,83 +105,31 @@ const settled = (id: number) =>
   settledTask(() => jobQueue.get(id), `Task ${id}`);
 
 beforeEach(() => {
-  for (const table of [
-    schema.downloadQueue,
-    schema.ownedGalleries,
-    schema.galleryTags,
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.jobs,
-    schema.jobLogs,
-  ])
-    getDb().delete(table).run();
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
-  setDoujinFeatures(true);
-  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
+  resetDatabase();
+  ({ libraryRoot, seriesDir } = newLibrary(dataDir));
   otherSeriesDir = path.join(libraryRoot, "Other Series");
+  fs.mkdirSync(otherSeriesDir);
   kavitaFolders = [libraryRoot];
   kavitaFolderPath = localFolder = seriesDir;
-  fs.mkdirSync(seriesDir);
-  fs.mkdirSync(otherSeriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
   kavitaReachable = true;
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (!kavitaReachable) return new Response("down", { status: 500 });
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: kavitaFolders },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(localFolder, kavitaFolderPath));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: kavitaFolderPath,
-      });
-    throw new Error(`Unexpected network request: ${url}`);
-  };
+  serve((url) =>
+    kavitaReachable
+      ? kavitaAnswer(
+          url,
+          kavitaFolderPath,
+          [{ id: 1, name: "Doujinshi", type: 0, folders: kavitaFolders }],
+          localFolder
+        )
+      : new Response("down", { status: 500 })
+  );
   received = { hitomi: [], nhentai: [], ehentai: [] };
   answers = {};
-  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
-    doujinProviders[source] = {
-      ...originalProviders[source],
-      // No images to compare: these tests are about the queries.
-      getSmallPages: undefined,
-      async getGallery() {
-        throw new Error("A Better Edition Search fetches no gallery page");
-      },
-      async search() {
-        throw new Error("A Better Edition Search uses the paged search");
-      },
-      async searchPage(query, offset, limit, _sort, opts) {
-        received[source].push(query);
-        const answer = (await answers[source]?.(query, opts?.signal)) ?? [];
-        const all = Array.isArray(answer) ? answer : answer.items;
-        return {
-          items: all.slice(offset, offset + limit),
-          total: Array.isArray(answer) ? all.length : answer.total,
-        };
-      },
-    };
-  invalidateDuplicateLibrary();
+  standInProviders((source, query, signal) => {
+    received[source].push(query);
+    return answers[source]?.(query, signal) ?? [];
+  });
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("a Better Edition of a copy in the series is stored with that copy", async () => {
   const copy = archive("lantern.cbz", {
@@ -480,33 +374,6 @@ async function runKeepingWarnings() {
     },
   });
   return { summary, warnings };
-}
-
-/** One Owned Copy per artist, each with a Better Edition on nHentai: `Artist A`, `Artist B`, … */
-function copiesByArtists(count: number): string[] {
-  const artists = Array.from(
-    { length: count },
-    (_, index) => `Artist ${String.fromCodePoint(65 + index)}`
-  );
-  for (const artist of artists)
-    archive(`${artist}.cbz`, { title: `Work by ${artist}`, artist });
-  return artists;
-}
-
-/** A stand-in that fails for the named artists and has a Better Edition for every other. */
-function failingFor(source: DoujinSource, failing: readonly string[] = []) {
-  return (query: string) => {
-    // Hitomi writes the artist as `artist_a`, nHentai as "Artist A".
-    const letter = /artist:"?artist[ _](\w)/i.exec(query)?.[1].toUpperCase();
-    const artist = `Artist ${letter}`;
-    if (failing.includes(artist))
-      throw new Error("The search host did not answer");
-    return [
-      gallery(source, `${letter}`, `Work by ${artist} [Uncensored]`, {
-        artists: [artist],
-      }),
-    ];
-  };
 }
 
 /** The stored finds, as `provider:artist letter`. */

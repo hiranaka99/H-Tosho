@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * A Better Edition Search's nHentai lane against the real nHentai adapter,
  * with nHentai and Kavita answered by a stand-in `fetch` (no network). An
@@ -6,18 +7,11 @@
  * nHentai allows, and loses no title match when it refuses.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
-import { scannedChapters } from "./helpers/kavita.js";
+import { beforeEach, test } from "node:test";
 import { picture } from "./helpers/pictures.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-nhentai-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   libraryScope,
   listBetterEditionFinds,
@@ -26,14 +20,19 @@ const {
 } = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { nhentaiRateLimits } = await import("../src/downloader/nhentai.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  kavitaAnswer,
+  newLibrary,
+  originalProviders,
+  resetDatabase,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 
-const SERIES_ID = 42;
 const PER_PAGE = 25;
 const ARTIST = {
   id: 7200,
@@ -47,9 +46,7 @@ const ENGLISH = {
   name: "english",
   slug: "english",
 };
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
-let libraryRoot = "";
+
 let seriesDir = "";
 /** How many result pages nHentai has for the artist's query. */
 let resultPages = 0;
@@ -146,28 +143,16 @@ const evidence = async () =>
   );
 
 /** A censored copy by the artist, with ComicInfo metadata, in the searched series. */
-function archive(
+const archive = (
   name: string,
   title: string,
-  pages: readonly Buffer[] = Array.from({ length: 20 }, () =>
-    Buffer.from("image")
-  )
-): void {
-  const xml = `<Title>${title}</Title><Artist>Prolific Artist</Artist><LanguageISO>en</LanguageISO>`;
-  fs.writeFileSync(
-    path.join(seriesDir, name),
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(`<ComicInfo>${xml}</ComicInfo>`),
-      },
-      ...pages.map((data, index) => ({
-        name: `${String(index + 1).padStart(3, "0")}.jpg`,
-        data,
-      })),
-    ])
-  );
-}
+  pages: number | readonly Buffer[] = 20
+) =>
+  writeArchive(path.join(seriesDir, name), {
+    title,
+    artist: "Prolific Artist",
+    pages,
+  });
 
 const run = () =>
   runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
@@ -180,18 +165,7 @@ const nhentaiSummary = (summary: Awaited<ReturnType<typeof run>>) =>
   summary.providers.find((provider) => provider.source === "nhentai");
 
 beforeEach(() => {
-  for (const table of [
-    schema.downloadQueue,
-    schema.ownedGalleries,
-    schema.galleryTags,
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.betterEditionSearched,
-    schema.imageFingerprints,
-  ])
-    getDb().delete(table).run();
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
+  resetDatabase(schema.imageFingerprints);
   for (const cls of [
     "search",
     "listing",
@@ -206,15 +180,8 @@ beforeEach(() => {
   nhentaiRateLimits.backoffBaseMs = 1;
   nhentaiRateLimits.minAnyGapMs = 0;
   nhentaiRateLimits.imagePauseMs = 0;
-  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
+  ({ seriesDir } = newLibrary(dataDir));
   archive("lantern.cbz", "The Lantern Keeper");
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
   pagesRead = [];
   listed = null;
   details = new Map();
@@ -223,21 +190,8 @@ beforeEach(() => {
   imagesAsked = [];
   globalThis.fetch = (async (input: unknown) => {
     const url = new URL(String(input));
-    if (url.hostname === "kavita.example") {
-      if (url.pathname === "/api/Library/libraries")
-        return json([
-          { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-        ]);
-      if (url.pathname === "/api/Search/chapters-by-series")
-        return json(scannedChapters(seriesDir));
-      if (url.pathname === `/api/Series/${SERIES_ID}`)
-        return json({
-          id: SERIES_ID,
-          libraryId: 1,
-          name: "Sample Series",
-          folderPath: seriesDir,
-        });
-    }
+    const answer = kavitaAnswer(url.href, seriesDir);
+    if (answer) return answer;
     if (url.pathname === "/api/v2/cdn")
       return json({
         image_servers: ["https://i1.nhentai.net"],
@@ -261,8 +215,8 @@ beforeEach(() => {
     const gallery = /^\/api\/v2\/galleries\/(\d+)$/.exec(url.pathname)?.[1];
     if (gallery) {
       detailsAsked.push(gallery);
-      const answer = details.get(gallery);
-      if (answer) return answer();
+      const reply = details.get(gallery);
+      if (reply) return reply();
     }
     if (url.hostname === "t1.nhentai.net") {
       imagesAsked.push({ url: url.href, at: performance.now() });
@@ -282,14 +236,7 @@ beforeEach(() => {
     };
   invalidateDuplicateLibrary();
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("an artist with more than 100 nHentai results reads only the pages up to 100 and is named in the summary", async () => {
   resultPages = 8;

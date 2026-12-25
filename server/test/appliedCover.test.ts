@@ -1,13 +1,6 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-
-// Isolated DB before the db module loads: DATA_DIR is a module-level const in db/index.js.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-applied-cover-")
-);
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();

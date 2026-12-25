@@ -1,13 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { asWebApp } from "./helpers/webApp.js";
-
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-bugcheck-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");

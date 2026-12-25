@@ -1,17 +1,13 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 import { parseProviderArtistUrl } from "../src/contracts/artists.js";
 import { anilistProvider } from "../src/providers/anilist.js";
 import { anilistPacing } from "../src/providers/anilistClient.js";
 import { mangaDexProvider } from "../src/providers/mangadex.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-artist-works-")
-);
 const { initDb } = await import("../src/db/index.js");
 const { setProviderSetting } = await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");

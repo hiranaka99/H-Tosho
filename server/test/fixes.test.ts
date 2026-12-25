@@ -1,12 +1,8 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { readJson } from "./helpers/json.js";
-
-// Isolated DB before the db module loads.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-fixes-"));
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {

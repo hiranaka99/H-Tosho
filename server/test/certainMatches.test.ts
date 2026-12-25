@@ -1,6 +1,6 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { SearchResult } from "../src/providers/types.js";
@@ -8,9 +8,6 @@ import { webAppHeaders } from "./helpers/webApp.js";
 import { readJson } from "./helpers/json.js";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 
-const dataDir = fs.mkdtempSync(path.join(tmpdir(), "htosho-certain-match-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const {

@@ -1,16 +1,11 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { after, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { FollowingFeedOptions } from "../src/contracts/following.js";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-following-runtime-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-// Static service imports would snapshot the data directory before test isolation.
 const { getDb, schema } = await import("../src/db/index.js");
 const {
   addWatchedSearch,
