@@ -51,18 +51,14 @@ function setDismissed(
   });
 }
 
-/**
- * Dismiss finds: they leave the waiting list and are listed as dismissed.
- * Returns how many of the named galleries are stored finds; naming one that is
- * already dismissed changes nothing.
- */
+/** Move finds from the waiting list to the dismissed ones. */
 export function dismissBetterEditionFinds(
   finds: readonly BetterEditionFindRef[]
 ): number {
   return setDismissed(finds, true);
 }
 
-/** Restore dismissed finds to the waiting list. Returns how many of the named galleries are stored finds. */
+/** Restore dismissed finds to the waiting list. */
 export function restoreBetterEditionFinds(
   finds: readonly BetterEditionFindRef[]
 ): number {

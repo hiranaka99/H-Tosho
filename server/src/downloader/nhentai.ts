@@ -30,6 +30,7 @@ import {
   type SmallPage,
 } from "./types.js";
 import { pageSizeOf } from "../contracts/pageSize.js";
+import { awaitWithSignal } from "../lib/abort.js";
 import { deleteOldest } from "../lib/collections.js";
 import { createSlots } from "../lib/slots.js";
 import {
@@ -414,32 +415,6 @@ function rememberTag(id: number, tag: ApiTag): void {
   boundedSet(tagCache, TAG_CACHE_MAX, id, tag);
 }
 
-function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted)
-    return Promise.reject(
-      signal.reason instanceof Error ? signal.reason : new Error("Aborted")
-    );
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () =>
-      reject(
-        signal.reason instanceof Error ? signal.reason : new Error("Aborted")
-      );
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-        return undefined;
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    );
-  });
-}
-
 interface TagBatch {
   status: number;
   listed: ApiTag[] | null;
@@ -732,46 +707,20 @@ interface Inflight<T> {
 }
 const suggestInflight = new Map<string, Inflight<ApiTag[] | null>>();
 
-function awaitInflight<T>(
+async function awaitInflight<T>(
   entry: Inflight<T>,
   signal?: AbortSignal
 ): Promise<T> {
+  let waiting = true;
   entry.waiters++;
-  if (signal?.aborted) {
-    if (--entry.waiters === 0) entry.ac.abort();
-    return Promise.reject(
-      signal.reason instanceof Error ? signal.reason : new Error("Aborted")
-    );
-  }
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
+  try {
+    return await awaitWithSignal(entry.promise, signal, () => {
+      waiting = false;
       if (--entry.waiters === 0) entry.ac.abort();
-      reject(
-        signal?.reason instanceof Error ? signal.reason : new Error("Aborted")
-      );
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    entry.promise.then(
-      (value) => {
-        if (settled) return undefined;
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        entry.waiters--;
-        resolve(value);
-        return undefined;
-      },
-      (error: unknown) => {
-        if (settled) return;
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        entry.waiters--;
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    );
-  });
+    });
+  } finally {
+    if (waiting) entry.waiters--;
+  }
 }
 
 /** nHentai matches a tag when its name starts with the trimmed query, ignoring case. */
@@ -1362,7 +1311,7 @@ async function artistRows(
       ).finally(() => {
         current.loading = null;
       });
-      await raceAbort(current.loading, signal);
+      await awaitWithSignal(current.loading, signal);
     }
   } catch (error) {
     if (!signal?.aborted && artistListings.get(key) === current)
@@ -1586,7 +1535,7 @@ async function mapSearchRows(
     Array.isArray(item?.tag_ids) ? item.tag_ids : []
   );
   const [cdn, tagsById] = await Promise.all([
-    raceAbort(getCdn(), signal),
+    awaitWithSignal(getCdn(), signal),
     opts.deferMetadata
       ? tagCache
       : resolveTags(tagIds, signal, opts.requireMetadata),
@@ -1713,7 +1662,7 @@ async function getSmallPages(
   );
   const listed = (detail.pages ?? []).toSorted((a, b) => a.number - b.number);
   const count = detail.num_pages || listed.length;
-  const { thumbServers } = await raceAbort(getCdn(), signal);
+  const { thumbServers } = await awaitWithSignal(getCdn(), signal);
   if (!thumbServers.length)
     throw new Error("nHentai named no thumbnail server.");
   const pages = listed.flatMap(

@@ -688,8 +688,9 @@ test("disk verification filters one inspection of the supplied metadata for dupl
     [kept]
   );
   invalidateDuplicateLibrary();
-  incoming.title = "The Lantern Keeper [Uncensored]";
-  const verdicts = await findBetterEditions([incoming]);
+  const verdicts = await findBetterEditions([
+    { ...incoming, title: "The Lantern Keeper [Uncensored]" },
+  ]);
   assert.equal(verdicts.get("nhentai:2")?.path, kept);
 });
 

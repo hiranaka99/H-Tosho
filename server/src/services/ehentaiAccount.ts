@@ -29,6 +29,7 @@ import {
   type EhentaiSessionInput,
   type EhentaiSiteAccess,
 } from "../contracts/ehentai.js";
+import { createEmitter } from "../lib/emitter.js";
 import { isEhentaiSite, type EhentaiSite } from "../contracts/doujin.js";
 import { errnoCode, hasFields, isRecord } from "../contracts/guards.js";
 
@@ -298,27 +299,11 @@ function requireRevision(
 
 // ---------------- change notification ----------------
 
-type AccountListener = () => void;
-const accountListeners = new Set<AccountListener>();
+const accountChange = createEmitter("E-Hentai account");
 
 /** Subscribe to account identity changes (site/session save, delete).
- *  Used to invalidate preflight, media, and unified-search caches. */
-export function onEhentaiAccountChange(listener: AccountListener): () => void {
-  accountListeners.add(listener);
-  return () => {
-    accountListeners.delete(listener);
-  };
-}
-
-function notifyAccountChange(): void {
-  for (const listener of Array.from(accountListeners)) {
-    try {
-      listener();
-    } catch {
-      /* subscribers cannot interrupt mutations */
-    }
-  }
-}
+ *  Used to invalidate preflight and media caches. */
+export const onEhentaiAccountChange = accountChange.on;
 
 // ---------------- public API ----------------
 
@@ -446,7 +431,7 @@ export function saveEhentaiAccount(
     access: record.access,
   };
   saveRecord(next, nextSession);
-  notifyAccountChange();
+  accountChange.emit();
   const savedSession = nextSession;
   return viewFrom(
     next,
@@ -473,7 +458,7 @@ export function removeEhentaiAccount(
     access: { eHentai: { ...untested }, exHentai: { ...untested } },
   };
   saveRecord(next, null);
-  notifyAccountChange();
+  accountChange.emit();
   return viewFrom(next, () => null);
 }
 

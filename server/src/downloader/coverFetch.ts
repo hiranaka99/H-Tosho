@@ -10,7 +10,7 @@ import {
   readBodyWithCap,
   SizeCapError,
 } from "../lib/http.js";
-import { awaitWithSignal } from "../providers/lookupCache.js";
+import { awaitWithSignal } from "../lib/abort.js";
 import {
   HITOMI_CDN,
   HITOMI_IMAGE_HOST,

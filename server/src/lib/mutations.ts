@@ -1,3 +1,4 @@
+import { abortError } from "./abort.js";
 import { pathContains, realpathJs } from "./paths.js";
 import path from "node:path";
 
@@ -12,15 +13,9 @@ export class MutationCoordinator {
     signal?: AbortSignal
   ): Promise<T> {
     const keys = [...new Set(resources.length ? resources : ["*"])];
-    const abortError = () => {
-      const reason: unknown = signal?.reason;
-      return reason instanceof Error
-        ? reason
-        : new Error(typeof reason === "string" && reason ? reason : "Aborted");
-    };
     return new Promise<T>((resolve, reject) => {
       if (signal?.aborted) {
-        reject(abortError());
+        reject(abortError(signal.reason));
         return;
       }
       const entry = {
@@ -28,7 +23,7 @@ export class MutationCoordinator {
         start: () => {
           signal?.removeEventListener("abort", abort);
           if (signal?.aborted) {
-            reject(abortError());
+            reject(abortError(signal.reason));
             return;
           }
           keys.forEach((key) => this.active.add(key));
@@ -45,7 +40,7 @@ export class MutationCoordinator {
         const index = this.waiting.indexOf(entry);
         if (index >= 0) {
           this.waiting.splice(index, 1);
-          reject(abortError());
+          reject(abortError(signal?.reason));
           this.drain();
         }
       };

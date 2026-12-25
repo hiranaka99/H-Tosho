@@ -13,6 +13,8 @@
  * - Errors are never cached.
  */
 
+import { awaitWithSignal } from "../lib/abort.js";
+
 interface CacheEntry<V> {
   at: number;
   value: V;
@@ -22,42 +24,6 @@ interface InflightEntry<V> {
   promise: Promise<V>;
   controller: AbortController;
   subscribers: number;
-}
-
-function abortError(reason: unknown): Error {
-  if (reason instanceof Error) return reason;
-  return new Error(typeof reason === "string" && reason ? reason : "Aborted");
-}
-
-/** Await `promise`, or reject as soon as `signal` aborts (calling `onAbort`
- *  first); the promise itself keeps running for its other awaiters. */
-export function awaitWithSignal<V>(
-  promise: Promise<V>,
-  signal: AbortSignal | undefined,
-  onAbort: () => void = () => undefined
-): Promise<V> {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    onAbort();
-    return Promise.reject(abortError(signal.reason));
-  }
-  return new Promise<V>((resolve, reject) => {
-    const handleAbort = () => {
-      onAbort();
-      reject(abortError(signal.reason));
-    };
-    signal.addEventListener("abort", handleAbort, { once: true });
-    void promise
-      .then((value) => {
-        signal.removeEventListener("abort", handleAbort);
-        resolve(value);
-        return undefined;
-      })
-      .catch((err: unknown) => {
-        signal.removeEventListener("abort", handleAbort);
-        reject(err instanceof Error ? err : new Error("Request failed"));
-      });
-  });
 }
 
 export class ProviderLookupCache<V> {
@@ -125,28 +91,20 @@ export class ProviderLookupCache<V> {
     }
 
     const active = entry;
+    let waiting = true;
     active.subscribers++;
-    let decremented = false;
-    const release = () => {
-      if (decremented) return;
-      decremented = true;
-      active.subscribers--;
-      if (active.subscribers > 0) return;
-      active.controller.abort();
-      // A caller arriving before the aborted load settles starts afresh
-      // rather than inheriting the cancellation.
-      if (this.inflight.get(key) === active) this.inflight.delete(key);
-    };
     try {
       const result = await awaitWithSignal(active.promise, opts?.signal, () => {
-        release();
+        waiting = false;
+        if (--active.subscribers > 0) return;
+        active.controller.abort();
+        // A caller arriving before the aborted load settles starts afresh
+        // rather than inheriting the cancellation.
+        if (this.inflight.get(key) === active) this.inflight.delete(key);
       });
       return structuredClone(result);
     } finally {
-      if (!decremented) {
-        decremented = true;
-        active.subscribers--;
-      }
+      if (waiting) active.subscribers--;
     }
   }
 
@@ -158,10 +116,6 @@ export class ProviderLookupCache<V> {
       (hit !== undefined && Date.now() - hit.at < this.options.ttlMs) ||
       this.inflight.has(key)
     );
-  }
-
-  set(key: string, value: V): void {
-    this.write(key, value);
   }
 
   clear(): void {

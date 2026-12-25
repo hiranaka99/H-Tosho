@@ -2,7 +2,7 @@
  * Unified-search common query: parse the user's provider-agnostic input once,
  * then compile it to each provider's actual syntax.
  *
- * Rules (plan P2.1):
+ * Rules:
  * - Keywords, quoted phrases, and the shared filters (artist, group, parody,
  *   character, language, tag, female, male) with `-` exclusions are the
  *   supported surface.
@@ -149,22 +149,14 @@ export const COMMON_LANGUAGE_NAMES = new Set([
   "thai",
   "turkish",
   "ukrainian",
-  "ukranian",
   "vietnamese",
 ]);
 
-/** One spelling per language, so repeating a language is not a second one. */
-function languageKey(value: string): string {
-  const name = value.toLowerCase().replace(/\s+/g, "");
-  return name === "ukranian" ? "ukrainian" : name;
-}
-
 export const MAX_QUERY_LENGTH = 400;
 
-export interface ParsedCommonQuery {
-  query?: CommonSearchQuery;
-  error?: string;
-}
+export type ParsedCommonQuery =
+  | { query: CommonSearchQuery; error?: undefined }
+  | { error: string; query?: undefined };
 
 interface ParsedTerm {
   excluded: boolean;
@@ -238,27 +230,19 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
       unsupported.filter ??= token.name;
       return;
     }
-    if (
-      token.kind === "filter" &&
-      !canonicalFilterValue(token.namespace, token.value)
-    )
-      return;
-    terms.push({ excluded, ...token });
-  };
-
-  const canonicalFilterValue = (
-    namespace: SharedFilter,
-    value: string
-  ): boolean => {
-    if (!value.trim()) return false;
-    if (namespace === "language") {
-      const name = value.trim().toLowerCase().replace(/\s+/g, "");
-      if (!COMMON_LANGUAGE_NAMES.has(name)) {
+    if (token.kind === "filter") {
+      if (!token.value) return;
+      if (
+        token.namespace === "language" &&
+        !COMMON_LANGUAGE_NAMES.has(
+          token.value.toLowerCase().replace(/\s+/g, "")
+        )
+      ) {
         unsupported.filter ??= "language";
-        return false;
+        return;
       }
     }
-    return true;
+    terms.push({ excluded, ...token });
   };
 
   for (; i < input.length; i++) {
@@ -325,7 +309,7 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
   const filters = terms.flatMap((t) => {
     if (t.kind !== "filter" || t.excluded || !t.namespace) return [];
     if (t.namespace === "language") {
-      const key = languageKey(t.value);
+      const key = t.value.toLowerCase().replace(/\s+/g, "");
       if (languages.has(key)) return [];
       languages.add(key);
     }
@@ -343,14 +327,6 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
       value: t.value,
       ...(t.kind === "phrase" ? { phrase: true } : {}),
     }));
-
-  if (
-    !keywords.length &&
-    !phrases.length &&
-    !filters.length &&
-    !exclusions.length
-  )
-    return { error: "Enter a search query." };
 
   return { query: { raw: input, keywords, phrases, filters, exclusions } };
 }

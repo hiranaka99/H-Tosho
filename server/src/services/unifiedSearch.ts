@@ -3,11 +3,11 @@
  *
  * One query is parsed into a provider-agnostic form once, compiled to each
  * provider's real syntax, and fetched through bounded lanes that run
- * concurrently with explicit per-lane failure states (plan P2.2). Results are
+ * concurrently with explicit per-lane failure states. Results are
  * interleaved in deterministic source order (a streamed first page instead
  * appends each lane's share as it answers), grouped conservatively by exact
  * identity and matching works (see `sameWork`), and paged through a small
- * in-memory session store with opaque cursors (plan P2.4).
+ * in-memory session store with opaque cursors.
  *
  * Cursor semantics: a cursor names the search state after the page that issued
  * it. The first request with a cursor produces the next page and pins that
@@ -52,13 +52,8 @@ import {
   type UnifiedSort,
 } from "../contracts/doujinProviders/index.js";
 import { normalizeWatchQuery } from "../contracts/watchRules.js";
-import {
-  getAccountRevision,
-  getEhentaiAccountSite,
-  isAccountConfigured,
-  onEhentaiAccountChange,
-} from "./ehentaiAccount.js";
-import { getDownloaderSettings, onSettingChange } from "./settings.js";
+import { getAccountRevision, isAccountConfigured } from "./ehentaiAccount.js";
+import { getDownloaderSettings } from "./settings.js";
 import {
   compileEhentai,
   compileHitomi,
@@ -67,7 +62,13 @@ import {
   type CompiledLaneQuery,
 } from "./unifiedQuery.js";
 import { type PhraseCheck, phraseMatcher } from "./unifiedPhrases.js";
-import { readWorkTitles, sameParts, type WorkTitles } from "./unifiedTitle.js";
+import {
+  compact,
+  readWorkTitles,
+  sameParts,
+  type WorkTitles,
+} from "./unifiedTitle.js";
+import { awaitWithSignal } from "../lib/abort.js";
 import { isOneOf } from "../contracts/guards.js";
 
 // ---------------- limits ----------------
@@ -99,9 +100,6 @@ const MAX_SESSIONS = 50;
 const MAX_ENTRIES_PER_SESSION = 2000;
 const LANE_RETRY_LIMIT = 1;
 
-/** Lane order: the registered sources, in `doujinProviders` order. */
-const SOURCE_ORDER: readonly DoujinSource[] = DOUJIN_SOURCES;
-
 // ---------------- typed errors ----------------
 
 export class UnifiedQueryError extends Error {}
@@ -115,7 +113,7 @@ export class UnifiedSessionError extends Error {
   }
 }
 
-// ---------------- raw query classification (P2.1: URLs/IDs are not keywords) ----------------
+// ---------------- raw query classification: URLs/IDs are not keywords ----------------
 
 type RawClassification =
   | { kind: "normal" }
@@ -135,16 +133,7 @@ function classifyRawQuery(raw: string): RawClassification {
 
 // ---------------- lanes ----------------
 
-type LanePhase =
-  | "idle"
-  | "success"
-  | "exhausted"
-  | "failed"
-  | "unavailable"
-  | "not-configured"
-  | "rate-limited"
-  | "unsupported-query"
-  | "not-applicable";
+type LanePhase = "idle" | Exclude<ProviderLaneStatus, "searching">;
 
 interface Candidate {
   pub: PublicDoujinSearchResult;
@@ -164,26 +153,15 @@ interface LaneState {
   /** hitomi/nhentai: numeric offset; ehentai: opaque provider cursor. */
   continuation: { offset?: number; cursor?: SearchCursor };
   buffer: Candidate[];
-  bufferHead: number;
   rank: number;
   /** The session's `mergedCards` count when the Newest merge last took from
    *  this lane (0 = never). Equal dates go to the lane that has waited
    *  longest, so sources take turns. */
   lastMergedAt: number;
-  /** Skipped only because its Doujin Provider lacks the chosen sort. */
-  sortSkipped: boolean;
   retriesUsed: number;
   /** Its last chunk ran out of time (or failed part-way) and returned what it
    *  had: the request being served does not ask it for another one. */
   cutShort: boolean;
-}
-
-/** Why a lane does not run (see `laneSkip`). */
-interface LaneSkip {
-  phase: LanePhase;
-  message: string;
-  /** The query could run; only the sort is not offered. */
-  sortOnly?: true;
 }
 
 interface SessionContext {
@@ -191,7 +169,6 @@ interface SessionContext {
   /** The order every lane asks its Doujin Provider for. */
   sort: UnifiedSort;
   principal: string | null;
-  ehentaiSite: string;
   accountRevision: number;
   /** Fingerprint of the downloader settings that affect results (bans). */
   settingsFingerprint: string;
@@ -208,7 +185,6 @@ interface UnifiedSession {
   /** title key -> ids of the entries with a gallery of that title */
   titleToEntries: Map<string, Set<string>>;
   entries: Map<string, UnifiedSearchEntry>;
-  delivered: Set<string>;
   pendingUpdates: Set<string>;
   seq: number;
   /** Cards the Newest merge has taken so far (see `lastMergedAt`). */
@@ -222,11 +198,8 @@ interface UnifiedSession {
   /** Where the request being served takes late details; null = nowhere, so
    *  its lanes wait for complete results. */
   details: { sink: UnifiedDetailsSink; signal: AbortSignal } | null;
-  /** null = alive; otherwise the invalidation reason. */
-  dead: string | null;
   /** Every store key pointing at this session. */
   keys: Set<SearchCursor>;
-  createdAt: number;
   lastUsedAt: number;
 }
 
@@ -240,9 +213,6 @@ function issueCursor(): SearchCursor {
 
 function evictExpired(): void {
   const t = Date.now();
-  // Dead sessions are kept (with their invalidation reason) until the idle
-  // lifetime so a replayed cursor receives the specific error, not a generic
-  // "expired".
   for (const session of activeSessions) {
     if (t - session.lastUsedAt <= SESSION_IDLE_TTL_MS) continue;
     for (const key of session.keys) sessions.delete(key);
@@ -251,11 +221,9 @@ function evictExpired(): void {
   }
   if (activeSessions.size <= MAX_SESSIONS) return;
   // Cap: drop least-recently-used sessions (their keys leave with them) until
-  // back under the cap. Dead sessions only hold a replay error, so they go
-  // first; dropping only alive ones let a burst of invalidated sessions keep
-  // the map over the cap until the idle TTL.
+  // back under the cap.
   const byAge = [...activeSessions].toSorted(
-    (a, b) => Number(!a.dead) - Number(!b.dead) || a.lastUsedAt - b.lastUsedAt
+    (a, b) => a.lastUsedAt - b.lastUsedAt
   );
   for (const session of byAge) {
     if (activeSessions.size <= MAX_SESSIONS) break;
@@ -264,17 +232,6 @@ function evictExpired(): void {
     activeSessions.delete(session);
   }
 }
-
-// Account/site/exclusion cutover invalidates sessions immediately: old cursors
-// must not keep serving results from the previous account/settings.
-onEhentaiAccountChange(() => {
-  for (const session of activeSessions)
-    session.dead = "The E-Hentai account changed; start the search again.";
-});
-onSettingChange("downloader", () => {
-  for (const session of activeSessions)
-    session.dead = "Downloader settings changed; start the search again.";
-});
 
 function settingsFingerprint(): string {
   const s = getDownloaderSettings();
@@ -285,73 +242,12 @@ function settingsFingerprint(): string {
   ]);
 }
 
-// ---------------- identity & matching works (P2.3) ----------------
+// ---------------- identity & matching works ----------------
 
 function identityKey(source: DoujinSource, galleryId: string): string {
   // E-Hentai galleryId is already the canonical family `<gid>-<token>` shared
   // by both family hosts, so both representations coalesce here.
   return `${source}:${galleryId}`;
-}
-
-/** Strict normalization: NFKC, lowercase, letters (incl. CJK/Cyrillic)/digits only. */
-function normalizeText(value: string): string {
-  return value
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(
-      /[^0-9a-z\u0400-\u04ff\u3040-\u30ff\uac00-\ud7af\u3130-\u318f\u4e00-\u9fff\uf900-\ufaff]+/g,
-      ""
-    );
-}
-
-const LANGUAGE_CODES_TO_NAMES: Record<string, string> = {
-  en: "english",
-  ja: "japanese",
-  ko: "korean",
-  zh: "chinese",
-  es: "spanish",
-  fr: "french",
-  de: "german",
-  it: "italian",
-  pt: "portuguese",
-  ru: "russian",
-  tr: "turkish",
-  id: "indonesian",
-  vi: "vietnamese",
-  th: "thai",
-  pl: "polish",
-  nl: "dutch",
-  he: "hebrew",
-  hu: "hungarian",
-  cs: "czech",
-  sv: "swedish",
-  el: "greek",
-  uk: "ukrainian",
-  da: "danish",
-  no: "norwegian",
-  fi: "finnish",
-  et: "estonian",
-  sk: "slovak",
-  sl: "slovenian",
-  lt: "lithuanian",
-  lv: "latvian",
-  sr: "serbian",
-  ro: "romanian",
-  hr: "croatian",
-  bg: "bulgarian",
-  ar: "arabic",
-  fa: "persian",
-  hi: "hindi",
-  af: "afrikaans",
-  ca: "catalan",
-  mn: "mongolian",
-};
-
-function normalizeLanguage(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const v = value.trim().toLowerCase().replace(/\s+/g, " ");
-  if (LANGUAGE_CODES_TO_NAMES[v]) return LANGUAGE_CODES_TO_NAMES[v];
-  return v.replace(/s$/, "") === "ukranian" ? "ukrainian" : v || null;
 }
 
 /** What decides whether two galleries are copies of one work (see `sameWork`). */
@@ -366,12 +262,12 @@ interface Work {
 /**
  * A gallery's work, or null when it can't be matched. Missing pieces are NOT
  * wildcards: without a title, credit, language or page count the gallery
- * keeps its own entry (P2.3.6).
+ * keeps its own entry.
  */
 function workOf(pub: PublicDoujinSearchResult): Work | null {
   const credited = [...pub.artists, ...(pub.groups ?? [])];
-  const credits = new Set(credited.map(normalizeText).filter(Boolean));
-  const language = normalizeLanguage(pub.language);
+  const credits = new Set(credited.map(compact).filter(Boolean));
+  const language = pub.language?.trim().toLowerCase();
   if (!credits.size || !language || !pub.pageCount) return null;
   const titles = readWorkTitles({
     title: pub.title,
@@ -384,14 +280,9 @@ function workOf(pub: PublicDoujinSearchResult): Work | null {
   return { titles, credits, language, pageCount: pub.pageCount };
 }
 
-const overlap = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
-  for (const value of a) if (b.has(value)) return true;
-  return false;
-};
-
 /** Both sides name some, and none is the same. */
 const conflict = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
-  a.size > 0 && b.size > 0 && !overlap(a, b);
+  a.size > 0 && b.size > 0 && a.isDisjointFrom(b);
 
 /**
  * Two galleries are copies of one work in the same release: same core title
@@ -403,8 +294,8 @@ function sameWork(a: Work, b: Work): boolean {
     a.language === b.language &&
     a.pageCount === b.pageCount &&
     a.titles.coloured === b.titles.coloured &&
-    overlap(a.titles.keys, b.titles.keys) &&
-    overlap(a.credits, b.credits) &&
+    !a.titles.keys.isDisjointFrom(b.titles.keys) &&
+    !a.credits.isDisjointFrom(b.credits) &&
     !conflict(a.titles.translators, b.titles.translators) &&
     sameParts(a.titles.parts, b.titles.parts)
   );
@@ -419,30 +310,11 @@ function makeLane(source: DoujinSource): LaneState {
     retryable: false,
     continuation: {},
     buffer: [],
-    bufferHead: 0,
     rank: 0,
     lastMergedAt: 0,
-    sortSkipped: false,
     retriesUsed: 0,
     cutShort: false,
   };
-}
-
-function laneAvailable(lane: LaneState): number {
-  return lane.buffer.length - lane.bufferHead;
-}
-
-function shiftLane(lane: LaneState): Candidate | undefined {
-  if (lane.bufferHead >= lane.buffer.length) return undefined;
-  const item = lane.buffer[lane.bufferHead++];
-  if (lane.bufferHead >= lane.buffer.length) {
-    lane.buffer.length = 0;
-    lane.bufferHead = 0;
-  } else if (lane.bufferHead >= 64) {
-    lane.buffer = lane.buffer.slice(lane.bufferHead);
-    lane.bufferHead = 0;
-  }
-  return item;
 }
 
 function newSession(
@@ -451,22 +323,20 @@ function newSession(
   principal: string | null,
   compiled: Record<DoujinSource, CompiledLaneQuery>
 ): UnifiedSession {
-  const session: UnifiedSession = {
+  return {
     context: {
       query,
       sort,
       principal,
-      ehentaiSite: getEhentaiAccountSite(),
       accountRevision: getAccountRevision(),
       settingsFingerprint: settingsFingerprint(),
     },
     compiled,
-    lanes: SOURCE_ORDER.map(makeLane),
+    lanes: DOUJIN_SOURCES.map(makeLane),
     identityToEntry: new Map(),
     entryWorks: new Map(),
     titleToEntries: new Map(),
     entries: new Map(),
-    delivered: new Set(),
     pendingUpdates: new Set(),
     seq: 0,
     mergedCards: 0,
@@ -475,12 +345,9 @@ function newSession(
     lastResponse: null,
     inflight: null,
     details: null,
-    dead: null,
     keys: new Set(),
-    createdAt: Date.now(),
     lastUsedAt: Date.now(),
   };
-  return session;
 }
 
 /** Verify the session still matches the live account/settings/principal. */
@@ -488,16 +355,9 @@ function assertSessionLive(
   session: UnifiedSession,
   principal: string | null
 ): void {
-  if (session.dead) throw new UnifiedSessionError(session.dead, "invalidated");
   if (session.context.principal !== principal) {
     throw new UnifiedSessionError(
       "This search belongs to another session. Start again.",
-      "invalidated"
-    );
-  }
-  if (session.context.ehentaiSite !== getEhentaiAccountSite()) {
-    throw new UnifiedSessionError(
-      "The E-Hentai account site changed; start the search again.",
       "invalidated"
     );
   }
@@ -613,13 +473,12 @@ function laneErrorInfo(error: unknown): {
   };
 }
 
-function runWithDeadline<T>(
+async function runWithDeadline<T>(
   ms: number,
   signal: AbortSignal,
   fn: (laneSignal: AbortSignal) => Promise<T>
 ): Promise<T> {
-  if (signal.aborted)
-    return Promise.reject(new DOMException("aborted", "AbortError"));
+  if (signal.aborted) throw new DOMException("aborted", "AbortError");
   const ac = new AbortController();
   const onAbort = () => ac.abort(new DOMException("aborted", "AbortError"));
   signal.addEventListener("abort", onAbort, { once: true });
@@ -628,44 +487,12 @@ function runWithDeadline<T>(
     ms
   );
   timer.unref?.();
-  let settled = false;
-  const cleanup = () => {
+  try {
+    return await awaitWithSignal(fn(ac.signal), ac.signal);
+  } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
-  };
-  return new Promise<T>((resolve, reject) => {
-    const onStop = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      const reason: unknown = ac.signal.reason;
-      reject(
-        reason instanceof Error
-          ? reason
-          : new DOMException("aborted", "AbortError")
-      );
-    };
-    ac.signal.addEventListener("abort", onStop, { once: true });
-    Promise.resolve()
-      .then(() => fn(ac.signal))
-      .then(
-        (value) => {
-          if (settled) return undefined;
-          settled = true;
-          cleanup();
-          ac.signal.removeEventListener("abort", onStop);
-          resolve(value);
-          return undefined;
-        },
-        (error: unknown) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          ac.signal.removeEventListener("abort", onStop);
-          reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      );
-  });
+  }
 }
 
 const hasContinuation = (lane: LaneState): boolean =>
@@ -682,52 +509,31 @@ const isNewest = (session: UnifiedSession): boolean =>
 
 /** Why a lane cannot reach its provider for this query (null = it can run).
  *  Unconfigured accounts and uncompilable queries never touch the network. */
-function laneSkip(session: UnifiedSession, lane: LaneState): LaneSkip | null {
-  return queryLaneSkip(session, lane) ?? sortLaneSkip(session, lane);
-}
-
-/** A lane whose Doujin Provider lacks the chosen sort is skipped rather than
- *  silently searched in another order. */
-function sortLaneSkip(
+function laneSkip(
   session: UnifiedSession,
-  lane: LaneState
-): LaneSkip | null {
-  const { sort } = session.context;
-  return offeredSort(lane.source, sort) === sort
-    ? null
-    : {
-        phase: "not-applicable",
-        message: "Sort not supported",
-        sortOnly: true,
-      };
-}
-
-/** The skips that do not depend on the sort. */
-function queryLaneSkip(
-  session: UnifiedSession,
-  lane: LaneState
-): LaneSkip | null {
-  const compiled = session.compiled[lane.source];
+  { source }: LaneState
+): { phase: LanePhase; message: string } | null {
+  const compiled = session.compiled[source];
   if (compiled.unsupported)
     return { phase: "unsupported-query", message: compiled.unsupported };
-  if (lane.source === "ehentai" && !isAccountConfigured()) {
+  if (source === "ehentai" && !isAccountConfigured()) {
     return {
       phase: "not-configured",
       message:
         "Save your E-Hentai/ExHentai account under Settings → Sources to search it here.",
     };
   }
-  if (
-    lane.source === "ehentai" &&
-    compiled.language &&
-    !EHENTAI_LANGUAGES.has(compiled.language)
-  ) {
+  if (compiled.language && !EHENTAI_LANGUAGES.has(compiled.language)) {
     return {
       phase: "unsupported-query",
       message: `E-Hentai/ExHentai does not support the language “${compiled.language}”.`,
     };
   }
-  return null;
+  // Skipped rather than silently searched in another order.
+  const { sort } = session.context;
+  return offeredSort(source, sort) === sort
+    ? null
+    : { phase: "not-applicable", message: "Sort not supported" };
 }
 
 /**
@@ -788,16 +594,12 @@ async function fetchLane(
     lane.phase = skip.phase;
     lane.message = skip.message;
     lane.retryable = false;
-    lane.sortSkipped = skip.sortOnly === true;
     return;
   }
   const provider = doujinProviders[lane.source];
   const { details } = session;
   const limit = Math.min(Math.max(1, pageLimit), MAX_LIMIT);
-  const opts =
-    lane.source === "ehentai" && compiled.language
-      ? { language: compiled.language }
-      : undefined;
+  const opts = compiled.language ? { language: compiled.language } : undefined;
   const fetchChunk = async (
     laneSignal: AbortSignal
   ): Promise<SearchChunk<DoujinSearchResult>> => {
@@ -982,7 +784,7 @@ function addVariant(
   const entry = session.entries.get(entryId);
   if (!entry) return;
   entry.variants.push(toVariant(cand.pub, cand.rank));
-  if (session.delivered.has(entryId)) session.pendingUpdates.add(entryId);
+  session.pendingUpdates.add(entryId);
 }
 
 /** An entry the session's identity or title index points at. */
@@ -1026,17 +828,18 @@ function matchingEntry(session: UnifiedSession, work: Work): string | null {
 
 /**
  * Place one candidate: exact identity coalesces first, then the work it is a
- * copy of. Returns the (possibly pre-existing) entry.
+ * copy of. Returns its entry when that is a new card to deliver, or null when
+ * it joined a card already placed.
  */
-function placeCandidate(
+function deliverCandidate(
   session: UnifiedSession,
   cand: Candidate
-): { entry: UnifiedSearchEntry; fresh: boolean } {
+): UnifiedSearchEntry | null {
   const ident = identityKey(cand.pub.source, cand.pub.galleryId);
   const existingId = session.identityToEntry.get(ident);
   if (existingId) {
     addVariant(session, existingId, cand);
-    return { entry: sessionEntry(session, existingId), fresh: false };
+    return null;
   }
   // Without its details a card can't be matched yet.
   const work = cand.pub.detailsPending ? null : workOf(cand.pub);
@@ -1046,29 +849,12 @@ function placeCandidate(
       session.identityToEntry.set(ident, groupId);
       indexWork(session, groupId, work);
       addVariant(session, groupId, cand);
-      return { entry: sessionEntry(session, groupId), fresh: false };
+      return null;
     }
-  }
-  if (session.entries.size >= MAX_ENTRIES_PER_SESSION) {
-    // Session cap: keep serving, but stop grouping new cards from here on.
   }
   const entry = createEntry(session, cand);
   session.identityToEntry.set(ident, entry.entryId);
   if (work) indexWork(session, entry.entryId, work);
-  return { entry, fresh: true };
-}
-
-/**
- * Place one candidate and return its entry when that is a new card to deliver
- * (now marked delivered), or null when it joined a card already placed.
- */
-function deliverCandidate(
-  session: UnifiedSession,
-  cand: Candidate
-): UnifiedSearchEntry | null {
-  const { entry, fresh } = placeCandidate(session, cand);
-  if (!fresh || session.delivered.has(entry.entryId)) return null;
-  session.delivered.add(entry.entryId);
   return entry;
 }
 
@@ -1157,25 +943,6 @@ function joinMatchingEntry(
 
 // ---------------- page production ----------------
 
-const TERMINAL_PHASES: readonly string[] = [
-  "exhausted",
-  "failed",
-  "unavailable",
-  "not-configured",
-  "rate-limited",
-  "unsupported-query",
-  "not-applicable",
-];
-
-function allLanesSettled(session: UnifiedSession): boolean {
-  return session.lanes.every(
-    (lane) =>
-      laneAvailable(lane) === 0 &&
-      (TERMINAL_PHASES.includes(lane.phase) ||
-        (lane.phase === "success" && !hasContinuation(lane)))
-  );
-}
-
 /** Receives each provider's first results while the page is still running. */
 export type UnifiedProgressListener = (progress: UnifiedSearchProgress) => void;
 
@@ -1188,7 +955,7 @@ function takeFromLane(
 ): UnifiedSearchEntry[] {
   const taken: UnifiedSearchEntry[] = [];
   while (taken.length < quota) {
-    const cand = shiftLane(lane);
+    const cand = lane.buffer.shift();
     if (!cand) break;
     const entry = deliverCandidate(session, cand);
     if (entry) {
@@ -1310,7 +1077,7 @@ async function mergeByDate(
     const merging = session.lanes.filter(hasAnswered);
     const dry = merging.filter(
       (l) =>
-        l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
+        l.phase === "success" && l.buffer.length === 0 && hasContinuation(l)
     );
     const fetchable = dry.filter((l) => !l.cutShort);
     if (fetchable.length && extraChunks < MAX_EXTRA_CHUNKS_PER_REQUEST) {
@@ -1321,7 +1088,7 @@ async function mergeByDate(
       continue;
     }
     if (dry.some((l) => !session.compiled[l.source].phrases)) break;
-    const heads = merging.filter((l) => laneAvailable(l) > 0);
+    const heads = merging.filter((l) => l.buffer.length > 0);
     const newest = Math.max(...heads.map((l) => laneHeadDate(l) ?? -Infinity));
     let next: LaneState | undefined;
     for (const lane of heads) {
@@ -1329,7 +1096,7 @@ async function mergeByDate(
       if ((laneHeadDate(lane) ?? newest) !== newest) continue;
       if (!next || lane.lastMergedAt < next.lastMergedAt) next = lane;
     }
-    const cand = next && shiftLane(next);
+    const cand = next?.buffer.shift();
     if (!next || !cand) break;
     next.lastMergedAt = ++session.mergedCards;
     const entry = deliverCandidate(session, cand);
@@ -1338,7 +1105,7 @@ async function mergeByDate(
 }
 
 function laneHeadDate(lane: LaneState): number | null {
-  return lane.buffer[lane.bufferHead]?.date ?? null;
+  return lane.buffer[0]?.date ?? null;
 }
 
 async function producePage(
@@ -1349,48 +1116,19 @@ async function producePage(
   onProgress?: UnifiedProgressListener
 ): Promise<UnifiedSearchPage> {
   session.lastUsedAt = Date.now();
-  assertSessionLive(session, session.context.principal);
   for (const lane of session.lanes) lane.cutShort = false;
 
   // Optional scoped retry: one failed/unavailable lane, at most once each.
   // A retry re-fetches only that lane and merges its new results into the
   // session; every other lane keeps its pending state for the next
   // continuation request.
-  let retryLane: LaneState | null = null;
-  if (retrySource) {
-    const lane = session.lanes.find((l) => l.source === retrySource);
-    if (
-      lane &&
-      (lane.phase === "failed" ||
-        lane.phase === "unavailable" ||
-        lane.phase === "rate-limited") &&
-      lane.retryable &&
-      lane.retriesUsed < LANE_RETRY_LIMIT
-    ) {
-      lane.retriesUsed += 1;
-      lane.phase = "idle";
-      lane.message = undefined;
-      lane.retryable = false;
-      retryLane = lane;
-    } else if (lane) {
-      lane.retryable = false;
-    }
-  }
-
+  const retryLane = session.lanes.find(
+    (l) => l.source === retrySource && l.retryable
+  );
   if (retryLane) {
+    retryLane.retriesUsed += 1;
     await fetchLane(session, retryLane, signal, limit);
-    const items: UnifiedSearchEntry[] = [];
-    let taken = 0;
-    while (taken < limit) {
-      const cand = shiftLane(retryLane);
-      if (!cand) break;
-      const entry = deliverCandidate(session, cand);
-      if (entry) {
-        items.push(entry);
-        taken += 1;
-      }
-    }
-    return finishPage(session, items);
+    return finishPage(session, takeFromLane(session, retryLane, limit, []));
   }
 
   // Settled-result handling: each lane's outcome is recorded independently.
@@ -1404,32 +1142,29 @@ async function producePage(
 
   let extraChunks = 0;
   for (;;) {
-    let consumed = 0;
     for (const lane of session.lanes) {
       if (items.length >= limit) break;
-      const cand = hasAnswered(lane) ? shiftLane(lane) : undefined;
+      const cand = hasAnswered(lane) ? lane.buffer.shift() : undefined;
       if (cand) {
         const entry = deliverCandidate(session, cand);
         if (entry) items.push(entry);
-        consumed += 1;
       }
     }
-    if (items.length >= limit || allLanesSettled(session)) break;
+    if (items.length >= limit) break;
     // Buffers with leftovers are consumed on the next round without fetching.
     const buffered = session.lanes.some(
-      (l) => hasAnswered(l) && laneAvailable(l) > 0
+      (l) => hasAnswered(l) && l.buffer.length > 0
     );
     if (buffered) continue;
     const needing = session.lanes.filter(
       (l) =>
         l.phase === "success" &&
-        laneAvailable(l) === 0 &&
+        l.buffer.length === 0 &&
         hasContinuation(l) &&
         !l.cutShort
     );
     if (!needing.length || extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
     extraChunks += 1;
-    const before = session.entries.size;
     await Promise.all(
       needing.map((lane) =>
         fetchLane(
@@ -1440,13 +1175,6 @@ async function producePage(
         )
       )
     );
-    // Nothing consumed and the fetches added nothing: stop rather than spin.
-    if (
-      !consumed &&
-      session.entries.size === before &&
-      needing.every((l) => laneAvailable(l) === 0 && l.phase !== "success")
-    )
-      break;
   }
 
   return finishPage(session, items);
@@ -1480,7 +1208,8 @@ function laneStatuses(
     // newest-first whatever the search was sorted by.
     const ran = lane.phase === "idle" || hasAnswered(lane);
     const watchQuery =
-      (ran || lane.sortSkipped) && canWatchDoujinSource(lane.source)
+      (ran || lane.phase === "not-applicable") &&
+      canWatchDoujinSource(lane.source)
         ? laneWatchQuery(session, lane.source)
         : "";
     return {
@@ -1518,23 +1247,17 @@ function finishPage(
   );
   const allExhausted =
     applicable.length > 0 &&
-    applicable.every((l) => l.phase === "exhausted" && laneAvailable(l) === 0);
+    applicable.every((l) => l.phase === "exhausted" && l.buffer.length === 0);
   // hasMore = another page can deliver new entries without an explicit retry.
   // Retryable failed lanes are surfaced through their status chips instead.
   const canYieldMore = session.lanes.some(
     (l) =>
-      (hasAnswered(l) && laneAvailable(l) > 0) ||
+      (hasAnswered(l) && l.buffer.length > 0) ||
       (l.phase === "success" && hasContinuation(l))
   );
   const hasMore =
     canYieldMore && session.entries.size < MAX_ENTRIES_PER_SESSION;
-  const retryablePending = session.lanes.some(
-    (l) =>
-      l.retryable &&
-      (l.phase === "failed" ||
-        l.phase === "unavailable" ||
-        l.phase === "rate-limited")
-  );
+  const retryablePending = session.lanes.some((l) => l.retryable);
   const nextCursor = hasMore || retryablePending ? issueCursor() : null;
   const response: UnifiedSearchPage = {
     items,
@@ -1568,42 +1291,16 @@ async function produceUrlPage(
   signal: AbortSignal
 ): Promise<UnifiedSearchPage> {
   const provider = doujinProviders[source];
-  const states: Record<
-    DoujinSource,
-    { phase: ProviderLaneStatus; message?: string }
-  > = {
-    hitomi: {
-      phase: "not-applicable",
-      message:
-        "This is a gallery URL for another source; it only resolves on its own provider.",
-    },
-    nhentai: {
-      phase: "not-applicable",
-      message:
-        "This is a gallery URL for another source; it only resolves on its own provider.",
-    },
-    ehentai: {
-      phase: "not-applicable",
-      message:
-        "This is a gallery URL for another source; it only resolves on its own provider.",
-    },
-  };
   let gallery: DoujinSearchResult;
   try {
     gallery = await runWithDeadline(LANE_DEADLINE_MS, signal, () =>
       provider.getGallery(url)
     );
   } catch (error) {
-    const info = laneErrorInfo(error);
-    states[source] = {
-      phase: info.phase === "rate-limited" ? "rate-limited" : "failed",
-      message: info.message,
-    };
-    throw new UnifiedQueryError(info.message);
+    throw new UnifiedQueryError(laneErrorInfo(error).message);
   }
   const pub = toPublicSearchResult(gallery);
   if (!pub) throw new UnifiedQueryError("The gallery could not be resolved.");
-  states[source] = { phase: "exhausted" };
   const entry: UnifiedSearchEntry = {
     entryId: `e1-${source}`,
     primary: pub,
@@ -1615,12 +1312,17 @@ async function produceUrlPage(
     nextCursor: null,
     hasMore: false,
     loadedUniqueCount: 1,
-    providers: SOURCE_ORDER.map((s): ProviderSearchStatus => ({
-      source: s,
-      status: states[s].phase,
-      ...(states[s].message ? { message: states[s].message } : {}),
-      retryable: false,
-    })),
+    providers: DOUJIN_SOURCES.map((s): ProviderSearchStatus =>
+      s === source
+        ? { source: s, status: "exhausted", retryable: false }
+        : {
+            source: s,
+            status: "not-applicable",
+            message:
+              "This is a gallery URL for another source; it only resolves on its own provider.",
+            retryable: false,
+          }
+    ),
     totalUnique: 1,
   };
 }
@@ -1654,9 +1356,8 @@ export async function runUnifiedSearch(
   const lateDetails = details ? { sink: details, signal } : null;
 
   if (!req.cursor) {
-    if (!req.query?.trim())
-      throw new UnifiedQueryError("Enter a search query.");
-    const classification = classifyRawQuery(req.query);
+    const query = req.query ?? "";
+    const classification = classifyRawQuery(query);
     if (classification.kind === "ambiguous-id") {
       throw new UnifiedQueryError(
         "A bare numeric ID is ambiguous — every source uses numeric IDs. Choose that source under Search in, or paste the full gallery URL."
@@ -1665,11 +1366,10 @@ export async function runUnifiedSearch(
     if (classification.kind === "url") {
       return produceUrlPage(classification.source, classification.url, signal);
     }
-    const parsed = parseCommonQuery(req.query);
-    if (parsed.error || !parsed.query)
-      throw new UnifiedQueryError(parsed.error ?? "Enter a search query.");
+    const parsed = parseCommonQuery(query);
+    if (!parsed.query) throw new UnifiedQueryError(parsed.error);
     const session = newSession(
-      req.query,
+      query,
       req.sort ?? "default",
       req.principal,
       compileLanes(parsed.query)
@@ -1714,7 +1414,9 @@ export async function runUnifiedSearch(
       "stale"
     );
   }
-  const retrySource = isOneOf(SOURCE_ORDER, req.retry) ? req.retry : undefined;
+  const retrySource = isOneOf(DOUJIN_SOURCES, req.retry)
+    ? req.retry
+    : undefined;
   session.details = lateDetails;
   const work = producePage(
     session,

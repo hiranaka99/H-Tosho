@@ -21,6 +21,7 @@ import type {
   DoujinSort,
 } from "../downloader/types.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import type { LibraryArchiveSearchReply } from "../contracts/replies.js";
 import {
   galleryKey,
   RECOMMENDING_DOUJIN_SOURCES,
@@ -33,7 +34,6 @@ import {
   noteGalleryTagsRecorded,
   searchLibraryArchives,
   unlinkGalleryFromArchive,
-  type LibraryArchiveSearchResult,
 } from "./galleryDuplicates.js";
 import { isCutOffSource } from "./statedEditions.js";
 import { GALLERY_TAG_LIMIT } from "../downloader/util.js";
@@ -1669,7 +1669,7 @@ export async function findOwnedArchiveCandidates(options: {
   source?: DoujinSource;
   galleryId?: string;
   query?: string;
-}): Promise<LibraryArchiveSearchResult> {
+}): Promise<LibraryArchiveSearchReply> {
   let item: RecommendationItem | undefined;
   if (options.source && options.galleryId) {
     const targetKey = galleryKey(options.source, options.galleryId);

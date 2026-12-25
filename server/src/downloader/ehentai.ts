@@ -53,10 +53,8 @@ import type {
 } from "./types.js";
 import { descriptorIdentity, ensureStartsWithinBudget } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import {
-  awaitWithSignal,
-  ProviderLookupCache,
-} from "../providers/lookupCache.js";
+import { awaitWithSignal } from "../lib/abort.js";
+import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
@@ -1106,29 +1104,12 @@ async function advancePagedWalk(
       }),
   });
   try {
-    await (signal ? untilAborted(loading.read, signal) : loading.read);
+    await awaitWithSignal(loading.read, signal);
   } catch (error) {
     signal?.throwIfAborted();
     if (loading.signal?.aborted) return;
     throw error;
   }
-}
-
-/** `promise`, or a rejection with the signal's reason as soon as it aborts. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () =>
-      reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException("This operation was aborted", "AbortError")
-      );
-    if (signal.aborted) onAbort();
-    else signal.addEventListener("abort", onAbort, { once: true });
-    promise
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", onAbort));
-  });
 }
 
 /** Read the walk's next list page through the family pacing gate, applying

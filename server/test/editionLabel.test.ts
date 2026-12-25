@@ -16,7 +16,6 @@ const cases: Array<{
       "Chijo Monogatari Henshitsusha (Onna) Shutsubotsu Chuu (decensored)",
     providerTitle: "Chijo Monogatari Henshitsusha (Onna) Shutsubotsu Chuu",
     expected: {
-      kind: "labelled",
       title:
         "Chijo Monogatari Henshitsusha (Onna) Shutsubotsu Chuu (decensored)",
       label: "(decensored)",
@@ -27,7 +26,6 @@ const cases: Array<{
     currentTitle: "[Circle] Old Name [Uncensored] [English]",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name [Uncensored]",
       label: "[Uncensored]",
     },
@@ -37,7 +35,6 @@ const cases: Array<{
     currentTitle: "Old Name - Decensored Version",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name - Decensored Version",
       label: "- Decensored Version",
     },
@@ -47,7 +44,6 @@ const cases: Array<{
     currentTitle: "Old Name [Decensored by Team X]",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name [Decensored by Team X]",
       label: "[Decensored by Team X]",
     },
@@ -57,7 +53,6 @@ const cases: Array<{
     currentTitle: "Old Name 【Censored Edition】",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name 【Censored Edition】",
       label: "【Censored Edition】",
     },
@@ -67,7 +62,6 @@ const cases: Array<{
     currentTitle: "Old Name (Decensored) [Uncensored Release]",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name (Decensored) [Uncensored Release]",
       label: "(Decensored) [Uncensored Release]",
     },
@@ -77,7 +71,6 @@ const cases: Array<{
     currentTitle: "Old Name （Decensored）",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name （Decensored）",
       label: "（Decensored）",
     },
@@ -87,7 +80,6 @@ const cases: Array<{
     currentTitle: "Old Name ［Ｕｎｃｅｎｓｏｒｅｄ］ [English]",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name ［Ｕｎｃｅｎｓｏｒｅｄ］",
       label: "［Ｕｎｃｅｎｓｏｒｅｄ］",
     },
@@ -97,7 +89,6 @@ const cases: Array<{
     currentTitle: "Old Name　－　Decensored Version",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name －　Decensored Version",
       label: "－　Decensored Version",
     },
@@ -107,9 +98,8 @@ const cases: Array<{
     currentTitle: "Old Name (Decensored)",
     providerTitle: "New Name （Uncensored）",
     expected: {
-      kind: "unlabelled",
       title: "New Name （Uncensored）",
-      reason: "provider-labelled",
+      label: null,
     },
   },
   {
@@ -117,7 +107,6 @@ const cases: Array<{
     currentTitle: "Old Name (Uncensored)",
     providerTitle: "  New Name ",
     expected: {
-      kind: "labelled",
       title: "New Name (Uncensored)",
       label: "(Uncensored)",
     },
@@ -127,7 +116,6 @@ const cases: Array<{
     currentTitle: "New Name (decensored)",
     providerTitle: "New Name",
     expected: {
-      kind: "labelled",
       title: "New Name (decensored)",
       label: "(decensored)",
     },
@@ -137,9 +125,8 @@ const cases: Array<{
     currentTitle: "Old Name (Decensored)",
     providerTitle: "New Name [Uncensored]",
     expected: {
-      kind: "unlabelled",
       title: "New Name [Uncensored]",
-      reason: "provider-labelled",
+      label: null,
     },
   },
   {
@@ -147,28 +134,28 @@ const cases: Array<{
     currentTitle: "Old Name [Censored] (Decensored)",
     providerTitle: "New Name",
     expected: {
-      kind: "unlabelled",
       title: "New Name",
-      reason: "conflicting-labels",
+      label: null,
+      conflicting: true,
     },
   },
   {
     name: "adds nothing when the current title has no label",
     currentTitle: "Old Name [English]",
     providerTitle: "New Name",
-    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+    expected: { title: "New Name", label: null },
   },
   {
     name: "ignores a bare censorship word that is part of the title",
     currentTitle: "Uncensored Love",
     providerTitle: "New Name",
-    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+    expected: { title: "New Name", label: null },
   },
   {
     name: "does not treat colorized, rewrite, language or event labels as Edition Labels",
     currentTitle: "(C97) Old Name [Colorized] [Rewrite] [English] [DL Edition]",
     providerTitle: "New Name",
-    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+    expected: { title: "New Name", label: null },
   },
   {
     name: "adds (Decensored) from a decensored tag when the title has no label",
@@ -176,7 +163,6 @@ const cases: Array<{
     providerTitle: "New Name",
     tags: ["Big Breasts", "decensored"],
     expected: {
-      kind: "labelled",
       title: "New Name (Decensored)",
       label: "(Decensored)",
     },
@@ -187,7 +173,6 @@ const cases: Array<{
     providerTitle: "New Name",
     tags: ["Uncensored"],
     expected: {
-      kind: "labelled",
       title: "New Name (Uncensored)",
       label: "(Uncensored)",
     },
@@ -198,7 +183,6 @@ const cases: Array<{
     providerTitle: "New Name",
     tags: ["other:uncensored"],
     expected: {
-      kind: "labelled",
       title: "New Name (Uncensored)",
       label: "(Uncensored)",
     },
@@ -209,7 +193,6 @@ const cases: Array<{
     providerTitle: "New Name",
     tags: ["other:uncensored", "other:decensored"],
     expected: {
-      kind: "labelled",
       title: "New Name (Decensored)",
       label: "(Decensored)",
     },
@@ -219,14 +202,14 @@ const cases: Array<{
     currentTitle: "Old Name",
     providerTitle: "New Name",
     tags: ["censored", "other:mosaic censorship", "bar_censorship"],
-    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+    expected: { title: "New Name", label: null },
   },
   {
     name: "adds nothing when the tags conflict",
     currentTitle: "Old Name",
     providerTitle: "New Name",
     tags: ["decensored", "mosaic censorship"],
-    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+    expected: { title: "New Name", label: null },
   },
   {
     name: "keeps the title's label over a tag-derived one",
@@ -234,7 +217,6 @@ const cases: Array<{
     providerTitle: "New Name",
     tags: ["uncensored"],
     expected: {
-      kind: "labelled",
       title: "New Name [Censored]",
       label: "[Censored]",
     },
@@ -245,9 +227,8 @@ const cases: Array<{
     providerTitle: "New Name [Uncensored]",
     tags: ["decensored"],
     expected: {
-      kind: "unlabelled",
       title: "New Name [Uncensored]",
-      reason: "provider-labelled",
+      label: null,
     },
   },
 ];

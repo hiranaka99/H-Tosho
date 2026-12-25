@@ -23,6 +23,7 @@ import type {
   SmallPage,
 } from "./types.js";
 import { descriptorIdentity, ImagesGoneError } from "./types.js";
+import { awaitWithSignal } from "../lib/abort.js";
 import { deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
 import {
@@ -511,32 +512,6 @@ const SUGGEST_TIMEOUT_MS = 10_000;
 /** Release an unread response body so undici can reuse the socket. */
 function discardBody(r: Response): void {
   void r.body?.cancel().catch(() => undefined);
-}
-
-function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted)
-    return Promise.reject(
-      signal.reason instanceof Error ? signal.reason : new Error("Aborted")
-    );
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () =>
-      reject(
-        signal.reason instanceof Error ? signal.reason : new Error("Aborted")
-      );
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-        return undefined;
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    );
-  });
 }
 
 async function rangeFetch(
@@ -1467,7 +1442,7 @@ async function readTagSuggestions(
     });
     tagSuggestInflight.set(url, pending);
   }
-  return raceAbort(pending, signal);
+  return awaitWithSignal(pending, signal);
 }
 
 // ---------------------------------------------------------------------------
@@ -1515,7 +1490,7 @@ async function pagedSearchIds(
     getDownloaderSettings().hitomiBannedTags,
   ]);
   const cached = searchPageCache.get(key);
-  if (cached) return raceAbort(cached.ids, signal);
+  if (cached) return awaitWithSignal(cached.ids, signal);
   const ids = (async () => {
     const version = await getGalleriesIndexVersion();
     const [ranked, imageSets] = await Promise.all([
@@ -1537,7 +1512,7 @@ async function pagedSearchIds(
     },
     () => searchPageCache.delete(key, entry)
   );
-  return raceAbort(ids, signal);
+  return awaitWithSignal(ids, signal);
 }
 
 const tagInfoCache = new Map<
@@ -1607,7 +1582,7 @@ async function loadGalleryInfo(
       });
     galleryInfoInflight.set(key, pending);
   }
-  return raceAbort(pending, signal);
+  return awaitWithSignal(pending, signal);
 }
 
 /** A gallery's details for a background check, which tells one that is gone from an outage. */

@@ -6,6 +6,7 @@ import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
+import type { LibraryArchiveSearchReply } from "../contracts/replies.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import { duplicateTasksByGallery } from "../downloader/duplicateTasks.js";
@@ -41,6 +42,7 @@ import {
 } from "./ehentaiAccount.js";
 import {
   censorshipEdition,
+  compact,
   coreTitle,
   MIN_CORE_TITLE_LENGTH,
   PART_MARKER,
@@ -218,23 +220,24 @@ function validGalleryIdentity(value: unknown): GalleryIdentity {
   };
 }
 
+/** The fields the title-key memos read are never edited in place. */
 export interface GalleryIdentity {
   source: string;
   galleryId: string;
-  title: string;
-  titleAlt?: string;
-  artists: string[];
+  readonly title: string;
+  readonly titleAlt?: string;
+  readonly artists: string[];
   /** Circles of an incoming gallery; never stored. */
   groups?: string[];
-  language?: string | null;
-  pageCount?: number;
+  readonly language?: string | null;
+  readonly pageCount?: number;
   path?: string;
   stamp?: string;
   sourceKeys?: string[];
   /** Source tags of an incoming gallery; only their censorship edition is retained when stored. */
-  tags?: string[];
+  readonly tags?: string[];
   /** Censorship edition stated by tags (title labels are read separately). */
-  edition?: StatedEdition;
+  readonly edition?: StatedEdition;
   /**
    * The gallery (`<source>:<id>`) an archive was downloaded from when the tag
    * stating its edition may have been cut off (`cutOffGallery()`); null when it
@@ -293,11 +296,6 @@ export interface DuplicateReport {
   matches: DuplicateMatch[];
 }
 
-const normalize = (value: string) =>
-  value
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "");
 function sourceKeys(web: string): string[] {
   return galleryReferencesInText(web).map((ref) => ref.key);
 }
@@ -333,7 +331,7 @@ function titleKeys(identity: GalleryIdentity): Set<string> {
             ? annotations
             : ""
       );
-      return [normalize(title), normalize(work), normalize(unwrapped)].filter(
+      return [compact(title), compact(work), compact(unwrapped)].filter(
         (key) => key.length >= 6
       );
     })
@@ -349,7 +347,7 @@ function coreTitleKeys(identity: GalleryIdentity): Set<string> {
   return new Set(
     [identity.title, identity.titleAlt ?? ""]
       .flatMap(titleVariants)
-      .flatMap((variant) => [normalize(variant), normalize(coreTitle(variant))])
+      .flatMap((variant) => [compact(variant), compact(coreTitle(variant))])
       .filter((key) => key.length >= MIN_CORE_TITLE_LENGTH)
   );
 }
@@ -357,16 +355,9 @@ function coreTitleKeys(identity: GalleryIdentity): Set<string> {
 /**
  * NFKC normalization and annotation stripping dominate a duplicate check, so
  * each identity's keys are derived once. Cached identities keep their object
- * across checks; the stored title guards against an identity being edited.
+ * across checks.
  */
 interface TitleKeySets {
-  title: string;
-  titleAlt: string | undefined;
-  artistsRef: string[];
-  artistsLen: number;
-  language: string | null | undefined;
-  tagsRef: string[] | undefined;
-  edition: GalleryIdentity["edition"];
   exact: Set<string>;
   core: Set<string>;
   index: Set<string>;
@@ -379,37 +370,14 @@ interface TitleKeySets {
 const titleKeyMemo = new WeakMap<GalleryIdentity, TitleKeySets>();
 function keySets(identity: GalleryIdentity): TitleKeySets {
   const hit = titleKeyMemo.get(identity);
-  if (
-    hit &&
-    hit.title === identity.title &&
-    hit.titleAlt === identity.titleAlt &&
-    hit.artistsRef === identity.artists &&
-    hit.artistsLen === identity.artists.length &&
-    hit.language === identity.language &&
-    hit.tagsRef === identity.tags &&
-    hit.edition === identity.edition
-  ) {
-    return hit;
-  }
+  if (hit) return hit;
   const exact = titleKeys(identity),
     core = coreTitleKeys(identity);
-  const normalizedArtists = new Set<string>();
-  for (const artist of identity.artists) {
-    const norm = normalize(artist);
-    if (norm) normalizedArtists.add(norm);
-  }
   const sets: TitleKeySets = {
-    title: identity.title,
-    titleAlt: identity.titleAlt,
-    artistsRef: identity.artists,
-    artistsLen: identity.artists.length,
-    language: identity.language,
-    tagsRef: identity.tags,
-    edition: identity.edition,
     exact,
     core,
-    index: new Set([...exact, ...core]),
-    normalizedArtists,
+    index: exact.union(core),
+    normalizedArtists: new Set(identity.artists.map(compact).filter(Boolean)),
     langKey: languageKey(identity.language),
     computedEdition: censorshipEdition(
       [identity.title, identity.titleAlt ?? ""],
@@ -461,15 +429,8 @@ function titleParts(unlabelled: GalleryIdentity): TitleParts[] {
     .map((name) => readTitleParts(name, unlabelled.artists, keys.langKey)));
 }
 
-function intersects(a: Set<string>, b: Set<string>): boolean {
-  if (a.size > b.size) {
-    const tmp = a;
-    a = b;
-    b = tmp;
-  }
-  for (const key of a) if (b.has(key)) return true;
-  return false;
-}
+const intersects = (a: Set<string>, b: Set<string>): boolean =>
+  !a.isDisjointFrom(b);
 
 const LANGUAGE_ALIASES: Record<string, string> = {
   en: "english",
@@ -542,7 +503,7 @@ const CODE_WITH_SUBTAG = /^\s*([a-z]{2,3})[-_][a-z0-9]/i;
  * name languages this way, so the key is also what a search asks them for.
  */
 export function languageKey(value?: string | null): string {
-  const key = normalize(value ?? "");
+  const key = compact(value ?? "");
   if (IGNORED_LANGUAGES.has(key)) return "";
   const known = LANGUAGE_ALIASES[key];
   if (known) return known;
@@ -552,7 +513,7 @@ export function languageKey(value?: string | null): string {
 
 /** An artist name as the checks compare it; "" when it holds no letter or digit. */
 export function artistKey(artist: string): string {
-  return normalize(artist);
+  return compact(artist);
 }
 
 /** Conservative metadata evidence, never a claim of byte-identical content. */
@@ -610,19 +571,10 @@ export function galleryEdition(identity: GalleryIdentity): CensorshipEdition {
  * Label-free copies are memoized per identity so their title keys are derived
  * once too. An identity whose titles stay as they are is its own.
  */
-const strippedIdentities = new WeakMap<
-  GalleryIdentity,
-  { title: string; titleAlt: string | undefined; stripped: GalleryIdentity }
->();
+const strippedIdentities = new WeakMap<GalleryIdentity, GalleryIdentity>();
 function withoutCensorship(identity: GalleryIdentity): GalleryIdentity {
   const hit = strippedIdentities.get(identity);
-  if (
-    hit &&
-    hit.title === identity.title &&
-    hit.titleAlt === identity.titleAlt &&
-    hit.stripped.pageCount === identity.pageCount
-  )
-    return hit.stripped;
+  if (hit) return hit;
   const title = withoutCensorshipLabels(identity.title);
   const titleAlt =
     identity.titleAlt === undefined
@@ -632,11 +584,7 @@ function withoutCensorship(identity: GalleryIdentity): GalleryIdentity {
     title === identity.title && titleAlt === identity.titleAlt
       ? identity
       : { ...identity, title, titleAlt };
-  strippedIdentities.set(identity, {
-    title: identity.title,
-    titleAlt: identity.titleAlt,
-    stripped,
-  });
+  strippedIdentities.set(identity, stripped);
   return stripped;
 }
 
@@ -757,7 +705,7 @@ function creditKeys(identity: GalleryIdentity): Set<string> {
       CREDIT_ANNOTATION.exec(title.normalize("NFKC")) ?? [];
     names.push(circle, ...artists.split(","));
   }
-  return new Set(names.map(normalize).filter(Boolean));
+  return new Set(names.map(compact).filter(Boolean));
 }
 
 /**
@@ -874,8 +822,6 @@ interface CandidateIndex {
 }
 interface StoredIndex extends CandidateIndex {
   entries: Map<string, StoredEntry>;
-  rowKeys: WeakMap<GalleryIdentity, string>;
-  byStoreKey: Map<string, Set<GalleryIdentity>>;
 }
 let storedIndex: StoredIndex | null = null;
 let storedRevision = 0;
@@ -916,16 +862,9 @@ function indexEntry(
   entry: StoredEntry,
   add: boolean
 ): void {
-  const { identity } = entry;
-  indexCandidate(index, identity, add);
-  if (add) {
-    bucketAdd(index.byStoreKey, storeKey(identity), identity);
-    index.entries.set(rowKey, entry);
-    index.rowKeys.set(identity, rowKey);
-  } else {
-    bucketDelete(index.byStoreKey, storeKey(identity), identity);
-    index.entries.delete(rowKey);
-  }
+  indexCandidate(index, entry.identity, add);
+  if (add) index.entries.set(rowKey, entry);
+  else index.entries.delete(rowKey);
 }
 function loadStoredIndex(previous: StoredIndex | null): StoredIndex {
   const rows = getDb()
@@ -938,11 +877,9 @@ function loadStoredIndex(previous: StoredIndex | null): StoredIndex {
     .all();
   const index: StoredIndex = {
     entries: new Map(),
-    rowKeys: new WeakMap(),
     byTitle: new Map(),
     bySourceKey: new Map(),
     byGallery: new Map(),
-    byStoreKey: new Map(),
   };
   for (const row of rows) {
     const reused = previous?.entries.get(row.key);
@@ -978,13 +915,10 @@ function getStoredIndex(): StoredIndex {
   return storedIndex;
 }
 /** Stored identities in SQLite key order, which is the order matches are reported in. */
-function inKeyOrder(
-  index: StoredIndex,
-  identities: Iterable<GalleryIdentity>
-): GalleryIdentity[] {
+function inKeyOrder(identities: Iterable<GalleryIdentity>): GalleryIdentity[] {
   return [...identities].toSorted((a, b) => {
-    const ka = index.rowKeys.get(a) ?? "",
-      kb = index.rowKeys.get(b) ?? "";
+    const ka = storeKey(a),
+      kb = storeKey(b);
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
 }
@@ -1189,14 +1123,7 @@ export async function noteDownloadedArchive(
     ]),
   ];
   const edition = tagEdition(gallery.tags);
-  const originalFilename = path
-    .basename(abs)
-    .replace(/\.cbz$/i, "")
-    .replace(
-      /\s*\[(?:(?:hitomi|nhentai)-\d+|ehentai-[1-9]\d{0,9}-[0-9a-f]{10,12})\]$/i,
-      ""
-    )
-    .trim();
+  const originalFilename = archiveDisplayName(abs);
   saveIdentity({
     source: "library",
     galleryId: abs,
@@ -1440,8 +1367,7 @@ async function scanLibrary(
             .map((artist) => artist.trim())
             .filter(Boolean);
           const title = fields.Title?.trim() || fields.Series?.trim() || "";
-          const baseName = path.basename(file);
-          const filenameRef = filenameReference(baseName);
+          const filenameRef = filenameReference(file);
           const keys = [
             ...new Set([
               ...sourceKeys(fields.Web ?? ""),
@@ -1454,13 +1380,7 @@ async function scanLibrary(
             return;
           }
           nextUntagged.delete(file);
-          const originalFilename = baseName
-            .replace(/\.cbz$/i, "")
-            .replace(
-              /\s*\[(?:(?:hitomi|nhentai)-\d+|ehentai-[1-9]\d{0,9}-[0-9a-f]{10,12})\]$/i,
-              ""
-            )
-            .trim();
+          const originalFilename = archiveDisplayName(file);
           const edition = tagEdition((fields.Tags ?? "").split(","));
           const identity: GalleryIdentity = {
             source: "library",
@@ -1592,13 +1512,11 @@ function staleStoredKeys(
   for (const [rowKey, { identity }] of index.entries) {
     if (identity.path) {
       if (
-        rowKey === storeKey(identity) &&
         !comparableFiles.has(identity.path) &&
         !insideUnreadable(identity.path, unreadable)
       )
         stale.push(rowKey);
     } else if (
-      rowKey === storeKey(identity) &&
       !referenced.has(identityKey(identity)) &&
       !recentlyRecorded.has(rowKey)
     ) {
@@ -2403,8 +2321,10 @@ function buildChecker(
     candidate.path
       ? availableFiles.has(candidate.path) && !excluded.has(candidate.path)
       : tracked(identityKey(candidate));
-  const known = (key: string) =>
-    [...(index.byStoreKey.get(key) ?? [])].some(eligible);
+  const known = (key: string) => {
+    const entry = index.entries.get(key);
+    return entry !== undefined && eligible(entry.identity);
+  };
   const tags = galleryTagIndex();
   const eligibleTag = (candidate: GalleryIdentity) =>
     tracked(identityKey(candidate)) && !known(storeKey(candidate));
@@ -2485,7 +2405,7 @@ function buildChecker(
         if (includeOwned)
           for (const candidate of index.byGallery.get(itemKey) ?? [])
             if (eligible(candidate)) storedCandidates.add(candidate);
-        for (const candidate of inKeyOrder(index, storedCandidates))
+        for (const candidate of inKeyOrder(storedCandidates))
           titleMatches.add(candidate);
         for (const title of itemTitleKeys) {
           for (const candidate of extrasByTitle.get(title) ?? [])
@@ -2764,23 +2684,6 @@ function ownedWorkKeys(
   return found;
 }
 
-/** One local .cbz archive offered when linking a gallery the user already has. */
-export interface LibraryArchiveOption {
-  path: string;
-  fileName: string;
-  folder: string;
-  title: string;
-  artists: string[];
-  pageCount?: number;
-  suggested?: boolean;
-}
-
-export interface LibraryArchiveSearchResult {
-  archives: LibraryArchiveOption[];
-  total: number;
-  suggestedCount: number;
-}
-
 const ARCHIVE_COLLATOR = new Intl.Collator(undefined, {
   sensitivity: "base",
   numeric: true,
@@ -2790,97 +2693,59 @@ const ARCHIVE_COLLATOR = new Intl.Collator(undefined, {
  * Search local .cbz archives indexed by the duplicate-library scan (including
  * untagged archives) and rank close matches for `item` first.
  */
-export async function searchLibraryArchives(
-  options: {
-    query?: string;
-    item?: GalleryIdentity;
-  } = {}
-): Promise<LibraryArchiveSearchResult> {
+export async function searchLibraryArchives(options: {
+  query?: string;
+  item?: GalleryIdentity;
+}): Promise<LibraryArchiveSearchReply> {
   await scanLibrary(true);
-  const byPath = new Map<
-    string,
-    {
-      path: string;
-      fileName: string;
-      folder: string;
-      title: string;
-      titleAlt?: string;
-      artists: string[];
-      pageCount?: number;
-      identity?: GalleryIdentity;
-    }
-  >();
-  for (const { identity } of getStoredIndex().entries.values()) {
-    if (
-      identity.source !== "library" ||
-      !identity.path ||
-      !availableFiles.has(identity.path)
-    )
-      continue;
-    byPath.set(identity.path, {
-      path: identity.path,
-      fileName: path.basename(identity.path),
-      folder: path.basename(path.dirname(identity.path)),
-      title: identity.title || archiveDisplayName(identity.path),
-      titleAlt: identity.titleAlt,
-      artists: identity.artists,
-      pageCount: identity.pageCount,
-      identity,
-    });
-  }
-  for (const archivePath of untaggedStamps.keys()) {
-    if (byPath.has(archivePath)) continue;
-    byPath.set(archivePath, {
-      path: archivePath,
-      fileName: path.basename(archivePath),
-      folder: path.basename(path.dirname(archivePath)),
-      title: archiveDisplayName(archivePath),
-      artists: [],
-    });
-  }
-
-  const item = options.item;
+  const { item } = options;
   const itemCredits = item ? creditKeys(item) : null;
   const itemTitle = item ? coreTitle(item.title).toLowerCase() : "";
-  const scoreFor = (
-    entry: NonNullable<ReturnType<typeof byPath.get>>
-  ): number => {
+  const scoreFor = (copy: GalleryIdentity, title: string): number => {
     if (!item || !itemCredits) return 0;
-    const candidateCredits = entry.identity
-      ? creditKeys(entry.identity)
-      : creditKeys({
-          source: "library",
-          galleryId: entry.path,
-          title: entry.title,
-          artists: [],
-        });
-    const sameCredit = intersects(itemCredits, candidateCredits);
     const titleScore = Math.max(
-      similarity(itemTitle, coreTitle(entry.title).toLowerCase()),
-      entry.titleAlt
-        ? similarity(itemTitle, coreTitle(entry.titleAlt).toLowerCase())
+      similarity(itemTitle, coreTitle(title).toLowerCase()),
+      copy.titleAlt
+        ? similarity(itemTitle, coreTitle(copy.titleAlt).toLowerCase())
         : 0
     );
     const samePages =
-      Boolean(item.pageCount) &&
-      Boolean(entry.pageCount) &&
-      item.pageCount === entry.pageCount;
-    if (sameCredit && (titleScore >= 0.45 || samePages))
+      Boolean(item.pageCount) && item.pageCount === copy.pageCount;
+    if (
+      intersects(itemCredits, creditKeys(copy)) &&
+      (titleScore >= 0.45 || samePages)
+    )
       return 1 + titleScore + (samePages ? 0.5 : 0);
-    if (titleScore >= 0.65) return titleScore;
-    return 0;
+    return titleScore >= 0.65 ? titleScore : 0;
   };
 
-  const scored = [...byPath.values()].map((entry) => ({
-    entry,
-    score: scoreFor(entry),
+  const { copies, missingMetadata } = libraryArchives();
+  const untagged = missingMetadata.map((file): GalleryIdentity => ({
+    source: "library",
+    galleryId: file,
+    path: file,
+    title: archiveDisplayName(file),
+    artists: [],
   }));
+  const scored = [...copies, ...untagged].map((identity) => {
+    // A library archive's gallery ID is its path.
+    const file = identity.path ?? identity.galleryId;
+    const title = identity.title || archiveDisplayName(file);
+    return {
+      identity,
+      path: file,
+      fileName: path.basename(file),
+      folder: path.basename(path.dirname(file)),
+      title,
+      score: scoreFor(identity, title),
+    };
+  });
   const suggestedPaths = new Set(
     scored
-      .filter((candidate) => candidate.score > 0)
+      .filter((entry) => entry.score > 0)
       .toSorted((a, b) => b.score - a.score)
       .slice(0, 5)
-      .map((candidate) => candidate.entry.path)
+      .map((entry) => entry.path)
   );
 
   const normalizedQuery = (options.query ?? "")
@@ -2888,53 +2753,49 @@ export async function searchLibraryArchives(
     .trim()
     .toLowerCase();
   const tokens = normalizedQuery ? normalizedQuery.split(/\s+/) : [];
-  const filtered = tokens.length
-    ? scored.filter(({ entry }) => {
-        const haystack = [
-          entry.title,
-          entry.titleAlt ?? "",
-          entry.fileName,
-          entry.folder,
-          ...entry.artists,
-        ]
-          .join(" ")
-          .normalize("NFKC")
-          .toLowerCase();
-        return tokens.every((token) => haystack.includes(token));
-      })
-    : scored;
-
-  filtered.sort((a, b) => {
-    const sugA = suggestedPaths.has(a.entry.path) ? a.score : 0;
-    const sugB = suggestedPaths.has(b.entry.path) ? b.score : 0;
-    if (sugA !== sugB) return sugB - sugA;
-    if (normalizedQuery) {
-      const startsA =
-        a.entry.fileName.toLowerCase().startsWith(normalizedQuery) ||
-        a.entry.title.toLowerCase().startsWith(normalizedQuery);
-      const startsB =
-        b.entry.fileName.toLowerCase().startsWith(normalizedQuery) ||
-        b.entry.title.toLowerCase().startsWith(normalizedQuery);
-      if (startsA !== startsB) return startsA ? -1 : 1;
-    }
-    return ARCHIVE_COLLATOR.compare(a.entry.fileName, b.entry.fileName);
+  const filtered = scored.filter(({ identity, title, fileName, folder }) => {
+    const haystack = [
+      title,
+      identity.titleAlt ?? "",
+      fileName,
+      folder,
+      ...identity.artists,
+    ]
+      .join(" ")
+      .normalize("NFKC")
+      .toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
   });
 
-  const archives: LibraryArchiveOption[] = filtered
-    .slice(0, 50)
-    .map(({ entry }) => ({
+  const startsWithQuery = (entry: { fileName: string; title: string }) =>
+    entry.fileName.toLowerCase().startsWith(normalizedQuery) ||
+    entry.title.toLowerCase().startsWith(normalizedQuery);
+  filtered.sort((a, b) => {
+    const sugA = suggestedPaths.has(a.path) ? a.score : 0;
+    const sugB = suggestedPaths.has(b.path) ? b.score : 0;
+    return (
+      sugB - sugA ||
+      Number(startsWithQuery(b)) - Number(startsWithQuery(a)) ||
+      ARCHIVE_COLLATOR.compare(a.fileName, b.fileName)
+    );
+  });
+
+  return {
+    archives: filtered.slice(0, 50).map((entry) => ({
       path: entry.path,
       fileName: entry.fileName,
       folder: entry.folder,
       title: entry.title,
-      artists: entry.artists,
-      ...(entry.pageCount !== undefined ? { pageCount: entry.pageCount } : {}),
+      artists: entry.identity.artists,
+      ...(entry.identity.pageCount !== undefined
+        ? { pageCount: entry.identity.pageCount }
+        : {}),
       ...(suggestedPaths.has(entry.path) ? { suggested: true } : {}),
-    }));
-  const suggestedCount = filtered.filter(({ entry }) =>
-    suggestedPaths.has(entry.path)
-  ).length;
-  return { archives, total: filtered.length, suggestedCount };
+    })),
+    total: filtered.length,
+    suggestedCount: filtered.filter((entry) => suggestedPaths.has(entry.path))
+      .length,
+  };
 }
 
 /** Titles less alike than this are other works, unless the page counts agree. */

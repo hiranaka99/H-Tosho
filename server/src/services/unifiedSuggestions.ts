@@ -128,7 +128,6 @@ function answeredLanes(
         }
       })();
     });
-    if (providers.length === 0) finish();
   });
 }
 
