@@ -10,14 +10,16 @@ import { mergeProtectionPreview } from "../lib/api/mergeProtection";
 import { queryKeys } from "../lib/queryKeys";
 import { Button, Spinner } from "./ui";
 
-/** Approval belongs to the current inputs AND policy evidence, never only a checkbox. */
+/**
+ * Checks which locked fields a merge affects. The merge can be queued once the
+ * check for the current inputs passes; `review` shows only what the user needs
+ * to know: locks, warnings, a blocked title, or a failed check.
+ */
 export function useMergeProtectionReview(
   request: MergeProtectionRequest,
-  enabled: boolean,
-  draftKey = ""
+  enabled: boolean
 ) {
   const qc = useQueryClient();
-  const id = React.useId();
   const requestKey = React.useMemo(() => JSON.stringify(request), [request]);
   const [debouncedKey, setDebouncedKey] = React.useState(requestKey);
   const wasEnabled = React.useRef(enabled);
@@ -35,8 +37,13 @@ export function useMergeProtectionReview(
     const timer = window.setTimeout(() => setDebouncedKey(requestKey), 250);
     return () => window.clearTimeout(timer);
   }, [requestKey, debouncedKey, enabled]);
-  const [reviewed, setReviewed] = React.useState<string | null>(null);
-  const [reviewError, setReviewError] = React.useState<string | null>(null);
+  // The queue-time check's failure, for the inputs it checked.
+  const [failedCheck, setFailedCheck] = React.useState<{
+    requestKey: string;
+    message: string;
+  } | null>(null);
+  const reviewError =
+    failedCheck?.requestKey === requestKey ? failedCheck.message : null;
   // Detach from obsolete previews immediately, even during the debounce
   // or while a new target's archives are still being inspected.
   const isDebouncing = enabled && debouncedKey !== requestKey;
@@ -53,14 +60,12 @@ export function useMergeProtectionReview(
     () => (query.data ? JSON.stringify(query.data) : ""),
     [query.data]
   );
-  const reviewKey = `${requestKey}:${draftKey}:${evidence}`;
   const unlock = useMutation({
     mutationFn: async ({
       seriesId,
       lockedFields,
       revision,
     }: MergeProtectionSeries) => {
-      setReviewed(null);
       const saved = await saveFieldPolicy(seriesId, {
         lockedFields: lockedFields.filter((field) => field !== "title"),
         expectedRevision: revision,
@@ -80,32 +85,47 @@ export function useMergeProtectionReview(
     query.isSuccess &&
     !query.isFetching &&
     query.data.canQueue &&
-    reviewed === reviewKey &&
     !unlock.isPending;
   const ensureCurrent = async () => {
     if (!ready)
-      throw new Error("Review current merge protection before queueing.");
+      throw new Error("Wait for the merge protection check to finish.");
     try {
       const current = await mergeProtectionPreview(request);
       if (!current.canQueue || JSON.stringify(current) !== evidence) {
-        setReviewed(null);
         await qc.cancelQueries({ queryKey, exact: true });
         qc.setQueryData(queryKey, current);
         throw new Error(
-          "Merge protection changed. Review the refreshed protection before queueing."
+          "Merge protection changed since it was checked. Look it over, then queue again."
         );
       }
-      setReviewError(null);
+      setFailedCheck(null);
     } catch (error) {
-      setReviewError(
-        error instanceof Error
-          ? error.message
-          : "Could not refresh protection. Retry before queueing."
-      );
+      setFailedCheck({
+        requestKey,
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not refresh protection. Retry before queueing.",
+      });
       throw error;
     }
   };
-  const review = !enabled ? null : (
+  const relevant =
+    !!query.data &&
+    (!query.data.canQueue ||
+      query.data.warnings.length > 0 ||
+      query.data.inheritedFields.length > 0 ||
+      query.data.series.some((series) => series.lockedFields.length > 0));
+  const checking = isDebouncing || query.isFetching;
+  const status = (
+    <p role="status" className="flex items-center gap-2 text-sm text-muted">
+      <Spinner /> Checking current series and archive protection…
+    </p>
+  );
+  const needsReview = query.isError || relevant || reviewError !== null;
+  const review = !enabled ? null : !needsReview ? (
+    checking && status
+  ) : (
     <section
       className="space-y-3 border-t border-border pt-4"
       aria-label="Merge protection review"
@@ -114,10 +134,8 @@ export function useMergeProtectionReview(
         <LockKeyhole className="h-4 w-4 text-primary" aria-hidden="true" />{" "}
         Merge protection
       </h3>
-      {isDebouncing || query.isFetching ? (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted">
-          <Spinner /> Checking current series and archive protection…
-        </p>
+      {checking ? (
+        status
       ) : query.isError ? (
         <p role="alert" className="break-words text-sm text-danger">
           {query.error instanceof Error
@@ -125,7 +143,7 @@ export function useMergeProtectionReview(
             : "Could not check protection. Retry before queueing."}
         </p>
       ) : (
-        query.data && (
+        relevant && (
           <>
             {!query.data.series.length && (
               <p className="text-xs text-muted">
@@ -187,22 +205,6 @@ export function useMergeProtectionReview(
               Protection is based on indexed series. New downloads and
               unassociated archives have no source policy until indexed.
             </p>
-            <label
-              htmlFor={id}
-              className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-sm"
-            >
-              <input
-                id={id}
-                type="checkbox"
-                className="mt-1 accent-primary"
-                checked={reviewed === reviewKey}
-                disabled={!query.data.canQueue || unlock.isPending}
-                onChange={(event) =>
-                  setReviewed(event.target.checked ? reviewKey : null)
-                }
-              />
-              <span>I reviewed current protection and lock inheritance.</span>
-            </label>
           </>
         )
       )}
@@ -222,9 +224,9 @@ export function useMergeProtectionReview(
         variant="outline"
         size="sm"
         className="min-h-11"
-        disabled={isDebouncing || query.isFetching || unlock.isPending}
+        disabled={checking || unlock.isPending}
         onClick={() => {
-          setReviewed(null);
+          setFailedCheck(null);
           unlock.reset();
           void query.refetch();
         }}

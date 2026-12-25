@@ -96,9 +96,9 @@ field the sync would otherwise have written, the task summary lists it under
 **Kept protected**. That is the outcome you asked for, so it is not a warning and
 the task does not need attention.
 
-Merge dialogs load **Current protection** for indexed source and target series.
-Review affected title changes and inherited locks before queueing; a protected
-title change requires explicit unlock and a refreshed review. Source/target
+Before a merge is queued, H-Tosho checks the indexed source and target series for
+locked fields and shows any that the merge affects or inherits, along with any
+warnings. A protected title change is blocked until you unlock it. Source/target
 protection is retained on the verified merged series, including a new numeric ID
 or an interrupted merge recovered after restart. Paths and client IDs alone are
 not authority to bypass protection. This preserves policies, not whole-merge undo.

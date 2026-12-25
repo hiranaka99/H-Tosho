@@ -177,11 +177,6 @@ test("queueing a merge starts loading duplicate review during the check and hono
   const merge = page.getByRole("dialog", { name: "Merge into series" });
   const queue = merge.getByRole("button", { name: "Queue merge (1 gallery)" });
   const review = page.getByRole("dialog", { name: "Possible duplicates" });
-  await merge
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   try {
     await queue.click();
     await expect.poll(() => checkStarted).toBe(true);
@@ -256,11 +251,6 @@ test("queueing a merge with no duplicates proceeds while the review bundle is pe
     return route.fulfill({ json: { id: 9004 } });
   });
   const merge = page.getByRole("dialog", { name: "Merge into series" });
-  await merge
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   try {
     await merge
       .getByRole("button", { name: "Queue merge (1 gallery)" })
@@ -286,12 +276,6 @@ test("Watched can rename with a queued merge and preserve drafts after an error"
     name: "Queue merge (1 gallery)",
     exact: true,
   });
-  await expect(queue).toBeDisabled();
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await expect(queue).toBeEnabled();
   await expect(
     dialog.getByLabel("New series name", { exact: true })
@@ -313,11 +297,6 @@ test("Watched can rename with a queued merge and preserve drafts after an error"
       exact: true,
     })
     .fill("1.5");
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await expect(queue).toBeEnabled();
   await expect(
     dialog.getByText("Rename on merge:", { exact: false })
@@ -358,10 +337,11 @@ test("editing a name and switching targets abort superseded protection previews"
   page,
 }) => {
   const dialog = page.getByRole("dialog", { name: "Merge into series" });
-  const review = dialog.getByRole("checkbox", {
-    name: /I reviewed current protection/,
+  const queue = dialog.getByRole("button", {
+    name: "Queue merge (1 gallery)",
+    exact: true,
   });
-  await expect(review).toBeVisible();
+  await expect(queue).toBeEnabled();
   const gate = Promise.withResolvers<void>();
   const preview = "**/api/merge-protection/preview";
   await page.route(preview, async (route) => {
@@ -386,8 +366,7 @@ test("editing a name and switching targets abort superseded protection previews"
       .getByRole("button", { name: "Select Seasonal Stories as merge target" })
       .click();
     await expect.poll(() => second.failure()?.errorText).toContain("ABORTED");
-    await expect(review).toBeEnabled();
-    await expect(review).not.toBeChecked();
+    await expect(queue).toBeEnabled();
     await expect(dialog.getByRole("alert")).toHaveCount(0);
   } finally {
     gate.resolve();
@@ -431,11 +410,6 @@ test("changing targets resets rename drafts and leaving rename off keeps the exi
     submission = route.request().postDataJSON();
     return route.fulfill({ json: { id: 9002 } });
   });
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await dialog
     .getByRole("button", { name: "Queue merge (1 gallery)", exact: true })
     .click();
@@ -513,22 +487,14 @@ test("unlocking a title saves the reviewed policy without reading it again", asy
   });
   await expect(queue).toBeDisabled();
   await expect(
-    dialog.getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-  ).toBeDisabled();
+    dialog.getByRole("region", { name: "Merge protection review" })
+  ).toContainText("Protected fields: title, summary, cover.");
   await dialog
     .getByRole("button", {
       name: "Unlock title for Garden Stories 01",
       exact: true,
     })
     .click();
-  await expect(
-    dialog.getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-  ).toBeEnabled();
-  await expect(queue).toBeDisabled();
   await expect(dialog.getByText("· target · revision 5")).toBeVisible();
   await expect(dialog.getByText(/^Protected fields:/)).toContainText(
     "Protected fields: summary, cover."
@@ -538,21 +504,7 @@ test("unlocking a title saves the reviewed policy without reading it again", asy
   expect(policyWrites).toEqual([
     { lockedFields: ["summary", "cover"], expectedRevision: 4 },
   ]);
-  await dialog
-    .getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-    .check();
   await expect(queue).toBeEnabled();
-  await dialog
-    .getByLabel("New series name", { exact: true })
-    .fill("Another draft");
-  await expect(queue).toBeDisabled();
-  await expect(
-    dialog.getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    })
-  ).not.toBeChecked();
 
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   const archive = "/library/50/Chapter 01.cbz";
@@ -591,7 +543,7 @@ for (const { status, error } of [
   { status: 409, error: "Protection settings changed; reload and try again" },
   { status: 500, error: "Could not save field protection" },
 ]) {
-  test(`an unlock failure (${status}) leaves the merge unapproved`, async ({
+  test(`an unlock failure (${status}) leaves the merge blocked`, async ({
     page,
   }) => {
     const policyRequests: string[] = [];
@@ -624,11 +576,6 @@ for (const { status, error } of [
 
     await expect(dialog.getByRole("alert")).toHaveText(error);
     await expect(dialog.getByText("· target · revision 4")).toBeVisible();
-    const review = dialog.getByRole("checkbox", {
-      name: "I reviewed current protection and lock inheritance.",
-    });
-    await expect(review).not.toBeChecked();
-    await expect(review).toBeDisabled();
     await expect(
       dialog.getByRole("button", {
         name: "Queue merge (1 gallery)",
@@ -642,7 +589,7 @@ for (const { status, error } of [
   });
 }
 
-test("changed queue-time protection appears from the recheck and needs fresh approval", async ({
+test("changed queue-time protection stops the merge until it is queued again", async ({
   page,
 }) => {
   let previews = 0;
@@ -669,18 +616,14 @@ test("changed queue-time protection appears from the recheck and needs fresh app
     name: "Queue merge (1 gallery)",
     exact: true,
   });
-  const review = dialog.getByRole("checkbox", {
-    name: "I reviewed current protection and lock inheritance.",
-  });
   await dialog.getByRole("switch", { name: "Rename series" }).click();
   await dialog.getByLabel("New series name").fill("Queue-time review");
   await expect(dialog.getByText("· target · revision 11")).toBeVisible();
-  await review.check();
   await queue.click();
 
   await expect(
     dialog.getByText(
-      "Merge protection changed. Review the refreshed protection before queueing.",
+      "Merge protection changed since it was checked. Look it over, then queue again.",
       { exact: true }
     )
   ).toBeVisible();
@@ -688,12 +631,9 @@ test("changed queue-time protection appears from the recheck and needs fresh app
   await expect(dialog.getByText(/^Protected fields:/)).toContainText(
     "Protected fields: summary, cover."
   );
-  await expect(review).not.toBeChecked();
-  await expect(queue).toBeDisabled();
   expect(previews).toBe(2);
   expect(queues).toBe(0);
 
-  await review.check();
   await queue.click();
   await expect(dialog).toHaveCount(0);
   expect(previews).toBe(3);

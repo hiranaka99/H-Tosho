@@ -532,7 +532,6 @@ export function MergeIntoSeriesDialog({
       incomingKeys,
       sourceFileSet,
     ]);
-  const draftKey = React.useMemo(() => JSON.stringify(drafts), [drafts]);
   const downloadReady =
     !downloadEntries.length || (setup.status === "ready" && !!setup.directory);
   const canQueue =
@@ -551,11 +550,7 @@ export function MergeIntoSeriesDialog({
     }),
     [targetId, sourceFiles, rename, seriesName]
   );
-  const protection = useMergeProtectionReview(
-    protectionRequest,
-    canQueue,
-    draftKey
-  );
+  const protection = useMergeProtectionReview(protectionRequest, canQueue);
 
   const {
     checkDuplicates,
