@@ -140,6 +140,10 @@ for (const [entryPoint, open, routePattern] of [
     await reader.getByTitle("Fit the page to the width").click();
     await reader.getByRole("button", { name: "Zoom in", exact: true }).click();
     await animationsSettled(page);
+    // Drop Playwright's Fetch interception once the preload is cached: Chromium
+    // 161+ bypasses synchronous MemoryCache reuse for <img> while Fetch.enable
+    // is active, turning an instant preloaded swap into an async round-trip.
+    await page.unrouteAll({ behavior: "wait" });
 
     const observed = await reader.evaluate(async (root) => {
       const initial = root.querySelector("img")!;

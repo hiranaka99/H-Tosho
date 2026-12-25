@@ -181,27 +181,33 @@ function resolvePinnedAddress(hostname: string): Promise<string> {
 function lookupPinnedAddress(hostname: string): Promise<string> {
   return new Promise((resolve, reject) => {
     dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
-      if (error)
-        return reject(
+      if (error) {
+        reject(
           new EhentaiUpstreamError(
             "Could not resolve the E-Hentai image host.",
             "unavailable"
           )
         );
-      if (!addresses.length)
-        return reject(
+        return;
+      }
+      if (!addresses.length) {
+        reject(
           new EhentaiUpstreamError(
             "The E-Hentai image host has no addresses.",
             "unavailable"
           )
         );
-      if (addresses.some((a) => !isPublicAddress(a.address)))
-        return reject(
+        return;
+      }
+      if (addresses.some((a) => !isPublicAddress(a.address))) {
+        reject(
           new EhentaiUpstreamError(
             "Blocked: E-Hentai image host resolved to a private or reserved address.",
             "blocked"
           )
         );
+        return;
+      }
       resolve(addresses[0].address);
     });
   });

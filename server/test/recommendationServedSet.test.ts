@@ -427,7 +427,10 @@ test("each feedback, dismiss or undo request evaluates eligibility once", async 
     fs.promises,
     "access",
     async (file: fs.PathLike, mode?: number) => {
-      if (String(file) !== missing) return access(file, mode);
+      if (String(file) !== missing) {
+        await access(file, mode);
+        return;
+      }
       checks += 1;
       try {
         await access(file, mode);

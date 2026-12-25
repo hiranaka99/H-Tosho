@@ -21,9 +21,14 @@ async function holdRequests(
     (url) => url.pathname.startsWith("/api/watched-search"),
     async (route) => {
       const request = route.request();
-      if (!match(request.method(), new URL(request.url()).pathname))
-        return route.fallback();
-      if (release) return route.fallback();
+      if (!match(request.method(), new URL(request.url()).pathname)) {
+        await route.fallback();
+        return;
+      }
+      if (release) {
+        await route.fallback();
+        return;
+      }
       held.push(route);
     }
   );

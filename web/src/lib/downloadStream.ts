@@ -119,7 +119,10 @@ export function subscribeDownloadStream(
           });
         return;
       }
-      if (data === "offline") return accept(data);
+      if (data === "offline") {
+        accept(data);
+        return;
+      }
       // Replaying into live tabs could overwrite their optimistic controls.
       if (live && isRecord(data) && data.replay === true) return;
       if (isDownloadEvent(data) && (live || data.type === "snapshot"))

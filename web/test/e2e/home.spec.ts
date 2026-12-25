@@ -1581,7 +1581,10 @@ test("Download each reviews one batch and enqueues the selection with bounded co
   let pending = 0;
   let peak = 0;
   await page.route("**/api/downloads", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
     enqueues.push(route.request().postDataJSON());
     const id = 520 + enqueues.length;
     peak = Math.max(peak, ++pending);

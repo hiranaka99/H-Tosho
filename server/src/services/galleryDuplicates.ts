@@ -1152,7 +1152,8 @@ async function scanLibrary(
   if (scan) {
     if (serveStale) return;
     await scan.done;
-    return scanLibrary(allowStale, changesOnly);
+    await scanLibrary(allowStale, changesOnly);
+    return;
   }
   const generation = scanGeneration;
   const downloaded = new Set<string>();
@@ -1413,8 +1414,7 @@ async function scanLibrary(
     return;
   }
   await done;
-  if (generation !== scanGeneration)
-    return scanLibrary(allowStale, changesOnly);
+  if (generation !== scanGeneration) await scanLibrary(allowStale, changesOnly);
 }
 
 function insideUnreadable(file: string, unreadable: string[]): boolean {
