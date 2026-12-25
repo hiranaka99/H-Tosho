@@ -104,10 +104,14 @@ test("Following Inbox dismisses, undoes and rolls back before the server answers
 }) => {
   await authenticate(page);
   const server = feedServer();
+  const history = Promise.withResolvers<void>();
   await page.route(
     (url) => url.pathname === "/api/watched-searches/feed",
-    (route) =>
-      route.fulfill({ json: server.feed(new URL(route.request().url())) })
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("view") === "history") await history.promise;
+      await route.fulfill({ json: server.feed(url) });
+    }
   );
   await page.route(
     (url) => url.pathname === "/api/watched-searches/review",
@@ -192,4 +196,14 @@ test("Following Inbox dismisses, undoes and rolls back before the server answers
   await last.answer(true);
   await expect(inboxView).toHaveText("Inbox (29)");
   await expect(dismissButton(page, 11)).toHaveCount(0);
+
+  // Another view keeps these finds on screen until its own arrive.
+  await page.getByRole("radio", { name: /^All finds/ }).click();
+  await expect(page.getByRole("radio", { name: /^All finds/ })).toBeChecked();
+  await expect(dismissButton(page, 12)).toBeVisible();
+  await expect(page.getByLabel("Loading discoveries")).toHaveCount(0);
+  history.resolve();
+  await expect(
+    page.getByText("Triage find #11", { exact: true })
+  ).toBeVisible();
 });

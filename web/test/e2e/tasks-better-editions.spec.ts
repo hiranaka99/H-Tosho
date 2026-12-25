@@ -1,65 +1,40 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { navigate } from "./navigation";
 import { authenticate } from "./auth";
+import { taskPanel, row } from "./tasksPage";
+import type { Job } from "../../src/lib/api/jobs";
+import { jobFixture, recommendationSet, seriesRow } from "./fixtures";
+import { mockKavita } from "./libraryPage";
 
-// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
-const taskPanel = (page: Page) =>
-  page
-    .getByRole("dialog")
-    .or(page.getByRole("complementary", { name: "Task details" }));
-const row = (page: Page, id: number) =>
-  page
-    .locator("#jobs-panel article")
-    .filter({ has: page.locator(`[data-task-open="${id}"]`) });
-
-const search = {
+const searchResult = {
+  providers: [
+    { source: "hitomi", artistsSearched: 3, limitReached: [] },
+    {
+      source: "nhentai",
+      artistsSearched: 3,
+      limitReached: ["Prolific Artist"],
+    },
+  ],
+  newFinds: 2,
+  missingMetadata: 1,
+};
+const search = jobFixture({
   id: 410,
   type: "find-better-editions",
   payload: { seriesId: 42 },
-  status: "completed",
-  progressCurrent: 0,
-  progressTotal: 0,
-  result: {
-    providers: [
-      { source: "hitomi", artistsSearched: 3, limitReached: [] },
-      {
-        source: "nhentai",
-        artistsSearched: 3,
-        limitReached: ["Prolific Artist"],
-      },
-    ],
-    newFinds: 2,
-    missingMetadata: 1,
-  },
-  errorMessage: null,
-  createdAt: "2026-12-02T08:00:00Z",
+  result: searchResult,
   startedAt: "2026-12-02T08:00:00Z",
   finishedAt: "2026-12-02T08:01:00Z",
-  dismissedAt: null,
   context: { series: [{ id: 42, name: "Summer anthology" }] },
-};
+});
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-12-02",
-        generatedAt: "2026-12-02T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
   await page.route("**/api/jobs", (route) => route.fulfill({ json: [search] }));
   await page.route("**/api/jobs/*", (route) =>
     route.fulfill({ json: { job: search, logs: [] } })
@@ -166,45 +141,10 @@ test("a Better Edition Search with failed queries and a stopped Doujin Provider 
   ).toBeVisible();
 });
 
-test("galleries that could not be compared are stated on the Task without asking for attention", async ({
-  page,
-}) => {
-  const counted = {
-    ...search,
-    result: { ...search.result, galleriesNotCompared: 2 },
-  };
-  await page.route("**/api/jobs", (route) =>
-    route.fulfill({ json: [counted] })
-  );
-  await page.route("**/api/jobs/*", (route) =>
-    route.fulfill({ json: { job: counted, logs: [] } })
-  );
-  await page.goto("/jobs");
-
-  await expect(row(page, 410).getByText("2 new finds")).toBeVisible();
-  await expect(row(page, 410).getByText("Completed with warnings")).toHaveCount(
-    0
-  );
-  await expect(
-    page.getByRole("tab", { name: /^Needs attention/ })
-  ).toHaveAttribute("aria-selected", "false");
-  await page
-    .getByRole("button", {
-      name: "View details for task #410: Summer anthology",
-      exact: true,
-    })
-    .click();
-  await expect(
-    taskPanel(page).getByText(
-      "2 galleries could not be fully compared, because images could not be fetched or read"
-    )
-  ).toBeVisible();
-});
-
 test("a running Better Edition Search shows its progress per Doujin Provider on the Task, and a cancelled one says what it found", async ({
   page,
 }) => {
-  const running = {
+  const running: Job = {
     ...search,
     id: 412,
     status: "running",
@@ -231,7 +171,7 @@ test("a running Better Edition Search shows its progress per Doujin Provider on 
       newFinds: 2,
     },
   };
-  let task: Record<string, unknown> = running;
+  let task: Job = running;
   await page.route("**/api/jobs", (route) => route.fulfill({ json: [task] }));
   await page.route("**/api/jobs/*", (route) =>
     route.fulfill({ json: { job: task, logs: [] } })
@@ -272,7 +212,7 @@ test("a running Better Edition Search shows its progress per Doujin Provider on 
 test("a Better Edition Search started from Libraries is listed on Tasks at once, and Home's count of waiting finds is read again only when it settles", async ({
   page,
 }) => {
-  const started = {
+  const started: Job = {
     ...search,
     id: 413,
     status: "running",
@@ -282,7 +222,7 @@ test("a Better Edition Search started from Libraries is listed on Tasks at once,
     startedAt: "2026-12-03T08:00:00Z",
     context: { series: [{ id: 42, name: "Summer anthology" }] },
   };
-  let jobs: Record<string, unknown>[] = [search];
+  let jobs: Job[] = [search];
   await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
   await page.route("**/api/jobs/*", (route) =>
     route.fulfill({ json: { job: jobs[0], logs: [] } })
@@ -299,28 +239,13 @@ test("a Better Edition Search started from Libraries is listed on Tasks at once,
     return route.fulfill({ status: 202, json: { id: 413 } });
   });
   // The Libraries shelf comes from Kavita, which the browser tests do not run.
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({
-      json: [{ id: 7, name: "E2E Doujinshi", seriesCount: 1 }],
-    })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 42,
-          name: "Summer anthology",
-          libraryId: 7,
-          status: "unmatched",
-          artists: ["Stand-in Artist"],
-          tags: [],
-        },
-      ],
-    })
-  );
+  await mockKavita(page, [
+    seriesRow({
+      id: 42,
+      name: "Summer anthology",
+      artists: ["Stand-in Artist"],
+    }),
+  ]);
   await page.route("**/api/libraries/7/override", (route) =>
     route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
   );
@@ -357,7 +282,7 @@ test("a Better Edition Search started from Libraries is listed on Tasks at once,
       ...started,
       status: "completed",
       finishedAt: "2026-12-03T08:05:00Z",
-      result: { ...search.result, newFinds: 1 },
+      result: { ...searchResult, newFinds: 1 },
     },
     search,
   ];

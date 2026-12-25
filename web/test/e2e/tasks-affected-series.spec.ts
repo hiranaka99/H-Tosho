@@ -1,12 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { jobFixture, recommendationSet } from "./fixtures";
 import { authenticate } from "./auth";
-
-// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
-const taskPanel = (page: Page) =>
-  page
-    .getByRole("dialog")
-    .or(page.getByRole("complementary", { name: "Task details" }));
+import { taskPanel } from "./tasksPage";
 
 /** A library match that affected 1234 series but recorded only a sample of 50. */
 const sampled = jobFixture({
@@ -41,10 +36,6 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: { job: sampled, logs: [] } })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 test("a Task with a sampled series list shows its full count beside the sample", async ({

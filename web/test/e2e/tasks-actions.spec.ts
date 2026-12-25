@@ -1,53 +1,38 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { deferred } from "../deferred";
 import { authenticate } from "./auth";
+import { taskPanel, row } from "./tasksPage";
+import { jobFixture, recommendationSet } from "./fixtures";
+import type { Job } from "../../src/lib/api/jobs";
 
-// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
-const taskPanel = (page: Page) =>
-  page
-    .getByRole("dialog")
-    .or(page.getByRole("complementary", { name: "Task details" }));
-const tasksList = (page: Page) => page.locator("#jobs-panel");
-const row = (page: Page, id: number) =>
-  tasksList(page)
-    .locator("article")
-    .filter({ has: page.locator(`[data-task-open="${id}"]`) });
 const retryButton = (page: Page, id: number) =>
   row(page, id).getByRole("button", { name: /^Retry/ });
 
+const doujinshi = { series: [], libraryId: 7, libraryName: "Doujinshi" };
 const base = {
-  payload: {} as Record<string, unknown>,
   progressCurrent: 1,
   progressTotal: 1,
   createdAt: "2026-11-28T08:00:00Z",
-  startedAt: "2026-11-28T08:00:00Z" as string | null,
-  finishedAt: "2026-11-28T08:05:00Z" as string | null,
-  result: null as Record<string, unknown> | null,
-  errorMessage: null as string | null,
-  dismissedAt: null as string | null,
-  context: {
-    series: [] as { id: number; name: string }[],
-    libraryId: 7,
-    libraryName: "Doujinshi",
-  },
+  startedAt: "2026-11-28T08:00:00Z",
+  finishedAt: "2026-11-28T08:05:00Z",
+  context: doujinshi,
 };
-type TaskFixture = typeof base & { id: number; type: string; status: string };
-const fixture = (): TaskFixture[] => [
-  {
+const fixture = (): Job[] => [
+  jobFixture({
     ...base,
     id: 305,
     type: "scan-new",
-    status: "completed",
     result: { processed: 4, failed: 0 },
-  },
-  {
+  }),
+  jobFixture({
     ...base,
     id: 303,
     type: "scan-new",
     status: "failed",
     errorMessage: "Kavita did not answer the library scan",
-    context: { ...base.context, libraryId: 8, libraryName: "Magazines" },
-  },
-  {
+    context: { ...doujinshi, libraryId: 8, libraryName: "Magazines" },
+  }),
+  jobFixture({
     ...base,
     id: 302,
     type: "match-series",
@@ -55,49 +40,29 @@ const fixture = (): TaskFixture[] => [
     status: "failed",
     errorMessage: "Provider search timed out",
     context: {
-      ...base.context,
+      ...doujinshi,
       series: [{ id: 12, name: "Evening collection" }],
     },
-  },
+  }),
 ];
 
 /** A request the test holds open until it chooses how the server answers. */
-function gate() {
-  let open!: (answer: (route: Route) => Promise<void>) => void;
-  const answer = new Promise<(route: Route) => Promise<void>>((resolve) => {
-    open = resolve;
-  });
-  return { answer, open };
-}
+const gate = () => deferred<(route: Route) => Promise<void>>();
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-11-28",
-        generatedAt: "2026-11-28T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 /**
  * A stateful stand-in for the jobs API. Each held request waits for the test
  * to answer it; `holdList` holds Task list refreshes the same way.
  */
-async function serveTasks(page: Page, fixtures: TaskFixture[] = fixture()) {
+async function serveTasks(page: Page, fixtures: Job[] = fixture()) {
   const jobs = structuredClone(fixtures);
   const server = {
     jobs,
@@ -108,11 +73,11 @@ async function serveTasks(page: Page, fixtures: TaskFixture[] = fixture()) {
   const hold = async (key: string, route: Route, fallback: () => unknown) => {
     server.requests.push(key);
     const held = server.holds.get(key);
-    if (held) return (await held.answer)(route);
+    if (held) return (await held.promise)(route);
     return route.fulfill({ json: fallback() });
   };
   await page.route("**/api/jobs", async (route) => {
-    if (server.holdList) await (await server.holdList.answer)(route);
+    if (server.holdList) await (await server.holdList.promise)(route);
     else await route.fulfill({ json: jobs });
   });
   await page.route("**/api/jobs/*", (route) => {
@@ -139,7 +104,7 @@ async function serveTasks(page: Page, fixtures: TaskFixture[] = fixture()) {
     const id = Number(new URL(route.request().url()).pathname.split("/")[3]);
     return hold(`retry ${id}`, route, () => {
       const retried = jobs.find((job) => job.id === id)!;
-      const queued = {
+      const queued: Job = {
         ...retried,
         id: id + 100,
         status: "queued",
@@ -173,7 +138,7 @@ test("Clear failed removes the failed tasks before the server answers, and puts 
 
   await page.getByRole("button", { name: "Clear failed", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Clear all failed tasks?" });
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("including dismissed ones");
   await dialog
     .getByRole("button", { name: "Clear failed tasks", exact: true })
     .click();
@@ -184,7 +149,7 @@ test("Clear failed removes the failed tasks before the server answers, and puts 
   await expect(row(page, 302)).toHaveCount(0);
   expect(server.requests).toEqual(["clear failed"]);
 
-  clear.open(failWith("Database is locked"));
+  clear.resolve(failWith("Database is locked"));
   await expect(
     page.getByText("Could not remove failed tasks").first()
   ).toBeVisible();
@@ -218,7 +183,7 @@ test("Remove from history closes the task before the server answers", async ({
   await expect(page).not.toHaveURL(/job=302/);
   await expect(row(page, 303)).toBeVisible();
 
-  remove.open((route) => {
+  remove.resolve((route) => {
     server.jobs.splice(
       server.jobs.findIndex((job) => job.id === 302),
       1
@@ -246,7 +211,7 @@ test("Retry finishes without waiting for the Task list to refresh", async ({
   await expect(page).toHaveURL(/job=403/);
 
   server.holdList = null;
-  refresh.open((route) => route.fulfill({ json: server.jobs }));
+  refresh.resolve((route) => route.fulfill({ json: server.jobs }));
   await expect(row(page, 403)).toBeVisible();
 });
 
@@ -271,11 +236,11 @@ test("each task tracks its own Retry, leaving other rows' controls available", a
   await expect(retryButton(page, 303)).toHaveText("Retrying…");
   expect(server.requests).toEqual(["retry 303", "retry 302"]);
 
-  first.open(failWith("Task is busy"));
+  first.resolve(failWith("Task is busy"));
   await expect(page.getByText("Could not retry task").first()).toBeVisible();
   await expect(retryButton(page, 303)).toHaveText("Retry");
   await expect(retryButton(page, 302)).toHaveText("Retrying…");
-  second.open(failWith("Task is busy"));
+  second.resolve(failWith("Task is busy"));
   await expect(retryButton(page, 302)).toHaveText("Retry");
 });
 
@@ -283,7 +248,7 @@ test("Stop finishes without waiting for the Task list to refresh", async ({
   page,
 }) => {
   const server = await serveTasks(page, [
-    {
+    jobFixture({
       ...base,
       id: 306,
       type: "scan-new",
@@ -291,7 +256,7 @@ test("Stop finishes without waiting for the Task list to refresh", async ({
       progressCurrent: 1,
       progressTotal: 4,
       finishedAt: null,
-    },
+    }),
   ]);
   await page.goto("/jobs?filter=active");
   await row(page, 306)
@@ -310,7 +275,7 @@ test("Stop finishes without waiting for the Task list to refresh", async ({
   expect(server.requests).toEqual(["cancel 306"]);
 
   server.holdList = null;
-  refresh.open((route) => route.fulfill({ json: server.jobs }));
+  refresh.resolve((route) => route.fulfill({ json: server.jobs }));
 });
 
 test("a Stop requested from the sidebar shows as pending on the Tasks page", async ({
@@ -321,7 +286,7 @@ test("a Stop requested from the sidebar shows as pending on the Tasks page", asy
     "the sidebar sits beside the Tasks page only on wide screens"
   );
   const server = await serveTasks(page, [
-    {
+    jobFixture({
       ...base,
       id: 306,
       type: "scan-new",
@@ -329,7 +294,7 @@ test("a Stop requested from the sidebar shows as pending on the Tasks page", asy
       progressCurrent: 1,
       progressTotal: 4,
       finishedAt: null,
-    },
+    }),
   ]);
   const cancel = gate();
   server.holds.set("cancel 306", cancel);
@@ -346,7 +311,7 @@ test("a Stop requested from the sidebar shows as pending on the Tasks page", asy
   ).toBeDisabled();
   expect(server.requests).toEqual(["cancel 306"]);
 
-  cancel.open((route) => route.fulfill({ json: { ok: true } }));
+  cancel.resolve((route) => route.fulfill({ json: { ok: true } }));
   await expect(
     row(page, 306).getByRole("button", { name: "Stop task", exact: true })
   ).toBeEnabled();

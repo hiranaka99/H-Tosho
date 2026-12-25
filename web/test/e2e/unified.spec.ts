@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { authenticate } from "./auth";
+import { recommendationSet } from "./fixtures";
 
 // Unified-search surface over the harness's deterministic provider fixtures
 // (web/test/e2e-server.ts): `artist:e2e-unified` returns one cross-provider
@@ -25,24 +26,10 @@ test.beforeEach(async ({ page }) => {
   // Keep third-party catalog availability independent of local UI checks.
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-10-12",
-        generatedAt: "2026-10-12T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 async function runUnifiedQuery(page: Page, query: string) {
@@ -114,8 +101,7 @@ test("autocomplete keeps the previous suggestions while typing and answers backs
   page,
 }) => {
   const requests: string[] = [];
-  let release: (() => void) | undefined;
-  const held = new Promise<void>((resolve) => (release = resolve));
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const names: Record<string, string> = {
     "artist:sam": "Sam Early",
     "artist:samp": "Sampo Later",
@@ -151,7 +137,7 @@ test("autocomplete keeps the previous suggestions while typing and answers backs
   await expect.poll(() => requests).toEqual(["artist:sam", "artist:samp"]);
   await expect(early).toBeVisible();
   await expect(searching).toBeHidden();
-  release?.();
+  release();
   await expect(later).toBeVisible();
   await expect(early).toBeHidden();
 

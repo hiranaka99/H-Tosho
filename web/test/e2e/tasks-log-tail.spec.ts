@@ -1,41 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 import { sweepTargets } from "./prefetchIntent";
 import { authenticate } from "./auth";
+import { taskPanel, row, openTask } from "./tasksPage";
+import { jobFixture, recommendationSet } from "./fixtures";
+import type { Job } from "../../src/lib/api/jobs";
 
-// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
-const taskPanel = (page: Page) =>
-  page
-    .getByRole("dialog")
-    .or(page.getByRole("complementary", { name: "Task details" }));
-const openTask = (page: Page, id: number, target: string) =>
-  page.getByRole("button", {
-    name: `View details for task #${id}: ${target}`,
-    exact: true,
+const task = (id: number, libraryName: string, status: Job["status"]) =>
+  jobFixture({
+    id,
+    type: "scan-new",
+    status,
+    progressCurrent: 1,
+    progressTotal: 4,
+    startedAt: "2026-12-06T08:00:00Z",
+    finishedAt: status === "running" ? null : "2026-12-06T08:05:00Z",
+    context: { series: [], libraryId: id, libraryName },
   });
-const row = (page: Page, id: number) =>
-  page
-    .locator("#jobs-panel article")
-    .filter({ has: page.locator(`[data-task-open="${id}"]`) });
-
-const base = {
-  payload: {},
-  progressCurrent: 1,
-  progressTotal: 4,
-  result: null,
-  errorMessage: null,
-  createdAt: "2026-12-06T08:00:00Z",
-  startedAt: "2026-12-06T08:00:00Z",
-  finishedAt: null as string | null,
-  dismissedAt: null,
-};
-const task = (id: number, libraryName: string, status: string) => ({
-  ...base,
-  id,
-  type: "scan-new",
-  status,
-  finishedAt: status === "running" ? null : "2026-12-06T08:05:00Z",
-  context: { series: [], libraryId: id, libraryName },
-});
 const line = (id: number, jobId: number, message: string) => ({
   id,
   jobId,
@@ -47,24 +27,10 @@ const line = (id: number, jobId: number, message: string) => ({
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-12-06",
-        generatedAt: "2026-12-06T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 /**

@@ -1,15 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { holdChunk, saveData } from "./chunks";
 import { downloaderSettings, recommendationSet } from "./fixtures";
 import { authenticate } from "./auth";
-
-async function signIn(page: Page) {
-  await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-}
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
@@ -26,7 +18,7 @@ test("pointing at the Downloads tab fetches it ahead of the click, and a skeleto
   // Data Saver skips the idle warm-up, so only pointing at the tab fetches it.
   await page.addInitScript(saveData);
   const manager = await holdChunk(page, "DownloadManager");
-  await signIn(page);
+  await authenticate(page);
   await page.goto("/downloader?tab=search");
   const downloads = page.getByRole("tab", { name: "Downloads", exact: true });
   await expect(downloads).toBeVisible();
@@ -54,7 +46,7 @@ test("once Discover settles, Gallery Detail and the Download Manager are fetched
 }) => {
   const details = await holdChunk(page, "GalleryDetailModal");
   const manager = await holdChunk(page, "DownloadManager");
-  await signIn(page);
+  await authenticate(page);
   await page.goto("/downloader?tab=search");
   await expect(
     page.getByRole("tab", { name: "Downloads", exact: true })

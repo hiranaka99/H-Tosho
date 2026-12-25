@@ -18,10 +18,6 @@ test("downloading a find from the Following tab sends the find's own gallery lin
   page,
 }, testInfo) => {
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
   const seeded = await page.request.post(
     `/api/__test/find-links/${testInfo.project.name}`
   );

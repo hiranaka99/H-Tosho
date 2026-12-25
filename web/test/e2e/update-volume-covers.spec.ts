@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { seriesDetail } from "./fixtures";
+import { expect, test, type Page } from "@playwright/test";
+import { candidatePreview, seriesDetail } from "./fixtures";
 import { renderStamp } from "./renderStamp";
 import { authenticate } from "./auth";
 
@@ -16,21 +16,36 @@ const latest = [
   { number: 4, url: cover("v4") },
 ];
 
-test("a provider update shows which volume covers changed beside Kavita's current ones", async ({
-  page,
-}) => {
+const svg = (content: string) => ({
+  contentType: "image/svg+xml",
+  body: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900">${content}</svg>`,
+});
+
+/** Open Home's review of a MangaDex update to one series. */
+async function openUpdateReview(
+  page: Page,
+  update: {
+    id: number;
+    name: string;
+    changes: { field: string; summary: string }[];
+    /** Volume covers applied last time, and the ones MangaDex has now. */
+    applied: { number: number; url: string }[];
+    latest: { number: number; url: string }[];
+    /** Keeps the provider's metadata waiting. */
+    held?: Promise<void>;
+  }
+) {
+  const { id, name, changes, held } = update;
   await page.route("**/__test__/volume-cover.svg?*", (route) => {
-    const name = new URL(route.request().url()).searchParams.get("name");
-    return route.fulfill({
-      contentType: "image/svg+xml",
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#395d65"/><text x="40" y="480" font-size="120" fill="#fff">${name}</text></svg>`,
-    });
+    const label = new URL(route.request().url()).searchParams.get("name");
+    return route.fulfill(
+      svg(
+        `<rect width="600" height="900" fill="#395d65"/><text x="40" y="480" font-size="120" fill="#fff">${label}</text>`
+      )
+    );
   });
-  await page.route("**/api/kavita/volumes/*/cover", (route) =>
-    route.fulfill({
-      contentType: "image/svg+xml",
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#845943"/></svg>`,
-    })
+  await page.route("**/api/kavita/volumes/*/cover*", (route) =>
+    route.fulfill(svg('<rect width="600" height="900" fill="#845943"/>'))
   );
   await page.route("**/api/kavita/status", (route) =>
     route.fulfill({ json: { configured: true, version: "0.9.0" } })
@@ -45,20 +60,17 @@ test("a provider update shows which volume covers changed beside Kavita's curren
         refresh: null,
         items: [
           {
-            seriesId: 11,
-            name: "Friend Girlfriend",
+            seriesId: id,
+            name,
             libraryId: 7,
             libraryName: "Manga",
             cover: null,
             providerId: "mangadex",
             providerSeriesId: "abc",
-            candidateTitle: "Friend Girlfriend",
+            candidateTitle: name,
             candidateCoverUrl: cover("series"),
             score: 1,
-            changes: [
-              { field: "cover", summary: "New cover" },
-              { field: "volumeCovers", summary: "3 updated volume covers" },
-            ],
+            changes,
             detectedAt: "2026-12-01T09:00:00Z",
             checkedAt: "2026-12-01T09:00:00Z",
           },
@@ -66,22 +78,50 @@ test("a provider update shows which volume covers changed beside Kavita's curren
       },
     })
   );
-  await page.route("**/api/series/11", (route) =>
+  await page.route(`**/api/series/${id}`, (route) =>
     route.fulfill({
       json: seriesDetail({
-        series: { id: 11, libraryId: 7, name: "Friend Girlfriend" },
+        series: { id, libraryId: 7, name },
         kavita: { summary: "Current summary" },
       }),
     })
   );
-  await page.route("**/api/series/11/applied-cover", (route) =>
+  await page.route(`**/api/series/${id}/applied-cover`, (route) =>
     route.fulfill({
       json: {
         coverUrl: cover("series-old"),
-        volumeCoverUrls: applied.map((c) => c.url),
+        volumeCoverUrls: update.applied.map((c) => c.url),
       },
     })
   );
+  await page.route(
+    `**/api/series/${id}/candidates/mangadex/abc`,
+    async (route) => {
+      await held;
+      return route.fulfill({
+        json: candidatePreview({
+          providerId: "mangadex",
+          providerSeriesId: "abc",
+          title: name,
+          coverUrl: cover("series"),
+          volumeCovers: update.latest,
+        }),
+      });
+    }
+  );
+  await authenticate(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: `Review update: ${name}`, exact: true })
+    .click();
+  return page
+    .getByRole("dialog")
+    .getByRole("region", { name: "Volume covers" });
+}
+
+test("a provider update shows which volume covers changed beside Kavita's current ones", async ({
+  page,
+}) => {
   const preview = Promise.withResolvers<void>();
   const covers = Promise.withResolvers<void>();
   const volumeQueries: string[] = [];
@@ -95,52 +135,22 @@ test("a provider update shows which volume covers changed beside Kavita's curren
       },
     });
   });
-  await page.route(
-    "**/api/series/11/candidates/mangadex/abc",
-    async (route) => {
-      await preview.promise;
-      return route.fulfill({
-        json: {
-          providerId: "mangadex",
-          providerSeriesId: "abc",
-          title: "Friend Girlfriend",
-          summary: "Current summary",
-          genres: [],
-          tags: [],
-          artists: [],
-          writers: [],
-          coverUrl: cover("series"),
-          volumeCovers: latest,
-          titleOptions: ["Friend Girlfriend"],
-          titleChoices: {
-            options: ["Friend Girlfriend"],
-            defaultTitle: "Friend Girlfriend",
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-        },
-      });
-    }
-  );
-
-  await authenticate(page);
-  await page.goto("/");
-
-  await page
-    .getByRole("button", {
-      name: "Review update: Friend Girlfriend",
-      exact: true,
-    })
-    .click();
+  const volumes = await openUpdateReview(page, {
+    id: 11,
+    name: "Friend Girlfriend",
+    changes: [
+      { field: "cover", summary: "New cover" },
+      { field: "volumeCovers", summary: "3 updated volume covers" },
+    ],
+    applied,
+    latest,
+    held: preview.promise,
+  });
   // The cover request must start while the preview is still outstanding.
   await expect
     .poll(() => volumeQueries)
     .toEqual(["?providerId=mangadex&providerSeriesId=abc"]);
   preview.resolve();
-  const volumes = page
-    .getByRole("dialog")
-    .getByRole("region", { name: "Volume covers" });
   await expect(volumes.getByRole("status")).toBeVisible();
   const heading = page
     .getByRole("dialog")
@@ -198,66 +208,6 @@ test("collapsed volume covers stay unmounted until opened, paginate long lists, 
     url: cover(`v${number}`),
   }));
 
-  await page.route("**/__test__/volume-cover.svg?*", (route) => {
-    const name = new URL(route.request().url()).searchParams.get("name");
-    return route.fulfill({
-      contentType: "image/svg+xml",
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#395d65"/><text x="40" y="480" font-size="120" fill="#fff">${name}</text></svg>`,
-    });
-  });
-  await page.route("**/api/kavita/volumes/*/cover*", (route) =>
-    route.fulfill({
-      contentType: "image/svg+xml",
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#845943"/></svg>`,
-    })
-  );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/home/matches", (route) =>
-    route.fulfill({ json: { items: [], configured: true, scan: null } })
-  );
-  await page.route("**/api/home/updates", (route) =>
-    route.fulfill({
-      json: {
-        configured: true,
-        refresh: null,
-        items: [
-          {
-            seriesId: 12,
-            name: "Long Volume Series",
-            libraryId: 7,
-            libraryName: "Manga",
-            cover: null,
-            providerId: "mangadex",
-            providerSeriesId: "long-md",
-            candidateTitle: "Long Volume Series",
-            candidateCoverUrl: cover("series"),
-            score: 1,
-            changes: [{ field: "summary", summary: "Updated description" }],
-            detectedAt: "2026-12-01T09:00:00Z",
-            checkedAt: "2026-12-01T09:00:00Z",
-          },
-        ],
-      },
-    })
-  );
-  await page.route("**/api/series/12", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: { id: 12, libraryId: 7, name: "Long Volume Series" },
-        kavita: { summary: "Old summary" },
-      }),
-    })
-  );
-  await page.route("**/api/series/12/applied-cover", (route) =>
-    route.fulfill({
-      json: {
-        coverUrl: cover("series"),
-        volumeCoverUrls: allCovers.map((c) => c.url),
-      },
-    })
-  );
   await page.route("**/api/series/12/volume-covers?*", (route) =>
     route.fulfill({
       json: {
@@ -267,43 +217,13 @@ test("collapsed volume covers stay unmounted until opened, paginate long lists, 
       },
     })
   );
-  await page.route("**/api/series/12/candidates/mangadex/long-md", (route) =>
-    route.fulfill({
-      json: {
-        providerId: "mangadex",
-        providerSeriesId: "long-md",
-        title: "Long Volume Series",
-        summary: "New summary",
-        genres: [],
-        tags: [],
-        artists: [],
-        writers: [],
-        coverUrl: cover("series"),
-        volumeCovers: allCovers,
-        titleOptions: ["Long Volume Series"],
-        titleChoices: {
-          options: ["Long Volume Series"],
-          defaultTitle: "Long Volume Series",
-          editionLabel: null,
-          notice: null,
-          plainTitleChosen: false,
-        },
-      },
-    })
-  );
-
-  await authenticate(page);
-  await page.goto("/");
-
-  await page
-    .getByRole("button", {
-      name: "Review update: Long Volume Series",
-      exact: true,
-    })
-    .click();
-  const volumes = page
-    .getByRole("dialog")
-    .getByRole("region", { name: "Volume covers" });
+  const volumes = await openUpdateReview(page, {
+    id: 12,
+    name: "Long Volume Series",
+    changes: [{ field: "summary", summary: "Updated description" }],
+    applied: allCovers,
+    latest: allCovers,
+  });
   await expect(volumes).toBeVisible();
 
   // Collapsed volume covers are NOT mounted in the DOM at all until opened.

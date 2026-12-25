@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
+import type { SeriesRow } from "../../src/lib/api/libraries";
 
 /** Page helpers shared by the Libraries browser tests. */
 
@@ -59,3 +60,30 @@ export async function animationsSettled(page: Page): Promise<void> {
       )
   );
 }
+
+/** A connected Kavita with one library; `rows` is read again on every request. */
+export async function mockKavita(
+  page: Page,
+  rows: SeriesRow[],
+  library = { id: 7, name: "Manga" }
+) {
+  await page.route("**/api/kavita/status", (route) =>
+    route.fulfill({ json: { configured: true, version: "0.9.0" } })
+  );
+  await page.route("**/api/kavita/libraries", (route) =>
+    route.fulfill({ json: [{ ...library, seriesCount: rows.length }] })
+  );
+  await page.route(`**/api/kavita/libraries/${library.id}/series`, (route) =>
+    route.fulfill({ json: rows })
+  );
+}
+
+/** A 1×1 transparent GIF, standing in for a cover. */
+export const fulfillPixel = (route: Route) =>
+  route.fulfill({
+    contentType: "image/gif",
+    body: Buffer.from(
+      "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+      "base64"
+    ),
+  });

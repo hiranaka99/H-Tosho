@@ -1,20 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { authenticate } from "./auth";
+import { recommendationSet } from "./fixtures";
+import { expectNoSidewaysScroll } from "./overflow";
 
 async function signIn(page: Page) {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-11-25",
-        generatedAt: "2026-11-25T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
@@ -95,11 +87,7 @@ test("Docker installs show an update notice with a command to copy", async ({
     "data-copied",
     "docker compose pull && docker compose up -d"
   );
-  expect(
-    await page
-      .locator("main")
-      .evaluate((el) => el.scrollWidth <= el.clientWidth)
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(page.locator("main"));
 });
 
 test("A Git checkout shows the command that moves it to the new release", async ({
@@ -121,9 +109,5 @@ test("A Git checkout shows the command that moves it to the new release", async 
     "data-copied",
     "git fetch --tags && git checkout v4.3.0 && npm ci && npm run build"
   );
-  expect(
-    await page
-      .locator("main")
-      .evaluate((el) => el.scrollWidth <= el.clientWidth)
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(page.locator("main"));
 });

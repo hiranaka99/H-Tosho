@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { authenticate } from "./auth";
+import { recommendationSet } from "./fixtures";
 
 // Discover tab switches, streaming and paging stay cheap: a tab switch runs
 // the panel's one animation without measuring every card, streaming appends
@@ -88,7 +89,7 @@ async function switchTab(page: Page, name: string) {
 
 function gallery(id: string, title: string) {
   return {
-    source: "hitomi",
+    source: "hitomi" as const,
     galleryId: id,
     title,
     artists: [],
@@ -114,24 +115,12 @@ test.beforeEach(async ({ page }) => {
   await installProbe(page);
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-10-12",
-        generatedAt: "2026-10-12T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
+      json: recommendationSet({
         items: picks.map((pick) => ({ ...pick, reasons: [] })),
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      }),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 /** Route native search and record each page request's offset. */

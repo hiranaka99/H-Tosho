@@ -27,6 +27,7 @@ import {
   useLibraryMatchReports,
 } from "../src/pages/downloader/useLibraryMatches.ts";
 import { useRecommendations } from "../src/pages/downloader/useRecommendations.ts";
+import { recommendationSet } from "./e2e/fixtures";
 
 const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
@@ -53,17 +54,14 @@ const pick = (id: string): RecommendationItem => ({
   reasons: [],
 });
 
-const set = (ids: string[], dismissed: string[] = []): RecommendationSet => ({
-  date: "2026-12-22",
-  generatedAt: "2026-12-22T08:00:00Z",
-  mode: "library",
-  profile: { artists: [], tags: [], series: [], language: null },
-  items: ids.map(pick),
-  repeatedCount: 0,
-  degradedReason: null,
-  ownedKeys: [],
-  dismissedKeys: dismissed.map((id) => `hitomi:${id}`),
-});
+const set = (ids: string[], dismissed: string[] = []): RecommendationSet =>
+  recommendationSet({
+    date: "2026-12-22",
+    generatedAt: "2026-12-22T08:00:00Z",
+    mode: "library",
+    items: ids.map(pick),
+    dismissedKeys: dismissed.map((id) => `hitomi:${id}`),
+  });
 
 function withQueryClient(node: React.ReactNode) {
   const qc = new QueryClient({

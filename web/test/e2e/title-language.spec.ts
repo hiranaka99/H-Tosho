@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { seriesDetail } from "./fixtures";
+import { seriesDetail, candidatePreview, matchedRow } from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
 
 async function signInToLibrary(page: import("@playwright/test").Page) {
   await authenticate(page);
@@ -73,36 +74,17 @@ test("Identify leaves Title unchecked under Keep current title, and still lets t
     excludedFields?: string[];
   }[] = [];
 
+  const preview = candidatePreview(
+    {
+      providerSeriesId: "al-95",
+      title: "Sousou no Frieren",
+      summary: "New summary",
+      genres: ["Fantasy"],
+    },
+    ["Frieren: Beyond Journey's End", "Sousou no Frieren", "葬送のフリーレン"]
+  );
   await Promise.all([
-    page.route("**/api/kavita/status", (route) =>
-      route.fulfill({ json: { configured: true, version: "0.9.0" } })
-    ),
-    page.route("**/api/kavita/libraries", (route) =>
-      route.fulfill({ json: [{ id: 7, name: "Manga" }] })
-    ),
-    page.route("**/api/kavita/libraries/7/series", (route) =>
-      route.fulfill({
-        json: [
-          {
-            id: 95,
-            name: "Frieren at the Funeral",
-            bookCount: 1,
-            pageCount: 100,
-            cover: null,
-            status: "matched",
-            providerId: "anilist",
-            providerSeriesId: "al-95",
-            matchScore: 0.98,
-            confirmed: true,
-            lastSyncedAt: null,
-            dateAdded: null,
-            errorMessage: null,
-            artists: [],
-            tags: [],
-          },
-        ],
-      })
-    ),
+    mockKavita(page, [matchedRow({ id: 95, name: "Frieren at the Funeral" })]),
     page.route("**/api/series/95", (route) =>
       route.fulfill({
         json: seriesDetail({
@@ -128,31 +110,8 @@ test("Identify leaves Title unchecked under Keep current title, and still lets t
     page.route("**/api/series/95/candidates/anilist/al-95", (route) =>
       route.fulfill({
         json: {
-          providerId: "anilist",
-          providerSeriesId: "al-95",
-          title: "Sousou no Frieren",
-          summary: "New summary",
-          genres: ["Fantasy"],
-          tags: [],
-          artists: [],
-          writers: [],
-          titleOptions: [
-            "Frieren: Beyond Journey's End",
-            "Sousou no Frieren",
-            "葬送のフリーレン",
-          ],
-          titleChoices: {
-            options: [
-              "Frieren: Beyond Journey's End",
-              "Sousou no Frieren",
-              "葬送のフリーレン",
-            ],
-            defaultTitle: "Frieren: Beyond Journey's End",
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-            keepCurrentTitle: true,
-          },
+          ...preview,
+          titleChoices: { ...preview.titleChoices, keepCurrentTitle: true },
         },
       })
     ),

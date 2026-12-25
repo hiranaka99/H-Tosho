@@ -1,5 +1,6 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { deferred, type Deferred } from "./deferred.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as React from "react";
@@ -13,19 +14,17 @@ import {
 /** A save the test settles by hand, recording when it started. */
 function deferredSave() {
   const calls: string[] = [];
-  let settle: { resolve: () => void; reject: (cause: Error) => void } | null =
-    null;
+  let request: Deferred<void> | null = null;
   const save = (value: string) => {
     calls.push(value);
-    return new Promise<void>((resolve, reject) => {
-      settle = { resolve, reject };
-    });
+    request = deferred<void>();
+    return request.promise;
   };
   return {
     save,
     calls,
-    resolve: () => settle?.resolve(),
-    reject: (message: string) => settle?.reject(new Error(message)),
+    resolve: () => request?.resolve(),
+    reject: (message: string) => request?.reject(new Error(message)),
   };
 }
 

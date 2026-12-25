@@ -1,8 +1,10 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { test } from "./webApp";
 import { acceptEnqueuesAfterReview } from "./enqueue";
 import { downloaderSettings, recommendationSet } from "./fixtures";
 import { authenticate } from "./auth";
+import { removeAccount, saveAccount } from "./ehentaiAccount";
+import { expectNoSidewaysScroll } from "./overflow";
 
 test.describe.configure({ mode: "serial" });
 
@@ -23,30 +25,6 @@ interface Fixture {
   };
 }
 
-async function signIn(page: Page) {
-  await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-}
-
-async function accountRevision(page: Page): Promise<number> {
-  const response = await page.request.get("/api/settings/ehentai");
-  expect(response.ok()).toBeTruthy();
-  return (await response.json()).revision;
-}
-
-async function saveAccount(page: Page) {
-  const saved = await page.request.put("/api/settings/ehentai", {
-    data: {
-      session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
-      expectedRevision: await accountRevision(page),
-    },
-  });
-  expect(saved.ok()).toBeTruthy();
-}
-
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({ json: recommendationSet() })
@@ -61,10 +39,7 @@ test.afterEach(async ({ page }, testInfo) => {
     `/api/__test/better-editions/${testInfo.project.name}`
   );
   expect(cleanup.ok()).toBeTruthy();
-  const removed = await page.request.delete("/api/settings/ehentai", {
-    data: { expectedRevision: await accountRevision(page) },
-  });
-  expect(removed.ok()).toBeTruthy();
+  await removeAccount(page);
 });
 
 test("with an E-Hentai account saved, the tab notes the shared request limit, and an E-Hentai find downloads by its own link", async ({
@@ -72,7 +47,7 @@ test("with an E-Hentai account saved, the tab notes the shared request limit, an
 }, testInfo) => {
   test.setTimeout(60_000);
   const project = testInfo.project.name;
-  await signIn(page);
+  await authenticate(page);
   const setUp = await page.request.post(
     `/api/__test/better-editions/${project}`
   );
@@ -104,13 +79,7 @@ test("with an E-Hentai account saved, the tab notes the shared request limit, an
     /A Better Edition Search shares that limit with downloads, searches and Following/
   );
   // The note fits a phone: nothing scrolls sideways.
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth <=
-        document.documentElement.clientWidth
-    )
-  ).toBe(true);
+  await expectNoSidewaysScroll(page.locator("html"));
 
   // The search now covers E-Hentai, whose find is listed beside Hitomi's.
   await find.click();

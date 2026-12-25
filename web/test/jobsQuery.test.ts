@@ -53,21 +53,12 @@ test("rolling back a bulk patch puts every patched task back", () => {
   assert.deepEqual(dismissedAt(qc), { 1: null, 2: null, 3: null });
 });
 
-/** A request the test settles by hand, to overlap two mutations. */
-function deferred() {
-  let settle!: { resolve: () => void; reject: (error: Error) => void };
-  const promise = new Promise<void>((resolve, reject) => {
-    settle = { resolve, reject };
-  });
-  return { promise, ...settle };
-}
-
 test("a failed dismissal leaves another in-flight dismissal in place", async () => {
   const qc = new QueryClient();
   qc.setQueryData<Job[]>(["jobs"], [failedTask(1), failedTask(2)]);
   const requests = new Map([
-    [1, deferred()],
-    [2, deferred()],
+    [1, Promise.withResolvers<void>()],
+    [2, Promise.withResolvers<void>()],
   ]);
   const dismiss = () =>
     new MutationObserver(

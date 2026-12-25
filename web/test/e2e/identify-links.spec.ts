@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { seriesDetail } from "./fixtures";
+import { seriesDetail, candidatePreview, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
 
 test("Identify proposes the new match's link beside the series' other links", async ({
@@ -26,19 +26,7 @@ test("Identify proposes the new match's link beside the series' other links", as
     "kavita/status": { configured: true, version: "0.9.0" },
     "kavita/libraries": [{ id: 7, name: "Manga" }],
     "kavita/libraries/7/series": [
-      {
-        id: 95,
-        name: "Moonlit Courier",
-        bookCount: 1,
-        pageCount: 100,
-        cover: null,
-        lastSyncedAt: null,
-        dateAdded: null,
-        errorMessage: null,
-        artists: [],
-        tags: [],
-        ...match,
-      },
+      seriesRow({ id: 95, name: "Moonlit Courier", ...match }),
     ],
     "series/95": seriesDetail({
       series: { id: 95, libraryId: 7, name: "Moonlit Courier" },
@@ -50,17 +38,10 @@ test("Identify proposes the new match's link beside the series' other links", as
     }),
     "series/95/field-locks": { lockedFields: [], revision: 1 },
     "series/95/applied-cover": { coverUrl: null, volumeCoverUrls: null },
-    "series/95/candidates/anilist/7": {
+    "series/95/candidates/anilist/7": candidatePreview({
       ...metadata,
       url: "https://provider.test/new",
-      titleChoices: {
-        options: ["Moonlit Courier"],
-        defaultTitle: "Moonlit Courier",
-        editionLabel: null,
-        notice: null,
-        plainTitleChosen: false,
-      },
-    },
+    }),
   };
   await Promise.all(
     Object.entries(replies).map(([path, json]) =>

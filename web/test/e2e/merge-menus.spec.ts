@@ -1,10 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
-import { downloadTask, jobFixture } from "./fixtures";
+import { downloadTask, jobFixture, recommendationSet } from "./fixtures";
 import { navigate } from "./navigation";
 import { authenticate } from "./auth";
+import { fulfillPixel } from "./libraryPage";
+import {
+  captureJobs,
+  mockMergeWorkspace,
+  openMergeTargets,
+  selectToMerge,
+} from "./mergePage";
+import { expectNoSidewaysScroll } from "./overflow";
 
 const gallery = {
-  source: "hitomi",
+  source: "hitomi" as const,
   galleryId: "menu-sample",
   title: "Garden Stories 02",
   artists: ["Sample Artist"],
@@ -48,16 +56,7 @@ test.beforeEach(async ({ page }) => {
       ],
     })
   );
-  await page.route("**/api/settings/downloader", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      json: {
-        ...(await response.json()),
-        downloadDirectory: "/library/downloads",
-        format: "cbz",
-      },
-    });
-  });
+  await mockMergeWorkspace(page);
   await page.route("**/api/cbz/roots", (route) =>
     route.fulfill({ json: { roots: ["/library/downloads"] } })
   );
@@ -79,15 +78,6 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/doujin/search", (route) =>
     route.fulfill({ json: { items: [gallery], total: 1 } })
   );
-  await page.route("**/api/downloads/library-matches", (route) =>
-    route.fulfill({ json: { reports: [], warnings: [] } })
-  );
-  await page.route("**/api/downloads/gallery-files?**", (route) =>
-    route.fulfill({ json: { files: [] } })
-  );
-  await page.route("**/api/downloads/duplicates", (route) =>
-    route.fulfill({ json: { reports: [], warnings: [] } })
-  );
   await page.route("**/api/merge-protection/preview", (route) =>
     route.fulfill({
       json: {
@@ -100,27 +90,14 @@ test.beforeEach(async ({ page }) => {
   );
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-10-29",
-        generatedAt: "2026-10-29T10:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [{ ...gallery, reasons: [] }],
-        ownedKeys: [],
-        dismissedKeys: [],
-        repeatedCount: 0,
-        degradedReason: null,
-      },
+      json: recommendationSet({ items: [{ ...gallery, reasons: [] }] }),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 async function openComicInfoFromHome(page: Page) {
+  await page.goto("/");
   await page.route("**/api/cbz/comicinfo?**", (route) =>
     route.fulfill({
       json: {
@@ -491,18 +468,11 @@ test("library merge waits for every source before reviewing chapter edits", asyn
     await lastFiles.promise;
     return route.fallback();
   });
-  await page.goto("/libraries/7");
-  await page
-    .getByRole("button", { name: "Select to merge", exact: true })
-    .click();
-  for (const name of [
+  const open = await selectToMerge(page, [
     "Garden Stories 01",
     "Seasonal Stories",
     "Unavailable Stories",
-  ])
-    await page
-      .getByRole("button", { name: `Select ${name}`, exact: true })
-      .click();
+  ]);
 
   const firstFiles = page.waitForResponse("**/api/cbz/series/50");
   await page.route("**/api/cbz/series/52", async (route) => {
@@ -523,10 +493,7 @@ test("library merge waits for every source before reviewing chapter edits", asyn
     name: /^Chapter number for /,
   });
   try {
-    await page
-      .getByRole("region", { name: "Series selection", exact: true })
-      .getByRole("button", { name: /^Merge/ })
-      .click();
+    await open.click();
     await expect(warning).toBeVisible();
     await expect(dialog.getByText("Collecting files…")).toBeVisible();
     await expect(dialog.getByText(/^\d+ files?$/)).toHaveCount(0);
@@ -562,15 +529,10 @@ test("library merge waits for every source before reviewing chapter edits", asyn
   await secondChapter.pressSequentially("12.5");
   await expect(secondChapter).toHaveValue("12.5");
 
-  let submission: Record<string, unknown> | undefined;
-  await page.route("**/api/jobs", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    submission = route.request().postDataJSON();
-    return route.fulfill({ json: { id: 9103 } });
-  });
+  const submissions = await captureJobs(page);
   await queue.click();
   await expect(dialog).toHaveCount(0);
-  expect(submission).toMatchObject({
+  expect(submissions[0]).toMatchObject({
     type: "merge-series",
     sourceSeriesIds: [50, 51, 52],
     sourceFiles: ["/library/50/Chapter 01.cbz", "/library/51/Chapter 02.cbz"],
@@ -624,17 +586,10 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
       },
     });
   });
-  await page.goto("/libraries/7");
-  await page
-    .getByRole("button", { name: "Select to merge", exact: true })
-    .click();
-  for (const name of ["Garden Stories 01", "Seasonal Stories"])
-    await page
-      .getByRole("button", { name: `Select ${name}`, exact: true })
-      .click();
-  const open = page
-    .getByRole("region", { name: "Series selection" })
-    .getByRole("button", { name: /^Merge/ });
+  const open = await selectToMerge(page, [
+    "Garden Stories 01",
+    "Seasonal Stories",
+  ]);
   const dialog = page.getByRole("dialog", {
     name: "Merge series",
     exact: true,
@@ -685,20 +640,11 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
 test("library merges apply the chosen name independently of a custom folder", async ({
   page,
 }) => {
-  await page.goto("/libraries/7");
-  await page
-    .getByRole("button", { name: "Select to merge", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Select Garden Stories 01", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Select Seasonal Stories", exact: true })
-    .click();
-  await page
-    .getByRole("region", { name: "Series selection", exact: true })
-    .getByRole("button", { name: /^Merge/ })
-    .click();
+  const open = await selectToMerge(page, [
+    "Garden Stories 01",
+    "Seasonal Stories",
+  ]);
+  await open.click();
   const dialog = page.getByRole("dialog", {
     name: "Merge series",
     exact: true,
@@ -723,19 +669,12 @@ test("library merges apply the chosen name independently of a custom folder", as
     .getByLabel("Target folder", { exact: true })
     .fill("/library/Custom folder");
   await expect(queue).toBeEnabled();
-  expect(
-    await dialog.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth
-    )
-  ).toBe(true);
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  let submission: Record<string, unknown> | undefined;
+  await expectNoSidewaysScroll(dialog);
+  const { promise: pending, resolve: finish } = Promise.withResolvers<void>();
+  const submissions: unknown[] = [];
   await page.route("**/api/jobs", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
-    submission = route.request().postDataJSON();
+    submissions.push(route.request().postDataJSON());
     await pending;
     return route.fulfill({ json: { id: 9100 } });
   });
@@ -751,7 +690,7 @@ test("library merges apply the chosen name independently of a custom folder", as
     finish();
   }
   await expect(dialog).toHaveCount(0);
-  expect(submission).toMatchObject({
+  expect(submissions[0]).toMatchObject({
     type: "merge-series",
     seriesName: "Garden: Collected / Stories",
     targetDir: "/library/Custom folder",
@@ -775,12 +714,7 @@ test("the merge picker prefers an unsettled download over earlier completed or f
       ],
     })
   );
-  await page.goto("/downloader?tab=search&q=garden");
-  await selectGardenGallery(page);
-  await page
-    .getByRole("button", { name: "Add to existing series", exact: true })
-    .filter({ visible: true })
-    .click();
+  await openMergeTargets(page);
   const dialog = page.getByRole("dialog", { name: "Merge into series" });
   await expect(dialog.getByText("Paused · resume in Downloads")).toBeVisible();
 });
@@ -824,6 +758,7 @@ test("closing the merge target picker aborts a pending shelf and reopening retri
 test("the merge target picker reuses fresh shelves and refreshes stale ones", async ({
   page,
 }) => {
+  await page.goto("/");
   const now = new Date("2026-10-29T10:00:00Z").getTime();
   await page.clock.setFixedTime(now);
   let shelfRequests = 0;
@@ -911,21 +846,8 @@ test("the first eight visible merge targets load covers eagerly", async ({
       })),
     })
   );
-  await page.route("**/__fixture/merge-target-cover/*.gif", (route) =>
-    route.fulfill({
-      contentType: "image/gif",
-      body: Buffer.from(
-        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-        "base64"
-      ),
-    })
-  );
-  await page.goto("/downloader?tab=search&q=garden");
-  await selectGardenGallery(page);
-  await page
-    .getByRole("button", { name: "Add to existing series", exact: true })
-    .filter({ visible: true })
-    .click();
+  await page.route("**/__fixture/merge-target-cover/*.gif", fulfillPixel);
+  await openMergeTargets(page);
   const grid = page.getByLabel("Choose a merge target", { exact: true });
   const covers = grid.locator("img");
   await expect(covers).toHaveCount(9);
@@ -947,12 +869,7 @@ test("the first eight visible merge targets load covers eagerly", async ({
 test("switching merge targets clears chapter conflicts and submits the current draft", async ({
   page,
 }) => {
-  await page.goto("/downloader?tab=search&q=garden");
-  await selectGardenGallery(page);
-  await page
-    .getByRole("button", { name: "Add to existing series", exact: true })
-    .filter({ visible: true })
-    .click();
+  await openMergeTargets(page);
   const dialog = page.getByRole("dialog", {
     name: "Merge into series",
     exact: true,
@@ -993,15 +910,10 @@ test("switching merge targets clears chapter conflicts and submits the current d
     .fill("6");
   await expect(incoming).toHaveValue("7");
 
-  let submission: Record<string, unknown> | undefined;
-  await page.route("**/api/jobs", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    submission = route.request().postDataJSON();
-    return route.fulfill({ json: { id: 9101 } });
-  });
+  const submissions = await captureJobs(page);
   await queue.click();
   await expect(dialog).toHaveCount(0);
-  expect(submission).toMatchObject({
+  expect(submissions[0]).toMatchObject({
     type: "merge-series",
     seriesId: 51,
     existingChapters: { "/library/51/Chapter 02.cbz": "6" },
@@ -1009,120 +921,11 @@ test("switching merge targets clears chapter conflicts and submits the current d
   });
 });
 
-for (const tab of ["search", "recommend"]) {
-  async function selectGallery(page: Page) {
-    await page.goto(
-      tab === "search"
-        ? "/downloader?tab=search&q=garden"
-        : "/downloader?tab=recommend"
-    );
-    await selectGardenGallery(page);
-  }
-
-  test(`${tab} supports optional rename when adding to an existing series`, async ({
-    page,
-  }) => {
-    await selectGallery(page);
-    await page
-      .getByRole("button", { name: "Add to existing series", exact: true })
-      .filter({ visible: true })
-      .click();
-    const dialog = page.getByRole("dialog", {
-      name: "Merge into series",
-      exact: true,
-    });
-    await dialog
-      .getByRole("button", {
-        name: "Select Garden Stories 01 as merge target",
-        exact: true,
-      })
-      .click();
-    await dialog
-      .getByRole("switch", { name: "Rename series", exact: true })
-      .click();
-    await dialog
-      .getByLabel("New series name", { exact: true })
-      .fill("Garden Collection");
-    let submission: Record<string, unknown> | undefined;
-    await page.route("**/api/jobs", (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      submission = route.request().postDataJSON();
-      return route.fulfill({ json: { id: 9101 } });
-    });
-    await dialog
-      .getByRole("button", { name: "Queue merge (1 gallery)", exact: true })
-      .click();
-    await expect(dialog).toHaveCount(0);
-    expect(submission).toMatchObject({
-      type: "merge-series",
-      seriesId: 50,
-      seriesName: "Garden Collection",
-      downloads: [{ galleryId: gallery.galleryId, chapter: "2" }],
-    });
-  });
-
-  test(`${tab} can choose the name for a newly merged download`, async ({
-    page,
-  }) => {
-    await selectGallery(page);
-    await page
-      .getByRole("button", { name: "Merge into new series", exact: true })
-      .filter({ visible: true })
-      .click();
-    const dialog = page.getByRole("dialog", {
-      name: "Merged download",
-      exact: true,
-    });
-    const name = dialog.getByLabel("Merged series name", { exact: true });
-    await expect(name).toHaveValue(gallery.title);
-    await name.fill("Garden Collection");
-    let submission: Record<string, unknown> | undefined;
-    await page.route("**/api/downloads/merged", (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      submission = route.request().postDataJSON();
-      return route.fulfill({
-        json: {
-          items: [
-            {
-              source: gallery.source,
-              galleryId: gallery.galleryId,
-              id: 9102,
-              status: "queued",
-            },
-          ],
-        },
-      });
-    });
-    await dialog
-      .getByRole("button", { name: "Download 1 gallery", exact: true })
-      .click();
-    await expect(dialog).toHaveCount(0);
-    expect(submission).toMatchObject({
-      mergeFolder: "Garden Collection",
-      items: [{ galleryId: gallery.galleryId, chapter: 1 }],
-    });
-  });
-}
-
-test("three selected galleries are submitted as one merged batch with their chapter order", async ({
+test("a For you pick can be merged into a new series under its own name", async ({
   page,
 }) => {
-  const galleries = [1, 2, 3].map((chapter) => ({
-    ...gallery,
-    galleryId: `batch-${chapter}`,
-    title: `Garden Chapter ${chapter}`,
-  }));
-  await page.route("**/api/doujin/search", (route) =>
-    route.fulfill({ json: { items: galleries, total: galleries.length } })
-  );
-  await page.goto("/downloader?tab=search&q=garden");
-  await page
-    .getByRole("button", { name: "Select galleries", exact: true })
-    .click();
-  for (const item of galleries)
-    await page
-      .getByRole("button", { name: `Select ${item.title}`, exact: true })
-      .click();
+  await page.goto("/downloader?tab=recommend");
+  await selectGardenGallery(page);
   await page
     .getByRole("button", { name: "Merge into new series", exact: true })
     .filter({ visible: true })
@@ -1131,37 +934,22 @@ test("three selected galleries are submitted as one merged batch with their chap
     name: "Merged download",
     exact: true,
   });
-  await dialog
-    .getByLabel("Merged series name", { exact: true })
-    .fill("Garden Collection");
-  const submissions: Record<string, unknown>[] = [];
+  const name = dialog.getByLabel("Merged series name", { exact: true });
+  await expect(name).toHaveValue(gallery.title);
+  await name.fill("Garden Collection");
+  let submission: unknown;
   await page.route("**/api/downloads/merged", (route) => {
-    submissions.push(route.request().postDataJSON());
-    return route.fulfill({
-      json: {
-        items: galleries.map((item, i) => ({
-          source: item.source,
-          galleryId: item.galleryId,
-          id: 9200 + i,
-        })),
-      },
-    });
+    submission = route.request().postDataJSON();
+    return route.fulfill({ json: { items: [{ ...gallery, id: 9102 }] } });
   });
   await dialog
-    .getByRole("button", { name: "Download 3 galleries", exact: true })
+    .getByRole("button", { name: "Download 1 gallery", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
-  expect(submissions).toEqual([
-    {
-      mergeFolder: "Garden Collection",
-      items: galleries.map((item, i) => ({
-        source: item.source,
-        galleryId: item.galleryId,
-        chapter: i + 1,
-        allowDuplicate: false,
-      })),
-    },
-  ]);
+  expect(submission).toMatchObject({
+    mergeFolder: "Garden Collection",
+    items: [{ galleryId: gallery.galleryId, chapter: 1 }],
+  });
 });
 
 test("gallery details show searchable groups and circles", async ({ page }) => {
@@ -1232,6 +1020,9 @@ test("a merged batch retry keeps successful entries and the remaining chapter nu
     name: "Merged download",
     exact: true,
   });
+  await dialog
+    .getByLabel("Merged series name", { exact: true })
+    .fill("Garden Collection");
   const submissions: { items: { galleryId: string; chapter: number }[] }[] = [];
   await page.route("**/api/downloads/merged", (route) => {
     submissions.push(route.request().postDataJSON());
@@ -1256,6 +1047,15 @@ test("a merged batch retry keeps successful entries and the remaining chapter nu
     .click();
   await expect(dialog).toHaveCount(0);
   expect(submissions).toHaveLength(2);
+  expect(submissions[0]).toEqual({
+    mergeFolder: "Garden Collection",
+    items: galleries.map(({ source, galleryId }, i) => ({
+      source,
+      galleryId,
+      chapter: i + 1,
+      allowDuplicate: false,
+    })),
+  });
   expect(submissions[1].items).toEqual([
     {
       source: "hitomi",

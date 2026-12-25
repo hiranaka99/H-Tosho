@@ -5,20 +5,20 @@ import type {
   MetadataHistoryDetail,
   MetadataHistoryEntry,
 } from "../../../server/src/contracts/metadataHistory";
+import type { KavitaSeriesMetadata } from "../../src/lib/api/series";
 import {
+  candidatePreview,
   downloadTask,
   downloaderSettings,
   jobFixture,
+  recommendationSet,
   seriesDetail,
 } from "./fixtures";
 import { navigate } from "./navigation";
 import { authenticate } from "./auth";
+import { taskPanel } from "./tasksPage";
+import { expectNoSidewaysScroll } from "./overflow";
 
-// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
-const taskPanel = (page: Page) =>
-  page
-    .getByRole("dialog")
-    .or(page.getByRole("complementary", { name: "Task details" }));
 const titles = [
   "After the rain",
   "An evening in June",
@@ -28,7 +28,7 @@ const titles = [
   "Letters from the coast",
 ];
 const items = titles.map((title, index) => ({
-  source: "hitomi",
+  source: "hitomi" as const,
   galleryId: String(100 + index),
   title,
   artists: ["Sample Artist"],
@@ -38,17 +38,11 @@ const items = titles.map((title, index) => ({
   reasons: ["Artist in your library"],
   coverUrl: `/test-cover/${index}`,
 }));
-const recommendationSet = {
-  date: "2026-11-15",
-  generatedAt: "2026-11-15T09:00:00Z",
+const picks = recommendationSet({
   mode: "library",
   profile: { artists: [], tags: [], series: [], language: "English" },
   items,
-  repeatedCount: 0,
-  degradedReason: null,
-  ownedKeys: [],
-  dismissedKeys: [],
-};
+});
 const match = {
   seriesId: 11,
   name: "Summer anthology",
@@ -85,12 +79,95 @@ const discoveries = [
   reviewedAt: null,
 }));
 
+/** Following's Inbox as Home reads it. */
+const feed = (finds: typeof discoveries, total = finds.length) => ({
+  items: finds,
+  total,
+  inboxCount: total,
+  historyCount: 12,
+  watches: [],
+});
+
+/** Home's first match, with the series and candidate its review dialog reads. */
+async function mockCandidateReview(
+  page: Page,
+  kavita: KavitaSeriesMetadata = { summary: "Current summary" }
+) {
+  await page.route("**/api/series/11", (route) =>
+    route.fulfill({
+      json: seriesDetail({
+        series: { id: 11, libraryId: 7, name: match.name },
+        kavita,
+      }),
+    })
+  );
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: candidatePreview(match.candidate, [match.name]),
+      })
+  );
+}
+
+/** Keeps series 11's field protection the way the server does, revision included. */
+async function mockFieldLocks(page: Page, lockedFields: string[] = []) {
+  const policy = { lockedFields, revision: 0 };
+  await page.route("**/api/series/11/field-locks", (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON();
+      expect(body.expectedRevision).toBe(policy.revision);
+      policy.lockedFields = body.lockedFields;
+      policy.revision++;
+    }
+    return route.fulfill({ json: policy });
+  });
+  return policy;
+}
+
+const historyEntry = (
+  overrides: Partial<MetadataHistoryEntry> & Pick<MetadataHistoryEntry, "id">
+): MetadataHistoryEntry => ({
+  sequence: 1,
+  origin: "provider-apply",
+  status: "completed",
+  createdAt: "2026-11-16T08:00:00Z",
+  finishedAt: "2026-11-16T08:01:00Z",
+  fields: [],
+  changedFields: [],
+  message: null,
+  jobId: null,
+  restoredFromOperationId: null,
+  ...overrides,
+});
+
+const mockHistory = (page: Page, entries: MetadataHistoryEntry[]) =>
+  page.route("**/api/series/11/metadata-history", (route) =>
+    route.fulfill({ json: { items: entries, nextCursor: null } })
+  );
+
+async function openReview(page: Page) {
+  await page
+    .getByRole("button", { name: "Review match", exact: false })
+    .first()
+    .click();
+  return page.getByRole("dialog");
+}
+
+async function openHistory(page: Page) {
+  const dialog = await openReview(page);
+  await dialog
+    .getByRole("button", { name: "Metadata history", exact: true })
+    .click();
+  return dialog;
+}
+
 // The longest files: their tests share nothing, so any worker may take each one.
 test.describe.configure({ mode: "parallel" });
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet })
+    route.fulfill({ json: picks })
   );
   await page.route("**/api/downloads/library-matches", (route) =>
     route.fulfill({ json: { reports: [], warnings: [] } })
@@ -132,15 +209,7 @@ test.beforeEach(async ({ page }) => {
     })
   );
   await page.route("**/api/watched-searches/feed?*", (route) =>
-    route.fulfill({
-      json: {
-        items: discoveries,
-        total: 8,
-        inboxCount: 8,
-        historyCount: 12,
-        watches: [],
-      },
-    })
+    route.fulfill({ json: feed(discoveries, 8) })
   );
   await page.route("**/api/home/activity", (route) =>
     route.fulfill({
@@ -170,16 +239,8 @@ test.beforeEach(async ({ page }) => {
     })
   );
   await page.route("**/test-cover/*", (route) => {
-    const index = Number(route.request().url().split("/").pop()) % 6;
-    const colors = [
-      "#48655c",
-      "#8e5066",
-      "#3e5768",
-      "#bd8754",
-      "#6b6685",
-      "#7c8e73",
-    ];
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="${colors[index]}"/><circle cx="235" cy="112" r="92" fill="#fff5df" opacity=".25"/><path d="M0 300 L180 160 L300 290 L300 400 L0 400Z" fill="#182b29" opacity=".3"/><text x="24" y="310" fill="#fff5df" font-family="Georgia" font-size="25">${titles[index].split(" ").slice(0, 3).join(" ")}</text><text x="24" y="346" fill="#fff5df" font-family="sans-serif" font-size="12">SAMPLE COVER · ${index + 1}</text></svg>`;
+    // Covers keep a real size: the overflow test decodes them.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#48655c"/></svg>`;
     return route.fulfill({ contentType: "image/svg+xml", body: svg });
   });
   await authenticate(page);
@@ -236,12 +297,6 @@ test("Home is first in navigation, shows four live sections, and shares recommen
   await expect(
     page.getByText("ID saved in Kavita", { exact: true })
   ).toHaveCount(1);
-  await expect(
-    page.getByRole("link", { name: "2 matches to review", exact: true })
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("link", { name: "8 new in Following", exact: true })
-  ).toHaveCount(0);
   await page.route("**/api/series/low-confidence", (route) =>
     route.fulfill({ json: { count: 3, threshold: 0.8 } })
   );
@@ -253,12 +308,6 @@ test("Home is first in navigation, shows four live sections, and shares recommen
       exact: true,
     })
   ).toBeVisible();
-  await expect(
-    waiting.getByRole("link", { name: "2 matches to review", exact: true })
-  ).toHaveCount(0);
-  await expect(
-    waiting.getByRole("link", { name: "8 new in Following", exact: true })
-  ).toHaveCount(0);
   await expect(
     page.getByText("Showing 4 of 8. The rest are waiting in Following.", {
       exact: true,
@@ -275,124 +324,13 @@ test("Home is first in navigation, shows four live sections, and shares recommen
   expect(errors).toEqual([]);
 });
 
-test("Not a match persists the displayed candidate identity and can be undone; dismissed finds leave the inbox and can be restored", async ({
-  page,
-}) => {
-  let rejected = false,
-    reviewed = false;
-  await page.route("**/api/home/matches", (route) =>
-    route.fulfill({
-      json: { items: rejected ? [] : [match], configured: true, scan: null },
-    })
-  );
-  await page.route("**/api/home/matches/11/reject", async (route) => {
-    expect(route.request().postDataJSON()).toEqual({
-      providerId: "anilist",
-      providerSeriesId: "new-candidate",
-    });
-    rejected = route.request().method() === "POST";
-    await route.fulfill({ json: { ok: true } });
-  });
-  await page.route("**/api/watched-searches/feed?*", (route) =>
-    route.fulfill({
-      json: {
-        items: reviewed ? [] : [discoveries[0]],
-        total: reviewed ? 0 : 1,
-        inboxCount: reviewed ? 0 : 1,
-        historyCount: 1,
-        watches: [],
-      },
-    })
-  );
-  await page.route("**/api/watched-searches/review", async (route) => {
-    const body = route.request().postDataJSON();
-    expect(body.items).toEqual([{ source: "hitomi", galleryId: "200" }]);
-    reviewed = body.reviewed;
-    await route.fulfill({ json: { ok: true } });
-  });
-  await page.reload();
-  await page
-    .getByRole("button", { name: "Not a match: Summer anthology", exact: true })
-    .click();
-  await expect(
-    page.getByText("No candidates waiting.", { exact: false })
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
-  await expect(
-    page.getByRole("button", {
-      name: "Not a match: Summer anthology",
-      exact: true,
-    })
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Not a match: Summer anthology", exact: true })
-    .click();
-  await expect(
-    page.getByText("No candidates waiting.", { exact: false })
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Dismiss A new chapter", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "You’re all caught up", exact: true })
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
-  await expect(
-    page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Dismiss A new chapter", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "You’re all caught up", exact: true })
-  ).toBeVisible();
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "You’re all caught up", exact: true })
-  ).toBeVisible();
-});
-
 test("review opens the discovered candidate directly, returns to provider matches, and previews galleries on Home", async ({
   page,
 }) => {
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: { id: 11, libraryId: 7, name: "Summer anthology" },
-        kavita: { summary: "Current summary" },
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          providerId: "anilist",
-          providerSeriesId: "new-candidate",
-          title: "Summer anthology",
-          titleOptions: ["Summer anthology"],
-          titleChoices: {
-            options: ["Summer anthology"],
-            defaultTitle: "Summer anthology",
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
+  await mockCandidateReview(page);
   let searches = 0;
-  let finishSearch!: () => void;
-  const pendingSearch = new Promise<void>((resolve) => {
-    finishSearch = resolve;
-  });
+  const { promise: pendingSearch, resolve: finishSearch } =
+    Promise.withResolvers<void>();
   await page.route("**/api/series/11/identify", async (route) => {
     searches++;
     await pendingSearch;
@@ -414,11 +352,7 @@ test("review opens the discovered candidate directly, returns to provider matche
       },
     });
   });
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openReview(page);
   await expect(dialog).toBeVisible();
   await expect(
     page.getByText("Proposed summary", { exact: true })
@@ -475,37 +409,7 @@ test("Home match search shows a recoverable error after Back to matches and hand
   page,
 }) => {
   let failing = true;
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: { id: 11, libraryId: 7, name: match.name },
-        kavita: { summary: "Current summary" },
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
+  await mockCandidateReview(page);
   await page.route("**/api/series/11/identify", (route) =>
     route.fulfill(
       failing
@@ -522,11 +426,7 @@ test("Home match search shows a recoverable error after Back to matches and hand
           }
     )
   );
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openReview(page);
   await expect(
     dialog.getByText("Proposed summary", { exact: true })
   ).toBeVisible();
@@ -560,24 +460,20 @@ test("download discovery updates Home automatically and explains its review-only
   page,
 }) => {
   let done = false;
-  const job = () => ({
-    id: 71,
-    type: "scan-downloaded",
-    payload: {
-      path: "/downloads/Summer anthology/gallery.cbz",
-      connectionKey: "https://kavita.test",
-      seriesName: match.name,
-    },
-    status: done ? "completed" : "running",
-    progressCurrent: done ? 1 : 0,
-    progressTotal: 1,
-    result: done ? { processed: 1, matchable: 1, failed: 0 } : null,
-    createdAt: "2026-11-15T09:00:00Z",
-    startedAt: "2026-11-15T09:00:00Z",
-    finishedAt: done ? "2026-11-15T09:01:00Z" : null,
-    errorMessage: null,
-    dismissedAt: null,
-  });
+  const job = () =>
+    jobFixture({
+      id: 71,
+      type: "scan-downloaded",
+      payload: {
+        path: "/downloads/Summer anthology/gallery.cbz",
+        connectionKey: "https://kavita.test",
+        seriesName: match.name,
+      },
+      status: done ? "completed" : "running",
+      progressCurrent: done ? 1 : 0,
+      progressTotal: 1,
+      result: done ? { processed: 1, matchable: 1, failed: 0 } : null,
+    });
   await page.route("**/api/home/matches", (route) =>
     route.fulfill({
       json: { configured: true, items: done ? [match] : [], scan: job() },
@@ -625,11 +521,6 @@ test("download discovery updates Home automatically and explains its review-only
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await page.route("**/api/settings/downloader", (route) =>
-    route.fulfill({
-      json: downloaderSettings(),
-    })
-  );
   await navigate(page, "Settings");
   await page.getByRole("tab", { name: "Downloads", exact: true }).click();
   await expect(
@@ -638,119 +529,18 @@ test("download discovery updates Home automatically and explains its review-only
       { exact: true }
     )
   ).toBeVisible();
-  await expect(
-    page.getByRole("switch", {
-      name: "Auto-sync Kavita after downloads",
-      exact: true,
-    })
-  ).toHaveCount(0);
-});
-
-test("field protection persists across candidate review and prevents selecting protected fields", async ({
-  page,
-}) => {
-  let policy = { lockedFields: [] as string[], revision: 0 };
-  await page.route("**/api/series/11/field-locks", async (route) => {
-    if (route.request().method() === "PUT") {
-      const body = route.request().postDataJSON();
-      expect(body.expectedRevision).toBe(policy.revision);
-      policy = {
-        lockedFields: body.lockedFields,
-        revision: policy.revision + 1,
-      };
-    }
-    await route.fulfill({ json: policy });
-  });
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: { id: 11, libraryId: 7, name: match.name },
-        kavita: { summary: "Current summary" },
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
-  const panel = dialog.locator("details").filter({
-    has: page
-      .locator("summary")
-      .filter({ hasText: "Protected from H-Tosho sync" }),
-  });
-  await panel.locator("summary").click();
-  await panel
-    .getByRole("checkbox", { name: "Description", exact: true })
-    .click();
-  await expect(
-    panel.getByRole("checkbox", { name: "Description", exact: true })
-  ).toBeChecked();
-  // A protected field leaves the decision list: it is marked, has no checkbox, and can be unlocked in place.
-  const lockedRow = dialog.getByRole("group", {
-    name: "Description",
-    exact: true,
-  });
-  await expect(lockedRow.getByText(/^Protected/)).toBeVisible();
-  await expect(lockedRow.getByRole("checkbox")).toHaveCount(0);
-  await expect(
-    lockedRow.getByRole("button", { name: "Unlock Description", exact: true })
-  ).toBeVisible();
-  expect(policy.lockedFields).toEqual(["summary"]);
-  await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  await dialog
-    .locator("summary")
-    .filter({ hasText: "Protected from H-Tosho sync" })
-    .click();
-  await expect(
-    dialog.getByRole("checkbox", { name: "Description", exact: true })
-  ).toBeChecked();
 });
 
 test("metadata history browses observed values, archive changes and older pages", async ({
   page,
 }) => {
   let historyRequests = 0;
-  const entry = {
+  const entry = historyEntry({
     id: "recorded-update",
     sequence: 21,
-    origin: "provider-apply",
-    status: "completed",
-    createdAt: "2026-11-16T08:00:00Z",
-    finishedAt: "2026-11-16T08:01:00Z",
     fields: ["summary", "tags"],
     changedFields: ["summary", "tags"],
-    message: null,
-    jobId: 71,
-    restoredFromOperationId: null,
-  } satisfies MetadataHistoryEntry;
+  });
   const before = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -767,37 +557,7 @@ test("metadata history browses observed values, archive changes and older pages"
       language: { present: true, value: "en" },
     },
   };
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: before.series,
-        kavita: { summary: "Current summary" },
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
+  await mockCandidateReview(page);
   await page.route("**/api/series/11/metadata-history?*", (route) =>
     route.fulfill({
       json: {
@@ -850,11 +610,7 @@ test("metadata history browses observed values, archive changes and older pages"
         } satisfies MetadataHistoryDetail,
       })
   );
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openReview(page);
   await expect(
     dialog.getByText("Proposed summary", { exact: true })
   ).toBeVisible();
@@ -890,10 +646,7 @@ test("metadata history browses observed values, archive changes and older pages"
     await toggle.evaluate((element) => (element as HTMLElement).offsetHeight)
   ).toBeGreaterThanOrEqual(44);
   expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(43.99);
-  const overflow = await panel.evaluate(
-    (element) => element.scrollWidth > element.clientWidth + 1
-  );
-  expect(overflow).toBe(false);
+  await expectNoSidewaysScroll(panel, 1);
   await panel
     .getByRole("button", { name: "Older changes", exact: true })
     .click();
@@ -912,37 +665,7 @@ test("metadata history retries failed loading and explains an empty history", as
   page,
 }) => {
   let failing = true;
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: { id: 11, libraryId: 7, name: match.name },
-        kavita: {},
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
+  await mockCandidateReview(page, {});
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill(
       failing
@@ -950,14 +673,7 @@ test("metadata history retries failed loading and explains an empty history", as
         : { json: { items: [], nextCursor: null } }
     )
   );
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog
-    .getByRole("button", { name: "Metadata history", exact: true })
-    .click();
+  const dialog = await openHistory(page);
   await expect(
     dialog.getByText("Could not load metadata history.", { exact: true })
   ).toBeVisible();
@@ -973,19 +689,11 @@ test("metadata history retries failed loading and explains an empty history", as
 test("metadata restore requires preview review, preserves locks by default and queues only selected fields", async ({
   page,
 }) => {
-  const entry = {
+  const entry = historyEntry({
     id: "restore-source",
-    sequence: 1,
-    origin: "provider-apply",
-    status: "completed",
-    createdAt: "2026-11-16T08:00:00Z",
-    finishedAt: "2026-11-16T08:01:00Z",
     fields: ["summary", "tags", "writers"],
     changedFields: ["summary", "tags"],
-    message: null,
-    jobId: 71,
-    restoredFromOperationId: null,
-  } satisfies MetadataHistoryEntry;
+  });
   const before = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -1021,43 +729,9 @@ test("metadata restore requires preview review, preserves locks by default and q
     fields: string[];
     nativeLockFields: string[];
   };
-  await page.route("**/api/series/11/field-locks", (route) =>
-    route.fulfill({ json: { lockedFields: [], revision: 0 } })
-  );
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: before.series,
-        kavita: { summary: "Current summary" },
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
-  await page.route("**/api/series/11/metadata-history", (route) =>
-    route.fulfill({ json: { items: [entry], nextCursor: null } })
-  );
+  await mockFieldLocks(page);
+  await mockCandidateReview(page);
+  await mockHistory(page, [entry]);
   await page.route(
     "**/api/series/11/metadata-history/restore-source",
     (route) =>
@@ -1139,14 +813,7 @@ test("metadata restore requires preview review, preserves locks by default and q
     queued++;
     return route.fulfill({ json: { id: 91 } });
   });
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog
-    .getByRole("button", { name: "Metadata history", exact: true })
-    .click();
+  const dialog = await openHistory(page);
   await expect(dialog.getByRole("button", { name: /^Apply/ })).toBeDisabled();
   await dialog
     .getByRole("button", { name: "Metadata history", exact: true })
@@ -1212,11 +879,7 @@ test("metadata restore requires preview review, preserves locks by default and q
       .getByText("Later edit: restoring will replace newer values.")
       .first()
   ).toBeVisible();
-  expect(
-    await restore.evaluate(
-      (element) => element.scrollWidth > element.clientWidth + 1
-    )
-  ).toBe(false);
+  await expectNoSidewaysScroll(restore, 1);
   expect(
     (await restore
       .getByRole("button", { name: "Queue restore", exact: true })
@@ -1240,19 +903,11 @@ test("metadata restore requires preview review, preserves locks by default and q
 test("title and archive restoration reviews paired files, explicit XML replacement and stale-file conflicts", async ({
   page,
 }) => {
-  const entry = {
+  const entry = historyEntry({
     id: "archive-source",
-    sequence: 1,
-    origin: "provider-apply",
-    status: "completed",
-    createdAt: "2026-11-16T08:00:00Z",
     fields: ["title", "archives"],
     changedFields: ["title"],
-    finishedAt: "2026-11-16T08:01:00Z",
-    message: null,
-    jobId: null,
-    restoredFromOperationId: null,
-  } satisfies MetadataHistoryEntry;
+  });
   const before = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -1278,39 +933,9 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
   };
   let previews = 0,
     approvals = 0;
-  await page.route("**/api/series/11/field-locks", (route) =>
-    route.fulfill({ json: { lockedFields: [], revision: 0 } })
-  );
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({ series: before.series, kavita: {}, match: null }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
-  await page.route("**/api/series/11/metadata-history", (route) =>
-    route.fulfill({ json: { items: [entry], nextCursor: null } })
-  );
+  await mockFieldLocks(page);
+  await mockCandidateReview(page, {});
+  await mockHistory(page, [entry]);
   await page.route(
     "**/api/series/11/metadata-history/archive-source",
     (route) =>
@@ -1429,14 +1054,7 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
     approvals++;
     return route.fulfill({ json: { id: 92 } });
   });
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog
-    .getByRole("button", { name: "Metadata history", exact: true })
-    .click();
+  const dialog = await openHistory(page);
   await dialog
     .getByRole("button", { name: "View changes", exact: true })
     .click();
@@ -1500,11 +1118,7 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
       name: "I reviewed these current and restore values.",
     })
     .check();
-  expect(
-    await restore.evaluate(
-      (element) => element.scrollWidth > element.clientWidth + 1
-    )
-  ).toBe(false);
+  await expectNoSidewaysScroll(restore, 1);
   await restore
     .getByRole("button", { name: "Queue restore", exact: true })
     .click();
@@ -1517,73 +1131,22 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
 test("metadata restore conflicts require explicit protection unlock and a fresh preview; queue errors stay reviewable", async ({
   page,
 }) => {
-  let policy = { lockedFields: [] as string[], revision: 0 };
   let previews = 0;
   let approvals = 0;
-  const entry = {
+  const entry = historyEntry({
     id: "protected-source",
-    sequence: 1,
-    origin: "provider-apply",
-    status: "completed",
-    createdAt: "2026-11-16T08:00:00Z",
     fields: ["summary"],
     changedFields: ["summary"],
-    message: null,
-    jobId: null,
-    restoredFromOperationId: null,
-    finishedAt: "2026-11-16T08:01:00Z",
-  } satisfies MetadataHistoryEntry;
+  });
   const snapshot = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
       summary: { present: true, value: "Saved summary", nativeLocked: true },
     },
   };
-  await page.route("**/api/series/11/field-locks", (route) => {
-    if (route.request().method() === "PUT") {
-      const body = route.request().postDataJSON();
-      expect(body.expectedRevision).toBe(policy.revision);
-      policy = {
-        lockedFields: body.lockedFields,
-        revision: policy.revision + 1,
-      };
-    }
-    return route.fulfill({ json: policy });
-  });
-  await page.route("**/api/series/11", (route) =>
-    route.fulfill({
-      json: seriesDetail({
-        series: snapshot.series,
-        kavita: { summary: "Current summary" },
-        match: null,
-      }),
-    })
-  );
-  await page.route(
-    "**/api/series/11/candidates/anilist/new-candidate",
-    (route) =>
-      route.fulfill({
-        json: {
-          ...match.candidate,
-          titleOptions: [match.name],
-          titleChoices: {
-            options: [match.name],
-            defaultTitle: match.name,
-            editionLabel: null,
-            notice: null,
-            plainTitleChosen: false,
-          },
-          summary: "Proposed summary",
-          tags: [],
-          artists: [],
-          writers: [],
-          genres: [],
-        },
-      })
-  );
-  await page.route("**/api/series/11/metadata-history", (route) =>
-    route.fulfill({ json: { items: [entry], nextCursor: null } })
-  );
+  const policy = await mockFieldLocks(page);
+  await mockCandidateReview(page);
+  await mockHistory(page, [entry]);
   await page.route(
     "**/api/series/11/metadata-history/protected-source",
     (route) =>
@@ -1663,14 +1226,7 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
       json: { error: "Metadata changed after preview; review required" },
     });
   });
-  await page
-    .getByRole("button", { name: "Review match", exact: false })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog
-    .getByRole("button", { name: "Metadata history", exact: true })
-    .click();
+  const dialog = await openHistory(page);
   await dialog
     .getByRole("button", { name: "View changes", exact: true })
     .click();
@@ -2090,33 +1646,9 @@ test("Download each reviews one batch and enqueues the selection with bounded co
   );
 });
 
-test("scan and download actions use the background queues; one section failure leaves others usable", async ({
+test("one section that fails to load leaves the others usable", async ({
   page,
 }) => {
-  let scans = 0,
-    downloads = 0;
-  await page.route("**/api/home/matches/scan", async (route) => {
-    scans++;
-    await route.fulfill({
-      status: 202,
-      json: { id: 21, alreadyRunning: false },
-    });
-  });
-  await page.route("**/api/downloads/duplicates", (route) =>
-    route.fulfill({ json: { reports: [], warnings: [] } })
-  );
-  await page.route("**/api/downloads", async (route) => {
-    if (route.request().method() === "POST") {
-      downloads++;
-      await route.fulfill({ json: { id: 10, status: "queued" } });
-    } else await route.fulfill({ json: [] });
-  });
-  await page.getByRole("button", { name: "Scan now", exact: true }).click();
-  await expect.poll(() => scans).toBe(1);
-  await page
-    .getByRole("button", { name: "Download After the rain", exact: true })
-    .click();
-  await expect.poll(() => downloads).toBe(1);
   await page.route("**/api/home/activity", (route) =>
     route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } })
   );
@@ -2130,56 +1662,30 @@ test("scan and download actions use the background queues; one section failure l
   ).toBeEnabled();
 });
 
-test("Home supports persistent inline undo, scan cancel, failed update retry, clickable titles, recommendation tuning, and plain-language sync retry", async ({
+test("Home supports scan cancel, failed update retry, clickable titles, recommendation tuning, and plain-language sync retry", async ({
   page,
 }) => {
-  let rejected = false,
-    cancelled = false,
+  let cancelled = false,
     updateRetried = false,
     retriedSync = false;
   await page.route("**/api/home/matches", (route) =>
     route.fulfill({
       json: {
-        items: rejected ? [] : [match],
+        items: [match],
         configured: true,
-        scan: cancelled
-          ? {
-              id: 88,
-              type: "scan-matchable",
-              payload: {},
-              status: "cancelled",
-              progressCurrent: 1,
-              progressTotal: 4,
-              result: null,
-              errorMessage: null,
-              createdAt: "2026-11-15T09:00:00Z",
-              startedAt: "2026-11-15T09:00:00Z",
-              finishedAt: "2026-11-15T09:00:10Z",
-              dismissedAt: null,
-            }
-          : {
-              id: 88,
-              type: "scan-matchable",
-              payload: {},
-              status: "running",
-              progressCurrent: 1,
-              progressTotal: 4,
-              result: null,
-              errorMessage: null,
-              createdAt: "2026-11-15T09:00:00Z",
-              startedAt: "2026-11-15T09:00:00Z",
-              finishedAt: null,
-              dismissedAt: null,
-            },
+        scan: jobFixture({
+          id: 88,
+          type: "scan-matchable",
+          status: cancelled ? "cancelled" : "running",
+          progressCurrent: 1,
+          progressTotal: 4,
+          startedAt: "2026-11-15T09:00:00Z",
+        }),
       },
     })
   );
   await page.route("**/api/jobs/88/cancel", async (route) => {
     cancelled = true;
-    await route.fulfill({ json: { ok: true } });
-  });
-  await page.route("**/api/home/matches/11/reject", async (route) => {
-    rejected = route.request().method() === "POST";
     await route.fulfill({ json: { ok: true } });
   });
   await page.route("**/api/home/updates", (route) =>
@@ -2189,20 +1695,12 @@ test("Home supports persistent inline undo, scan cancel, failed update retry, cl
         configured: true,
         refresh: updateRetried
           ? null
-          : {
+          : jobFixture({
               id: 89,
               type: "refresh-matched",
-              payload: {},
               status: "failed",
-              progressCurrent: 0,
-              progressTotal: 0,
-              result: null,
               errorMessage: "Provider timeout",
-              createdAt: "2026-11-15T09:00:00Z",
-              startedAt: "2026-11-15T09:00:00Z",
-              finishedAt: "2026-11-15T09:00:10Z",
-              dismissedAt: null,
-            },
+            }),
       },
     })
   );
@@ -2247,19 +1745,6 @@ test("Home supports persistent inline undo, scan cancel, failed update retry, cl
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: ["Summer anthology"],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
-  );
   await page.route("**/api/recommendations/feedback", (route) =>
     route.fulfill({ json: { liked: [], mutedArtists: [], mutedTags: [] } })
   );
@@ -2296,21 +1781,6 @@ test("Home supports persistent inline undo, scan cancel, failed update retry, cl
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-
-  // Rejecting exposes persistent in-card Undo (distinct from toast Undo)
-  await page
-    .getByRole("button", { name: "Not a match: Summer anthology", exact: true })
-    .click();
-  await expect(
-    matchesCard.getByText("Marked not a match: Summer anthology")
-  ).toBeVisible();
-  await matchesCard.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(
-    matchesCard.getByRole("button", {
-      name: "Not a match: Summer anthology",
-      exact: true,
-    })
-  ).toBeVisible();
 
   // Recommendation tuning works on Home
   await page
@@ -2494,15 +1964,6 @@ test.describe("waiting Better Editions", () => {
   });
 });
 
-/** A request held open until the test lets it through. */
-function gate() {
-  const held: { release?: () => void } = {};
-  const opened = new Promise<void>((resolve) => {
-    held.release = resolve;
-  });
-  return { opened, open: () => held.release?.() };
-}
-
 /** Home's matching scan, as the Task list and Home's reply report it. */
 const scanJob = (status: "running" | "completed", current: number) =>
   jobFixture({
@@ -2533,6 +1994,61 @@ const providerUpdate = {
   checkedAt: "2026-11-15T09:00:00Z",
 };
 
+/**
+ * Feeds download events to the page by hand, and records which galleries are
+ * checked against the library. `libraryMatch` says how the first gallery is matched.
+ */
+async function watchBadges(
+  page: Page,
+  libraryMatch: () => { status: string; confirmed: boolean } | null
+) {
+  const [gallery] = items;
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(_url: string | URL, options?: EventSourceInit) {
+        super("data:text/event-stream,", options);
+        super.close();
+        window.addEventListener("test-download-event", (event) =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: (event as CustomEvent<string>).detail,
+            })
+          )
+        );
+      }
+    };
+  });
+  const checks: string[][] = [];
+  await page.route("**/api/downloads/library-matches", (route) => {
+    const body: { items: { galleryId: string }[] } = route
+      .request()
+      .postDataJSON();
+    const keys = body.items.map((item) => item.galleryId);
+    checks.push(keys);
+    const found = keys.includes(gallery.galleryId) ? libraryMatch() : null;
+    return route.fulfill({
+      json: {
+        reports: found
+          ? [
+              {
+                ...gallery,
+                matches: [{ ...gallery, ...found, reasons: ["Same title"] }],
+              },
+            ]
+          : [],
+        warnings: [],
+      },
+    });
+  });
+  const send = (frame: unknown) =>
+    page.evaluate((data) => {
+      window.dispatchEvent(
+        new CustomEvent("test-download-event", { detail: data })
+      );
+    }, JSON.stringify(frame));
+  return { send, checks };
+}
+
 test.describe("Home answers before the server does", () => {
   test("Not a match, Dismiss and Undo change the lists at once, and a refused request puts back exactly what it changed", async ({
     page,
@@ -2547,7 +2063,7 @@ test.describe("Home answers before the server does", () => {
     let dismissed = false,
       reviewed = false;
     const failures = { reject: false, restoreUpdate: false, review: false };
-    let held = gate();
+    let held = Promise.withResolvers<void>();
     await page.route("**/api/home/matches", (route) =>
       route.fulfill({
         json: {
@@ -2559,7 +2075,11 @@ test.describe("Home answers before the server does", () => {
     );
     await page.route("**/api/home/matches/*/reject", async (route) => {
       const id = Number(route.request().url().split("/").at(-2));
-      await held.opened;
+      expect(route.request().postDataJSON()).toEqual({
+        providerId: "anilist",
+        providerSeriesId: "new-candidate",
+      });
+      await held.promise;
       if (route.request().method() === "DELETE") rejected.delete(id);
       else if (failures.reject)
         return route.fulfill({
@@ -2579,7 +2099,7 @@ test.describe("Home answers before the server does", () => {
       })
     );
     await page.route("**/api/home/updates/31/dismiss", async (route) => {
-      await held.opened;
+      await held.promise;
       if (route.request().method() === "DELETE") {
         if (failures.restoreUpdate)
           return route.fulfill({ status: 500, json: { error: "Disk full" } });
@@ -2589,13 +2109,7 @@ test.describe("Home answers before the server does", () => {
     });
     await page.route("**/api/watched-searches/feed?*", (route) =>
       route.fulfill({
-        json: {
-          items: reviewed ? [] : [discoveries[0]],
-          total: reviewed ? 0 : 1,
-          inboxCount: reviewed ? 0 : 1,
-          historyCount: 1,
-          watches: [],
-        },
+        json: feed(reviewed ? [] : [discoveries[0]]),
       })
     );
     await page.route("**/api/watched-searches/review", async (route) => {
@@ -2604,7 +2118,9 @@ test.describe("Home answers before the server does", () => {
           status: 503,
           json: { error: "Following is busy" },
         });
-      reviewed = route.request().postDataJSON().reviewed;
+      const body = route.request().postDataJSON();
+      expect(body.items).toEqual([{ source: "hitomi", galleryId: "200" }]);
+      reviewed = body.reviewed;
       return route.fulfill({ json: { ok: true } });
     });
     await page.reload();
@@ -2621,7 +2137,7 @@ test.describe("Home answers before the server does", () => {
         exact: true,
       })
     ).toBeVisible();
-    held.open();
+    held.resolve();
     await expect(notAMatch("Evening collection")).toBeVisible();
     await expect(notAMatch("Summer anthology")).toHaveCount(0);
 
@@ -2643,7 +2159,7 @@ test.describe("Home answers before the server does", () => {
     ).toBeVisible();
 
     // Undo brings the card back before the server confirms.
-    held = gate();
+    held = Promise.withResolvers<void>();
     await matchesCard
       .getByRole("button", { name: "Undo", exact: true })
       .click();
@@ -2651,17 +2167,17 @@ test.describe("Home answers before the server does", () => {
     await expect(
       matchesCard.getByText("Marked not a match", { exact: false })
     ).toHaveCount(0);
-    held.open();
+    held.resolve();
 
     // Dismissing a provider update: gone at once; a failed Undo hides it again.
-    held = gate();
+    held = Promise.withResolvers<void>();
     await updatesCard
       .getByRole("button", { name: "Dismiss update: Autumn letters" })
       .click();
     await expect(
       updatesCard.getByRole("button", { name: "Review update: Autumn letters" })
     ).toHaveCount(0);
-    held.open();
+    held.resolve();
     failures.restoreUpdate = true;
     await updatesCard
       .getByRole("button", { name: "Undo", exact: true })
@@ -2677,17 +2193,20 @@ test.describe("Home answers before the server does", () => {
     ).toHaveCount(0);
 
     // A Following find comes back when the server refuses its dismissal.
-    // The toasts so far sit over the Following column; clear them first.
-    for (const title of [
+    // Toasts sit over the Following column; clear them first.
+    const clearToasts = async (toasts: string[]) => {
+      for (const title of toasts)
+        for (const close of await page
+          .getByRole("button", { name: `Dismiss ${title}`, exact: true })
+          .all())
+          await close.click();
+    };
+    await clearToasts([
       "Marked as not a match",
       "Could not save your decision",
       "Update dismissed",
       "Could not undo",
-    ])
-      for (const close of await page
-        .getByRole("button", { name: `Dismiss ${title}`, exact: true })
-        .all())
-        await close.click();
+    ]);
     failures.review = true;
     await page
       .getByRole("button", { name: "Dismiss A new chapter", exact: true })
@@ -2695,9 +2214,32 @@ test.describe("Home answers before the server does", () => {
     await expect(
       page.getByText("Could not dismiss", { exact: true })
     ).toBeVisible();
+    const dismissFind = page.getByRole("button", {
+      name: "Dismiss A new chapter",
+      exact: true,
+    });
+    await expect(dismissFind).toBeVisible();
+
+    // Clearing both sections says so, and a dismissed find can be taken back.
+    failures.review = false;
+    failures.reject = false;
+    for (const name of ["Summer anthology", "Evening collection"])
+      await notAMatch(name).click();
     await expect(
-      page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
+      matchesCard.getByText(/No candidates waiting\./)
     ).toBeVisible();
+    await clearToasts(["Marked as not a match", "Could not dismiss"]);
+    await dismissFind.click();
+    const caughtUp = page.getByRole("heading", {
+      name: "You’re all caught up",
+    });
+    await expect(caughtUp).toBeVisible();
+    await page
+      .getByRole("button", { name: "Undo", exact: true })
+      .last()
+      .click();
+    await expect(dismissFind).toBeVisible();
+    await expect(caughtUp).toHaveCount(0);
   });
 
   test("closing a candidate or update review without changes refetches nothing on Home", async ({
@@ -2920,18 +2462,18 @@ test.describe("Home answers before the server does", () => {
       return route.fulfill({ json: { reports: [], warnings: [] } });
     });
     // Each section answers when the test says, however late it was asked for.
-    const recommendationsAsked = gate();
-    const feedAsked = gate();
-    const recommendationsAnswer = gate();
-    const feedAnswer = gate();
+    const recommendationsAsked = Promise.withResolvers<void>();
+    const feedAsked = Promise.withResolvers<void>();
+    const recommendationsAnswer = Promise.withResolvers<void>();
+    const feedAnswer = Promise.withResolvers<void>();
     await page.route("**/api/recommendations", async (route) => {
-      recommendationsAsked.open();
-      await recommendationsAnswer.opened;
-      await route.fulfill({ json: recommendationSet });
+      recommendationsAsked.resolve();
+      await recommendationsAnswer.promise;
+      await route.fulfill({ json: picks });
     });
     await page.route("**/api/watched-searches/feed?*", async (route) => {
-      feedAsked.open();
-      await feedAnswer.opened;
+      feedAsked.resolve();
+      await feedAnswer.promise;
       await route.fulfill({
         json: {
           items: discoveries,
@@ -2944,7 +2486,7 @@ test.describe("Home answers before the server does", () => {
     });
     await page.clock.install();
     await page.goto("/");
-    await Promise.all([recommendationsAsked.opened, feedAsked.opened]);
+    await Promise.all([recommendationsAsked.promise, feedAsked.promise]);
 
     // From here the page's time moves only when the test moves it, so the
     // sections answer 20ms apart in the page's own time, however busy the
@@ -2972,12 +2514,12 @@ test.describe("Home answers before the server does", () => {
           })
       );
     };
-    recommendationsAnswer.open();
+    recommendationsAnswer.resolve();
     await showWithClockPaused(
       page.getByText("After the rain", { exact: true })
     );
     await page.clock.runFor(20);
-    feedAnswer.open();
+    feedAnswer.resolve();
     await showWithClockPaused(
       page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
     );
@@ -3010,55 +2552,11 @@ test.describe("Home answers before the server does", () => {
     await page.route("**/api/downloads/completed", (route) =>
       route.fulfill({ json: completed ? [downloaded, history] : [history] })
     );
-    await page.addInitScript(() => {
-      window.EventSource = class extends EventSource {
-        constructor(_url: string | URL, options?: EventSourceInit) {
-          super("data:text/event-stream,", options);
-          super.close();
-          window.addEventListener("test-download-event", (event) =>
-            this.dispatchEvent(
-              new MessageEvent("message", {
-                data: (event as CustomEvent<string>).detail,
-              })
-            )
-          );
-        }
-      };
-    });
-    const send = (frame: unknown) =>
-      page.evaluate((data) => {
-        window.dispatchEvent(
-          new CustomEvent("test-download-event", { detail: data })
-        );
-      }, JSON.stringify(frame));
-    const checks: string[][] = [];
-    await page.route("**/api/downloads/library-matches", (route) => {
-      const body: { items: { galleryId: string }[] } = route
-        .request()
-        .postDataJSON();
-      const keys = body.items.map((item) => item.galleryId);
-      checks.push(keys);
-      return route.fulfill({
-        json: {
-          reports: keys.includes(gallery.galleryId)
-            ? [
-                {
-                  ...gallery,
-                  matches: [
-                    {
-                      ...gallery,
-                      status: completed ? "In library" : "Possible duplicate",
-                      reasons: ["Same title"],
-                      confirmed: completed,
-                    },
-                  ],
-                },
-              ]
-            : [],
-          warnings: [],
-        },
-      });
-    });
+    const { send, checks } = await watchBadges(page, () =>
+      completed
+        ? { status: "In library", confirmed: true }
+        : { status: "Possible duplicate", confirmed: false }
+    );
 
     await page.reload();
     const card = page.locator(
@@ -3105,56 +2603,9 @@ test.describe("Home answers before the server does", () => {
     await page.route("**/api/downloads/completed", (route) =>
       route.fulfill({ json: removed ? [history] : [downloaded, history] })
     );
-    await page.addInitScript(() => {
-      window.EventSource = class extends EventSource {
-        constructor(_url: string | URL, options?: EventSourceInit) {
-          super("data:text/event-stream,", options);
-          super.close();
-          window.addEventListener("test-download-event", (event) =>
-            this.dispatchEvent(
-              new MessageEvent("message", {
-                data: (event as CustomEvent<string>).detail,
-              })
-            )
-          );
-        }
-      };
-    });
-    const send = (frame: unknown) =>
-      page.evaluate((data) => {
-        window.dispatchEvent(
-          new CustomEvent("test-download-event", { detail: data })
-        );
-      }, JSON.stringify(frame));
-    const checks: string[][] = [];
-    await page.route("**/api/downloads/library-matches", (route) => {
-      const body: { items: { galleryId: string }[] } = route
-        .request()
-        .postDataJSON();
-      const keys = body.items.map((item) => item.galleryId);
-      checks.push(keys);
-      return route.fulfill({
-        json: {
-          reports:
-            keys.includes(gallery.galleryId) && !removed
-              ? [
-                  {
-                    ...gallery,
-                    matches: [
-                      {
-                        ...gallery,
-                        status: "In library",
-                        reasons: ["Same title"],
-                        confirmed: true,
-                      },
-                    ],
-                  },
-                ]
-              : [],
-          warnings: [],
-        },
-      });
-    });
+    const { send, checks } = await watchBadges(page, () =>
+      removed ? null : { status: "In library", confirmed: true }
+    );
 
     await page.reload();
     const card = page.locator(

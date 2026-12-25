@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { recommendationSet } from "./fixtures";
-import { requestsSettled } from "./libraryPage";
+import { recommendationSet, seriesRow } from "./fixtures";
+import { requestsSettled, mockKavita } from "./libraryPage";
 import { authenticate } from "./auth";
 
 const name = "Preview Fixture";
@@ -19,17 +19,7 @@ async function previewFixture(
     firstImages = chapterOnePages,
   }: { files?: string[]; firstImages?: string[] | null } = {}
 ) {
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Manga", seriesCount: 1 }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [{ id: 21, libraryId: 7, name, status: "unmatched" }],
-    })
-  );
+  await mockKavita(page, [seriesRow({ id: 21, name })]);
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({ json: recommendationSet() })
   );
