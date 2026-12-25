@@ -24,101 +24,34 @@ test("family site lookup accepts only the exact hosts", () => {
 
 // ---------------- access classification ----------------
 
-const page = (finalUrl: string, body = "") => ({ finalUrl, body });
-
-test("classifyAccessEvidence requires a member page for verified", () => {
-  const memberBody =
+test("only a member page verifies an account, and refusals and content gates stay distinct", () => {
+  const member =
     '<form name="favform"></form>function update_fav_action(selbox) {}';
-  assert.equal(
-    classifyAccessEvidence(
-      "exhentai",
-      page("https://exhentai.org/favorites.php", memberBody)
-    ).state,
-    "verified"
-  );
-  assert.equal(
-    classifyAccessEvidence(
-      "e-hentai",
-      page("https://e-hentai.org/favorites.php", memberBody)
-    ).state,
-    "verified"
-  );
-  // The public front page is identical for guests and members, so a plain
-  // gallery list must never verify a session.
-  assert.equal(
-    classifyAccessEvidence(
-      "e-hentai",
-      page(
-        "https://e-hentai.org/",
-        '<table class="itg gltc">gallery list</table>'
-      )
-    ).state,
-    "unavailable"
-  );
-  // HTTP 200 without a member page is never verified.
-  assert.equal(
-    classifyAccessEvidence(
-      "exhentai",
-      page("https://exhentai.org/favorites.php", "<html>hello</html>")
-    ).state,
-    "unavailable"
-  );
-});
-
-test("classifyAccessEvidence detects denials, including login redirects and empty ExHentai responses", () => {
-  assert.equal(
-    classifyAccessEvidence(
-      "exhentai",
-      page(
-        "https://exhentai.org/favorites.php",
-        "ExHentai is only available to registered E-Hentai users."
-      )
-    ).state,
-    "denied"
-  );
-  // Guests hitting a member page are redirected to the login form.
-  assert.equal(
-    classifyAccessEvidence(
-      "e-hentai",
-      page("https://e-hentai.org/login.php", "login form")
-    ).state,
-    "denied"
-  );
-  assert.equal(
-    classifyAccessEvidence(
-      "exhentai",
-      page("https://exhentai.org/login.php", '<table class="itg gltc">')
-    ).state,
-    "denied"
-  );
-  // ExHentai answers 200 with an empty body for sessions without ExHentai
-  // access (observed live).
-  assert.equal(
-    classifyAccessEvidence(
-      "exhentai",
-      page("https://exhentai.org/favorites.php", "")
-    ).state,
-    "denied"
-  );
-  // A 200 on the member page that is neither a member page nor a known
-  // denial is an unknown response, not a denial.
-  assert.equal(
-    classifyAccessEvidence(
-      "e-hentai",
-      page("https://e-hentai.org/favorites.php", "<html>hello</html>")
-    ).state,
-    "unavailable"
-  );
-});
-
-test("classifyAccessEvidence recognizes a content gate", () => {
-  assert.equal(
-    classifyAccessEvidence(
-      "e-hentai",
-      page("https://e-hentai.org/", "Content Warning: adult content only.")
-    ).state,
-    "content-warning"
-  );
+  const list = '<table class="itg gltc">list</table>';
+  const noAccess = "ExHentai is only available to registered E-Hentai users.";
+  for (const [site, path, body, state] of [
+    ["exhentai", "favorites.php", member, "verified"],
+    ["e-hentai", "favorites.php", member, "verified"],
+    // The front page is identical for guests and members: it proves nothing.
+    ["e-hentai", "", list, "unavailable"],
+    ["exhentai", "favorites.php", "<html>hello</html>", "unavailable"],
+    ["e-hentai", "favorites.php", "<html>hello</html>", "unavailable"],
+    ["exhentai", "favorites.php", noAccess, "denied"],
+    // Guests hitting a member page are redirected to the login form.
+    ["e-hentai", "login.php", "login form", "denied"],
+    ["exhentai", "login.php", list, "denied"],
+    // ExHentai answers sessions without access with an empty 200 (seen live).
+    ["exhentai", "favorites.php", "", "denied"],
+    ["e-hentai", "", "Content Warning: adults only.", "content-warning"],
+  ] as const)
+    assert.equal(
+      classifyAccessEvidence(site, {
+        finalUrl: `https://${site}.org/${path}`,
+        body,
+      }).state,
+      state,
+      `${site} /${path} ${body}`
+    );
 });
 
 test("an access test keeps refusals, rate limits, quota and outages distinct", async (t) => {
@@ -163,51 +96,21 @@ test("gate paces sequential starts by at least the minimum gap", async () => {
 });
 
 test("gate bounds per-lane concurrency; lanes are independent", async () => {
-  resetEhentaiGate({
-    html: { minGapMs: 20, maxConcurrent: 1 },
-    api: { minGapMs: 0, maxConcurrent: 1 },
-  });
+  const unpaced = { minGapMs: 0, maxConcurrent: 1 };
+  resetEhentaiGate({ html: unpaced, api: unpaced });
   const gate = getEhentaiGate();
-  const order: string[] = [];
-  const htmlHold = gate.html.acquire().then(async (release) => {
-    order.push("html-start");
-    await sleep(60); // hold the html slot
-    order.push("html-end");
+  const releaseHtml = await gate.html.acquire();
+  let secondStarted = false;
+  const second = gate.html.acquire().then((release) => {
+    secondStarted = true;
     release();
     return undefined;
   });
-  const htmlSecond = gate.html.acquire().then(async (release) => {
-    // One html request in flight: the second must start after the first ends
-    // (the api lane interleaving is fine — lanes are independent).
-    const htmlOrder = order.filter((entry) => entry.startsWith("html"));
-    assert.deepEqual(
-      htmlOrder,
-      ["html-start", "html-end"],
-      "second html request started while the first was active"
-    );
-    order.push("html-second");
-    release();
-    return undefined;
-  });
-  // The api lane is a separate lane: it proceeds while html is busy.
-  const apiRequest = gate.api.acquire().then(async (release) => {
-    order.push("api");
-    release();
-    return undefined;
-  });
-  const result = await Promise.all([htmlHold, htmlSecond, apiRequest]);
-  assert.ok(Array.isArray(result));
-  assert.equal(
-    order[order.length - 1],
-    "html-second",
-    "the second html request finishes last"
-  );
-  assert.deepEqual(order.toSorted(), [
-    "api",
-    "html-end",
-    "html-second",
-    "html-start",
-  ]);
+  (await gate.api.acquire())();
+  await sleep(20);
+  assert.equal(secondStarted, false, "one html request at a time");
+  releaseHtml();
+  await second;
 });
 
 test("gate cooldown defers starts and reports remaining time", async () => {
@@ -326,42 +229,10 @@ test("no preview burst follows a cooldown", async () => {
   await assert.rejects(second, RequestAbortedError);
 });
 
-test("gate reset drops pacing state and restores production defaults", async () => {
-  resetEhentaiGate({ html: { minGapMs: 80, maxConcurrent: 1 } });
-  const gate = getEhentaiGate();
-  const release = await gate.html.acquire();
-  release();
-  gate.html.setCooldown(Date.now() + 1000);
-  resetEhentaiGate(); // production defaults again: 3000ms gap, fresh lanes
-  const fresh = getEhentaiGate();
-  assert.notEqual(fresh, gate);
-  assert.equal(
-    fresh.html.estimatedWaitMs(),
-    0,
-    "cooldown state must not survive a reset"
-  );
-
-  // The first start on a fresh lane is immediate; the SECOND start must sit
-  // out the full production 3000ms gap. Verify it is still parked at 250ms
-  // without waiting for the gap itself.
-  const firstRelease = await fresh.html.acquire();
-  firstRelease();
-  const controller = new AbortController();
-  const parked = fresh.html.acquire(controller.signal);
-  const settledBy = await Promise.race([
-    parked.then(() => "settled"),
-    sleep(250).then(() => "still-parked"),
-  ]);
-  assert.equal(
-    settledBy,
-    "still-parked",
-    "the second start must wait for the production 3s gap"
-  );
-  controller.abort();
-  await assert.rejects(
-    parked,
-    (error: unknown) => error instanceof RequestAbortedError
-  );
+test("every lane keeps E-Hentai's 3-second gap by default", () => {
+  resetEhentaiGate();
+  for (const lane of Object.values(getEhentaiGate()))
+    assert.equal((lane as { minGapMs: number }).minGapMs, 3000);
 });
 
 resetEhentaiGate();

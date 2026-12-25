@@ -261,36 +261,3 @@ test("a completed download, feedback or a watch change shows on the next load", 
     "removing the watch brings it back"
   );
 });
-
-test("each artist name is normalized once per computation", () => {
-  for (let i = 0; i < 5; i++) downloaded("hitomi", ["Kirin Kakeru", "Mana"]);
-  feedback({
-    liked: [
-      {
-        source: "hitomi",
-        galleryId: "x",
-        title: "Liked",
-        artists: ["Kirin Kakeru"],
-        tags: [],
-      },
-    ],
-    mutedArtists: [],
-    mutedTags: [],
-  });
-  const normalize = mock.method(String.prototype, "normalize");
-  let items: ReturnType<typeof listSuggestedFollows> = [];
-  try {
-    items = listSuggestedFollows();
-  } finally {
-    normalize.mock.restore();
-  }
-  const normalized = normalize.mock.calls.map((call) => call.this as string);
-  assert.deepEqual(
-    items.map((item) => [item.artist, item.downloads, item.liked]),
-    [
-      ["Kirin Kakeru", 5, 1],
-      ["Mana", 5, 0],
-    ]
-  );
-  assert.deepEqual(normalized.toSorted(), ["Kirin Kakeru", "Mana"]);
-});

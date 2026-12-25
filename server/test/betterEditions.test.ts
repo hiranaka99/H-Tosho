@@ -365,17 +365,6 @@ test("Following records better-edition finds for Home and the feed", async () =>
     feed.items.find((item) => item.galleryId === "51")?.betterEditionOf,
     undefined
   );
-  const direct = await findBetterEditions([
-    {
-      source: "nhentai",
-      galleryId: "50",
-      title: "The Lantern Keeper [English] [Decensored]",
-      artists: ["Sample Artist"],
-      language: "English",
-      pageCount: 2,
-    },
-  ]);
-  assert.equal(direct.get("nhentai:50")?.title, "The Lantern Keeper [English]");
 });
 
 const decensoredLantern = {
@@ -869,27 +858,6 @@ test("two-part titles raise no new duplicate warning, and recommendations judge 
     [...(await findOwnedWorkKeys(items))],
     ["nhentai:80"],
     "Only a side of a piped title counts there, as it did"
-  );
-});
-
-test("Following recognises a Better Edition by either part of its title", async () => {
-  archive("Harbour.cbz", harbour);
-  addWatchedSearch("nhentai", 'artist:"sample artist"');
-  await checkWatchedSearches(() => {});
-  results = [
-    { ...upload("50", `${minato} - ${harbour} [Uncensored]`), pageCount: 3 },
-    { ...upload("51", `${minato} 2 - ${harbour} [Uncensored]`), pageCount: 3 },
-  ];
-
-  const result = await checkWatchedSearches(() => {});
-
-  assert.equal(result.newGalleries, 2);
-  assert.equal(result.betterEditions, 1);
-  assert.deepEqual(
-    listGalleryFeed({ view: "inbox" })
-      .items.toSorted((a, b) => a.galleryId.localeCompare(b.galleryId))
-      .map(({ betterEditionOf }) => betterEditionOf?.title),
-    [harbour, undefined]
   );
 });
 

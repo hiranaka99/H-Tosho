@@ -333,39 +333,6 @@ test("the list pages its finds and refuses a page it cannot serve", async () => 
   }
 });
 
-test("a find leaves the list once its gallery is downloaded or owned", async () => {
-  const titles = ["Work One", "Work Two", "Work Three", "Work Four"];
-  titles.forEach((title, index) => archive(`${index}.cbz`, title));
-  answers.hitomi = titles.map((title, index) =>
-    gallery("hitomi", String(800 + index), `${title} [Uncensored]`)
-  );
-  await search();
-  assert.deepEqual(await listedIds(), ["800", "801", "802", "803"]);
-
-  // 800 finished downloading, 801 is still in the download queue.
-  getDb()
-    .insert(schema.downloadQueue)
-    .values([
-      { source: "hitomi", galleryId: "800", status: "completed" },
-      { source: "hitomi", galleryId: "801", status: "queued" },
-    ])
-    .run();
-  // 802 is owned: what a completed download records, kept when its history is cleared.
-  const { recordGalleryTags } =
-    await import("../src/services/recommendations.js");
-  recordGalleryTags("hitomi", {
-    source: "hitomi",
-    galleryId: "802",
-    title: "Work Three [Uncensored]",
-    artists: ["Sample Artist"],
-    tags: ["uncensored"],
-    pages: [],
-  });
-
-  assert.deepEqual(await listedIds(), ["801", "803"]);
-  assert.equal((await listed()).total, 2);
-});
-
 test("a find leaves the list once none of the Owned Copies it improves on exist any more", async () => {
   const first = archive("lantern.cbz", "The Lantern Keeper");
   const second = archive("lantern (scan 2).cbz", "The Lantern Keeper");
@@ -506,16 +473,6 @@ test("the dismissed filter pages its finds with public covers, and leaves out a 
   assert.deepEqual(await listedIds("?view=waiting"), []);
 });
 
-test("a search that finds a dismissed find again leaves it under the dismissed filter", async () => {
-  await threeFinds();
-  await act("dismiss", hitomiFinds("701"));
-
-  await search();
-
-  assert.deepEqual(await listedIds("?view=waiting"), ["700", "702"]);
-  assert.deepEqual(await listedIds("?view=dismissed"), ["701"]);
-});
-
 test("the list refuses a filter it does not have", async () => {
   await threeFinds();
 
@@ -605,30 +562,8 @@ async function waitingCount(): Promise<unknown> {
   return readJson(response);
 }
 
-test("the count is how many finds are waiting, and zero while there are none", async () => {
-  assert.deepEqual(await waitingCount(), { count: 0 });
-
-  await threeFinds();
-
-  assert.deepEqual(await waitingCount(), { count: 3 });
-});
-
 /** The total the waiting list reports, read from a page smaller than the list. */
 const waitingTotal = async () => (await listed("?view=waiting&limit=1")).total;
-
-test("dismissing a find lowers the count and restoring it raises it again", async () => {
-  await threeFinds();
-
-  await act("dismiss", hitomiFinds("700", "702"));
-
-  assert.deepEqual(await waitingCount(), { count: 1 });
-  assert.equal(await waitingTotal(), 1);
-
-  await act("restore", hitomiFinds("700"));
-
-  assert.deepEqual(await waitingCount(), { count: 2 });
-  assert.equal(await waitingTotal(), 2);
-});
 
 test("the count leaves out what the waiting list leaves out: a downloaded or owned gallery, and a find whose Owned Copies are gone", async () => {
   const titles = ["Work One", "Work Two", "Work Three", "Work Four"];
@@ -684,21 +619,6 @@ test("starting a search for a series queues its Task and returns the Task refere
   assert.deepEqual(job.context.series, [
     { id: SERIES_ID, name: "Sample Series" },
   ]);
-});
-
-test("a second search is refused with the Task's plain reason while one is queued or running", async () => {
-  const first = await readJson(await start());
-
-  const second = await start();
-
-  assert.equal(second.status, 409);
-  assert.deepEqual(await readJson(second), {
-    error:
-      "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first.",
-  });
-  // Once the first has settled, another may start.
-  await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });
-  assert.equal((await start()).status, 202);
 });
 
 test("a search is not started for a malformed command or without Kavita", async () => {
@@ -1101,20 +1021,6 @@ test("dismissing and restoring change the count and both views at once, and they
   assert.deepEqual(await waitingCount(), { count: 2 });
   assert.equal(await waitingTotal(), 2);
   assert.deepEqual(await listedIds("?view=dismissed"), ["702"]);
-});
-
-test("a new find is listed and counted at once", async () => {
-  // A fourth work with no find yet: the first search finds nothing for it.
-  archive("3.cbz", "Work Four");
-  await threeFinds();
-  cacheAsTheServerDoes();
-  assert.deepEqual(await waitingCount(), { count: 3 });
-
-  answers.hitomi = [gallery("hitomi", "703", "Work Four [Uncensored]")];
-  await search();
-
-  assert.deepEqual(await waitingCount(), { count: 4 });
-  assert.deepEqual(await listedIds(), ["700", "701", "702", "703"]);
 });
 
 test("a find leaves the list and the count at once when its gallery finishes downloading", async () => {

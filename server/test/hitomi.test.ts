@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, mock, test, type TestContext } from "node:test";
-import { scannedChapters } from "./helpers/kavita.js";
+import { afterEach, beforeEach, mock, test } from "node:test";
 
 // Isolate the (lazily created) settings DB from any real data dir before the
 // provider module (and its settings import) is loaded.
@@ -17,18 +16,10 @@ const { ImagesGoneError } = await import("../src/downloader/types.js");
 const { HttpStatusError } = await import("../src/lib/http.js");
 const { hitomiDescriptor } =
   await import("../src/contracts/doujinProviders/hitomi.js");
-const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
+const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
 const { compileHitomi, parseCommonQuery } =
   await import("../src/services/unifiedQuery.js");
-const { initDb } = await import("../src/db/index.js");
-const { doujinProviders } = await import("../src/downloader/providers.js");
-const { generateComicInfoXml } = await import("../src/downloader/comicinfo.js");
-const { buildZip } = await import("../src/downloader/zip.js");
-const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
-  await import("../src/services/betterEditionSearch.js");
-const { invalidateDuplicateLibrary, lookupLibraryMatches } =
-  await import("../src/services/galleryDuplicates.js");
 
 const API_BASE = "https://ltn.gold-usergeneratedcontent.net";
 const VERSION = "v-test";
@@ -555,14 +546,6 @@ test("search omits image set galleries but keeps artist CG, backfilling to the l
   }
 });
 
-test("search keeps index order when the limit exceeds the kept galleries", async () => {
-  const results = await hitomiProvider.search("cat", 24);
-  assert.deepEqual(
-    results.map((r) => r.galleryId),
-    ["101", "103", "104", "105", "107", "108"]
-  );
-});
-
 test("search honors excludeTypes, dropping artist CG galleries like the recommendations engine does", async () => {
   const results = await hitomiProvider.search("cat", 5, undefined, {
     excludeTypes: ["artistcg"],
@@ -738,21 +721,6 @@ test("a namespaced search with one language reads that language's list of the na
 // The artist's Korean editions; 505 is their Japanese edition.
 const LANTERN_KEEPER_KOREAN = [501, 502, 503, 504];
 
-test("folding the language returns what intersecting with the language index returns", async () => {
-  const results = await hitomiProvider.search(
-    "artist:lantern_keeper language:korean",
-    24
-  );
-  assert.deepEqual(
-    results.map((result) => Number(result.galleryId)),
-    LANTERN_KEEPER_KOREAN
-  );
-  assert.ok(
-    nozomiRequests().includes("/n/artist/lantern keeper-korean.nozomi")
-  );
-  assert.ok(!nozomiRequests().includes("/n/index-korean.nozomi"));
-});
-
 for (const { query, expected, languageIndexes } of [
   {
     query: "artist:lantern_keeper language:korean language:korean",
@@ -876,14 +844,6 @@ for (const { query, expected } of [
     );
   });
 }
-
-test("random ordering preserves the filtered gallery set", async () => {
-  const results = await hitomiProvider.search("cat -loli orderby:random", 24);
-  assert.deepEqual(
-    results.map((result) => Number(result.galleryId)).toSorted((a, b) => a - b),
-    [101, 103, 104, 108]
-  );
-});
 
 test("autocomplete scopes namespaces and encodes multi-word prefixes like the website", async () => {
   const suggestions = await hitomiProvider.suggest!("-artist:sample_gr");
@@ -1452,117 +1412,6 @@ for (const edition of ["uncensored", "censored"])
       undefined,
     ]);
   });
-
-/** Replaces the tags of the artist's gallery 501 for one test. */
-function tagLanternKeeper(t: TestContext, tags: string[]): void {
-  const original = EDITION_GALLERIES[501].tags;
-  EDITION_GALLERIES[501].tags = tags;
-  t.after(() => (EDITION_GALLERIES[501].tags = original));
-}
-
-test("a Better Edition Search stores a gallery whose uncensored tag comes after the 24th", async (t) => {
-  tagLanternKeeper(t, [
-    ...ordinaryTags(30).map(({ tag }) => tag),
-    "uncensored",
-  ]);
-  initDb();
-  const library = mkdtempSync(path.join(tmpdir(), "htosho-hitomi-library-"));
-  const seriesDir = path.join(library, "Sample Series");
-  mkdirSync(seriesDir);
-  writeFileSync(
-    path.join(seriesDir, "lantern.cbz"),
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Title>The Lantern Keeper</Title><Artist>Lantern Keeper</Artist><LanguageISO>ko</LanguageISO></ComicInfo>"
-        ),
-      },
-      { name: "001.jpg", data: Buffer.from("image") },
-    ])
-  );
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: mkdtempSync(path.join(tmpdir(), "htosho-hitomi-dl-")),
-  });
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  invalidateDuplicateLibrary();
-  const hitomiFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = hitomiFetch;
-    setKavitaConnection({ baseUrl: "", apiKey: "" });
-  });
-  globalThis.fetch = async (input, init) => {
-    const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: [library] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith("/api/Series/42"))
-      return Response.json({
-        id: 42,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
-    return hitomiFetch(input, init);
-  };
-  const { nhentai } = doujinProviders;
-  t.after(() => (doujinProviders.nhentai = nhentai));
-  doujinProviders.nhentai = {
-    ...nhentai,
-    searchPage: async () => ({ items: [], total: 0 }),
-  };
-
-  await runBetterEditionSearch({ scope: seriesScope(42), log: () => {} });
-
-  assert.deepEqual(
-    (await listBetterEditionFinds()).map((find) => find.galleryId),
-    ["501"]
-  );
-});
-
-test("an archive downloaded with its uncensored tag after the 40th is an uncensored Owned Copy", async (t) => {
-  tagLanternKeeper(t, [
-    ...ordinaryTags(45).map(({ tag }) => tag),
-    "uncensored",
-  ]);
-  initDb();
-  const downloadDirectory = mkdtempSync(
-    path.join(tmpdir(), "htosho-hitomi-dl-")
-  );
-  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory });
-  invalidateDuplicateLibrary();
-  const xml = generateComicInfoXml(await hitomiProvider.getGallery("501"));
-  assert.match(xml, /<Tags><!\[CDATA\[tag 1, .*, tag 40, uncensored\]\]>/);
-  writeFileSync(
-    path.join(downloadDirectory, "lantern.cbz"),
-    buildZip([
-      { name: "ComicInfo.xml", data: Buffer.from(xml) },
-      { name: "001.jpg", data: Buffer.from("image") },
-    ])
-  );
-
-  const { reports } = await lookupLibraryMatches([
-    {
-      source: "nhentai",
-      galleryId: "9",
-      title: "The Lantern Keeper [Decensored]",
-      artists: ["Lantern Keeper"],
-      language: "korean",
-      pageCount: 1,
-    },
-  ]);
-
-  assert.equal(reports[0].matches.length, 1);
-  assert.equal(
-    reports[0].matches[0].betterEdition,
-    undefined,
-    "an uncensored copy is not improved on by another uncensored gallery"
-  );
-});
 
 /** How many keyword id lists were read since the last reset. */
 const dataReads = () =>

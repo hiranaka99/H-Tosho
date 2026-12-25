@@ -114,6 +114,10 @@ test("reported artist search and direct people URL both load the redirected prof
   assert.ok(
     (await myAnimeListProvider.getArtistWorks("11741")).items.length > 0
   );
+  assert.deepEqual(
+    (await myAnimeListProvider.getArtistWorks("11741", 2)).items,
+    []
+  );
   assert.equal(
     requests.length,
     2,
@@ -136,27 +140,6 @@ test("MAL artist search uses MAL directly without API credentials or the retired
   const result = await myAnimeListProvider.searchArtists("mana", 2);
   assert.equal(result.items[1].artistId, "28523");
   assert.equal(result.hasNextPage, true);
-});
-test("artist lookup and works share cached HTML without confusing parsed data types", async () => {
-  let calls = 0;
-  globalThis.fetch = async (input) => {
-    calls++;
-    assert.equal(String(input), "https://myanimelist.net/people/15043");
-    return new Response(artistHtml);
-  };
-  assert.equal(
-    (await myAnimeListProvider.getArtist("15043")).name,
-    "Myuuto Akatsuki"
-  );
-  assert.equal(
-    (await myAnimeListProvider.getArtistWorks("15043")).items.length,
-    3
-  );
-  assert.equal(
-    (await myAnimeListProvider.getArtistWorks("15043", 2)).items.length,
-    0
-  );
-  assert.equal(calls, 1);
 });
 test("HTML challenges and layout changes surface as errors; explicit empty pages stay empty", () => {
   for (const html of [

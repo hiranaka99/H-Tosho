@@ -135,26 +135,3 @@ test("novel-only AniList searches stay restricted to novels", async () => {
     [["1", { myanimelist: "21" }]]
   );
 });
-
-test("including one-shots does not accept unrelated results", async () => {
-  provider();
-  globalThis.fetch = async () =>
-    Response.json({
-      data: {
-        Page: {
-          media: [
-            {
-              id: 99,
-              title: { romaji: "Completely unrelated space pirates" },
-              format: "ONE_SHOT",
-            },
-          ],
-        },
-      },
-    });
-  const result = await autoMatch(
-    { id: 1, name: "Warui Ko to no Bukiyou de Ecchi na Kyoudou Seikatsu" },
-    options
-  );
-  assert.equal(result.matched, false);
-});

@@ -59,10 +59,11 @@ test("fetchJson and fetchBuffer abort on timeoutMs and caller AbortSignal", asyn
 
   const ac = new AbortController();
   const pending = fetchJson(`${base}/slow`, { signal: ac.signal }, 5_000);
-  ac.abort(new DOMException("caller cancelled", "AbortError"));
+  const reason = new DOMException("caller cancelled", "AbortError");
+  ac.abort(reason);
   await assert.rejects(
     () => pending,
-    (err: unknown) => err instanceof Error && err.name === "AbortError"
+    (err: unknown) => err === reason
   );
 });
 

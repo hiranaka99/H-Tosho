@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import Database from "better-sqlite3";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-duplicates-"));
@@ -46,12 +46,10 @@ const { DownloadQueue, downloadQueue } =
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 const { buildZip } = await import("../src/downloader/zip.js");
-const { createProtectedMerge } = await import("../src/merge/index.js");
 const { recordGalleryTags } =
   await import("../src/services/recommendations.js");
 import type { GalleryIdentity } from "../src/services/galleryDuplicates.js";
 import type { DoujinGallery } from "../src/downloader/types.js";
-import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
 import { kavitaLibrary } from "./helpers/kavita.js";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
@@ -740,6 +738,11 @@ test("preview metadata alone does not make a gallery owned; paused work does, fa
   assert.equal(
     (await findDuplicateReports(incoming)).reports[0].matches[0].taskId,
     id
+  );
+  getDb().update(schema.downloadQueue).set({ status: "downloading" }).run();
+  assert.equal(
+    (await findDuplicateReports(incoming)).reports[0].matches[0].status,
+    "downloading"
   );
   getDb().delete(schema.downloadQueue).run();
   getDb()
@@ -1467,149 +1470,6 @@ test("merge API reviews duplicate downloads before queueing and persists per-gal
     400
   );
 });
-test("merge execution rechecks duplicates discovered after queueing before starting images", async () => {
-  owned("hitomi");
-  const targetDir = path.join(dataDir, "dup-merge-target");
-  fs.mkdirSync(targetDir, { recursive: true });
-  const merge = createProtectedMerge({
-    kavita: {
-      connectionKey: () => "https://dup.test",
-      current: () => ({
-        connectionKey: "https://dup.test",
-        getLibraries: async () => [
-          kavitaLibrary({
-            id: 7,
-            name: "Lib",
-            path: dataDir,
-            paths: [dataDir],
-          }),
-        ],
-        getSeries: async () => [
-          {
-            id: 50,
-            libraryId: 7,
-            name: "Target",
-            folderPath: targetDir,
-          },
-        ],
-        getSeriesById: async () => ({
-          id: 50,
-          libraryId: 7,
-          name: "Target",
-          folderPath: targetDir,
-        }),
-        getChaptersBySeries: async () => [],
-        scanLibrary: async () => {},
-        scanSeries: async () => {},
-        deleteSeries: async () => {},
-        updateSeriesMetadata: async () => {},
-        isTaskRunning: async () => false,
-        getSeriesDto: async () => ({
-          id: 50,
-          libraryId: 7,
-          name: "Target",
-          folderPath: targetDir,
-        }),
-        // The merge reads only the series id from this payload.
-        getSeriesMetadata: async () =>
-          ({ seriesId: 50 }) as KavitaSeriesMetadataDto,
-      }),
-    },
-    covers: {
-      repairMissingCoverWithinLock: async () => {
-        throw new Error("Duplicate merges must not repair covers");
-      },
-    },
-    settings: {
-      getDownloaderPaths: () => ({
-        downloadDirectory: dataDir,
-        libraryPathMappings: [],
-      }),
-    },
-    downloads: {
-      get: (id) => downloadQueue.get(id),
-      findActive: (s, g) => downloadQueue.findActive(s, g),
-      findCompleted: (s, g) => downloadQueue.findCompleted(s, g),
-      hasPendingRetry: (id) => downloadQueue.hasPendingRetry(id),
-      isRunning: (id) => downloadQueue.isRunning(id),
-      enqueueForMerge: (p) =>
-        downloadQueue.enqueue(
-          p.source,
-          p.galleryId,
-          p.title,
-          "cbz",
-          undefined,
-          p.chapter,
-          0,
-          p.mergeJobId,
-          p.url
-        ),
-      retry: (id) => downloadQueue.retry(id),
-      cancel: (id) => downloadQueue.cancel(id),
-      cancelByMergeJob: () => {},
-      attachToMergeJob: () => {},
-      reassignMergeJob: () => {},
-      markOutputPublished: () => {},
-      subscribe: (l) => downloadQueue.subscribe((t) => l(t)),
-      subscribeRemovals: (l) => downloadQueue.subscribeRemovals(l),
-    },
-    jobs: {
-      get: (id) => jobQueue.get(id),
-      enqueueMergeJob: (cmd, state) =>
-        jobQueue.enqueue("merge-series", cmd, state),
-      setProgress: (id, c, t) => jobQueue.setProgress(id, c, t),
-      isCancelRequested: (id) => jobQueue.isCancelRequested(id),
-      updateContext: (id, ctx) => {
-        jobQueue.updateContext(id, ctx);
-      },
-      log: (id, level, message) => jobQueue.log(id, level, message),
-    },
-    libraryIndex: {
-      checkDownloadDuplicates: async (plans, sourceFiles) => {
-        const check = await findDuplicateReports(
-          await prepareDuplicateCheck(plans),
-          sourceFiles
-        );
-        return new Set(
-          check.reports
-            .filter((r) => r.matches.length)
-            .map((r) => `${r.source}:${r.galleryId}`)
-        );
-      },
-    },
-  });
-  await assert.rejects(
-    merge.executeMergeJob(
-      {
-        id: 1,
-        type: "merge-series",
-        payload: {
-          seriesId: 50,
-          downloads: [
-            {
-              source: "nhentai",
-              galleryId: "2",
-              title: "Incoming",
-              chapter: "1",
-            },
-          ],
-        },
-        status: "running",
-        progressCurrent: 0,
-        progressTotal: 0,
-        result: null,
-        errorMessage: null,
-        createdAt: "",
-        startedAt: "",
-        finishedAt: null,
-        dismissedAt: null,
-      },
-      () => {}
-    ),
-    /Possible duplicate/
-  );
-  assert.equal(queued, 0);
-});
 test("duplicate API validates size and providers without fetching galleries", async () => {
   assert.equal(
     (await post("/downloads/duplicates", { items: [] })).status,
@@ -1636,7 +1496,7 @@ test("duplicate API validates size and providers without fetching galleries", as
   );
 });
 
-test("a worker can reuse full preflight resolution after 19 minutes in the queue", async (t) => {
+test("preflight metadata is reused for 20 minutes, then fetched again rather than supplying stale CDN URLs", async (t) => {
   let calls = 0;
   doujinProviders.hitomi = {
     ...originalProviders.hitomi,
@@ -1648,22 +1508,10 @@ test("a worker can reuse full preflight resolution after 19 minutes in the queue
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await prepareDuplicateCheck([{ source: "hitomi", galleryId: "cache" }]);
   t.mock.timers.tick(19 * 60_000);
-  await resolveDuplicateGallery("hitomi", "cache", true);
+  await resolveDuplicateGallery("hitomi", "cache");
   assert.equal(calls, 1);
-});
-test("expired metadata is refreshed rather than supplying stale CDN URLs", async (t) => {
-  let calls = 0;
-  doujinProviders.hitomi = {
-    ...originalProviders.hitomi,
-    getGallery: async (id) => {
-      calls++;
-      return gallery("hitomi", id);
-    },
-  };
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  await resolveDuplicateGallery("hitomi", "expired");
-  t.mock.timers.tick(21 * 60_000);
-  await resolveDuplicateGallery("hitomi", "expired", true);
+  t.mock.timers.tick(2 * 60_000);
+  await resolveDuplicateGallery("hitomi", "cache", true);
   assert.equal(calls, 2);
 });
 
@@ -1858,48 +1706,6 @@ test("checks after the database is reopened match a fresh read", async () => {
   );
   closeDb();
   assert.deepEqual(await findDuplicateReports([incoming]), reopened);
-});
-
-test("active download tasks are reflected in every check", async () => {
-  recordGalleryTags("hitomi", gallery("hitomi", "10", { title: "Older Work" }));
-  recordGalleryIdentity(gallery("hitomi", "1"));
-  const [incoming] = await prepareDuplicateCheck([
-    { source: "nhentai", galleryId: "2" },
-  ]);
-  assert.equal(
-    (await findDuplicateReports([incoming])).reports[0].matches.length,
-    0
-  );
-  const id = Number(
-    getDb()
-      .insert(schema.downloadQueue)
-      .values({ source: "hitomi", galleryId: "1", status: "queued" })
-      .run().lastInsertRowid
-  );
-  const queuedMatch = (await findDuplicateReports([incoming])).reports[0]
-    .matches;
-  assert.deepEqual(
-    queuedMatch.map((match) => [match.galleryId, match.status, match.taskId]),
-    [["1", "queued", id]]
-  );
-  getDb()
-    .update(schema.downloadQueue)
-    .set({ status: "downloading" })
-    .where(eq(schema.downloadQueue.id, id))
-    .run();
-  assert.equal(
-    (await findDuplicateReports([incoming])).reports[0].matches[0].status,
-    "downloading"
-  );
-  getDb()
-    .update(schema.downloadQueue)
-    .set({ status: "failed" })
-    .where(eq(schema.downloadQueue.id, id))
-    .run();
-  assert.equal(
-    (await findDuplicateReports([incoming])).reports[0].matches.length,
-    0
-  );
 });
 
 test("queue phase changes, removal, and completed history clearing match a fresh database read", async () => {

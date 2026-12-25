@@ -282,26 +282,7 @@ test("tag precision favors focused matches over bloated kitchen-sink anthologies
   const anthology = candidate(
     "anthology",
     {
-      tags: [
-        "elf",
-        "stockings",
-        "a",
-        "b",
-        "c",
-        "d",
-        "e",
-        "f",
-        "g",
-        "h",
-        "i",
-        "j",
-        "k",
-        "l",
-        "m",
-        "n",
-        "o",
-        "p",
-      ],
+      tags: ["elf", "stockings", ..."abcdefghijklmnop".split("")],
     },
     ["tag:elf", "tag:stockings"]
   );

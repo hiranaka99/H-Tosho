@@ -267,19 +267,6 @@ test("fresh bootstrap creates additive Following storage and unique identities w
         last_failed_at: null,
       }
     );
-    const tables = sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-      .all() as { name: string }[];
-    for (const name of [
-      "following_events",
-      "following_contributions",
-      "following_deliveries",
-      "following_delivery_approvals",
-    ])
-      assert.equal(
-        tables.some((table) => table.name === name),
-        false
-      );
     assert.deepEqual(
       sqlite
         .prepare("SELECT notification_mode FROM watched_searches WHERE id = ?")

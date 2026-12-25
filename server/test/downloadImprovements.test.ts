@@ -218,184 +218,87 @@ test("fetchToFileStreaming rejects empty, truncated, and HTML responses and carr
 
 // ---------------- Error classification & transience ----------------
 
-test("error classification and transience separate quota, disk-full, pause, shutdown, and transient blips", () => {
-  assert.equal(isTransientError(new DownloadPausedError()), false);
-  assert.equal(isTransientError(new DownloadShutdownError()), false);
-  assert.equal(isTransientError(new RequestAbortedError()), false);
-  assert.equal(isTransientError(new Error("Cancelled by user")), false);
-  assert.equal(
-    isTransientError(new EhentaiUpstreamError("quota", "quota", 509)),
-    false
-  );
-  assert.equal(
-    isTransientError(new EhentaiUpstreamError("denied", "denied", 403)),
-    false
-  );
-  assert.equal(
-    isTransientError(new EhentaiUpstreamError("blocked", "blocked")),
-    false
-  );
-  // A ban lasts longer than any retry waits.
-  assert.equal(
-    isTransientError(new EhentaiUpstreamError("banned", "banned")),
-    false
-  );
-  assert.equal(
-    isRouteRefreshableError(new EhentaiUpstreamError("banned", "banned")),
-    false
-  );
+const http = (status: number) =>
+  new HttpStatusError(`Download failed: HTTP ${status}`, status);
+const eh = (
+  code: ConstructorParameters<typeof EhentaiUpstreamError>[1],
+  status?: number
+) => new EhentaiUpstreamError(code, code, status);
 
-  assert.equal(
-    isTransientError(
-      new EhentaiUpstreamError("rate", "rate-limited", 429, 3000)
-    ),
-    true
-  );
-  assert.equal(
-    isTransientError(new HttpStatusError("Download failed: HTTP 503", 503)),
-    true
-  );
-  assert.equal(
-    isTransientError(new Error("Incomplete download: received 10 of 20 bytes")),
-    true
-  );
-  assert.equal(
-    isTransientError(new Error("Empty response body (0 bytes)")),
-    true
-  );
-  assert.equal(isTransientError(new Error("Request timed out")), true);
-  assert.equal(
-    isTransientError(new Error("connect ECONNREFUSED 1.2.3.4")),
-    true
-  );
-
-  assert.equal(
-    isRouteRefreshableError(
-      new HttpStatusError("Download failed: HTTP 404", 404)
-    ),
-    true
-  );
-  assert.equal(
-    isRouteRefreshableError(
-      new HttpStatusError("Download failed: HTTP 410", 410)
-    ),
-    true
-  );
-  assert.equal(
-    isRouteRefreshableError(
-      new Error("Download failed: unexpected HTML response (text/html)")
-    ),
-    true
-  );
-  assert.equal(
-    isRouteRefreshableError(
-      new HttpStatusError("Download failed: HTTP 403", 403)
-    ),
-    false
-  );
-  assert.equal(
-    isRouteRefreshableError(new EhentaiUpstreamError("quota", "quota", 509)),
-    false
-  );
-
-  assert.equal(
-    classifyDownloadError(new EhentaiUpstreamError("quota", "quota", 509)),
-    "quota"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("HTTP 509 quota exhausted")),
-    "quota"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("ENOSPC: no space left on device")),
-    "disk-full"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("EDQUOT: disk quota exceeded")),
-    "disk-full"
-  );
-  assert.equal(
-    classifyDownloadError(new EhentaiUpstreamError("denied", "denied", 403)),
-    "access-denied"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new EhentaiUpstreamError("rate", "rate-limited", 429)
-    ),
-    "rate-limit"
-  );
-  assert.equal(
-    classifyDownloadError(new EhentaiUpstreamError("banned", "banned")),
-    "rate-limit"
-  );
+test("only failures that can pass on their own are retried", () => {
+  for (const [error, transient] of [
+    [new DownloadPausedError(), false],
+    [new DownloadShutdownError(), false],
+    [new RequestAbortedError(), false],
+    [new Error("Cancelled by user"), false],
+    [eh("quota", 509), false],
+    [eh("denied", 403), false],
+    [eh("blocked"), false],
+    // A ban lasts longer than any retry waits.
+    [eh("banned"), false],
+    [new Error("Download failed: HTTP 404"), false],
+    [new Error("No download directory configured."), false],
+    ["not an error object", false],
+    [eh("rate-limited", 429), true],
+    [http(503), true],
+    // Without a status property, the message decides.
+    [new Error("Download failed: HTTP 503"), true],
+    [new Error("Download failed: HTTP 502"), true],
+    [new Error("Download failed: HTTP 429"), true],
+    [new Error("Incomplete download: received 10 of 20 bytes"), true],
+    [new Error("Empty response body (0 bytes)"), true],
+    [new Error("Request timed out"), true],
+    [new Error("Request timeout after 30s"), true],
+    [new Error("connect ECONNREFUSED 1.2.3.4"), true],
+    [new Error("fetch failed"), true],
+    [new Error("socket hang up"), true],
+  ] as const)
+    assert.equal(isTransientError(error), transient, String(error));
 });
 
-test("a failure is classified by the status it states, not by digits in an id or address", () => {
-  // The gallery was removed: its id holds the digits of a refusal.
-  assert.equal(
-    classifyDownloadError(
-      new Error("HTTP 404 from https://ltn.example.test/galleries/3403129.js")
-    ),
-    "download-failed"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new Error("Could not find any images for Hitomi gallery 3429017.")
-    ),
-    "download-failed"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new Error("HTTP 503 from https://ltn.example.test/galleries/1509222.js")
-    ),
-    "upstream"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new Error("HTTP 500 from https://ltn.example.test/galleries/2401766.js")
-    ),
-    "upstream"
-  );
+test("only a page address that went stale is worth resolving again", () => {
+  for (const [error, refreshable] of [
+    [http(404), true],
+    [http(410), true],
+    [new Error("unexpected HTML response (text/html)"), true],
+    [http(403), false],
+    [eh("quota", 509), false],
+    [eh("banned"), false],
+  ] as const)
+    assert.equal(isRouteRefreshableError(error), refreshable, String(error));
+});
 
-  // A stated status still decides.
-  assert.equal(
-    classifyDownloadError(new HttpStatusError("Gallery 403", 429)),
-    "rate-limit"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new Error("HTTP 404 from https://example.test/403.js")
-    ),
-    "download-failed"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("nHentai gallery fetch failed (HTTP 403)")),
-    "access-denied"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new Error("HTTP 401 from https://ltn.example.test/galleries/12.js")
-    ),
-    "access-denied"
-  );
-  assert.equal(
-    classifyDownloadError(
-      new HttpStatusError("Download failed: HTTP 429", 429)
-    ),
-    "rate-limit"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("Hitomi range request failed (HTTP 509)")),
-    "quota"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("Too many requests, slow down")),
-    "rate-limit"
-  );
-  assert.equal(
-    classifyDownloadError(new Error("The API key was rejected")),
-    "access-denied"
-  );
+const page = (status: number, file: string) =>
+  new Error(`HTTP ${status} from https://ltn.example.test/${file}.js`);
+
+test("a failure is classified by the status it states, not by digits in an id or address", () => {
+  for (const [error, code] of [
+    [eh("quota", 509), "quota"],
+    [eh("denied", 403), "access-denied"],
+    [eh("rate-limited", 429), "rate-limit"],
+    [eh("banned"), "rate-limit"],
+    [new Error("HTTP 509 quota exhausted"), "quota"],
+    [new Error("ENOSPC: no space left on device"), "disk-full"],
+    [new Error("EDQUOT: disk quota exceeded"), "disk-full"],
+    // The gallery was removed: its id holds the digits of a refusal.
+    [page(404, "galleries/3403129"), "download-failed"],
+    [
+      new Error("Could not find any images for Hitomi gallery 3429017."),
+      "download-failed",
+    ],
+    [page(503, "galleries/1509222"), "upstream"],
+    [page(500, "galleries/2401766"), "upstream"],
+    // A stated status still decides.
+    [new HttpStatusError("Gallery 403", 429), "rate-limit"],
+    [page(404, "403"), "download-failed"],
+    [page(401, "galleries/12"), "access-denied"],
+    [new Error("nHentai gallery fetch failed (HTTP 403)"), "access-denied"],
+    [http(429), "rate-limit"],
+    [new Error("Hitomi range request failed (HTTP 509)"), "quota"],
+    [new Error("Too many requests, slow down"), "rate-limit"],
+    [new Error("The API key was rejected"), "access-denied"],
+  ] as const)
+    assert.equal(classifyDownloadError(error), code, error.message);
 });
 
 // ---------------- Transfer smart refresh, multi-server failover, immediate resume progress ----------------
@@ -453,6 +356,7 @@ test("the last failed mirror decides whether a page gets a route refresh", async
     [403, 404],
   ]) {
     const calls: string[] = [];
+    const startedAt = Date.now();
     globalThis.fetch = async (input) => {
       const { pathname } = new URL(String(input));
       calls.push(pathname);
@@ -469,7 +373,10 @@ test("the last failed mirror decides whether a page gets a route refresh", async
       async resolvePageUrl(_index, opts) {
         return opts?.forceRefresh
           ? { url: "https://cdn.test/fresh.webp", fallbacks: [] }
-          : { url: "https://cdn.test/a", fallbacks: ["https://cdn.test/b"] };
+          : {
+              url: "https://cdn.test/a",
+              fallbacks: ["https://cdn.test/b", "https://cdn.test/c"],
+            };
       },
     };
     const result = downloadPages(
@@ -482,131 +389,16 @@ test("the last failed mirror decides whether a page gets a route refresh", async
     );
     if (last === 403) {
       await assert.rejects(result, /HTTP 403/);
-      assert.deepEqual(calls, ["/a", "/b"]);
+      assert.deepEqual(calls, ["/a", "/b", "/c"]);
     } else {
       assert.equal((await result)[0].name, "01.webp");
-      assert.deepEqual(calls, ["/a", "/b", "/fresh.webp"]);
+      assert.deepEqual(calls, ["/a", "/b", "/c", "/fresh.webp"]);
+      assert.ok(Date.now() - startedAt < 2000, "a 404 waits for no retry");
     }
   }
 });
 
-test("transfer refreshes immediately on HTTP 404, skips refresh on 403, fails over across 3+ servers, and emits resumed progress immediately", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(dataDir, "transfer-smart-"));
-  let forceCalls = 0;
-  const gallery404: DoujinGallery = {
-    source: "hitomi",
-    galleryId: "rot",
-    title: "Rotated CDN",
-    tags: [],
-    artists: [],
-    pages: ["https://old.cdn.test/0.jpg"],
-    async resolvePageUrl(_index, opts) {
-      if (opts?.forceRefresh) {
-        forceCalls++;
-        return { url: "https://fresh.cdn.test/0.jpg", fallbacks: [] };
-      }
-      return { url: "https://old.cdn.test/0.jpg", fallbacks: [] };
-    },
-  };
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url.includes("old.cdn.test"))
-      return new Response("gone", { status: 404 });
-    return new Response(Buffer.from("fresh-image"), {
-      status: 200,
-      headers: { "content-type": "image/jpeg" },
-    });
-  }) as typeof fetch;
-
-  const t0 = Date.now();
-  const out = await downloadPages(
-    gallery404,
-    1,
-    makeSettings(),
-    makeCtx(),
-    tmpDir,
-    () => {}
-  );
-  assert.equal(forceCalls, 1);
-  assert.equal(out.length, 1);
-  assert.ok(
-    Date.now() - t0 < 2000,
-    "HTTP 404 route refresh must not sleep 30 seconds"
-  );
-
-  // HTTP 403 should fail immediately without calling forceRefresh: true.
-  let forbiddenRefreshCalls = 0;
-  const gallery403: DoujinGallery = {
-    source: "hitomi",
-    galleryId: "denied",
-    title: "Denied",
-    tags: [],
-    artists: [],
-    pages: ["https://cdn.test/403.jpg"],
-    async resolvePageUrl(_index, opts) {
-      if (opts?.forceRefresh) forbiddenRefreshCalls++;
-      return { url: "https://cdn.test/403.jpg", fallbacks: [] };
-    },
-  };
-  globalThis.fetch = (async () =>
-    new Response("forbidden", { status: 403 })) as typeof fetch;
-  await assert.rejects(
-    downloadPages(
-      gallery403,
-      2,
-      makeSettings(),
-      makeCtx(),
-      fs.mkdtempSync(path.join(dataDir, "transfer-403-")),
-      () => {}
-    ),
-    /403/
-  );
-  assert.equal(forbiddenRefreshCalls, 0);
-
-  // Multi-server fallbacks (i1 -> i2 -> i3): succeeds on the 3rd mirror.
-  const tried: string[] = [];
-  const galleryMirrors: DoujinGallery = {
-    source: "nhentai",
-    galleryId: "mirrors",
-    title: "Mirrors",
-    tags: [],
-    artists: [],
-    pages: ["https://i1.nhentai.net/galleries/1/1.jpg"],
-    async resolvePageUrl() {
-      return {
-        url: "https://i1.nhentai.net/galleries/1/1.jpg",
-        fallbacks: [
-          "https://i2.nhentai.net/galleries/1/1.jpg",
-          "https://i3.nhentai.net/galleries/1/1.jpg",
-        ],
-      };
-    },
-  };
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = String(input);
-    tried.push(url);
-    if (url.includes("i3.nhentai.net"))
-      return new Response(Buffer.from("mirror-3-ok"), {
-        status: 200,
-        headers: { "content-type": "image/jpeg" },
-      });
-    return new Response("missing", { status: 404 });
-  }) as typeof fetch;
-  const mirrorOut = await downloadPages(
-    galleryMirrors,
-    3,
-    makeSettings(),
-    makeCtx(),
-    fs.mkdtempSync(path.join(dataDir, "transfer-mirrors-")),
-    () => {}
-  );
-  assert.equal(mirrorOut.length, 1);
-  assert.deepEqual(tried, [
-    "https://i1.nhentai.net/galleries/1/1.jpg",
-    "https://i2.nhentai.net/galleries/1/1.jpg",
-    "https://i3.nhentai.net/galleries/1/1.jpg",
-  ]);
-
+test("resumed progress is reported before the next page finishes", async () => {
   // Immediate resume progress emission before the next page finishes fetching.
   const resumeDir = fs.mkdtempSync(path.join(dataDir, "transfer-resume-"));
   fs.writeFileSync(path.join(resumeDir, "0"), Buffer.alloc(120, 1));

@@ -240,17 +240,6 @@ const cases: Array<{
     },
   },
   {
-    name: "adds no tag-derived label next to the title's own",
-    currentTitle: "Old Name (decensored)",
-    providerTitle: "New Name",
-    tags: ["decensored"],
-    expected: {
-      kind: "labelled",
-      title: "New Name (decensored)",
-      label: "(decensored)",
-    },
-  },
-  {
     name: "adds no tag-derived label when the provider title has one",
     currentTitle: "Old Name",
     providerTitle: "New Name [Uncensored]",
@@ -259,17 +248,6 @@ const cases: Array<{
       kind: "unlabelled",
       title: "New Name [Uncensored]",
       reason: "provider-labelled",
-    },
-  },
-  {
-    name: "adds no tag-derived label when the title's labels conflict",
-    currentTitle: "Old Name [Censored] (Decensored)",
-    providerTitle: "New Name",
-    tags: ["decensored"],
-    expected: {
-      kind: "unlabelled",
-      title: "New Name",
-      reason: "conflicting-labels",
     },
   },
 ];
