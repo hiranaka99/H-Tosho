@@ -31,52 +31,29 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - name: Check for changes beyond the docs
-        id: diff
-        run: |
-          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
-          echo "$changed"
-          if grep -qvE '(\.md$|^docs/|^LICENSE$|^$)' <<< "$changed"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only docs changed, so only the format check runs."
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Set up Node
+        id: setup
+        uses: ./.github/actions/setup
         with:
-          node-version: "26"
-
-      - name: Cache node_modules
-        id: node-modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            node_modules
-            server/node_modules
-            web/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
-
-      - name: Install dependencies
-        if: steps.node-modules.outputs.cache-hit != 'true'
-        run: npm install -g npm@12 && npm ci
-
-      - name: Format check (docs-only)
-        if: steps.diff.outputs.code != 'true'
-        run: |
-          mapfile -t files < <(git diff --name-only --diff-filter=ACMR HEAD^1 HEAD)
-          if [ "${#files[@]}" -gt 0 ]; then
-            npx prettier --experimental-cli --ignore-unknown --check "${files[@]}"
-          fi
+          always: "true"
 
       - name: Format, lint, typecheck, and build in parallel
-        if: steps.diff.outputs.code == 'true'
+        env:
+          CODE: ${{ steps.setup.outputs.code }}
         run: |
           set +e
           log_dir=$(mktemp -d)
+          labels=()
+          pids=()
+          # start <label> <command...>: run it in the background, logging to its own file.
+          start() {
+            "${@:2}" >"$log_dir/$1" 2>&1 &
+            labels+=("$1")
+            pids+=("$!")
+          }
 
           # Check only changed files with Prettier unless formatting config itself changed.
-          (
+          format() {
             changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
             if grep -qE '(^\.prettierrc|^\.prettierignore|^package\.json$)' <<< "$changed"; then
               npm run format:check
@@ -86,31 +63,30 @@ jobs:
                 npx prettier --experimental-cli --ignore-unknown --check "${files[@]}"
               fi
             fi
-          ) >"$log_dir/format.log" 2>&1 &
-          pid_format=$!
+          }
 
-          # GitHub format turns findings into inline annotations on the PR diff.
-          npm run lint -- --format github >"$log_dir/lint.log" 2>&1 &
-          pid_lint=$!
-
-          npm run typecheck >"$log_dir/typecheck.log" 2>&1 &
-          pid_typecheck=$!
-
-          # Typecheck runs alongside above, so skip web's duplicate tsc --noEmit here.
-          (
+          # Typecheck runs alongside, so skip web's duplicate tsc --noEmit here.
+          build() {
             npm run build:vite --workspace @h-tosho/web &&
               node web/scripts/precompress.mjs &&
               npm run build --workspace @h-tosho/server
-          ) >"$log_dir/build.log" 2>&1 &
-          pid_build=$!
+          }
+
+          start Format format
+          if [ "$CODE" = "true" ]; then
+            # GitHub format turns findings into inline annotations on the PR diff.
+            start Lint npm run lint -- --format github
+            start Typecheck npm run typecheck
+            start Build build
+          fi
 
           status=0
-          for pair in "Format:$pid_format:$log_dir/format.log" "Lint:$pid_lint:$log_dir/lint.log" "Typecheck:$pid_typecheck:$log_dir/typecheck.log" "Build:$pid_build:$log_dir/build.log"; do
-            IFS=":" read -r label pid logfile <<< "$pair"
-            wait "$pid"
+          for i in "${!pids[@]}"; do
+            wait "${pids[$i]}"
             rc=$?
+            label=${labels[$i]}
             echo "::group::$label (exit $rc)"
-            cat "$logfile"
+            cat "$log_dir/$label"
             echo "::endgroup::"
             if [ "$rc" -ne 0 ]; then
               echo "::error::$label failed (exit $rc)"
@@ -145,37 +121,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - name: Check for changes beyond the docs
-        id: diff
-        run: |
-          if git diff --name-only --no-renames HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.diff.outputs.code == 'true'
-        with:
-          node-version: "26"
-
-      - name: Cache node_modules
-        id: node-modules
-        if: steps.diff.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            node_modules
-            server/node_modules
-            web/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
-
-      - name: Install dependencies
-        if: steps.diff.outputs.code == 'true' && steps.node-modules.outputs.cache-hit != 'true'
-        run: npm install -g npm@12 && npm ci
+      - name: Set up Node
+        id: setup
+        uses: ./.github/actions/setup
 
       - name: Test
-        if: steps.diff.outputs.code == 'true'
+        if: steps.setup.outputs.code == 'true'
         working-directory: ${{ matrix.workdir }}
         run: ${{ matrix.command }}
 
@@ -195,43 +146,18 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - name: Check for changes beyond the docs
-        id: diff
-        run: |
-          if git diff --name-only --no-renames HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.diff.outputs.code == 'true'
-        with:
-          node-version: "26"
-
-      - name: Cache node_modules
-        id: node-modules
-        if: steps.diff.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            node_modules
-            server/node_modules
-            web/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
-
-      - name: Install dependencies
-        if: steps.diff.outputs.code == 'true' && steps.node-modules.outputs.cache-hit != 'true'
-        run: npm install -g npm@12 && npm ci
+      - name: Set up Node
+        id: setup
+        uses: ./.github/actions/setup
 
       - name: Find the Playwright version
         id: playwright
-        if: steps.diff.outputs.code == 'true'
+        if: steps.setup.outputs.code == 'true'
         run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium for Playwright
         id: playwright-cache
-        if: steps.diff.outputs.code == 'true'
+        if: steps.setup.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
@@ -241,13 +167,13 @@ jobs:
         # Headless runs only need the headless shell, not the full browser. No
         # --with-deps: it runs apt, which now and then took over ten minutes and
         # timed the job out, and the runner image already has Chrome's libraries.
-        if: steps.diff.outputs.code == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.setup.outputs.code == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 3
         run: npx playwright install --only-shell chromium
 
       - name: Install missing system libraries
         # Only if a runner image update drops a library the browser needs.
-        if: steps.diff.outputs.code == 'true'
+        if: steps.setup.outputs.code == 'true'
         timeout-minutes: 5
         run: |
           shell=$(find ~/.cache/ms-playwright -type f -name chrome-headless-shell | head -n 1)
@@ -259,11 +185,11 @@ jobs:
 
       - name: Build frontend for E2E
         # Static job already checks TypeScript and server build; E2E server runs TS natively.
-        if: steps.diff.outputs.code == 'true'
+        if: steps.setup.outputs.code == 'true'
         run: npm run build:vite --workspace @h-tosho/web
 
       - name: Browser tests
-        if: steps.diff.outputs.code == 'true'
+        if: steps.setup.outputs.code == 'true'
         run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/10
 
       - name: Upload Playwright report

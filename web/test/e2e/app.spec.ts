@@ -1907,7 +1907,7 @@ test("daily recommendations stay fixed and returning from Libraries restores For
     titles.set(day, "Manually refreshed pick");
     await route.fulfill({ json: picks() });
   });
-  await page.route("**/api/recommendations/libraries", (route) =>
+  await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({ json: [{ id: 7, name: "Manga" }] })
   );
   await page.route("**/api/recommendations/settings", async (route) => {
@@ -2053,7 +2053,7 @@ test("dismissing a recommendation hides it at once and shows its replacement whe
   await page.route("**/api/recommendations/feedback", (route) =>
     route.fulfill({ json: { liked: [], mutedArtists: [], mutedTags: [] } })
   );
-  await page.route("**/api/recommendations/libraries", (route) =>
+  await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({ json: [] })
   );
   await page.route("**/api/recommendations/settings", (route) =>

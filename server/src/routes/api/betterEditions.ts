@@ -16,7 +16,7 @@ import {
 } from "../../contracts/betterEditionSearch.js";
 import { isDoujinSource } from "../../contracts/doujin.js";
 import { hasFields, isOneOf } from "../../contracts/guards.js";
-import { parseJobCommand, type JobPayload } from "../../contracts/jobs.js";
+import { parseJobCommand } from "../../contracts/jobs.js";
 import { publicCover } from "../../downloader/publicCovers.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { errMsg } from "../../lib/errors.js";
@@ -31,7 +31,7 @@ import {
   listBetterEditionFindsPage,
   restoreBetterEditionFinds,
 } from "../../services/betterEditionSearch.js";
-import { connectedClient, resolveJobContext } from "./helpers.js";
+import { connectedClient, enqueueWithContext } from "./helpers.js";
 import { revalidated, revisionTag } from "./revalidation.js";
 
 export const api = new Hono();
@@ -144,13 +144,7 @@ api.post("/doujin/better-editions/search", async (c) => {
       { error: "Connect Kavita before searching for better editions." },
       503
     );
-  const payload: JobPayload = command.payload;
-  payload.context = await resolveJobContext(payload);
-  const id = jobQueue.enqueueCommand(command, {
-    context: payload.context,
-    contextPendingSeriesIds: payload.contextPendingSeriesIds,
-  });
-  return c.json({ id }, 202);
+  return c.json({ id: await enqueueWithContext(command) }, 202);
 });
 
 /** The Kavita libraries ticked for a search, on the current Kavita server. */

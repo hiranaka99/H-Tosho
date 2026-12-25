@@ -15,13 +15,7 @@ import { fetchCover, isDoujinMedia } from "../downloader/coverFetch.js";
 
 /** Decode a base64url query value back to a string. */
 function decodeUrlParam(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const b64 = value.replace(/-/g, "+").replace(/_/g, "/");
-    return Buffer.from(b64, "base64").toString("utf8") || null;
-  } catch {
-    return null;
-  }
+  return Buffer.from(value ?? "", "base64url").toString("utf8") || null;
 }
 
 export function mediaRouter(): Hono {
@@ -70,29 +64,21 @@ export function rewriteDoujinPages(
   };
 }
 
-export type MangaDexCoverSize = "256" | "512";
-
 const MANGADEX_COVER_PREFIX = "https://uploads.mangadex.org/covers/";
 const MANGADEX_THUMB_SUFFIX = /\.(?:256|512)\.jpg$/i;
 
-/** Rewrite a MangaDex CDN cover URL to a lightweight CDN thumbnail variant (`.256.jpg` or `.512.jpg`). */
-export function mangaDexThumbnailUrl(
-  url: string,
-  size: MangaDexCoverSize
-): string {
-  if (!url.startsWith(MANGADEX_COVER_PREFIX)) return url;
-  if (MANGADEX_THUMB_SUFFIX.test(url)) return url;
-  return `${url}.${size}.jpg`;
-}
-
-/** Rewrite MangaDex CDN cover URLs to route through the proxy (other URLs are untouched). */
+/**
+ * Rewrite MangaDex CDN cover URLs to route through the proxy, as the CDN's
+ * lightweight thumbnail when a `size` is given (other URLs are untouched).
+ */
 export function rewriteMangaDexCoverUrl(
   url?: string | null,
-  size?: MangaDexCoverSize
+  size?: "256" | "512"
 ): string | undefined {
   if (typeof url === "string" && url.startsWith(MANGADEX_COVER_PREFIX)) {
-    const target = size ? mangaDexThumbnailUrl(url, size) : url;
-    return mediaProxyUrl(target);
+    return mediaProxyUrl(
+      size && !MANGADEX_THUMB_SUFFIX.test(url) ? `${url}.${size}.jpg` : url
+    );
   }
   return url ?? undefined;
 }

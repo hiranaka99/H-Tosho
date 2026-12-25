@@ -19,16 +19,6 @@ const MAX_RELEASE_NOTES_CHARS = 16_000;
 const DEFAULT_APP_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const RUNNING_TS_SOURCE = import.meta.filename.endsWith(".ts");
 
-interface GitHubReleaseResponse {
-  tag_name?: unknown;
-  name?: unknown;
-  body?: unknown;
-  html_url?: unknown;
-  published_at?: unknown;
-  draft?: unknown;
-  prerelease?: unknown;
-}
-
 interface CachedReleaseCheck {
   checkedAt: string;
   checkedAtMs: number;
@@ -170,7 +160,7 @@ export class AppUpdateManager {
         );
       }
       const body: unknown = await res.json();
-      const data: GitHubReleaseResponse = isRecord(body) ? body : {};
+      const data = isRecord(body) ? body : {};
       if (data.draft === true || data.prerelease === true) return result(null);
       const tagName =
         typeof data.tag_name === "string" ? data.tag_name.trim() : "";

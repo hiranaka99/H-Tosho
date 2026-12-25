@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Context } from "hono";
 import { PROCESS_REVISION_ID } from "../../db/revisions.js";
+import { etagMatches } from "../../lib/httpCompress.js";
 
 /**
  * Conditional GETs for replies built from tracked revisions: the client keeps
@@ -17,20 +18,6 @@ export function revisionTag(...parts: unknown[]): string {
   return `W/"${digest}"`;
 }
 
-const opaque = (tag: string) => tag.trim().replace(/^W\//, "");
-
-/** Whether the request already holds the reply tagged `tag` (weak comparison). */
-function isNotModified(c: Context, tag: string): boolean {
-  const header = c.req.header("If-None-Match");
-  if (!header) return false;
-  const wanted = opaque(tag);
-  return header
-    .split(",")
-    .some(
-      (candidate) => candidate.trim() === "*" || opaque(candidate) === wanted
-    );
-}
-
 /**
  * Answer `304` when the client's copy is current; otherwise build the reply.
  * `tag` is read again after building, because building can itself tidy rows
@@ -43,7 +30,7 @@ export function revalidated(
 ): Response {
   const before = tag();
   c.header("Cache-Control", "no-cache");
-  if (isNotModified(c, before)) {
+  if (etagMatches(c.req.header("If-None-Match"), before)) {
     c.header("ETag", before);
     return c.body(null, 304);
   }

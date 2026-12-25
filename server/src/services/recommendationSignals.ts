@@ -1,12 +1,10 @@
 import { KavitaClient } from "../kavita/client.js";
 import type { KavitaSeries } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
-import { getCachedSeriesMetadataForSignals } from "./seriesMetadataCache.js";
 import {
   beginSignalMetadataBatch,
   loadSavedSignalMetadata,
   onSeriesArtistsInvalidated,
-  type SavedSignalMetadata,
 } from "./seriesArtists.js";
 import {
   getKavitaConnection,
@@ -15,22 +13,17 @@ import {
 } from "./settings.js";
 
 export interface KavitaSeriesSignal {
-  id?: number;
-  libraryId?: number;
   name: string;
   tags: string[];
   /** Genres reported separately by Kavita (kept distinct from ComicInfo/custom tags). */
   genres?: string[];
   artists: string[];
-  language?: string | null;
   webLinks?: string | null;
   pages?: number;
   pagesRead?: number;
   totalReads?: number;
   userRating?: number;
   hasUserRated?: boolean;
-  created?: string;
-  lastAdded?: string;
 }
 
 const SERIES_LIMIT = 600;
@@ -197,68 +190,43 @@ async function readSignals(
   // Start from the series search metadata saved by library browsing, so a
   // restart or an expired signal does not read every series from Kavita again.
   const saved = loadSavedSignalMetadata(
-    sample
-      .filter(
-        (series) =>
-          !remembered(series) &&
-          !getCachedSeriesMetadataForSignals(series.id, TTL_MS)
-      )
-      .map((series) => series.id)
+    sample.filter((series) => !remembered(series)).map((series) => series.id)
   );
   const batch = beginSignalMetadataBatch(client);
   const signals = await mapLimit(sample, 8, async (series) => {
     const engagement = {
-      id: series.id,
-      libraryId: series.libraryId,
       pages: series.pages,
       pagesRead: series.pagesRead,
       totalReads: series.totalReads,
       userRating: series.userRating,
       hasUserRated: series.hasUserRated,
-      created: series.created,
-      lastAdded: series.lastAdded,
     };
     const fresh = remembered(series);
     if (fresh) return { ...fresh.signal, ...engagement };
     const cached = metadata.get(series.id);
+    const blank = {
+      ...engagement,
+      name: series.name,
+      tags: [],
+      genres: [],
+      artists: [],
+    };
     try {
-      const loaded:
-        (SavedSignalMetadata & { language?: string | null }) | null =
-        saved.get(series.id) ??
-        (await batch.read(
-          series.id,
-          getCachedSeriesMetadataForSignals(series.id, TTL_MS)
-        ));
-      if (!loaded)
-        return {
-          ...engagement,
-          name: series.name,
-          tags: [],
-          genres: [],
-          artists: [],
-        };
+      const loaded = saved.get(series.id) ?? (await batch.read(series.id));
+      if (!loaded) return blank;
       const signal: KavitaSeriesSignal = {
         ...engagement,
         name: series.name,
         tags: [...loaded.genres, ...loaded.tags],
         genres: loaded.genres,
         artists: loaded.artists,
-        language: loaded.language ?? null,
         webLinks: loaded.webLinks,
       };
       // As fresh as the Kavita read behind the row, not the seeding.
       metadata.set(series.id, { at: loaded.readAt, signal });
       return signal;
     } catch {
-      return cached?.signal
-        ? { ...cached.signal, ...engagement }
-        : {
-            ...engagement,
-            name: series.name,
-            tags: [],
-            genres: [],
-            artists: [],
-          };
+      return cached ? { ...cached.signal, ...engagement } : blank;
     }
   });
   batch.persist();

@@ -228,96 +228,79 @@ export async function buildZipFromFiles(
     path.join(path.dirname(destPath), ".htosho-zip-")
   );
   const stagingPath = path.join(stagingDir, "archive.cbz");
-  let out: fs.promises.FileHandle;
   try {
-    out = await fs.promises.open(stagingPath, "wx");
-  } catch (error) {
-    await fs.promises.rm(stagingDir, { recursive: true, force: true });
-    throw error;
-  }
-  let failure: unknown;
-  const READ_AHEAD = 4;
-  const pendingReads = new Map<number, Promise<Buffer>>();
-  try {
-    const writer = new BufferedWriter(out, destPath, ZIP_WRITE_BUFFER_SIZE);
-    const central: Buffer[] = [];
-    const now = dosDateTime(new Date());
-    const append = async (
-      name: string,
-      data: Buffer,
-      tryDeflate: boolean
-    ): Promise<void> => {
-      signal?.throwIfAborted();
-      const spec = await encodeEntryAsync(
-        name,
-        data,
-        writer.offset,
-        now,
-        tryDeflate
-      );
-      await writer.write(spec.local);
-      await writer.write(spec.payload);
-      central.push(spec.central);
-    };
-    const enqueueRead = (index: number): void => {
-      if (index >= files.length || pendingReads.has(index) || signal?.aborted)
-        return;
-      const read = fs.promises.readFile(files[index].path);
-      read.catch(() => {}); // observed when awaited or settled below; never an unhandled rejection after an abort
-      pendingReads.set(index, read);
-    };
+    const out = await fs.promises.open(stagingPath, "wx");
+    const READ_AHEAD = 4;
+    const pendingReads = new Map<number, Promise<Buffer>>();
+    try {
+      const writer = new BufferedWriter(out, destPath, ZIP_WRITE_BUFFER_SIZE);
+      const central: Buffer[] = [];
+      const now = dosDateTime(new Date());
+      const append = async (
+        name: string,
+        data: Buffer,
+        tryDeflate: boolean
+      ): Promise<void> => {
+        signal?.throwIfAborted();
+        const spec = await encodeEntryAsync(
+          name,
+          data,
+          writer.offset,
+          now,
+          tryDeflate
+        );
+        await writer.write(spec.local);
+        await writer.write(spec.payload);
+        central.push(spec.central);
+      };
+      /** Start reading one page, or join the read already under way. */
+      const readPage = (index: number): Promise<Buffer> => {
+        let read = pendingReads.get(index);
+        if (!read) {
+          read = fs.promises.readFile(files[index].path);
+          read.catch(() => {}); // observed when awaited or settled below; never an unhandled rejection after an abort
+          pendingReads.set(index, read);
+        }
+        return read;
+      };
 
-    for (let i = 0; i < Math.min(READ_AHEAD, files.length); i++) enqueueRead(i);
-    for (let index = 0; index < files.length; index++) {
-      signal?.throwIfAborted();
-      const f = files[index];
-      enqueueRead(index);
-      const pending = pendingReads.get(index);
-      if (!pending)
-        throw new Error(`Page ${index + 1} was not queued for reading`);
-      const data = await pending;
-      pendingReads.delete(index);
-      enqueueRead(index + READ_AHEAD);
-      const ext = f.name.slice(f.name.lastIndexOf(".") + 1).toLowerCase();
-      await append(f.name, data, !STORE_EXTENSIONS[ext]);
-    }
-    for (const e of inlineEntries) await append(e.name, e.data, true);
+      for (let i = 0; i < Math.min(READ_AHEAD, files.length); i++)
+        void readPage(i);
+      for (let index = 0; index < files.length; index++) {
+        signal?.throwIfAborted();
+        const f = files[index];
+        const data = await readPage(index);
+        pendingReads.delete(index);
+        if (index + READ_AHEAD < files.length && !signal?.aborted)
+          void readPage(index + READ_AHEAD);
+        const ext = f.name.slice(f.name.lastIndexOf(".") + 1).toLowerCase();
+        await append(f.name, data, !STORE_EXTENSIONS[ext]);
+      }
+      for (const e of inlineEntries) await append(e.name, e.data, true);
 
-    signal?.throwIfAborted();
-    const centralStart = writer.offset;
-    let centralSize = 0;
-    for (const c of central) centralSize += c.length;
-    if (centralStart > MAX_ZIP32_OFFSET || centralSize > MAX_ZIP32_OFFSET) {
-      throw new Error(
-        "Archive exceeds the 4 GiB CBZ limit; use Image folder format for galleries this large."
+      signal?.throwIfAborted();
+      const centralStart = writer.offset;
+      let centralSize = 0;
+      for (const c of central) centralSize += c.length;
+      if (centralStart > MAX_ZIP32_OFFSET || centralSize > MAX_ZIP32_OFFSET) {
+        throw new Error(
+          "Archive exceeds the 4 GiB CBZ limit; use Image folder format for galleries this large."
+        );
+      }
+      await writer.write(
+        Buffer.concat([
+          ...central,
+          endOfCentralDirectory(totalEntries, centralStart, centralSize),
+        ])
       );
+      await writer.flush();
+    } catch (error) {
+      // The build failed already: a close error must not hide why.
+      await Promise.allSettled(pendingReads.values());
+      await out.close().catch(() => {});
+      throw error;
     }
-    await writer.write(
-      Buffer.concat([
-        ...central,
-        endOfCentralDirectory(totalEntries, centralStart, centralSize),
-      ])
-    );
-    await writer.flush();
-  } catch (error) {
-    failure = error;
-  }
-  // Let any in-flight read-aheads settle before the staging area is torn down.
-  if (pendingReads.size > 0) await Promise.allSettled(pendingReads.values());
-  try {
     await out.close();
-  } catch (error) {
-    failure ??= error;
-  }
-  try {
-    if (failure !== undefined)
-      throw failure instanceof Error
-        ? failure
-        : new Error(
-            typeof failure === "string"
-              ? failure
-              : (JSON.stringify(failure) ?? "Zip build failed")
-          );
     signal?.throwIfAborted();
     await fs.promises.rename(stagingPath, destPath);
   } finally {

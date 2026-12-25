@@ -442,27 +442,19 @@ async function runApplySeries(
 ): Promise<JobResult> {
   const p = job.payload;
   const seriesId = p.seriesId;
-  let result: ApplySeriesResult;
-  try {
-    result = await applySeriesMatch(client, {
-      seriesId,
-      jobId: job.id,
-      providerId: p.providerId,
-      providerSeriesId: p.providerSeriesId,
-      selectedTitle: p.selectedTitle,
-      excludedFields: p.excludedFields,
-      cover: p.cover,
-      score: p.score ?? null,
-      isCancelled: () => jobQueue.isCancelRequested(job.id),
-      signal,
-      onSeriesResolved: (series) => rememberSeriesLibrary(job, client, series),
-    });
-  } catch (e) {
-    if (e instanceof JobCancelled) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
-    log("error", `Apply failed for series ${seriesId}: ${msg}`);
-    throw new Error(msg, { cause: e });
-  }
+  const result = await applySeriesMatch(client, {
+    seriesId,
+    jobId: job.id,
+    providerId: p.providerId,
+    providerSeriesId: p.providerSeriesId,
+    selectedTitle: p.selectedTitle,
+    excludedFields: p.excludedFields,
+    cover: p.cover,
+    score: p.score ?? null,
+    isCancelled: () => jobQueue.isCancelRequested(job.id),
+    signal,
+    onSeriesResolved: (series) => rememberSeriesLibrary(job, client, series),
+  });
   const ok = result.errors.length === 0;
   for (const warning of result.warnings) log("warn", warning);
   for (const kept of describeKept(result)) log("info", kept);

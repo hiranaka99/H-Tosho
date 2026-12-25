@@ -186,7 +186,7 @@ export function removeSeriesMatch(
   });
 }
 
-function parseHistoryDetails(
+export function parseHistoryDetails(
   json: string | null
 ): Record<string, unknown> | null {
   if (!json) return null;

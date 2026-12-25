@@ -221,7 +221,7 @@ const fieldsByType: Record<JobType, readonly string[]> = {
 const id = isPositiveId;
 const strings = isStringArray;
 
-export function validMergeChapter(value: unknown): value is string {
+function validMergeChapter(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
   return (
@@ -232,7 +232,7 @@ export function validMergeChapter(value: unknown): value is string {
   );
 }
 
-export function validateMergeDownloads(
+function validateMergeDownloads(
   value: unknown
 ): asserts value is MergeSeriesCommand["downloads"] {
   if (value === undefined) return;

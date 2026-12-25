@@ -10,7 +10,7 @@ import type {
   TestNotificationsReply,
   TestProviderReply,
 } from "../../contracts/replies.js";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { getProvider } from "../../providers/registry.js";
 import {
   getNotificationSettings,
@@ -74,6 +74,7 @@ import {
 } from "../../contracts/titleLanguage.js";
 import {
   isNonNegativeInteger,
+  isNumber,
   isRecord,
   isStringArray,
   isStringRecord,
@@ -83,16 +84,20 @@ import { readJsonObject } from "../../lib/requestBody.js";
 /** Map account-service errors to a status + sanitized message. Conflict is
  *  409, input errors 400, and a corrupt key/ciphertext 409 (the client must
  *  reload; silently resetting would destroy the only stored envelope). */
-function accountErrorStatus(error: unknown): 400 | 409 {
-  return error instanceof EhentaiAccountError &&
-    !(error instanceof EhentaiAccountConflict)
-    ? 400
-    : 409;
-}
-function accountErrorMessage(error: unknown): string {
-  if (error instanceof EhentaiAccountError) return error.message;
-  if (error instanceof EhentaiAccountCryptoError) return error.message;
-  return "The E-Hentai account could not be updated. Try again.";
+function accountError(c: Context, error: unknown) {
+  if (error instanceof EhentaiAccountConflict)
+    return c.json({ error: error.message }, 409);
+  if (error instanceof EhentaiAccountError)
+    return c.json({ error: error.message }, 400);
+  return c.json(
+    {
+      error:
+        error instanceof EhentaiAccountCryptoError
+          ? error.message
+          : "The E-Hentai account could not be updated. Try again.",
+    },
+    409
+  );
 }
 export const api = new Hono();
 /** One Metadata Provider as the Settings page shows it. */
@@ -254,32 +259,23 @@ api.put("/settings/notifications/test", async (c) => {
   return c.json<TestNotificationsReply>(await testNotification(settings));
 });
 
+const isInterval = (value: unknown): value is number =>
+  isNumber(value) && value >= 0;
+
 api.put("/settings/poll-interval", async (c) => {
-  const body = await readJsonObject(c);
-  // A malformed body must not silently disable scanning (Number(undefined) || 0).
-  const hours =
-    typeof body?.hours === "number"
-      ? body.hours
-      : typeof body?.hours === "string" && body.hours.trim()
-        ? Number(body.hours)
-        : NaN;
-  if (!Number.isFinite(hours) || hours < 0)
+  const hours = (await readJsonObject(c))?.hours;
+  // A malformed body must not silently disable scanning.
+  if (!isInterval(hours))
     return c.json({ error: "hours must be a non-negative number" }, 400);
   setPollIntervalHours(hours);
   return c.json({ ok: true });
 });
 
 api.put("/settings/match-refresh-interval", async (c) => {
-  const body = await readJsonObject(c);
-  const days =
-    typeof body?.days === "number"
-      ? body.days
-      : typeof body?.days === "string" && body.days.trim()
-        ? Number(body.days)
-        : NaN;
+  const days = (await readJsonObject(c))?.days;
   if (
+    !isInterval(days) ||
     !Number.isInteger(days) ||
-    days < 0 ||
     days > MAX_MATCH_REFRESH_INTERVAL_DAYS
   )
     return c.json(
@@ -293,14 +289,8 @@ api.put("/settings/match-refresh-interval", async (c) => {
 });
 
 api.put("/settings/watched-search-interval", async (c) => {
-  const body = await readJsonObject(c);
-  const minutes =
-    typeof body?.minutes === "number"
-      ? body.minutes
-      : typeof body?.minutes === "string" && body.minutes.trim()
-        ? Number(body.minutes)
-        : NaN;
-  if (!Number.isFinite(minutes) || minutes < 0)
+  const minutes = (await readJsonObject(c))?.minutes;
+  if (!isInterval(minutes))
     return c.json({ error: "minutes must be a non-negative number" }, 400);
   setWatchedSearchIntervalMinutes(minutes);
   return c.json({ ok: true });
@@ -365,71 +355,49 @@ api.put("/settings/library-path-mappings", async (c) => {
 // evidence, and timestamps, never cookie values. All account responses are
 // no-store so credentials and access evidence are not cached.
 
-const EHENTAI_RESPONSE_HEADERS = { "Cache-Control": "private, no-store" };
+api.use("/settings/ehentai/*", async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  await next();
+});
 
 api.get("/settings/ehentai", (c) => {
   try {
-    return c.json(getEhentaiAccountView(), 200, EHENTAI_RESPONSE_HEADERS);
+    return c.json(getEhentaiAccountView());
   } catch (error) {
-    return c.json(
-      { error: accountErrorMessage(error) },
-      409,
-      EHENTAI_RESPONSE_HEADERS
-    );
+    return accountError(c, error);
   }
 });
 
 api.put("/settings/ehentai", async (c) => {
   const body = await readJsonObject(c);
-  if (!body)
-    return c.json(
-      { error: "Invalid request body" },
-      400,
-      EHENTAI_RESPONSE_HEADERS
-    );
+  if (!body) return c.json({ error: "Invalid request body" }, 400);
   const unknownKeys = Object.keys(body).some(
     (key) => !["site", "session", "expectedRevision"].includes(key)
   );
   if (unknownKeys)
-    return c.json(
-      { error: "Unsupported E-Hentai account fields" },
-      400,
-      EHENTAI_RESPONSE_HEADERS
-    );
+    return c.json({ error: "Unsupported E-Hentai account fields" }, 400);
   const parsedSession = parseEhentaiSession(body.session);
-  if (parsedSession.error)
-    return c.json(
-      { error: parsedSession.error },
-      400,
-      EHENTAI_RESPONSE_HEADERS
-    );
+  if (parsedSession.error) return c.json({ error: parsedSession.error }, 400);
   const parsedSite = parseEhentaiSite(body.site, getEhentaiAccountView().site);
   if (parsedSite.error !== undefined)
-    return c.json({ error: parsedSite.error }, 400, EHENTAI_RESPONSE_HEADERS);
+    return c.json({ error: parsedSite.error }, 400);
   try {
-    const view = saveEhentaiAccount({
-      site: parsedSite.site,
-      session: parsedSession.session,
-      expectedRevision: body.expectedRevision,
-    });
-    return c.json(view, 200, EHENTAI_RESPONSE_HEADERS);
-  } catch (error) {
     return c.json(
-      { error: accountErrorMessage(error) },
-      accountErrorStatus(error),
-      EHENTAI_RESPONSE_HEADERS
+      saveEhentaiAccount({
+        site: parsedSite.site,
+        session: parsedSession.session,
+        expectedRevision: body.expectedRevision,
+      })
     );
+  } catch (error) {
+    return accountError(c, error);
   }
 });
 
 api.post("/settings/ehentai/test", async (c) => {
   const body = await readJsonObject(c);
   if (!body || (body.mode !== "saved" && body.mode !== "draft")) {
-    return c.json(
-      { error: 'mode must be "saved" or "draft"' },
-      400,
-      EHENTAI_RESPONSE_HEADERS
-    );
+    return c.json({ error: 'mode must be "saved" or "draft"' }, 400);
   }
   let session: EhentaiSessionInput | null;
   if (body.mode === "draft") {
@@ -440,36 +408,26 @@ api.post("/settings/ehentai/test", async (c) => {
           error:
             parsed.error ?? "A complete session is required to test a draft",
         },
-        400,
-        EHENTAI_RESPONSE_HEADERS
+        400
       );
     session = parsed.session;
   } else {
     try {
       session = getStoredSession();
     } catch (error) {
-      return c.json(
-        { error: accountErrorMessage(error) },
-        409,
-        EHENTAI_RESPONSE_HEADERS
-      );
+      return accountError(c, error);
     }
     if (!session)
       return c.json(
         {
           error: "No saved E-Hentai account. Save one first, or test a draft.",
         },
-        400,
-        EHENTAI_RESPONSE_HEADERS
+        400
       );
   }
-  const controller = new AbortController();
-  c.req.raw.signal.addEventListener("abort", () => controller.abort(), {
-    once: true,
-  });
   try {
     const result = await testEhentaiAccess(session, {
-      signal: controller.signal,
+      signal: c.req.raw.signal,
     });
     // Public, timestamped evidence (never the server-log detail). For the
     // SAVED account it is recorded, and the response is exactly what the
@@ -485,42 +443,25 @@ api.post("/settings/ehentai/test", async (c) => {
       exHentai: siteAccess(result.exHentai),
     };
     if (body.mode === "saved") recordAccess(access);
-    return c.json<TestEhentaiAccountReply>(
-      {
-        ...access,
-        testedAt: result.testedAt,
-        saved: body.mode === "saved",
-      },
-      200,
-      EHENTAI_RESPONSE_HEADERS
-    );
+    return c.json<TestEhentaiAccountReply>({
+      ...access,
+      testedAt: result.testedAt,
+      saved: body.mode === "saved",
+    });
   } catch (error) {
     if (error instanceof RequestAbortedError)
-      return c.json(
-        { error: "Request cancelled" },
-        400,
-        EHENTAI_RESPONSE_HEADERS
-      );
+      return c.json({ error: "Request cancelled" }, 400);
     if (error instanceof EhentaiUpstreamError)
-      return c.json(
-        { error: error.message, kind: error.kind },
-        502,
-        EHENTAI_RESPONSE_HEADERS
-      );
-    return c.json({ error: errMsg(error) }, 502, EHENTAI_RESPONSE_HEADERS);
+      return c.json({ error: error.message, kind: error.kind }, 502);
+    return c.json({ error: errMsg(error) }, 502);
   }
 });
 
 api.delete("/settings/ehentai", async (c) => {
   const body = await readJsonObject(c);
   try {
-    const view = removeEhentaiAccount(body?.expectedRevision ?? 0);
-    return c.json(view, 200, EHENTAI_RESPONSE_HEADERS);
+    return c.json(removeEhentaiAccount(body?.expectedRevision ?? 0));
   } catch (error) {
-    return c.json(
-      { error: accountErrorMessage(error) },
-      accountErrorStatus(error),
-      EHENTAI_RESPONSE_HEADERS
-    );
+    return accountError(c, error);
   }
 });

@@ -1212,8 +1212,8 @@ behaviour is documented in the [README](../README.md) and the
   the user's favourite tags, which are on most picks, aren't punished.
 - `npm run replay-recommendations --workspace @h-tosho/server -- <htosho.db>`
   checks a scoring change against real taste: it hides the most recent downloads
-  and reports how highly they rank among picks that weren't downloaded, next to
-  the v5.0.0 scoring. It works on a temporary copy of the database.
+  and reports how highly they rank among picks that weren't downloaded. It works
+  on a temporary copy of the database.
 - `services/recommendationEligibility.ts` holds the dismissed gallery keys
   (`dismissed_galleries`) between eligibility passes, against its own
   `trackTopic()` topic, so any write to that table, by any module or raw SQL,

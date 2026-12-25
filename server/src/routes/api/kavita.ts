@@ -8,8 +8,8 @@ import type {
 } from "../../contracts/replies.js";
 import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.js";
 import { createHash } from "node:crypto";
-import { Hono } from "hono";
-import { eq, inArray } from "drizzle-orm";
+import { Hono, type Context } from "hono";
+import { inArray } from "drizzle-orm";
 import { libraryMutations } from "../../lib/mutations.js";
 import { isRecord } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
@@ -17,6 +17,11 @@ import { jobQueue } from "../../jobs/queue.js";
 import { downloadQueue } from "../../downloader/engine.js";
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { getDb, schema } from "../../db/index.js";
+import {
+  deleteStoredValue,
+  readStoredValue,
+  writeStoredValue,
+} from "../../db/keyValue.js";
 import { KavitaClient } from "../../kavita/client.js";
 import {
   getKavitaConnection,
@@ -35,12 +40,12 @@ import {
   seriesCoverInflight,
   volumeCoverCache,
   volumeCoverInflight,
-  type CachedSeriesCover,
-  type CachedVolumeCover,
+  type CachedCover,
 } from "../../services/seriesCoverCache.js";
 
+import type { BoundedTtlCache } from "../../lib/boundedTtlCache.js";
 import { errMsg } from "../../lib/errors.js";
-import { etagMatches } from "../../lib/httpCompress.js";
+import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
 import {
   librarySeriesListingResponse,
   type BuiltListing,
@@ -269,27 +274,18 @@ api.post("/kavita/connection", async (c) => {
     ? `Connected (Kavita ${version})`
     : "Saved, but connection test failed: " + error;
   // A failed test keeps the previous connection restorable; the key never leaves the server.
-  const db = getDb();
   const canRestore = !connected && Boolean(previous.baseUrl && previous.apiKey);
   if (canRestore) {
-    const snapshot = JSON.stringify({
-      baseUrl: previous.baseUrl,
-      apiKey: previous.apiKey,
-      installId: previous.installId,
-      recordsMoved,
-    });
-    db.insert(schema.keyValueStore)
-      .values({ key: KAVITA_PREVIOUS_KEY, valueJson: snapshot })
-      .onConflictDoUpdate({
-        target: schema.keyValueStore.key,
-        set: { valueJson: snapshot },
+    writeStoredValue(
+      KAVITA_PREVIOUS_KEY,
+      JSON.stringify({
+        baseUrl: previous.baseUrl,
+        apiKey: previous.apiKey,
+        installId: previous.installId,
+        recordsMoved,
       })
-      .run();
-  } else {
-    db.delete(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
-      .run();
-  }
+    );
+  } else deleteStoredValue(KAVITA_PREVIOUS_KEY);
   return c.json<SaveConnectionReply>({
     saved: true,
     connected,
@@ -308,17 +304,13 @@ api.post("/kavita/connection", async (c) => {
 });
 
 api.post("/kavita/connection/restore", (c) => {
-  const db = getDb();
-  const row = db
-    .select()
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
-    .get();
-  if (!row) return c.json({ error: "No previous connection to restore." }, 409);
+  const stored = readStoredValue(KAVITA_PREVIOUS_KEY);
+  if (!stored)
+    return c.json({ error: "No previous connection to restore." }, 409);
   let snapshot: KavitaConnection | null = null;
   let recordsMoved = false;
   try {
-    const parsed: unknown = JSON.parse(row.valueJson);
+    const parsed: unknown = JSON.parse(stored);
     if (
       isRecord(parsed) &&
       typeof parsed.baseUrl === "string" &&
@@ -339,9 +331,7 @@ api.post("/kavita/connection/restore", (c) => {
     /* handled below */
   }
   if (!snapshot) {
-    db.delete(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
-      .run();
+    deleteStoredValue(KAVITA_PREVIOUS_KEY);
     return c.json(
       {
         error:
@@ -354,9 +344,7 @@ api.post("/kavita/connection/restore", (c) => {
   // is kept so the restore can be retried once that work finishes.
   if (serverSwitchBlocked(snapshot.baseUrl, snapshot.installId))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
-  db.delete(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
-    .run();
+  deleteStoredValue(KAVITA_PREVIOUS_KEY);
   // Undo what the save did: records it moved come back, others were left there.
   setKavitaConnection(snapshot, recordsMoved);
   return c.json<RestoreConnectionReply>({
@@ -459,133 +447,83 @@ async function buildLibrarySeriesListing(
   };
 }
 
-api.get("/kavita/series/:id/cover", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
-  try {
-    const seriesId = intParam(c.req.param("id"));
-    if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
-    const connKey = kavitaConnectionKey(getKavitaConnection().baseUrl);
-    const cacheKey = `${connKey}\0${seriesId}\0${c.req.query("v") ?? ""}`;
-    let entry = seriesCoverCache.get(cacheKey);
-    if (!entry) {
-      let pending = seriesCoverInflight.get(cacheKey);
-      if (!pending) {
-        pending = client
-          .getSeriesCover(seriesId)
-          .then((cover) => {
-            const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;
-            const built: CachedSeriesCover = {
-              seriesId,
-              data: cover.data,
-              contentType: cover.contentType,
-              etag,
-            };
-            if (seriesCoverInflight.get(cacheKey) === pending)
-              seriesCoverCache.set(cacheKey, built);
-            return built;
-          })
-          .finally(() => {
-            if (seriesCoverInflight.get(cacheKey) === pending)
-              seriesCoverInflight.delete(cacheKey);
-          });
-        seriesCoverInflight.set(cacheKey, pending);
-      }
-      entry = await pending;
+/** Answer with one cover of the connected Kavita, kept in memory; concurrent requests share one load. */
+async function coverReply(
+  c: Context,
+  id: number,
+  covers: {
+    cache: BoundedTtlCache<CachedCover>;
+    inflight: Map<string, Promise<CachedCover | null>>;
+  },
+  load: () => Promise<Omit<CachedCover, "id" | "etag"> | null>
+) {
+  const version = c.req.query("v") ?? "";
+  const key = `${kavitaConnectionKey(getKavitaConnection().baseUrl)}\0${id}\0${version}`;
+  let entry: CachedCover | null | undefined = covers.cache.get(key);
+  if (!entry) {
+    let pending = covers.inflight.get(key);
+    if (!pending) {
+      pending = load()
+        .then((cover) => {
+          if (!cover) return null;
+          const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;
+          const built = { id, ...cover, etag };
+          // A load that was cleared meanwhile may hold the old cover.
+          if (covers.inflight.get(key) === pending)
+            covers.cache.set(key, built);
+          return built;
+        })
+        .finally(() => {
+          if (covers.inflight.get(key) === pending) covers.inflight.delete(key);
+        });
+      covers.inflight.set(key, pending);
     }
-    const versioned = Boolean(c.req.query("v"));
-    const cacheControl = versioned
-      ? "private, max-age=86400"
-      : "private, no-cache";
-    if (etagMatches(c.req.header("If-None-Match"), entry.etag)) {
-      return new Response(null, {
-        status: 304,
-        headers: { "Cache-Control": cacheControl, ETag: entry.etag },
-      });
-    }
-    const buffer = entry.data.buffer;
-    const bytes =
-      buffer instanceof ArrayBuffer
-        ? new Uint8Array(buffer, entry.data.byteOffset, entry.data.byteLength)
-        : Uint8Array.from(entry.data);
-    return c.body(bytes, 200, {
-      "Content-Type": entry.contentType,
-      "Cache-Control": cacheControl,
-      ETag: entry.etag,
-    });
-  } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    entry = await pending;
   }
-});
+  if (!entry) return c.json({ error: "Volume has no cover" }, 404);
+  const headers = {
+    "Cache-Control": version ? "private, max-age=86400" : "private, no-cache",
+    ETag: entry.etag,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+  };
+  if (etagMatches(c.req.header("If-None-Match"), entry.etag))
+    return c.body(null, 304, headers);
+  return c.body(toUint8Array(entry.data), 200, {
+    "Content-Type": entry.contentType,
+    ...headers,
+  });
+}
 
-/** One Kavita volume's current cover, for the review dialog's volume-cover comparison. */
-api.get("/kavita/volumes/:id/cover", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
-  const volumeId = intParam(c.req.param("id"));
-  if (volumeId === null) return c.json({ error: "Invalid volume id" }, 400);
-  try {
-    const connKey = kavitaConnectionKey(getKavitaConnection().baseUrl);
-    const version = c.req.query("v") ?? "";
-    const cacheKey = `${connKey}\0${volumeId}\0${version}`;
-    let entry: CachedVolumeCover | null | undefined =
-      volumeCoverCache.get(cacheKey);
-    if (!entry) {
-      let pending = volumeCoverInflight.get(cacheKey);
-      if (!pending) {
-        pending = client
-          .getVolumeCover(volumeId)
-          .then((cover) => {
-            if (!cover) return null;
-            const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;
-            const built: CachedVolumeCover = {
-              volumeId,
-              data: cover.data,
-              contentType: cover.contentType,
-              etag,
-            };
-            volumeCoverCache.set(cacheKey, built);
-            return built;
-          })
-          .finally(() => {
-            if (volumeCoverInflight.get(cacheKey) === pending)
-              volumeCoverInflight.delete(cacheKey);
-          });
-        volumeCoverInflight.set(cacheKey, pending);
-      }
-      entry = await pending;
+const seriesCovers = {
+  cache: seriesCoverCache,
+  inflight: seriesCoverInflight,
+};
+const volumeCovers = {
+  cache: volumeCoverCache,
+  inflight: volumeCoverInflight,
+};
+
+for (const kind of ["series", "volumes"] as const)
+  api.get(`/kavita/${kind}/:id/cover`, async (c) => {
+    const client = connectedClient();
+    if (!client) return c.json({ error: "Kavita not configured" }, 503);
+    const id = intParam(c.req.param("id"));
+    if (id === null)
+      return c.json(
+        { error: `Invalid ${kind === "series" ? kind : "volume"} id` },
+        400
+      );
+    try {
+      return kind === "series"
+        ? await coverReply(c, id, seriesCovers, () => client.getSeriesCover(id))
+        : await coverReply(c, id, volumeCovers, () =>
+            client.getVolumeCover(id)
+          );
+    } catch (e) {
+      return c.json({ error: errMsg(e) }, 502);
     }
-    if (!entry) return c.json({ error: "Volume has no cover" }, 404);
-    const cacheControl = version
-      ? "private, max-age=86400"
-      : "private, no-cache";
-    if (etagMatches(c.req.header("If-None-Match"), entry.etag)) {
-      return new Response(null, {
-        status: 304,
-        headers: {
-          "Cache-Control": cacheControl,
-          ETag: entry.etag,
-          "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": "default-src 'none'; sandbox",
-        },
-      });
-    }
-    const buffer = entry.data.buffer;
-    const bytes =
-      buffer instanceof ArrayBuffer
-        ? new Uint8Array(buffer, entry.data.byteOffset, entry.data.byteLength)
-        : Uint8Array.from(entry.data);
-    return c.body(bytes, 200, {
-      "Content-Type": entry.contentType,
-      "Cache-Control": cacheControl,
-      ETag: entry.etag,
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-    });
-  } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
-  }
-});
+  });
 
 // ---------------- Series detail / identify / apply ----------------
 

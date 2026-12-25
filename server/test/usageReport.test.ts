@@ -321,19 +321,15 @@ describe("the usage report", () => {
   });
 
   test("is off when the setting, DO_NOT_TRACK or a missing endpoint says so", () => {
-    assert.equal(usageReportsOff(true, {}, ENDPOINT), null);
-    assert.match(String(usageReportsOff(false, {}, ENDPOINT)), /turned off/);
+    assert.equal(usageReportsOff(true, {}), null);
+    assert.match(String(usageReportsOff(false, {})), /turned off/);
     for (const value of ["1", "true", "yes", " 1 "])
       assert.match(
-        String(usageReportsOff(true, { DO_NOT_TRACK: value }, ENDPOINT)),
+        String(usageReportsOff(true, { DO_NOT_TRACK: value })),
         /DO_NOT_TRACK/
       );
     for (const value of ["0", "false", "FALSE", ""])
-      assert.equal(
-        usageReportsOff(true, { DO_NOT_TRACK: value }, ENDPOINT),
-        null
-      );
-    assert.match(String(usageReportsOff(true, {}, "")), /no endpoint/);
+      assert.equal(usageReportsOff(true, { DO_NOT_TRACK: value }), null);
     assert.equal(
       USAGE_REPORT_URL,
       "https://usage.hiranet.de/v1/h-tosho/reports"

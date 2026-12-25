@@ -1,29 +1,36 @@
 import type Database from "better-sqlite3";
 import { isRecord, parseJson, rowOf, rowsOf } from "../contracts/guards.js";
-import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import { addColumns, tableColumns } from "./tableInfo.js";
 
 /** Columns added since the first release, before migrations were numbered. */
-const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
-  ["download_queue", "bytes_current", "INTEGER NOT NULL DEFAULT 0"],
-  ["download_queue", "bytes_total", "INTEGER NOT NULL DEFAULT 0"],
-  ["download_queue", "merge_folder", "TEXT"],
-  ["download_queue", "chapter_number", "INTEGER"],
-  ["download_queue", "merge_job_id", "INTEGER"],
-  ["download_queue", "priority", "INTEGER NOT NULL DEFAULT 0"],
-  ["watched_searches", "last_results_json", "TEXT"],
-  ["watched_searches", "last_new_count", "INTEGER"],
-  ["watched_searches", "last_finds_at", "TEXT"],
-  ["watched_searches", "last_attempted_at", "TEXT"],
-  ["watched_searches", "last_error", "TEXT"],
-  ["watched_search_new", "page_count", "INTEGER"],
-  ["watched_search_new", "artists_json", "TEXT NOT NULL DEFAULT '[]'"],
-  ["watched_search_new", "language", "TEXT"],
-  ["watched_search_new", "reviewed_at", "TEXT"],
-];
+const ADDED_COLUMNS = {
+  download_queue: {
+    bytes_current: "INTEGER NOT NULL DEFAULT 0",
+    bytes_total: "INTEGER NOT NULL DEFAULT 0",
+    merge_folder: "TEXT",
+    chapter_number: "INTEGER",
+    merge_job_id: "INTEGER",
+    priority: "INTEGER NOT NULL DEFAULT 0",
+  },
+  watched_searches: {
+    last_results_json: "TEXT",
+    last_new_count: "INTEGER",
+    last_finds_at: "TEXT",
+    last_attempted_at: "TEXT",
+    last_error: "TEXT",
+  },
+  watched_search_new: {
+    page_count: "INTEGER",
+    artists_json: "TEXT NOT NULL DEFAULT '[]'",
+    language: "TEXT",
+    reviewed_at: "TEXT",
+  },
+};
 
 /** Bring the tables of a database from before migrations were numbered up to version 1. */
 export function migrateLegacyColumns(sqlite: Database.Database): void {
-  for (const column of ADDED_COLUMNS) addColumnIfMissing(sqlite, ...column);
+  for (const [table, columns] of Object.entries(ADDED_COLUMNS))
+    addColumns(sqlite, table, columns);
   const matches = tableColumns(sqlite, "series_matches");
   if (matches.has("aligned"))
     sqlite.exec("ALTER TABLE series_matches DROP COLUMN aligned");

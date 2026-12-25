@@ -16,17 +16,19 @@ export function tableColumns(
   );
 }
 
-/** Add a column introduced after a table was first created, unless it is already there. */
-export function addColumnIfMissing(
+/** Add columns introduced after a table was first created, unless they are already there. */
+export function addColumns(
   sqlite: Database.Database,
   table: string,
-  column: string,
-  definition: string
+  definitions: Record<string, string>
 ): void {
-  if (tableColumns(sqlite, table).has(column)) return;
-  sqlite.exec(
-    `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
-  );
+  const existing = tableColumns(sqlite, table);
+  for (const [column, definition] of Object.entries(definitions)) {
+    if (existing.has(column)) continue;
+    sqlite.exec(
+      `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
+    );
+  }
 }
 
 /**

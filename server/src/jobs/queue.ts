@@ -7,7 +7,7 @@ import { oneOf, parseJson } from "../contracts/guards.js";
 import { onSettingChange } from "../services/settings.js";
 import { readJobPayload, readStateObject } from "./storage.js";
 import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, max, sql } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { jobRecovery, type JobRecovery } from "./recovery.js";
 import {
@@ -32,7 +32,6 @@ import {
   type JobStatus,
   type JobContext,
   type JobPayload,
-  type JobCommand,
   type JobPayloads,
   type JobExecutionState,
 } from "../contracts/jobs.js";
@@ -146,6 +145,25 @@ const chunks = <T>(values: T[]): T[][] =>
     values.slice(index * ID_CHUNK, (index + 1) * ID_CHUNK)
   );
 
+/** The latest name sync history recorded for each of these series, if any. */
+function latestHistoryNames(seriesIds: number[]): Map<number, string> {
+  const { id, kavitaSeriesId, seriesTitle } = schema.syncHistory;
+  return new Map(
+    chunks(seriesIds).flatMap((chunk) =>
+      getDb()
+        // SQLite takes the name from the row that holds the newest id.
+        .select({ seriesId: kavitaSeriesId, name: seriesTitle, id: max(id) })
+        .from(schema.syncHistory)
+        .where(
+          and(inArray(kavitaSeriesId, chunk), sql`trim(${seriesTitle}) <> ''`)
+        )
+        .groupBy(kavitaSeriesId)
+        .all()
+        .map((row) => [row.seriesId, (row.name ?? "").trim()] as const)
+    )
+  );
+}
+
 interface JobRow {
   id: number;
   type: string;
@@ -212,8 +230,6 @@ class JobQueue {
   }
 
   clearContextCache(): void {
-    this.historyNames.clear();
-    this.historyId = 0;
     this.settled.clear();
   }
 
@@ -271,42 +287,6 @@ class JobQueue {
       "settled Task"
     );
   readonly onSettled = this.settledEvents.on;
-  private historyDb: Db | null = null;
-
-  private historyId = 0;
-  private historyNames = new Map<number, string>();
-
-  /** Read only newly appended history, never the full history table on every poll. */
-  private refreshHistoryNames(): void {
-    const db = getDb();
-    if (this.historyDb !== db) {
-      this.historyDb = db;
-      this.historyId = 0;
-      this.historyNames.clear();
-    }
-    const latest = db
-      .select({ id: schema.syncHistory.id })
-      .from(schema.syncHistory)
-      .orderBy(desc(schema.syncHistory.id))
-      .limit(1)
-      .get();
-    if (!latest || latest.id <= this.historyId) return;
-    const rows = db
-      .select({
-        id: schema.syncHistory.id,
-        seriesId: schema.syncHistory.kavitaSeriesId,
-        name: schema.syncHistory.seriesTitle,
-      })
-      .from(schema.syncHistory)
-      .where(gt(schema.syncHistory.id, this.historyId))
-      .orderBy(asc(schema.syncHistory.id))
-      .all();
-    for (const row of rows) {
-      if (row.name?.trim())
-        this.historyNames.set(row.seriesId, row.name.trim());
-      this.historyId = row.id;
-    }
-  }
 
   /** Local-only recovery for legacy rows and unresolved explicit targets. */
   contextForPayload(payload: JobPayload): JobContext | undefined {
@@ -329,15 +309,10 @@ class JobQueue {
     );
     for (const id of ids)
       if (!series.has(id)) series.set(id, { id, name: `Series #${id}` });
-    if ([...series.values()].some(isPlaceholderTarget)) {
-      this.refreshHistoryNames();
-      for (const target of series.values()) {
-        if (isPlaceholderTarget(target)) {
-          target.name =
-            this.historyNames.get(target.id) ?? `Series #${target.id}`;
-        }
-      }
-    }
+    const unnamed = [...series.values()].filter(isPlaceholderTarget);
+    const names = latestHistoryNames(unnamed.map((target) => target.id));
+    for (const target of unnamed)
+      target.name = names.get(target.id) || `Series #${target.id}`;
     return {
       ...payload.context,
       series: [...series.values()],
@@ -508,10 +483,6 @@ class JobQueue {
     // Approved restore plans and their job must commit before execution starts.
     queueMicrotask(() => void this.pump());
     return id;
-  }
-
-  enqueueCommand(command: JobCommand, state: JobExecutionState = {}): number {
-    return this.enqueue(command.type, { ...command.payload, ...state });
   }
 
   get(id: number): Job | null {
@@ -688,7 +659,7 @@ class JobQueue {
         this.log(id, "info", "Job cancelled before start");
         const hook = getJobLifecycleHook(job.type);
         hook?.onSettled?.(id, "cancelled", "Cancelled before start");
-        hook?.onStopped?.(id, "cancelled");
+        hook?.onStopped?.(id);
         this.settledEvents.emit({ id, type: job.type, status: "cancelled" });
         return true;
       }
@@ -702,7 +673,7 @@ class JobQueue {
         "info",
         "Cancellation requested; stopping at next checkpoint"
       );
-      getJobLifecycleHook(current.type)?.onStopped?.(id, "cancelled");
+      getJobLifecycleHook(current.type)?.onStopped?.(id);
       return true;
     }
     return false;
@@ -900,7 +871,7 @@ class JobQueue {
       .returning({ id: schema.jobs.id, type: schema.jobs.type })
       .all();
     for (const job of interrupted) {
-      getJobLifecycleHook(job.type)?.onStopped?.(job.id, "interrupted");
+      getJobLifecycleHook(job.type)?.onStopped?.(job.id);
     }
     return interrupted.length;
   }
@@ -1039,7 +1010,6 @@ class JobQueue {
         throw new Error(
           `Invalid persisted job command: ${job.validationError}`
         );
-      parseJobCommand(job.type, job.payload);
       const result = await this.handler(job, log, controller.signal);
       db.update(schema.jobs)
         .set({
@@ -1078,7 +1048,7 @@ class JobQueue {
       const hook = getJobLifecycleHook(job.type);
       hook?.onSettled?.(job.id, terminalStatus, terminalError);
       if (terminalStatus === "failed" || terminalStatus === "cancelled") {
-        hook?.onStopped?.(job.id, terminalStatus);
+        hook?.onStopped?.(job.id);
       }
       this.cancelRequested.delete(job.id);
       this.controllers.delete(job.id);

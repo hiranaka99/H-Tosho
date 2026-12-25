@@ -50,43 +50,32 @@ function jobCreatedAtMs(createdAt: string | undefined): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-// Discovery is independent of the auto-apply scan. Catch up once at startup,
-// then check daily, including installations that disable automatic matching.
-const scanMatchableIfDue = () => {
-  const connection = getKavitaConnection();
-  if (
-    !connection.baseUrl ||
-    !connection.apiKey ||
-    !getCredentialMap().enabledProviders.length
-  )
-    return;
-  if (jobQueue.hasActiveType("scan-matchable")) return;
-  const lastAttempt = jobCreatedAtMs(
-    jobQueue.latestCreatedAt("scan-matchable") ?? undefined
-  );
-  if (!lastAttempt || Date.now() - lastAttempt >= 86_400_000)
-    jobQueue.enqueue("scan-matchable", {});
-};
-
-// Matched series are re-read from their exact provider candidate on their own
-// cadence. Only changes to that candidate surface; nothing is searched or applied.
-const refreshMatchedIfDue = () => {
-  const days = getMatchRefreshIntervalDays();
-  const connection = getKavitaConnection();
+/** Queue a Task that needs Kavita and a Metadata Provider, unless one was queued in the last `days`. */
+function enqueueIfDue(
+  type: "scan-matchable" | "refresh-matched",
+  days: number
+): void {
+  const { baseUrl, apiKey } = getKavitaConnection();
   if (
     days <= 0 ||
-    !connection.baseUrl ||
-    !connection.apiKey ||
-    !getCredentialMap().enabledProviders.length
+    !baseUrl ||
+    !apiKey ||
+    !getCredentialMap().enabledProviders.length ||
+    jobQueue.hasActiveType(type)
   )
     return;
-  if (jobQueue.hasActiveType("refresh-matched")) return;
-  const lastAttempt = jobCreatedAtMs(
-    jobQueue.latestCreatedAt("refresh-matched") ?? undefined
-  );
-  if (!lastAttempt || Date.now() - lastAttempt >= days * 86_400_000)
-    jobQueue.enqueue("refresh-matched", {});
-};
+  const last = jobCreatedAtMs(jobQueue.latestCreatedAt(type) ?? undefined);
+  if (Date.now() - last >= days * 86_400_000) jobQueue.enqueue(type, {});
+}
+
+function enqueueDueTasks(): void {
+  // Discovery is independent of the auto-apply scan. Catch up once at startup,
+  // then check daily, including installations that disable automatic matching.
+  enqueueIfDue("scan-matchable", 1);
+  // Matched series are re-read from their exact provider candidate on their own
+  // cadence. Only changes to that candidate surface; nothing is searched or applied.
+  enqueueIfDue("refresh-matched", getMatchRefreshIntervalDays());
+}
 
 function main(): void {
   configureOutboundHttpDispatcher();
@@ -117,12 +106,8 @@ function main(): void {
   jobQueue.registerHandler(runJob);
   downloadQueue.start();
 
-  scanMatchableIfDue();
-  refreshMatchedIfDue();
-  const matchableTimer = setInterval(() => {
-    scanMatchableIfDue();
-    refreshMatchedIfDue();
-  }, 60_000);
+  enqueueDueTasks();
+  const matchableTimer = setInterval(enqueueDueTasks, 60_000);
   matchableTimer.unref();
 
   // Watched doujin searches run on a configurable cadence independent of the

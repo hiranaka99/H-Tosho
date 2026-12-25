@@ -16,25 +16,19 @@ const entries = (
   (entry) => entry.isFile() && /\.(?:html|js|css|svg)$/.test(entry.name)
 );
 
-let next = 0;
-const workers = Array.from(
-  { length: Math.min(8, entries.length) },
-  async () => {
-    while (next < entries.length) {
-      const entry = entries[next++];
-      const filename = path.join(entry.parentPath, entry.name);
-      const content = await readFile(filename);
-      const [br, gz] = await Promise.all([
-        compressBrotli(content, {
-          params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
-        }),
-        compressGzip(content, { level: 9 }),
-      ]);
-      await Promise.all([
-        writeFile(`${filename}.br`, br),
-        writeFile(`${filename}.gz`, gz),
-      ]);
-    }
-  }
+await Promise.all(
+  entries.map(async (entry) => {
+    const filename = path.join(entry.parentPath, entry.name);
+    const content = await readFile(filename);
+    const [br, gz] = await Promise.all([
+      compressBrotli(content, {
+        params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+      }),
+      compressGzip(content, { level: 9 }),
+    ]);
+    await Promise.all([
+      writeFile(`${filename}.br`, br),
+      writeFile(`${filename}.gz`, gz),
+    ]);
+  })
 );
-await Promise.all(workers);

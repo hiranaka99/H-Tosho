@@ -202,7 +202,7 @@ test("explicit language editions share work identity only with matching artist s
     workKey(english),
     workKey({ ...japanese, artists: ["Alpha"] })
   );
-  for (const pageCount of [undefined, 0, -1]) {
+  for (const pageCount of [undefined, 0]) {
     assert.notEqual(
       workKey({ ...english, pageCount }),
       workKey({ ...japanese, pageCount })

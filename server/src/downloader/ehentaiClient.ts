@@ -331,18 +331,15 @@ function pinnedGet(
     const pinnedIp = await resolvePinnedAddress(parsed.hostname);
     let streamDone: Promise<void> | undefined;
     const request = new Promise<PinnedResponse>((resolve, reject) => {
+      options.signal?.throwIfAborted();
       let settled = false;
       let activeRes: Pick<http.IncomingMessage, "destroy"> | null = null;
       const fail = (error: Error): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
-        try {
-          activeRes?.destroy?.();
-          req.destroy();
-        } catch {
-          /* already destroyed */
-        }
+        activeRes?.destroy();
+        req.destroy();
         cleanup();
         reject(error);
       };
@@ -354,20 +351,9 @@ function pinnedGet(
       const armTimeout = (): void => {
         if (!settled) timeout.refresh();
       };
-      const timeout = setTimeout(() => {
-        try {
-          req.destroy(
-            new EhentaiUpstreamError("E-Hentai request timed out.", "timeout")
-          );
-        } catch {
-          /* already destroyed */
-        }
-      }, options.timeoutMs);
       const cleanup = (): void => {
         options.signal?.removeEventListener("abort", onAbort);
       };
-      options.signal?.addEventListener("abort", onAbort, { once: true });
-      options.signal?.throwIfAborted();
 
       const req = https.request(
         {
@@ -600,6 +586,14 @@ function pinnedGet(
           );
         }
       );
+      const timeout = setTimeout(
+        () =>
+          req.destroy(
+            new EhentaiUpstreamError("E-Hentai request timed out.", "timeout")
+          ),
+        options.timeoutMs
+      );
+      options.signal?.addEventListener("abort", onAbort, { once: true });
       req.on("error", (error: Error) => {
         if (options.signal?.aborted) {
           fail(new RequestAbortedError());
@@ -910,34 +904,17 @@ function pinnedGetPost(
   return resolvePinnedAddress(parsed.hostname).then(
     (pinnedIp) =>
       new Promise<PinnedResponse>((resolve, reject) => {
+        options.signal?.throwIfAborted();
         let settled = false;
         const fail = (error: Error): void => {
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
           options.signal?.removeEventListener("abort", onAbort);
-          try {
-            req.destroy();
-          } catch {
-            /* already destroyed */
-          }
+          req.destroy();
           reject(error);
         };
         const onAbort = (): void => fail(new RequestAbortedError());
-        const timeout = setTimeout(() => {
-          try {
-            req.destroy(
-              new EhentaiUpstreamError(
-                "E-Hentai API request timed out.",
-                "timeout"
-              )
-            );
-          } catch {
-            /* already destroyed */
-          }
-        }, options.timeoutMs);
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-        options.signal?.throwIfAborted();
         const req = https.request(
           {
             host: pinnedIp,
@@ -994,6 +971,17 @@ function pinnedGetPost(
             );
           }
         );
+        const timeout = setTimeout(
+          () =>
+            req.destroy(
+              new EhentaiUpstreamError(
+                "E-Hentai API request timed out.",
+                "timeout"
+              )
+            ),
+          options.timeoutMs
+        );
+        options.signal?.addEventListener("abort", onAbort, { once: true });
         req.on("error", () => {
           if (options.signal?.aborted) {
             fail(new RequestAbortedError());

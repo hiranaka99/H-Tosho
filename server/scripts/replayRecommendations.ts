@@ -26,47 +26,6 @@ class ReplayError extends Error {}
 const keyOf = (item: { source: string; galleryId: string }) =>
   `${item.source}:${item.galleryId}`;
 
-/** The scoring up to v5.0.0, kept only to compare with. */
-function previousScores(
-  candidates: Candidate[],
-  weights: ReadonlyMap<string, number>,
-  counts: ReadonlyMap<string, number>
-): number[] {
-  const catalog = 250_000;
-  const frequency = new Map<string, number>();
-  for (const { matched } of candidates)
-    for (const key of matched)
-      frequency.set(key, (frequency.get(key) ?? 0) + 1);
-  return candidates.map(({ matched, result }) => {
-    let named = 0;
-    let tagged = 0;
-    let tags = 0;
-    for (const key of matched) {
-      const value = 1 + Math.log2(1 + (weights.get(key) ?? 0));
-      if (key.startsWith("artist:") || key.startsWith("series:"))
-        named += value;
-      if (!key.startsWith("tag:")) continue;
-      const count = counts.get(key);
-      tags += 1;
-      tagged +=
-        value *
-        (count
-          ? Math.min(
-              1,
-              Math.max(
-                0.2,
-                Math.log2(1 + catalog / count) / Math.log2(1 + catalog)
-              )
-            )
-          : Math.log2(1 + candidates.length / (frequency.get(key) ?? 1)) /
-            Math.log2(1 + candidates.length));
-    }
-    if (result.tags.length > 4)
-      tagged *= 0.72 + 0.42 * Math.min(1, tags / result.tags.length);
-    return named + tagged + (named && tagged ? 0.75 : 0);
-  });
-}
-
 /** Average share of the other galleries each hidden one beats, and how many reach the top tenth. */
 function summarize(scores: number[], hidden: number) {
   const others = scores.slice(hidden).toSorted((a, b) => b - a);
@@ -233,10 +192,6 @@ async function replay(file: string, offline: boolean): Promise<void> {
       `Ranked your ${hidden.length} most recent downloads among ${others.length} picks you didn't download, learning from the other ${downloads.length - hidden.length}. Chance is 50%.`
     );
     console.table({
-      "v5.0.0 scoring": summarize(
-        previousScores(candidates, weights, counts),
-        hidden.length
-      ),
       "Current scoring": summarize(
         candidates.map(({ score }) => score),
         hidden.length

@@ -15,7 +15,7 @@ import {
   saveBetterEditionLibraries,
 } from "../../lib/api/betterEditions";
 import { ApiError } from "../../lib/api/core";
-import { recommendationLibraries } from "../../lib/api/recommendations";
+import { libraries as kavitaLibraries } from "../../lib/api/libraries";
 import { useStartBetterEditionSearch } from "../../lib/betterEditions";
 import { createLibrarySelectionQueue } from "../../lib/librarySelectionQueue";
 import { queryKeys } from "../../lib/queryKeys";
@@ -45,9 +45,7 @@ async function saveKnownLibraries(
   qc: QueryClient,
   libraryIds: number[]
 ): Promise<number[]> {
-  const known = qc.getQueryData<{ id: number }[]>(
-    queryKeys.recommendationLibraries()
-  );
+  const known = qc.getQueryData<{ id: number }[]>(queryKeys.libraries());
   const reply = await saveBetterEditionLibraries(
     known
       ? libraryIds.filter((id) => known.some((library) => library.id === id))
@@ -82,8 +80,8 @@ export function BetterEditionSearchControls({
   // E-Hentai is searched only while an account is saved.
   const searchesEhentai = useEhentaiAccount().data?.configured === true;
   const libraries = useQuery({
-    queryKey: queryKeys.recommendationLibraries(),
-    queryFn: recommendationLibraries,
+    queryKey: queryKeys.libraries(),
+    queryFn: kavitaLibraries,
     retry: false,
   });
   const { ticked, saved } = useBetterEditionLibraries();

@@ -2,14 +2,10 @@ import type {
   DismissReply,
   LibraryArchiveSearchReply,
   RecommendationFeedback,
-  RecommendationLibrary,
   RecommendationSet,
   SaveRecommendationFeedbackReply,
 } from "../../contracts/replies.js";
-import {
-  ArchiveLinkError,
-  rememberDuplicateLibraryRoots,
-} from "../../services/galleryDuplicates.js";
+import { ArchiveLinkError } from "../../services/galleryDuplicates.js";
 import { Hono } from "hono";
 import { publicCover } from "../../downloader/publicCovers.js";
 import {
@@ -33,7 +29,7 @@ import { readJsonObject } from "../../lib/requestBody.js";
 import { getRecommendationSettings } from "../../services/settings.js";
 
 import { errMsg } from "../../lib/errors.js";
-import { connectedClient, upstreamFailure } from "./helpers.js";
+import { upstreamFailure } from "./helpers.js";
 export const api = new Hono();
 api.onError((error, c) => {
   if (
@@ -195,21 +191,6 @@ api.post("/recommendations/settings", async (c) => {
   }
   setExcludedLibraries(excludedLibraryIds);
   return c.json(getRecommendationSettings());
-});
-
-/** Light Kavita library list (id + name) for the recommendation settings row. */
-api.get("/recommendations/libraries", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
-  try {
-    const libs = await client.getLibraries();
-    rememberDuplicateLibraryRoots(libs);
-    return c.json<RecommendationLibrary[]>(
-      libs.map((l) => ({ id: l.id, name: l.name }))
-    );
-  } catch (e) {
-    return upstreamFailure(c, e);
-  }
 });
 
 // ---------------- ComicInfo editor ----------------

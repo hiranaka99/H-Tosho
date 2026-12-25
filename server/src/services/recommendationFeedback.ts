@@ -1,5 +1,4 @@
-import { eq } from "drizzle-orm";
-import { getDb, schema } from "../db/index.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import { isRecord } from "../contracts/guards.js";
@@ -26,19 +25,6 @@ export interface RecommendationFeedback {
   mutedTags: string[];
 }
 export const RECOMMENDATION_FEEDBACK_KEY = "recommendation-feedback-v1";
-const KEY = RECOMMENDATION_FEEDBACK_KEY;
-let feedbackCache: {
-  raw: string | null;
-  value: RecommendationFeedback;
-} | null = null;
-
-function cloneFeedback(value: RecommendationFeedback): RecommendationFeedback {
-  return {
-    liked: value.liked,
-    mutedArtists: value.mutedArtists,
-    mutedTags: value.mutedTags,
-  };
-}
 
 /** Guard for a search result saved as JSON. */
 export const isStoredResult = (item: unknown): item is DoujinSearchResult => {
@@ -57,17 +43,11 @@ export const isStoredResult = (item: unknown): item is DoujinSearchResult => {
 
 export function getRecommendationFeedback(): RecommendationFeedback {
   try {
-    const row = getDb()
-      .select({ valueJson: schema.keyValueStore.valueJson })
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, KEY))
-      .get();
-    const raw = row?.valueJson ?? null;
-    if (feedbackCache && feedbackCache.raw === raw)
-      return cloneFeedback(feedbackCache.value);
-    const parsedJson: unknown = JSON.parse(raw ?? "{}");
+    const parsedJson: unknown = JSON.parse(
+      readStoredValue(RECOMMENDATION_FEEDBACK_KEY) ?? "{}"
+    );
     const stored = isRecord(parsedJson) ? parsedJson : {};
-    const parsed: RecommendationFeedback = {
+    return {
       liked: Array.isArray(stored.liked)
         ? (stored.liked as unknown[]).filter(isStoredResult)
         : [],
@@ -82,8 +62,6 @@ export function getRecommendationFeedback(): RecommendationFeedback {
           )
         : [],
     };
-    feedbackCache = { raw, value: parsed };
-    return cloneFeedback(parsed);
   } catch {
     return { liked: [], mutedArtists: [], mutedTags: [] };
   }
@@ -145,15 +123,6 @@ export function saveRecommendationFeedback(
     if (feedback.mutedTags.length > 500)
       throw new Error("Muted tag limit reached (500). Unmute a tag first.");
   } else feedback = applyFeedback(feedback, action, target);
-  const valueJson = JSON.stringify(feedback);
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: KEY, valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
-  feedbackCache = { raw: valueJson, value: cloneFeedback(feedback) };
+  writeStoredValue(RECOMMENDATION_FEEDBACK_KEY, JSON.stringify(feedback));
   return feedback;
 }

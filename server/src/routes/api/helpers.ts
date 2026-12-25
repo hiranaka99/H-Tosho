@@ -1,4 +1,8 @@
-import type { JobContext, JobPayload } from "../../contracts/jobs.js";
+import type {
+  JobCommand,
+  JobContext,
+  JobPayload,
+} from "../../contracts/jobs.js";
 import type { Context } from "hono";
 import { KavitaClient } from "../../kavita/client.js";
 import { getKavitaConnection } from "../../services/settings.js";
@@ -56,6 +60,16 @@ export async function resolveJobContext(
   if (library) context.libraryName = library.name;
   payload.contextPendingSeriesIds = [...pendingIds];
   return context;
+}
+
+/** Queue a Task that names the series and library it will change. */
+export async function enqueueWithContext(
+  command: JobCommand,
+  client?: KavitaClient
+): Promise<number> {
+  const payload: JobPayload = command.payload;
+  payload.context = await resolveJobContext(payload, client);
+  return jobQueue.enqueue(command.type, payload);
 }
 
 /**

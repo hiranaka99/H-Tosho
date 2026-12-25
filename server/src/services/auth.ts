@@ -4,12 +4,13 @@ import type {
   SignedInReply,
 } from "../contracts/replies.js";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gt, lte, notInArray } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { getDb, schema } from "../db/index.js";
-import { hasFields } from "../contracts/guards.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
+import { hasFields, parseJson } from "../contracts/guards.js";
 import { VERSION_HEADER } from "../contracts/webApp.js";
 import { APP_VERSION } from "../lib/appVersion.js";
 import { deleteOldest } from "../lib/collections.js";
@@ -20,7 +21,6 @@ import { showUsageNotice } from "./usageReport.js";
 const AUTH_KEY = "app-auth";
 const COOKIE_NAME = "htosho_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
-const MAX_SESSIONS = 1000;
 const PASSWORD_MIN_LENGTH = 8;
 
 interface StoredCredentials {
@@ -57,9 +57,10 @@ function clientKey(c: Context): string {
 }
 
 /** Remaining lockout in ms for this client, 0 when it may try a password. */
-function lockoutRemaining(key: string, now = Date.now()): number {
+function lockoutRemaining(key: string): number {
   const record = failures.get(key);
   if (!record) return 0;
+  const now = Date.now();
   if (now - record.firstAt > FAILURE_WINDOW_MS && now >= record.lockedUntil) {
     failures.delete(key);
     return 0;
@@ -67,13 +68,11 @@ function lockoutRemaining(key: string, now = Date.now()): number {
   return Math.max(0, record.lockedUntil - now);
 }
 
-function recordFailure(key: string, now = Date.now()): void {
+function recordFailure(key: string): void {
+  const now = Date.now();
   let record = failures.get(key);
-  if (
-    !record ||
-    (now - record.firstAt > FAILURE_WINDOW_MS && now >= record.lockedUntil)
-  ) {
-    if (!record && failures.size >= MAX_TRACKED_CLIENTS) {
+  if (!record) {
+    if (failures.size >= MAX_TRACKED_CLIENTS) {
       deleteOldest(failures);
     }
     record = { count: 0, firstAt: now, lockedUntil: 0 };
@@ -120,39 +119,22 @@ export function resetLoginThrottle(): void {
   failures.clear();
 }
 
-/** Setup hashes asynchronously; this closes the check-then-write window. */
-let setupInProgress = false;
-
 /**
  * Read from the database each time, like the sessions: another process on the
  * same data folder may replace the credentials while this one runs.
  */
 export function credentials(): StoredCredentials | null {
-  const row = getDb()
-    .select()
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, AUTH_KEY))
-    .get();
-  if (!row) return null;
-  try {
-    const parsed: unknown = JSON.parse(row.valueJson);
-    if (
-      hasFields(parsed, {
-        username: "string",
-        salt: "string",
-        passwordHash: "string",
-      })
-    ) {
-      return {
-        username: parsed.username,
-        salt: parsed.salt,
-        passwordHash: parsed.passwordHash,
-      };
-    }
+  const stored = parseJson(readStoredValue(AUTH_KEY));
+  if (
+    !hasFields(stored, {
+      username: "string",
+      salt: "string",
+      passwordHash: "string",
+    })
+  )
     return null;
-  } catch {
-    return null;
-  }
+  const { username, salt, passwordHash } = stored;
+  return { username, salt, passwordHash };
 }
 
 /** Every stored password has its own random salt, so the salt identifies it. */
@@ -188,13 +170,7 @@ export async function storeCredentials(
   return getDb().transaction(
     (tx) => {
       if (!sameCredentials(credentials(), expected)) return null;
-      tx.insert(schema.keyValueStore)
-        .values({ key: AUTH_KEY, valueJson: JSON.stringify(value) })
-        .onConflictDoUpdate({
-          target: schema.keyValueStore.key,
-          set: { valueJson: JSON.stringify(value) },
-        })
-        .run();
+      writeStoredValue(AUTH_KEY, JSON.stringify(value));
       tx.delete(schema.authSessions).run();
       return value;
     },
@@ -218,9 +194,11 @@ async function validPassword(
 const hashToken = (token: string): string =>
   createHash("sha256").update(token).digest("hex");
 
-/** The authenticated principal for the current request (null when unauthenticated).
- *  Search sessions bind to this so cursors are never transferable. */
-export function currentPrincipal(c: Context): string | null {
+/**
+ * The signed-in account of a request, or null. Search sessions bind to it, so
+ * cursors are never transferable.
+ */
+export function authenticatedUsername(c: Context): string | null {
   const token = getCookie(c, COOKIE_NAME);
   if (!token) return null;
   const { authSessions } = schema;
@@ -243,25 +221,15 @@ export function currentPrincipal(c: Context): string | null {
  * been replaced since: that change has already ended every session.
  */
 function setSession(c: Context, checked: StoredCredentials): boolean {
-  const now = Date.now();
   const token = randomBytes(32).toString("base64url");
   const { authSessions } = schema;
   const added = getDb().transaction(
     (tx) => {
       if (!sameCredentials(credentials(), checked)) return false;
-      tx.delete(authSessions).where(lte(authSessions.expiresAt, now)).run();
-      const newest = tx
-        .select({ tokenHash: authSessions.tokenHash })
-        .from(authSessions)
-        .orderBy(desc(authSessions.expiresAt))
-        .limit(MAX_SESSIONS - 1);
-      tx.delete(authSessions)
-        .where(notInArray(authSessions.tokenHash, newest))
-        .run();
       tx.insert(authSessions)
         .values({
           tokenHash: hashToken(token),
-          expiresAt: now + SESSION_TTL_MS,
+          expiresAt: Date.now() + SESSION_TTL_MS,
         })
         .run();
       return true;
@@ -321,7 +289,7 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
     return undefined;
   }
   if (!credentials()) return c.json({ error: "Setup required" }, 403);
-  if (!currentPrincipal(c))
+  if (!authenticatedUsername(c))
     return c.json({ error: "Authentication required" }, 401);
   // Lets an open tab notice that the server was updated.
   if (APP_VERSION) c.header(VERSION_HEADER, APP_VERSION);
@@ -338,7 +306,7 @@ const signedIn = (username: string): SignedInReply => ({
 
 export function authStatus(c: Context) {
   const stored = credentials();
-  const username = currentPrincipal(c);
+  const username = authenticatedUsername(c);
   return c.json<AuthStatus>({
     setupRequired: stored === null,
     ...(stored === null ? { showUsageNotice: showUsageNotice() } : {}),
@@ -350,22 +318,15 @@ export function authStatus(c: Context) {
 
 export async function setup(c: Context) {
   const body = await readJsonObject(c);
-  if (credentials() || setupInProgress)
+  if (credentials())
     return c.json({ error: "Setup has already been completed" }, 409);
   const input = parseCredentialsInput(body?.username, body?.password);
   if ("error" in input) return c.json({ error: input.error }, 400);
-  const { username } = input;
-  // Claimed synchronously: a concurrent setup cannot pass the check above
-  // while this one is hashing, so only one caller ever receives a session.
-  setupInProgress = true;
-  try {
-    const stored = await storeCredentials(username, input.password, null);
-    if (!stored || !setSession(c, stored))
-      return c.json({ error: "Setup has already been completed" }, 409);
-  } finally {
-    setupInProgress = false;
-  }
-  return c.json(signedIn(username), 201);
+  // Refused when a concurrent setup stored its credentials during the hash.
+  const stored = await storeCredentials(input.username, input.password, null);
+  if (!stored || !setSession(c, stored))
+    return c.json({ error: "Setup has already been completed" }, 409);
+  return c.json(signedIn(input.username), 201);
 }
 
 export async function login(c: Context) {

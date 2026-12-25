@@ -23,6 +23,12 @@ export const normalizeTag = (name: string) =>
     .replace(/_/g, " ")
     .replace(/\s+/g, " ");
 
+/** The parts of a pick's saved reason, such as "tag glasses" or "artist some name". */
+export function splitReason(reason: string): { kind: string; value: string } {
+  const [kind] = reason.split(" ", 1);
+  return { kind, value: reason.slice(kind.length + 1).trim() };
+}
+
 export const FEEDBACK_ACTIONS = [
   "like",
   "unlike",

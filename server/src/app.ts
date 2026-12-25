@@ -5,12 +5,13 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
-import type { Context, Env, Next } from "hono";
+import type { Context, Env } from "hono";
 import { doujinFeaturesOn, DOUJIN_FEATURES_OFF } from "./services/settings.js";
 import { api } from "./routes/api.js";
 import { mediaRouter } from "./routes/media.js";
 import {
   apiCompression,
+  etagMatches,
   negotiateEncoding,
   toUint8Array,
 } from "./lib/httpCompress.js";
@@ -66,7 +67,7 @@ export function staticCacheControl(
  * goes stale as soon as vite swaps the hashed assets it references). Each
  * version is compressed once and revalidated by ETag.
  */
-function createShellHandler(indexPath: string, statIntervalMs = 0) {
+function createShellHandler(indexPath: string) {
   type Shell = {
     mtimeMs: number;
     size: number;
@@ -77,7 +78,6 @@ function createShellHandler(indexPath: string, statIntervalMs = 0) {
   };
   let cache: Shell | null = null;
   let loading: Promise<Shell> | null = null;
-  let lastStatAt = 0;
   const load = async (st: fs.Stats): Promise<Shell> => {
     const html = await fs.promises.readFile(indexPath);
     const [br, gz] = await Promise.all([
@@ -93,19 +93,15 @@ function createShellHandler(indexPath: string, statIntervalMs = 0) {
       etag: `"${createHash("sha1").update(html).digest("base64url")}"`,
     };
   };
-  return async (c: Context, _next?: Next): Promise<Response> => {
+  return async (c: Context): Promise<Response> => {
     let shell: Shell;
     try {
-      const now = Date.now();
-      if (!cache || statIntervalMs <= 0 || now - lastStatAt >= statIntervalMs) {
-        const st = await fs.promises.stat(indexPath);
-        lastStatAt = now;
-        if (!cache || cache.mtimeMs !== st.mtimeMs || cache.size !== st.size) {
-          loading ??= load(st).finally(() => {
-            loading = null;
-          });
-          cache = await loading;
-        }
+      const st = await fs.promises.stat(indexPath);
+      if (!cache || cache.mtimeMs !== st.mtimeMs || cache.size !== st.size) {
+        loading ??= load(st).finally(() => {
+          loading = null;
+        });
+        cache = await loading;
       }
       shell = cache;
     } catch {
@@ -116,18 +112,8 @@ function createShellHandler(indexPath: string, statIntervalMs = 0) {
       ETag: shell.etag,
       Vary: "Accept-Encoding",
     };
-    const ifNoneMatch = c.req.header("If-None-Match");
-    if (
-      ifNoneMatch &&
-      ifNoneMatch
-        .split(",")
-        .some(
-          (tag) =>
-            tag.trim() === "*" || tag.trim().replace(/^W\//, "") === shell.etag
-        )
-    ) {
+    if (etagMatches(c.req.header("If-None-Match"), shell.etag))
       return new Response(null, { status: 304, headers });
-    }
     const encoding = negotiateEncoding(c.req.header("Accept-Encoding"));
     const body =
       encoding === "br"
@@ -145,15 +131,10 @@ function createShellHandler(indexPath: string, statIntervalMs = 0) {
   };
 }
 
-export function createApp(
-  options: { webDist?: string | null; shellStatIntervalMs?: number } = {}
-): Hono {
+export function createApp(options: { webDist?: string | null } = {}): Hono {
   const app = new Hono();
   const webDist =
     options.webDist === undefined ? resolveWebDist() : options.webDist;
-  const shellStatIntervalMs =
-    options.shellStatIntervalMs ??
-    (process.env.NODE_ENV === "production" ? 5_000 : 0);
 
   app.onError((error, c) => {
     if (error instanceof SyntaxError)
@@ -164,7 +145,7 @@ export function createApp(
 
   // Ahead of every route, so one added later is covered as well.
   app.use("*", webAppOnly);
-  app.use("/api/*", apiCompression({ skipPaths: ["/api/downloads/events"] }));
+  app.use("/api/*", apiCompression());
   app.get("/api/auth/status", authStatus);
   app.post("/api/auth/setup", setup);
   app.post("/api/auth/login", login);
@@ -193,42 +174,27 @@ export function createApp(
   if (webDist) {
     // The shell is served by one handler for `/`, `/index.html` and every
     // client-side route, with an ETag and negotiated compression.
-    const shell = createShellHandler(
-      path.join(webDist, "index.html"),
-      shellStatIntervalMs
-    );
+    const shell = createShellHandler(path.join(webDist, "index.html"));
     app.get("/", shell);
     app.get("/index.html", shell);
-    const staticRequests = new WeakSet<Request>();
     const staticFiles = serveStatic<Env>({
       root: webDist,
       precompressed: true,
-      onFound: (_filePath, c) => {
-        staticRequests.add(c.req.raw);
-      },
     });
-    app.use(
-      "/*",
-      async (c, next) => {
-        try {
-          await next();
-          if (!staticRequests.has(c.req.raw)) return;
-          const result = c.res;
-          if (!result) return;
-          result.headers.set(
-            "Cache-Control",
-            staticCacheControl(c.req.path, c.req.query("v"))
-          );
-        } finally {
-          staticRequests.delete(c.req.raw);
-        }
-      },
-      staticFiles
-    );
-    app.get("*", async (c, next) => {
+    app.use("/*", async (c: Context<Env, string>, next) => {
+      // A Response only when a file matched; otherwise what the next route left.
+      const served = await staticFiles(c, next);
+      if (served instanceof Response)
+        served.headers.set(
+          "Cache-Control",
+          staticCacheControl(c.req.path, c.req.query("v"))
+        );
+      return served;
+    });
+    app.get("*", (c) => {
       if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/assets/"))
         return c.notFound();
-      return shell(c, next);
+      return shell(c);
     });
   }
 

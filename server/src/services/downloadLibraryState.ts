@@ -1,10 +1,8 @@
 import path from "node:path";
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import type { DownloadLibraryState } from "../contracts/downloads.js";
 import { getDb, schema } from "../db/index.js";
-import { topicRevision, trackTopic } from "../db/revisions.js";
-import { onTaskRowChange } from "../jobs/revision.js";
-import { deleteOldest } from "../lib/collections.js";
+import { topicRevision } from "../db/revisions.js";
 import { jobQueue } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
 import { pendingMatchSuggestionSeriesIds } from "./matchSuggestions.js";
@@ -17,25 +15,9 @@ const JOB_SCAN_LIMIT = 2000;
 type ImportTarget =
   | Omit<Extract<DownloadLibraryState, { state: "imported" }>, "review">
   | Exclude<DownloadLibraryState, { state: "imported" }>;
-const settled = new Map<number, ImportTarget>();
-let historyRevision = 0;
-onTaskRowChange((id) => settled.delete(id));
 
-function importTargets(ids: Set<number>) {
-  const revision = topicRevision("sync_history");
-  if (revision !== historyRevision) {
-    settled.clear();
-    historyRevision = revision;
-  }
+function importTargets(ids: number[]): Map<number, ImportTarget> {
   const targets = new Map<number, ImportTarget>();
-  const missing: number[] = [];
-  for (const id of ids) {
-    const cached = settled.get(id);
-    if (cached) targets.set(id, cached);
-    else missing.push(id);
-  }
-  if (!missing.length) return targets;
-
   const jobs = getDb()
     .select({
       id: schema.jobs.id,
@@ -46,7 +28,7 @@ function importTargets(ids: Set<number>) {
       stateJson: schema.jobs.stateJson,
     })
     .from(schema.jobs)
-    .where(inArray(schema.jobs.id, missing))
+    .where(inArray(schema.jobs.id, ids))
     .all();
   for (const job of jobs) {
     const jobId = job.id;
@@ -54,38 +36,34 @@ function importTargets(ids: Set<number>) {
       targets.set(jobId, { state: "importing", jobId });
       continue;
     }
-    let target: ImportTarget;
     if (job.status === "completed") {
       const { payload } = readJobPayload(
         job.type,
         job.payloadJson,
         job.stateJson
       );
-      target = {
+      targets.set(jobId, {
         state: "imported",
         jobId,
         series: jobQueue.contextForPayload(payload)?.series ?? [],
-      };
-    } else {
-      // Retrying creates a new Task with the same path. The original Task
-      // may already have fallen out of the browser's polling window.
-      const scanPath =
-        job.type === "scan-downloaded"
-          ? readField(parseJson(job.payloadJson), "path")
-          : undefined;
-      target = {
-        state: "failed",
-        ...(typeof scanPath === "string" ? { scanPath } : {}),
-        jobId,
-        message:
-          job.status === "cancelled"
-            ? "The import task was cancelled."
-            : job.errorMessage,
-      };
+      });
+      continue;
     }
-    targets.set(jobId, target);
-    settled.set(jobId, target);
-    if (settled.size > JOB_SCAN_LIMIT) deleteOldest(settled);
+    // Retrying creates a new Task with the same path. The original Task
+    // may already have fallen out of the browser's polling window.
+    const scanPath =
+      job.type === "scan-downloaded"
+        ? readField(parseJson(job.payloadJson), "path")
+        : undefined;
+    targets.set(jobId, {
+      state: "failed",
+      ...(typeof scanPath === "string" ? { scanPath } : {}),
+      jobId,
+      message:
+        job.status === "cancelled"
+          ? "The import task was cancelled."
+          : job.errorMessage,
+    });
   }
   return targets;
 }
@@ -95,55 +73,26 @@ function pathKey(value: string): string {
   return process.platform === "win32" ? value.toLowerCase() : value;
 }
 
-// New scans can extend the index incrementally. A path edit or deletion
-// can uncover an older attempt, so rebuild even if the row count is unchanged.
-const SCAN_PATHS = "module:download_scan_paths";
-trackTopic(SCAN_PATHS, [
-  {
-    table: "jobs",
-    event: "UPDATE",
-    columns: ["payload_json", "type"],
-    when: "OLD.type = 'scan-downloaded' OR NEW.type = 'scan-downloaded'",
-  },
-  { table: "jobs", event: "DELETE", when: "OLD.type = 'scan-downloaded'" },
-]);
-let scanJobCache: {
-  revision: number;
-  pathsRevision: number;
-  maxId: number;
-  byPath: Map<string, number>;
-} | null = null;
+/** The newest import Task per discovery path, read again whenever one is written. */
+let scanIndex: { revision: number; byPath: Map<string, number> } | null = null;
 
-function getScanDownloadedJobIndex(): Map<string, number> {
-  const pathsRevision = topicRevision(SCAN_PATHS);
-  const revision = topicRevision("jobs:scan-downloaded", SCAN_PATHS);
-  if (scanJobCache?.revision === revision) return scanJobCache.byPath;
-  const previous =
-    scanJobCache?.pathsRevision === pathsRevision ? scanJobCache : null;
-  const byPath = previous?.byPath ?? new Map<string, number>();
+function scanJobsByPath(): Map<string, number> {
+  const revision = topicRevision("jobs:scan-downloaded");
+  if (scanIndex?.revision === revision) return scanIndex.byPath;
   const rows = getDb()
     .select({ id: schema.jobs.id, payloadJson: schema.jobs.payloadJson })
     .from(schema.jobs)
-    .where(
-      and(
-        eq(schema.jobs.type, "scan-downloaded"),
-        previous ? gt(schema.jobs.id, previous.maxId) : undefined
-      )
-    )
+    .where(eq(schema.jobs.type, "scan-downloaded"))
     .orderBy(desc(schema.jobs.id))
     .limit(JOB_SCAN_LIMIT)
     .all();
-  // Apply oldest first so the newest attempt wins for each path.
-  for (const row of rows.toReversed()) {
-    const scanned = readField(parseJson(row.payloadJson), "path");
-    if (typeof scanned === "string") byPath.set(pathKey(scanned), row.id);
+  const byPath = new Map<string, number>();
+  // Oldest first, so the newest attempt wins for each path.
+  for (const { id, payloadJson } of rows.toReversed()) {
+    const scanned = readField(parseJson(payloadJson), "path");
+    if (typeof scanned === "string") byPath.set(pathKey(scanned), id);
   }
-  scanJobCache = {
-    revision,
-    pathsRevision,
-    maxId: rows[0]?.id ?? previous?.maxId ?? 0,
-    byPath,
-  };
+  scanIndex = { revision, byPath };
   return byPath;
 }
 
@@ -177,25 +126,21 @@ export function downloadLibraryStates(
     );
   if (!tasks.length) return {};
 
-  // Newest import job per discovery path: a retry supersedes the older attempt.
-  // Indexed incrementally, and only consulted when a task is not owned by a merge job.
-  let byPath: Map<string, number> | null = null;
-  const jobFor = (target: string): number | undefined => {
-    byPath ??= getScanDownloadedJobIndex();
-    return byPath.get(pathKey(path.resolve(target)));
-  };
-
   const jobIdByTask = new Map<number, number>();
   for (const task of tasks) {
     const jobId =
       task.mergeJobId ??
-      jobFor(
-        task.mergeFolder ? path.dirname(task.outputPath) : task.outputPath
+      scanJobsByPath().get(
+        pathKey(
+          path.resolve(
+            task.mergeFolder ? path.dirname(task.outputPath) : task.outputPath
+          )
+        )
       );
     if (jobId !== undefined) jobIdByTask.set(task.id, jobId);
   }
   if (!jobIdByTask.size) return {};
-  const targets = importTargets(new Set(jobIdByTask.values()));
+  const targets = importTargets([...new Set(jobIdByTask.values())]);
   const allSeriesIds: number[] = [];
   for (const target of targets.values()) {
     if (target.state === "imported")

@@ -4,7 +4,6 @@ import type {
   DismissReply,
   LibraryArchiveSearchReply,
   RecommendationFeedback,
-  RecommendationLibrary,
   RecommendationSet,
   RecommendationSettings,
   SaveRecommendationFeedbackReply,
@@ -102,7 +101,3 @@ export const saveRecommendationSettings = (body: RecommendationSettings) =>
     method: "POST",
     body: JSON.stringify(body),
   });
-
-/** Light Kavita library list (id + name) for the recommendation settings row. */
-export const recommendationLibraries = (options?: RequestSignalOption) =>
-  requestGet<RecommendationLibrary[]>("/recommendations/libraries", options);

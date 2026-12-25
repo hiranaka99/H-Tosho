@@ -73,7 +73,7 @@ function renderRecommendations({
   serve("GET /api/recommendations/feedback", async () =>
     qc.getQueryData(["recommendation-feedback"])
   );
-  serve("GET /api/recommendations/libraries", async () => []);
+  serve("GET /api/kavita/libraries", async () => []);
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={qc}>
       {children}

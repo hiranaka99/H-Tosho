@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
@@ -8,6 +8,7 @@ import {
   galleryKey,
 } from "../contracts/doujinProviders/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
+import { batches } from "../lib/collections.js";
 import {
   getRecommendationFeedback,
   normalizeArtist,
@@ -38,14 +39,27 @@ export interface EligibilityContext {
 }
 
 const keyOf = (row: GalleryKey) => `${row.source}:${row.galleryId}`;
-/** Bound-parameter batch size, far below SQLite's variable limit. */
-const KEY_CHUNK = 500;
 
-/** Exact-key lookup: group by source and query indexed (source, gallery_id) chunks. */
-function scopedKeys(
-  scope: GalleryKey[],
-  lookup: (source: string, galleryIds: string[]) => GalleryKey[]
+/**
+ * Keys of the galleries in `table` that meet `condition`: all of them, or only
+ * those in `scope`, looked up in indexed (source, gallery_id) chunks.
+ */
+function galleryKeys(
+  table:
+    | typeof schema.downloadQueue
+    | typeof schema.watchedSearchNew
+    | typeof schema.galleryTags,
+  scope: GalleryKey[] | undefined,
+  condition?: SQL
 ): Set<string> {
+  const read = (inScope?: SQL) =>
+    getDb()
+      .select({ source: table.source, galleryId: table.galleryId })
+      .from(table)
+      .where(and(inScope, condition))
+      .all()
+      .map(keyOf);
+  if (!scope) return new Set(read());
   const bySource = new Map<string, Set<string>>();
   for (const item of scope) {
     if (!item.galleryId) continue;
@@ -53,15 +67,13 @@ function scopedKeys(
     if (ids) ids.add(item.galleryId);
     else bySource.set(item.source, new Set([item.galleryId]));
   }
-  const out = new Set<string>();
-  for (const [source, idSet] of bySource) {
-    const ids = [...idSet];
-    for (let i = 0; i < ids.length; i += KEY_CHUNK) {
-      for (const row of lookup(source, ids.slice(i, i + KEY_CHUNK)))
-        out.add(keyOf(row));
-    }
-  }
-  return out;
+  return new Set(
+    [...bySource].flatMap(([source, ids]) =>
+      batches([...ids]).flatMap((batch) =>
+        read(and(eq(table.source, source), inArray(table.galleryId, batch)))
+      )
+    )
+  );
 }
 
 const ACTIVE_STATUSES = ["completed", "queued", "downloading", "paused"];
@@ -82,15 +94,13 @@ trackTopic(
 let dismissedKeys: { revision: number; keys: ReadonlySet<string> } | null =
   null;
 
-function dismissedGalleryKeys(
-  db: ReturnType<typeof getDb>
-): ReadonlySet<string> {
+function dismissedGalleryKeys(): ReadonlySet<string> {
   const revision = topicRevision(DISMISSED_GALLERIES);
   if (dismissedKeys?.revision !== revision)
     dismissedKeys = {
       revision,
       keys: new Set(
-        db
+        getDb()
           .select({
             source: schema.dismissedGalleries.source,
             galleryId: schema.dismissedGalleries.galleryId,
@@ -112,100 +122,21 @@ export function buildEligibilityContext(
   scope?: GalleryKey[],
   feedback = getRecommendationFeedback()
 ): EligibilityContext {
-  const db = getDb();
-  const owned = ownedGalleryKeys();
-  const dismissed = dismissedGalleryKeys(db);
-  let activeDownloads: Set<string>;
-  let unreviewedFollowing: Set<string>;
-  let tagged: Set<string>;
-  if (scope) {
-    activeDownloads = scopedKeys(scope, (source, ids) =>
-      db
-        .select({
-          source: schema.downloadQueue.source,
-          galleryId: schema.downloadQueue.galleryId,
-        })
-        .from(schema.downloadQueue)
-        .where(
-          and(
-            eq(schema.downloadQueue.source, source),
-            inArray(schema.downloadQueue.galleryId, ids),
-            inArray(schema.downloadQueue.status, ACTIVE_STATUSES)
-          )
-        )
-        .all()
-    );
-    unreviewedFollowing = scopedKeys(scope, (source, ids) =>
-      db
-        .select({
-          source: schema.watchedSearchNew.source,
-          galleryId: schema.watchedSearchNew.galleryId,
-        })
-        .from(schema.watchedSearchNew)
-        .where(
-          and(
-            eq(schema.watchedSearchNew.source, source),
-            inArray(schema.watchedSearchNew.galleryId, ids),
-            isNull(schema.watchedSearchNew.reviewedAt)
-          )
-        )
-        .all()
-    );
-    tagged = scopedKeys(scope, (source, ids) =>
-      db
-        .select({
-          source: schema.galleryTags.source,
-          galleryId: schema.galleryTags.galleryId,
-        })
-        .from(schema.galleryTags)
-        .where(
-          and(
-            eq(schema.galleryTags.source, source),
-            inArray(schema.galleryTags.galleryId, ids)
-          )
-        )
-        .all()
-    );
-  } else {
-    activeDownloads = new Set(
-      db
-        .select({
-          source: schema.downloadQueue.source,
-          galleryId: schema.downloadQueue.galleryId,
-        })
-        .from(schema.downloadQueue)
-        .where(inArray(schema.downloadQueue.status, ACTIVE_STATUSES))
-        .all()
-        .map(keyOf)
-    );
-    unreviewedFollowing = new Set(
-      db
-        .select({
-          source: schema.watchedSearchNew.source,
-          galleryId: schema.watchedSearchNew.galleryId,
-        })
-        .from(schema.watchedSearchNew)
-        .where(isNull(schema.watchedSearchNew.reviewedAt))
-        .all()
-        .map(keyOf)
-    );
-    tagged = new Set(
-      db
-        .select({
-          source: schema.galleryTags.source,
-          galleryId: schema.galleryTags.galleryId,
-        })
-        .from(schema.galleryTags)
-        .all()
-        .map(keyOf)
-    );
-  }
+  const { downloadQueue, galleryTags, watchedSearchNew } = schema;
   return {
-    owned,
-    dismissed,
-    activeDownloads,
-    unreviewedFollowing,
-    tagged,
+    owned: ownedGalleryKeys(),
+    dismissed: dismissedGalleryKeys(),
+    activeDownloads: galleryKeys(
+      downloadQueue,
+      scope,
+      inArray(downloadQueue.status, ACTIVE_STATUSES)
+    ),
+    unreviewedFollowing: galleryKeys(
+      watchedSearchNew,
+      scope,
+      isNull(watchedSearchNew.reviewedAt)
+    ),
+    tagged: galleryKeys(galleryTags, scope),
     settings: getDownloaderSettings(),
     mutedArtists: new Set(feedback.mutedArtists.map(normalizeArtist)),
     mutedTags: new Set(feedback.mutedTags.map(normalizeTag)),

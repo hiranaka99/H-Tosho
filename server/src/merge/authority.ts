@@ -898,9 +898,6 @@ export async function resolveMergeAuthority(
 
 export function requireMergeAuthority(preview: MergeProtectionPreview): void {
   if (!preview.canQueue) {
-    throw new ProtectedMergeError(
-      preview.warnings.join(" ") ||
-        "Merge protection could not be verified; refresh the review before queueing or retrying"
-    );
+    throw new ProtectedMergeError(preview.warnings.join(" "));
   }
 }

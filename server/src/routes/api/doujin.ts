@@ -15,7 +15,7 @@ import {
   listDoujinProviders,
 } from "../../downloader/providers.js";
 import { getEhentaiAccountSite } from "../../services/ehentaiAccount.js";
-import { currentPrincipal } from "../../services/auth.js";
+import { authenticatedUsername } from "../../services/auth.js";
 import { unifiedSuggestions } from "../../services/unifiedSuggestions.js";
 import {
   runUnifiedSearch,
@@ -203,7 +203,7 @@ api.post("/doujin/search/unified", async (c) => {
     retry: typeof body.retry === "string" ? body.retry : undefined,
     limit,
     sort,
-    principal: currentPrincipal(c),
+    principal: authenticatedUsername(c),
   };
 
   if (body.stream === true) {

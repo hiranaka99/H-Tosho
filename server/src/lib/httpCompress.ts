@@ -113,11 +113,6 @@ function ensureVaryAcceptEncoding(headers: Headers): void {
   if (!hasAcceptEncoding) headers.append("Vary", "Accept-Encoding");
 }
 
-export interface ApiCompressionOptions {
-  /** Exact request paths that should skip compression buffering (e.g. SSE endpoints). */
-  skipPaths?: readonly string[];
-}
-
 function replaceResponse(
   c: Parameters<MiddlewareHandler>[0],
   res: Response,
@@ -140,13 +135,10 @@ function replaceResponse(
  * leaves responses under 1 KiB uncompressed with exact `Content-Length`;
  * negotiates Brotli (quality 4, text mode) or gzip (level 6) above threshold.
  */
-export function apiCompression(
-  options: ApiCompressionOptions = {}
-): MiddlewareHandler {
-  const skipPaths = options.skipPaths ? new Set(options.skipPaths) : null;
+export function apiCompression(): MiddlewareHandler {
   return async (c, next): Promise<void> => {
     await next();
-    if (c.req.method === "HEAD" || skipPaths?.has(c.req.path)) return;
+    if (c.req.method === "HEAD") return;
     const encoding = negotiateEncoding(c.req.header("Accept-Encoding"));
     if (!encoding) return;
     const res = c.res;

@@ -147,7 +147,6 @@ export const queryKeys = {
   /** The Kavita libraries ticked for a Better Edition Search. No Task changes them. */
   betterEditionLibraries: () => ["better-edition-libraries"] as const,
   /** Kavita's libraries by name, as the Discover library pickers list them. */
-  recommendationLibraries: () => ["recommendation-libraries"] as const,
   /** One page of a single-source gallery search. No Task changes them. */
   doujinSearchPage: <const Source extends string>(
     source: Source,
