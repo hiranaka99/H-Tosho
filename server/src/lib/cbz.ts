@@ -1363,8 +1363,6 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
       path.dirname(dest),
       `.cbzmerge-${randomUUID()}.tmp`
     );
-    let failed = false;
-    let primaryError: unknown;
     try {
       await fs.promises.copyFile(src, staging);
       await fs.promises.rename(staging, dest);
@@ -1372,15 +1370,9 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
       await fs.promises.unlink(src);
       archiveChanged(src);
     } catch (error) {
-      failed = true;
-      primaryError = error;
+      await fs.promises.rm(staging, { force: true }).catch(() => {});
+      throw error;
     }
-    try {
-      await fs.promises.unlink(staging);
-    } catch (error) {
-      if (!failed && errnoCode(error) !== "ENOENT") throw error;
-    }
-    if (failed) throw primaryError;
   }
 }
 
