@@ -1,7 +1,7 @@
+import { dataDir } from "./helpers/dataDir.js";
 import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
@@ -10,10 +10,6 @@ import type { SeriesTitleChoices } from "../src/contracts/providerResults.js";
 import { readJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-title-lang-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");

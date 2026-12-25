@@ -1,13 +1,7 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-signals-")
-);
-// Test module-loading boundary: settings/DB snapshot the isolated directory above.
 const { getKavitaConnection, setKavitaConnection } =
   await import("../src/services/settings.js");
 const { buildKavitaSignals, invalidateRecommendationSeries } =

@@ -1,14 +1,9 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-scan-new-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");

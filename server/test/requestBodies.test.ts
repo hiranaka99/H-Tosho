@@ -1,11 +1,6 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
-
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-bodies-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb } = await import("../src/db/index.js");
 const { api: doujinApi } = await import("../src/routes/api/doujin.js");

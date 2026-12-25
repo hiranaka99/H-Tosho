@@ -1,12 +1,7 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
-
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-queue-scans-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");

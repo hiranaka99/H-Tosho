@@ -1,16 +1,11 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import { coverImage as pngFixture } from "./fixtures/coverImage.js";
 import { readJson } from "./helpers/json.js";
-
-// Isolated DB before the db module loads (same module-boundary reason as
-// syncApply.test.ts): DATA_DIR is a module-level const in db/index.js.
-const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-unmatch-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();

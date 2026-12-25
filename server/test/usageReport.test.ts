@@ -1,8 +1,7 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, beforeEach, describe, test } from "node:test";
+import { beforeEach, describe, test } from "node:test";
 import {
   followBand,
   parseUsageReport,
@@ -11,11 +10,7 @@ import {
   type UsageReport,
 } from "../src/contracts/usageReport.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-usage-report-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// Dynamic imports: the DB module snapshots HTOSHO_DATA_DIR at load.
-const { initDb, closeDb, getDb, schema } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 const settings = await import("../src/services/settings.js");
 const { saveEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
@@ -31,10 +26,6 @@ type RunningFacts = import("../src/services/usageReport.js").RunningFacts;
 const { api } = await import("../src/routes/api.js");
 
 initDb();
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 
 const ENDPOINT = "https://usage.test/v1/h-tosho/reports";
 const INSTALL_ID = "0b5f8e8a-3c1d-4e2f-9a6b-7c8d9e0f1a2b";

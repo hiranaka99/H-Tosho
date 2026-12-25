@@ -1,3 +1,4 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { buildZip } from "../src/downloader/zip.js";
 import { mkdirSync, writeFileSync, readFileSync, mkdtempSync } from "node:fs";
@@ -9,7 +10,6 @@ import { webAppHeaders } from "./helpers/webApp.js";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-undo-"));
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const { setKavitaConnection, setProviderSetting } =

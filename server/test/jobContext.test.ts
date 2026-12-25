@@ -1,17 +1,14 @@
+import { dataDir } from "./helpers/dataDir.js";
 import type { JobPayload, JobType } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { after, afterEach, test } from "node:test";
+import { afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-job-context-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-// The DB module snapshots HTOSHO_DATA_DIR at load time; imports must follow this test's temporary-directory setup.
-const { initDb, getDb, closeDb, schema } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 const { runJob } = await import("../src/jobs/executor.js");
@@ -30,10 +27,6 @@ const originalTaskStatus = KavitaClient.prototype.isTaskRunning;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   KavitaClient.prototype.isTaskRunning = originalTaskStatus;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 function insertJob(

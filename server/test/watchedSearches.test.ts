@@ -1,20 +1,13 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it, type TestContext } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import Database from "better-sqlite3";
 import { readJson } from "./helpers/json.js";
 
-// Point the DB at a throwaway directory before the service loads (it imports
-// db/index.js at module level).
-process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-ws-"));
-
 // Start with a pre-page-count feed to exercise the upgrade without losing old finds.
-const legacy = new Database(
-  path.join(process.env.HTOSHO_DATA_DIR, "htosho.db")
-);
+const legacy = new Database(path.join(dataDir, "htosho.db"));
 legacy.exec(`
   CREATE TABLE watched_search_new (
     id INTEGER PRIMARY KEY, search_id INTEGER NOT NULL, source TEXT NOT NULL,
@@ -26,7 +19,6 @@ legacy.exec(`
 `);
 legacy.close();
 
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const {
   addWatchedSearch,
   checkWatchedSearches,

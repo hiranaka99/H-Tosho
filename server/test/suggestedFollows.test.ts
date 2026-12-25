@@ -1,13 +1,8 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { beforeEach, mock, test } from "node:test";
 import Database from "better-sqlite3";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-suggested-follows-")
-);
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const {
   listSuggestedFollows,

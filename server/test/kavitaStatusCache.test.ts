@@ -1,11 +1,7 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-kavita-status-")
-);
+
 const { initDb } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");

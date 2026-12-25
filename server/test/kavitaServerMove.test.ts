@@ -1,7 +1,5 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { sql } from "drizzle-orm";
 import { readJson } from "./helpers/json.js";
@@ -12,10 +10,6 @@ import {
   type FakeLibraries,
 } from "./helpers/scanKavita.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-server-move-")
-);
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const { setKavitaConnection, setProviderSetting } =

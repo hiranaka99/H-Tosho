@@ -1,14 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-library-folders-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 initDb();
 const { api } = await import("../src/routes/api.js");

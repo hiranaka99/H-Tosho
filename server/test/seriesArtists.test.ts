@@ -1,14 +1,9 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import type { MetadataSource } from "../src/services/seriesArtists.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-series-artists-")
-);
 const { kavitaSeriesSearchMetadata, invalidateSeriesArtists } =
   await import("../src/services/seriesArtists.js");
 const { closeDb, getDb, pruneDatabase, schema } =

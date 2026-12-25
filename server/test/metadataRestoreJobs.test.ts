@@ -1,15 +1,9 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-restore-jobs-")
-);
-// DB configuration is captured at module load; imports must follow the isolated data-directory setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const { withMetadataHistory, listMetadataHistory, metadataHistoryDetail } =

@@ -1,16 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import Database from "better-sqlite3";
 import { sql } from "drizzle-orm";
 import { migrateSchema } from "../src/db/migrations.js";
-
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-watch-seen-count-migration-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 // An installation from before watches kept their seen count: schema version 26,
 // with seen galleries recorded for two of its three watches.
@@ -27,13 +21,8 @@ legacy.exec(`
 `);
 legacy.close();
 
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
-const { closeDb, getDb, initDb } = await import("../src/db/index.js");
+const { getDb, initDb } = await import("../src/db/index.js");
 initDb();
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 
 test("upgrading backfills each watch's seen count from its seen galleries", () => {
   assert.deepEqual(

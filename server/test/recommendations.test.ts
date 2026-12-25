@@ -1,6 +1,6 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import Database from "better-sqlite3";
@@ -13,12 +13,6 @@ import type {
 } from "../src/downloader/types.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-recommendations-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const recs = await import("../src/services/recommendations.js");

@@ -1,12 +1,9 @@
+import { dataDir as dir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 
-const dir = mkdtempSync(path.join(tmpdir(), "htosho-confirm-migration-"));
-process.env.HTOSHO_DATA_DIR = dir;
 const legacy = new Database(path.join(dir, "htosho.db"));
 legacy.exec(`
   CREATE TABLE series_matches (

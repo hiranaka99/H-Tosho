@@ -1,7 +1,5 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
@@ -16,11 +14,6 @@ import {
 import { migrateSchema } from "../src/db/migrations.js";
 import { pruneMetadataHistory } from "../src/db/metadataRetention.js";
 
-const directory = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-metadata-restore-")
-);
-process.env.HTOSHO_DATA_DIR = directory;
-// Imports must follow the environment override: db/index captures DATA_DIR at module evaluation.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const { saveFieldPolicy } = await import("../src/services/fieldPolicies.js");
@@ -148,6 +141,28 @@ function approve(id: number, previewId: string, key = `approval-${id}`) {
   return { command: command!, jobId: result.id };
 }
 
+const previewRestore = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  fields: string[],
+  extra: object = {}
+) =>
+  createMetadataRestorePreview(f.client, f.id, f.operationId, {
+    snapshot: "before",
+    fields,
+    ...extra,
+  });
+const execute = (
+  f: { client: KavitaClient },
+  queued: { command: RestoreMetadataCommand; jobId: number },
+  onCheck = () => {}
+) => executeMetadataRestore(f.client, queued.command, queued.jobId, onCheck);
+const planStatus = (planId: string) =>
+  getDb()
+    .select()
+    .from(schema.metadataRestorePlans)
+    .where(eq(schema.metadataRestorePlans.id, planId))
+    .get()!.status;
+
 test("exact selective clearing preserves unselected metadata, native flags, and provider approval", async () => {
   const f = await fixture();
   getDb()
@@ -166,12 +181,12 @@ test("exact selective clearing preserves unselected metadata, native flags, and 
     .from(schema.seriesMatches)
     .where(eq(schema.seriesMatches.kavitaSeriesId, f.id))
     .get();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary", "tags", "writers", "url"] }
-  );
+  const preview = await previewRestore(f, [
+    "summary",
+    "tags",
+    "writers",
+    "url",
+  ]);
   assert.equal(preview.canRestore, true);
   assert.equal(JSON.stringify(preview).includes("/private/library"), false);
   assert.equal(JSON.stringify(preview).includes("private-test-key"), false);
@@ -180,12 +195,7 @@ test("exact selective clearing preserves unselected metadata, native flags, and 
     ""
   );
   const { command, jobId } = approve(f.id, preview.id);
-  const result = await executeMetadataRestore(
-    f.client,
-    command,
-    jobId,
-    () => {}
-  );
+  const result = await execute(f, { command, jobId });
   assert.deepEqual(result.restored, ["summary", "tags", "writers", "url"]);
   assert.deepEqual(listMetadataHistory(f.id).items[0].changedFields, [
     "summary",
@@ -218,48 +228,23 @@ test("exact selective clearing preserves unselected metadata, native flags, and 
   assert.equal(detail.restoredFromOperationId, f.operationId);
   assert.equal(detail.after!.fields.summary.value, "");
   assert.equal(JSON.stringify(detail).includes("/private/library"), false);
-  assert.equal(
-    getDb()
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, command.planId))
-      .get()!.status,
-    "completed"
-  );
-  await assert.rejects(
-    executeMetadataRestore(f.client, command, jobId, () => {}),
-    /finalized/
-  );
+  assert.equal(planStatus(command.planId), "completed");
+  await assert.rejects(execute(f, { command, jobId }), /finalized/);
   assert.equal(f.state.writes, 1);
 });
 
 test("explicit selected native-lock restoration changes only captured supported locks", async () => {
   const f = await fixture();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: ["summary", "tags"],
-      nativeLockFields: ["summary"],
-    }
-  );
+  const preview = await previewRestore(f, ["summary", "tags"], {
+    nativeLockFields: ["summary"],
+  });
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(f.metadata.summaryLocked, false);
   assert.equal(f.metadata.tagsLocked, true);
-  const unavailable = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["url"], nativeLockFields: ["url"] }
-  );
+  const unavailable = await previewRestore(f, ["url"], {
+    nativeLockFields: ["url"],
+  });
   assert.equal(unavailable.canRestore, false);
   assert.match(unavailable.conflicts[0], /unsupported/);
 });
@@ -267,16 +252,9 @@ test("explicit selected native-lock restoration changes only captured supported 
 test("protection visibly excludes requested fields and blocks changed policy at approval and execution", async () => {
   const f = await fixture();
   await saveFieldPolicy(f.id, ["summary"], 0);
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: ["summary", "tags"],
-      nativeLockFields: ["summary"],
-    }
-  );
+  const preview = await previewRestore(f, ["summary", "tags"], {
+    nativeLockFields: ["summary"],
+  });
   assert.deepEqual(preview.requestedFields, ["summary", "tags"]);
   assert.deepEqual(preview.effectiveFields, ["tags"]);
   assert.deepEqual(preview.nativeLockFields, []);
@@ -284,18 +262,10 @@ test("protection visibly excludes requested fields and blocks changed policy at 
   assert.match(preview.fields[0].reason!, /Protected/);
   await saveFieldPolicy(f.id, [], 1);
   assert.throws(() => approve(f.id, preview.id), /changed after preview/);
-  const fresh = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["tags"] }
-  );
+  const fresh = await previewRestore(f, ["tags"]);
   const queued = approve(f.id, fresh.id);
   await saveFieldPolicy(f.id, ["tags"], 2);
-  await assert.rejects(
-    executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-    /changed after preview/
-  );
+  await assert.rejects(execute(f, queued), /changed after preview/);
   assert.equal(f.state.writes, 0);
   assert.equal(listMetadataHistory(f.id).items[0].status, "failed");
 });
@@ -303,20 +273,12 @@ test("protection visibly excludes requested fields and blocks changed policy at 
 test("changed selected values and newly set native locks require a new review without writes", async () => {
   for (const change of ["value", "lock"]) {
     const f = await fixture();
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      { snapshot: "before", fields: ["writers"] }
-    );
+    const preview = await previewRestore(f, ["writers"]);
     const queued = approve(f.id, preview.id);
     if (change === "value")
       f.metadata.writers = [{ id: 31, name: "External writer" }];
     else f.metadata.writerLocked = true;
-    await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-      /changed after preview/
-    );
+    await assert.rejects(execute(f, queued), /changed after preview/);
     assert.equal(f.state.writes, 0);
     assert.equal(listMetadataHistory(f.id).items[0].status, "failed");
   }
@@ -328,12 +290,7 @@ test("list IDs and ordering are not conflicts while unrelated external changes a
     { id: 1, title: "Alpha" },
     { id: 2, title: "Beta" },
   ];
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["tags"] }
-  );
+  const preview = await previewRestore(f, ["tags"]);
   assert.equal(preview.fields[0].laterEdit, true);
   const queued = approve(f.id, preview.id);
   f.metadata.tags = [
@@ -341,12 +298,7 @@ test("list IDs and ordering are not conflicts while unrelated external changes a
     { id: 100, title: "Alpha" },
   ];
   f.metadata.summary = "Unselected external edit";
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.deepEqual(f.metadata.tags, []);
   assert.equal(f.metadata.summary, "Unselected external edit");
 });
@@ -355,31 +307,18 @@ test("source and approved identity are scoped to active connection, library, pat
   const f = await fixture();
   setKavitaConnection({ baseUrl: "https://different.test", apiKey: "other" });
   await assert.rejects(
-    createMetadataRestorePreview(f.client, f.id, f.operationId, {
-      snapshot: "before",
-      fields: ["summary"],
-    }),
+    previewRestore(f, ["summary"]),
     (error) => error instanceof MetadataRestoreError && error.status === 404
   );
   setKavitaConnection({ baseUrl: "https://restore.test/", apiKey: "fixture" });
   f.series.libraryId = 99;
-  const wrongIdentity = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const wrongIdentity = await previewRestore(f, ["summary"]);
   assert.equal(wrongIdentity.canRestore, false);
   assert.match(wrongIdentity.conflicts[0], /identity/);
   f.series.libraryId = 7;
   for (const change of ["library", "path", "install", "connection"]) {
     const item = await fixture();
-    const preview = await createMetadataRestorePreview(
-      item.client,
-      item.id,
-      item.operationId,
-      { snapshot: "before", fields: ["summary"] }
-    );
+    const preview = await previewRestore(item, ["summary"]);
     const queued = approve(item.id, preview.id);
     if (change === "library") item.series.libraryId = 99;
     if (change === "path") item.series.folderPath = "/other/series";
@@ -389,15 +328,7 @@ test("source and approved identity are scoped to active connection, library, pat
         baseUrl: "https://different.test",
         apiKey: "other",
       });
-    await assert.rejects(
-      executeMetadataRestore(
-        item.client,
-        queued.command,
-        queued.jobId,
-        () => {}
-      ),
-      /changed after preview/
-    );
+    await assert.rejects(execute(item, queued), /changed after preview/);
     assert.equal(item.state.writes, 0);
     setKavitaConnection({ baseUrl: "https://restore.test", apiKey: "fixture" });
   }
@@ -418,20 +349,10 @@ test("H1 snapshots without path remain restorable and title changes are not sour
     .where(eq(schema.metadataOperations.id, f.operationId))
     .run();
   f.series.name = "Renamed after operation";
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   assert.equal(preview.canRestore, true);
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(f.series.name, "Renamed after operation");
 });
 
@@ -456,15 +377,13 @@ test("absence, malformed values, null scalars/lists, and unverified After are vi
     .set({ beforeJson: JSON.stringify(before), status: "unverified" })
     .where(eq(schema.metadataOperations.id, f.operationId))
     .run();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: ["summary", "language", "genres", "writers", "url"],
-    }
-  );
+  const preview = await previewRestore(f, [
+    "summary",
+    "language",
+    "genres",
+    "writers",
+    "url",
+  ]);
   assert.deepEqual(preview.effectiveFields, ["summary"]);
   assert.match(
     preview.fields.find((field) => field.field === "language")!.reason!,
@@ -509,12 +428,7 @@ test("absence, malformed values, null scalars/lists, and unverified After are vi
 
 test("approval is atomic, one-use and idempotent while approved plans survive preview expiry and deletion", async () => {
   const f = await fixture();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   assert.throws(
     () =>
       enqueueMetadataRestore(f.id, preview.id, "rollback", () => {
@@ -544,12 +458,7 @@ test("approval is atomic, one-use and idempotent while approved plans survive pr
     () => approve(f.id, preview.id, "another-key"),
     /already been approved/
   );
-  const other = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const other = await previewRestore(f, ["summary"]);
   assert.throws(
     () => approve(f.id, other.id, "stable-key"),
     /different preview/
@@ -564,12 +473,7 @@ test("approval is atomic, one-use and idempotent while approved plans survive pr
     .delete(schema.metadataRestorePreviews)
     .where(eq(schema.metadataRestorePreviews.id, preview.id))
     .run();
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(f.metadata.summary, "");
   await assert.rejects(
     executeMetadataRestore(
@@ -601,12 +505,7 @@ test("strict allowlists reject client values, paths, duplicate fields, and unbou
       (error) => error instanceof MetadataRestoreError && error.status === 400
     );
   }
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   assert.throws(
     () => approve(f.id, preview.id, "x".repeat(129)),
     /Invalid idempotency/
@@ -639,17 +538,9 @@ test("partial failures and cancellations capture observed after values and never
       f.metadata.summary = null;
       throw error;
     };
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      { snapshot: "before", fields: ["summary", "tags"] }
-    );
+    const preview = await previewRestore(f, ["summary", "tags"]);
     const queued = approve(f.id, preview.id);
-    await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-      (caught) => caught === error
-    );
+    await assert.rejects(execute(f, queued), (caught) => caught === error);
     const detail = metadataHistoryDetail(
       f.id,
       listMetadataHistory(f.id).items[0].id
@@ -659,10 +550,7 @@ test("partial failures and cancellations capture observed after values and never
     assert.deepEqual(detail.after!.fields.tags.value, [
       { id: 9, title: "Added tag" },
     ]);
-    await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-      /finalized/
-    );
+    await assert.rejects(execute(f, queued), /finalized/);
     assert.equal(f.state.writes, 1);
   }
 });
@@ -677,17 +565,9 @@ test("no-op, altered final locks, failed readback and changed unselected values 
       if (mode === "readback") f.state.readFailure = true;
       if (mode === "unselected") f.metadata.tags = [];
     };
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      { snapshot: "before", fields: ["summary"] }
-    );
+    const preview = await previewRestore(f, ["summary"]);
     const queued = approve(f.id, preview.id);
-    await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-      /verification failed/
-    );
+    await assert.rejects(execute(f, queued), /verification failed/);
     const entry = listMetadataHistory(f.id).items[0];
     assert.equal(entry.status, "unverified");
     if (mode === "readback")
@@ -698,20 +578,10 @@ test("no-op, altered final locks, failed readback and changed unselected values 
 
 test("restart preserves queued approvals but interrupts attempted and terminal plans; cancellation releases pins", async () => {
   const queuedFixture = await fixture();
-  const queuedPreview = await createMetadataRestorePreview(
-    queuedFixture.client,
-    queuedFixture.id,
-    queuedFixture.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const queuedPreview = await previewRestore(queuedFixture, ["summary"]);
   const queued = approve(queuedFixture.id, queuedPreview.id);
   const attemptedFixture = await fixture();
-  const attemptedPreview = await createMetadataRestorePreview(
-    attemptedFixture.client,
-    attemptedFixture.id,
-    attemptedFixture.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const attemptedPreview = await previewRestore(attemptedFixture, ["summary"]);
   const attempted = approve(attemptedFixture.id, attemptedPreview.id);
   getDb()
     .update(schema.metadataRestorePlans)
@@ -724,49 +594,20 @@ test("restart preserves queued approvals but interrupts attempted and terminal p
     .where(eq(schema.metadataOperations.id, attemptedFixture.operationId))
     .run();
   interruptMetadataRestore();
-  assert.equal(
-    getDb()
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
-      .get()!.status,
-    "approved"
-  );
-  assert.equal(
-    getDb()
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, attempted.command.planId))
-      .get()!.status,
-    "interrupted"
-  );
+  assert.equal(planStatus(queued.command.planId), "approved");
+  assert.equal(planStatus(attempted.command.planId), "interrupted");
   assert.equal(
     metadataHistoryDetail(attemptedFixture.id, attemptedFixture.operationId)!
       .status,
     "interrupted"
   );
-  await assert.rejects(
-    executeMetadataRestore(
-      attemptedFixture.client,
-      attempted.command,
-      attempted.jobId,
-      () => {}
-    ),
-    /finalized/
-  );
+  await assert.rejects(execute(attemptedFixture, attempted), /finalized/);
   settleMetadataRestoreJob(
     queued.jobId,
     "cancelled",
     "User cancelled before start"
   );
-  assert.equal(
-    getDb()
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
-      .get()!.status,
-    "cancelled"
-  );
+  assert.equal(planStatus(queued.command.planId), "cancelled");
   assert.equal(queuedFixture.state.writes, 0);
 });
 
@@ -881,12 +722,7 @@ test("After restoration uses server-derived observed values rather than provider
   assert.equal(preview.fields[0].laterEdit, true);
   assert.equal(preview.fields[0].restoreTo.value, "New summary");
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(f.metadata.summary, "New summary");
   assert.deepEqual(f.metadata.tags, [{ id: 9, title: "Added tag" }]);
   assert.equal(f.metadata.summaryLocked, true);
@@ -896,50 +732,22 @@ test("failed authoritative reads never write; missing captured installation evid
   const f = await fixture();
   f.state.readFailure = true;
   await assert.rejects(
-    createMetadataRestorePreview(f.client, f.id, f.operationId, {
-      snapshot: "before",
-      fields: ["summary"],
-    }),
+    previewRestore(f, ["summary"]),
     (error) => error instanceof MetadataRestoreError && error.status === 502
   );
   f.state.readFailure = false;
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   const queued = approve(f.id, preview.id);
   f.state.readFailure = true;
-  await assert.rejects(
-    executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-    /Readback unavailable/
-  );
+  await assert.rejects(execute(f, queued), /Readback unavailable/);
   assert.equal(f.state.writes, 0);
-  assert.equal(
-    getDb()
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
-      .get()!.status,
-    "failed"
-  );
+  assert.equal(planStatus(queued.command.planId), "failed");
   const missing = await fixture();
-  const missingPreview = await createMetadataRestorePreview(
-    missing.client,
-    missing.id,
-    missing.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const missingPreview = await previewRestore(missing, ["summary"]);
   const missingQueued = approve(missing.id, missingPreview.id);
   missing.state.installId = "";
   await assert.rejects(
-    executeMetadataRestore(
-      missing.client,
-      missingQueued.command,
-      missingQueued.jobId,
-      () => {}
-    ),
+    execute(missing, missingQueued),
     /identity changed after preview/
   );
   assert.equal(missing.state.writes, 0);
@@ -947,12 +755,7 @@ test("failed authoritative reads never write; missing captured installation evid
 
 test("metadata remains observed when post-write installation verification fails", async () => {
   const f = await fixture();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   const queued = approve(f.id, preview.id);
   f.client.restoreSeriesMetadataExact = async () => {
     f.state.writes++;
@@ -961,10 +764,7 @@ test("metadata remains observed when post-write installation verification fails"
       throw new Error("Installation read unavailable");
     };
   };
-  await assert.rejects(
-    executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-    /verification failed/
-  );
+  await assert.rejects(execute(f, queued), /verification failed/);
   const detail = metadataHistoryDetail(
     f.id,
     listMetadataHistory(f.id).items[0].id
@@ -976,12 +776,7 @@ test("metadata remains observed when post-write installation verification fails"
 
 test("terminal queued approvals are interrupted on restart and cannot be revived through a persisted command", async () => {
   const f = await fixture();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   const queued = approve(f.id, preview.id);
   getDb()
     .update(schema.jobs)
@@ -989,40 +784,20 @@ test("terminal queued approvals are interrupted on restart and cannot be revived
     .where(eq(schema.jobs.id, queued.jobId))
     .run();
   interruptMetadataRestore();
-  assert.equal(
-    getDb()
-      .select()
-      .from(schema.metadataRestorePlans)
-      .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
-      .get()!.status,
-    "interrupted"
-  );
-  await assert.rejects(
-    executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-    /finalized/
-  );
+  assert.equal(planStatus(queued.command.planId), "interrupted");
+  await assert.rejects(execute(f, queued), /finalized/);
   assert.equal(f.state.writes, 0);
 });
 
 test("current null does not prevent an exactly representable historical empty value from being restored", async () => {
   const f = await fixture();
   f.metadata.summary = null;
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["summary"] }
-  );
+  const preview = await previewRestore(f, ["summary"]);
   assert.equal(preview.canRestore, true);
   assert.equal(preview.fields[0].current.value, null);
   assert.equal(preview.fields[0].restoreTo.value, "");
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(f.metadata.summary, "");
 });
 
@@ -1030,10 +805,7 @@ test("a mismatched live metadata series never becomes preview or approved write 
   const f = await fixture();
   f.metadata.seriesId = f.id + 999;
   await assert.rejects(
-    createMetadataRestorePreview(f.client, f.id, f.operationId, {
-      snapshot: "before",
-      fields: ["summary"],
-    }),
+    previewRestore(f, ["summary"]),
     (error) => error instanceof MetadataRestoreError && error.status === 502
   );
   assert.equal(f.state.writes, 0);

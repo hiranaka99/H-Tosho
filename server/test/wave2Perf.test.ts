@@ -1,13 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs, { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 
-const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-wave2-perf-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-const { initDb, closeDb, getDb, schema } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 
 const { fetchCandidatesToFileWithRetry } =
@@ -42,11 +39,6 @@ function referenceLevenshtein(a: string, b: string): number {
   }
   return prev[b.length];
 }
-
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 
 describe("Wave 2 backend performance primitives", () => {
   test("fetchCandidatesToFileWithRetry skips permanently failing mirrors on subsequent rounds while retrying transient ones", async () => {

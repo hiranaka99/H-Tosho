@@ -1,19 +1,15 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { readJson } from "./helpers/json.js";
 
 /** Placeholder until subscribe() returns, since the listener can fire first. */
 const noop = (): void => {};
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-queue-hardening-")
-);
-const outputDir = path.join(dataDir, "output");
-process.env.HTOSHO_DATA_DIR = dataDir;
 
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
+const outputDir = path.join(dataDir, "output");
+
 const { initDb, getDb, getTmpDir, schema } = await import("../src/db/index.js");
 const { DownloadQueue, downloadQueue: singletonQueue } =
   await import("../src/downloader/engine.js");

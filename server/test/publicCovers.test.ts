@@ -1,12 +1,10 @@
+import "./helpers/dataDir.js";
 /**
  * Covers are made public at the HTTP exit: every route that returns galleries
  * sends declared cover hosts through the media proxy and leaves other covers
  * alone, while everything the server keeps (storage, caches) stays raw.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, test } from "node:test";
 import type {
   DoujinSource,
@@ -20,9 +18,6 @@ import type {
 } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-public-covers-")
-);
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
