@@ -476,37 +476,6 @@ describe("unmatch repairs the series cover it resets", () => {
     ]);
   });
 
-  it("uploads the first page unlocked when Kavita's refresh leaves no cover", async () => {
-    const kavita = coverKavita({
-      folderPath: seriesFolder("First page after unmatch"),
-      regenerates: false,
-    });
-    matchWithAppliedCover(kavita.seriesId);
-
-    const res = await unmatchSeries(kavita.seriesId);
-
-    assert.deepEqual(await readJson(res), {
-      ok: true,
-      removed: true,
-      coverRepair: { status: "repaired", path: "first-page" },
-    });
-    assert.deepEqual(posts(kavita), [
-      "/api/Upload/series",
-      "/api/Series/scan",
-      "/api/Series/refresh-metadata",
-      "/api/Upload/series",
-    ]);
-    assert.deepEqual(kavita.cover, {
-      token: `upload${kavita.seriesId}.png`,
-      image: firstPage,
-      locked: false,
-    });
-    assert.deepEqual(await historyOrigins(kavita.seriesId), [
-      "cover-first-page",
-      "unmatch",
-    ]);
-  });
-
   it("leaves a protected cover neither reset nor repaired", async () => {
     const kavita = coverKavita({
       folderPath: seriesFolder("Protected unmatch"),

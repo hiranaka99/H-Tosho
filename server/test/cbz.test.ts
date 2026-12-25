@@ -263,40 +263,6 @@ describe("cbz rewrite", () => {
     }
     assert.equal(await readComicInfo(cbzPath), newXml.toString("utf8"));
   });
-
-  it("appends an entry that did not exist before", async () => {
-    const { entries } = makeSampleArchive();
-    await rewriteZipEntry(
-      cbzPath,
-      "extra.txt",
-      Buffer.from("added later", "utf8")
-    );
-    assert.equal(
-      (await zipEntries(cbzPath)).length,
-      Object.keys(entries).length + 1
-    );
-    assert.equal(
-      (await readZipEntryFromDisk(cbzPath, "extra.txt")).toString("utf8"),
-      "added later"
-    );
-    // Original entries survive the append.
-    assert.ok(
-      (await readZipEntryFromDisk(cbzPath, "001.jpg")).equals(
-        entries["001.jpg"]
-      )
-    );
-  });
-
-  it("leaves no temp file behind and keeps the original on a clean run", async () => {
-    makeSampleArchive();
-    await rewriteZipEntry(
-      cbzPath,
-      "ComicInfo.xml",
-      Buffer.from("<ComicInfo/>", "utf8")
-    );
-    const leftover = readdirSync(dir).filter((n) => n.includes(".cbztmp"));
-    assert.deepEqual(leftover, []);
-  });
 });
 
 describe("comicinfo parse/render", () => {

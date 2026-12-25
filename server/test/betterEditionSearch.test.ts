@@ -769,71 +769,6 @@ test("the search fails with a plain reason when Kavita is unreachable", async ()
   assert.deepEqual(received, { hitomi: [], nhentai: [], ehentai: [] });
 });
 
-test("a series search discovers Owned Copies for a secondary root in the shared download directory", async () => {
-  const primary = path.join(dataDir, "kavita", "Primary");
-  const secondary = path.join(dataDir, "kavita", "Secondary");
-  const relative = path.join("Author", "Sample Series");
-  const target = path.join(libraryRoot, relative);
-  const namesake = path.join(libraryRoot, "Secondary", relative);
-  for (const dir of [target, namesake]) fs.mkdirSync(dir, { recursive: true });
-  kavitaFolders = [primary, secondary];
-  kavitaFolderPath = path.join(secondary, relative);
-  localFolder = target;
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: libraryRoot,
-  });
-  const lantern = archive(
-    "lantern.cbz",
-    { title: "The Lantern Keeper", artist: "Sample Artist" },
-    target
-  );
-  const harbour = archive(
-    "harbour.cbz",
-    { title: "Harbour Lights", artist: "Sample Artist" },
-    target
-  );
-  archive(
-    "namesake.cbz",
-    { title: "A Different Work", artist: "Other Artist" },
-    namesake
-  );
-  answers.hitomi = () => [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
-    gallery("hitomi", "503", "A Different Work [Uncensored]", {
-      artists: ["Other Artist"],
-    }),
-  ];
-
-  await run();
-
-  const hitomiQuery =
-    "artist:sample_artist uncensored or decensored language:english";
-  const nhentaiQuery = 'artist:"Sample Artist" uncensored language:"english"';
-  assert.deepEqual(received, {
-    hitomi: [hitomiQuery],
-    nhentai: [nhentaiQuery],
-    ehentai: [],
-  });
-  assert.deepEqual(
-    Object.fromEntries(
-      (await listBetterEditionFinds()).map((find) => [
-        find.galleryId,
-        find.ownedCopies.map((copy) => copy.path),
-      ])
-    ),
-    { "501": [lantern], "502": [harbour] }
-  );
-
-  await run();
-  assert.deepEqual(received, {
-    hitomi: [hitomiQuery, hitomiQuery],
-    nhentai: [nhentaiQuery, nhentaiQuery],
-    ehentai: [],
-  });
-});
-
 test("a series search uses the Owned Copy at the mapped location", async () => {
   const remoteRoot = path.join(dataDir, "kavita-library");
   const mappedRoot = fs.mkdtempSync(path.join(dataDir, "mapped-"));
@@ -873,6 +808,54 @@ test("a series search uses the Owned Copy at the mapped location", async () => {
   );
 });
 
+test("a series search finds the Owned Copy in the shared download directory when no mapping applies", async () => {
+  const remoteRoot = path.join(dataDir, "kavita-library");
+  kavitaFolders = [remoteRoot];
+  kavitaFolderPath = path.join(remoteRoot, "Sample Series");
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: libraryRoot,
+  });
+  const copy = archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+
+  await run();
+
+  assert.deepEqual(
+    (await listBetterEditionFinds()).map((find) =>
+      find.ownedCopies.map((owned) => owned.path)
+    ),
+    [[copy]]
+  );
+});
+
+test("a series search reports a missing mapped folder even with a shared-directory namesake", async () => {
+  const remoteRoot = path.join(dataDir, "kavita-library");
+  const mappedRoot = path.join(libraryRoot, "mapped-library");
+  kavitaFolders = [remoteRoot];
+  kavitaFolderPath = path.join(remoteRoot, "Sample Series");
+  archive("namesake.cbz", {
+    title: "A Different Work",
+    artist: "Other Artist",
+  });
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: libraryRoot,
+    libraryPathMappings: [{ kavitaPath: remoteRoot, localPath: mappedRoot }],
+  });
+  await assert.rejects(run(), (error: Error) => {
+    assert.match(error.message, /mapped folder .* is unavailable/i);
+    assert.ok(error.message.includes(path.join(mappedRoot, "Sample Series")));
+    return true;
+  });
+  assert.deepEqual(received, { hitomi: [], nhentai: [], ehentai: [] });
+});
+
 test("a series search leaves out the archives of other series in a shared folder", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
@@ -898,58 +881,6 @@ test("a series search leaves out the archives of other series in a shared folder
     "artist:sample_artist uncensored or decensored language:english",
   ]);
 });
-
-for (const state of ["missing", "unreadable"]) {
-  test(
-    "a series search reports a mapped folder that is " +
-      state +
-      " even with a shared-directory namesake",
-    async (t) => {
-      const remoteRoot = path.join(dataDir, "kavita-library");
-      const mappedRoot = path.join(libraryRoot, "mapped-library");
-      const mappedFolder = path.join(mappedRoot, "Sample Series");
-      kavitaFolders = [remoteRoot];
-      kavitaFolderPath = path.join(remoteRoot, "Sample Series");
-      archive("namesake.cbz", {
-        title: "A Different Work",
-        artist: "Other Artist",
-      });
-      setDownloaderSettings({
-        ...DEFAULT_DOWNLOADER,
-        downloadDirectory: libraryRoot,
-        libraryPathMappings: [
-          { kavitaPath: remoteRoot, localPath: mappedRoot },
-        ],
-      });
-
-      if (state === "unreadable") {
-        fs.mkdirSync(mappedFolder, { recursive: true });
-        const readdir = fs.promises.readdir;
-        t.mock.method(
-          fs.promises,
-          "readdir",
-          async (...args: Parameters<typeof readdir>) => {
-            const [dir] = args;
-            if (dir === mappedFolder)
-              throw Object.assign(new Error("Permission denied"), {
-                code: "EACCES",
-                syscall: "scandir",
-                path: dir,
-              });
-            return readdir(...args);
-          }
-        );
-      }
-      await assert.rejects(run(), (error: Error) => {
-        assert.match(error.message, /mapped folder .* is unavailable/i);
-        assert.ok(error.message.includes(mappedFolder));
-        assert.match(error.message, /mounted and accessible/i);
-        return true;
-      });
-      assert.deepEqual(received, { hitomi: [], nhentai: [], ehentai: [] });
-    }
-  );
-}
 
 test("a second search is refused with a plain reason while one is running", async () => {
   archive("lantern.cbz", {

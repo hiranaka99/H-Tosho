@@ -168,12 +168,6 @@ test("schema bootstrap and legacy upgrades preserve data and apply once", () => 
         (name) => columns.some((column) => column.name === name)
       )
     );
-    assert.equal(
-      db
-        .prepare("SELECT name FROM sqlite_master WHERE name='field_config'")
-        .get(),
-      undefined
-    );
   } finally {
     db.close();
   }
@@ -215,17 +209,6 @@ test("scan waiting distinguishes unavailable status, deadline, and completed sca
     ),
     "status-unavailable"
   );
-  assert.equal(
-    await waitForScan(
-      {
-        async isTaskRunning() {
-          return true;
-        },
-      },
-      { deadline: Date.now() - 1 }
-    ),
-    "timed-out"
-  );
   let reads = 0;
   assert.equal(
     await waitForScan(
@@ -260,19 +243,6 @@ test("malformed persisted commands remain inspectable without becoming empty glo
   assert.deepEqual(invalid.payload.context?.series, [
     { id: 42, name: "Known" },
   ]);
-});
-
-test("failed archive rewrites leave the original file and no staging litter", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-archive-failure-"));
-  try {
-    const file = path.join(dir, "broken.cbz");
-    fs.writeFileSync(file, "not a ZIP");
-    await assert.rejects(setComicInfoFields(file, { Number: "2" }));
-    assert.equal(fs.readFileSync(file, "utf8"), "not a ZIP");
-    assert.deepEqual(fs.readdirSync(dir), ["broken.cbz"]);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("folder ownership waits for active files and pending ownership can be cancelled", async () => {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { sql } from "drizzle-orm";
+import { settledTask } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-jobs-retry-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -20,22 +21,6 @@ after(() => {
   globalThis.fetch = originalFetch;
 });
 
-/** Wait until the job row reports the wanted status (pump is async). */
-async function waitForStatus(
-  id: number,
-  status: string,
-  timeoutMs = 5000
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const job = jobQueue.get(id);
-    if (job?.status === status) return;
-    if (Date.now() > deadline)
-      throw new Error(`Job ${id} did not reach ${status} (now ${job?.status})`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
-
 test("retryJob copies a failed job into a NEW queued job with the same payload", async () => {
   let attempts = 0;
   jobQueue.registerHandler(async (job) => {
@@ -45,8 +30,7 @@ test("retryJob copies a failed job into a NEW queued job with the same payload",
   });
 
   const originalId = jobQueue.enqueue("scan-new", { libraryId: 42 });
-  await waitForStatus(originalId, "failed");
-  const original = jobQueue.get(originalId)!;
+  const original = await settledTask(() => jobQueue.get(originalId));
   assert.equal(original.status, "failed");
 
   const newId = jobQueue.retryJob(originalId);
@@ -61,12 +45,9 @@ test("retryJob copies a failed job into a NEW queued job with the same payload",
   assert.equal(jobQueue.get(originalId)!.status, "failed");
 
   // The retry actually runs and completes through the normal pump.
-  await waitForStatus(newId!, "completed");
-  assert.equal(
-    jobQueue.get(newId!)!.result &&
-      (jobQueue.get(newId!)!.result as { echoed?: number }).echoed,
-    42
-  );
+  const settled = await settledTask(() => jobQueue.get(newId));
+  assert.equal(settled.status, "completed");
+  assert.deepEqual(settled.result, { echoed: 42 });
 });
 
 // Static rows are never pumped, so statuses stay exactly as inserted.
@@ -94,22 +75,16 @@ test("retryJob rejects missing and non-failed jobs", async () => {
 });
 
 test("POST /api/jobs/:id/retry returns the new id; non-retryable gets 409", async () => {
-  let attempts = 0;
-  jobQueue.registerHandler(async () => {
-    if (attempts++ === 0) throw new Error("boom");
-    return {};
-  });
-  const failedId = jobQueue.enqueue("match-unmatched", {});
-  await waitForStatus(failedId, "failed");
+  const failedId = insert("failed", { libraryId: 7 });
 
   const res = await api.request(`/jobs/${failedId}/retry`, { method: "POST" });
   assert.equal(res.status, 200);
   const body = (await res.json()) as { ok: boolean; id: number };
   assert.equal(body.ok, true);
   assert.ok(body.id > failedId);
-  const retried = jobQueue.get(body.id)!;
+  const retried = await settledTask(() => jobQueue.get(body.id));
   assert.equal(retried.type, "match-unmatched");
-  await waitForStatus(body.id, "completed");
+  assert.equal(retried.status, "completed");
 
   const missing = await api.request("/jobs/999999/retry", { method: "POST" });
   assert.equal(missing.status, 409);

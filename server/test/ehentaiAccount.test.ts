@@ -168,17 +168,16 @@ test("save with the current revision bumps it; omitted fields keep their values"
   await response.json();
 });
 
-test("session validation rejects malformed cookie input", async () => {
-  const badSessions: unknown[] = [
-    { ipb_member_id: IPB_ID, ipb_pass_hash: IPB_HASH }, // missing required pair? No — igneous is optional; this must SUCCEED.
-  ];
-  // The above is actually valid: verify it is accepted (igneous is optional).
-  const ok = await app.request(
+test("a session without the optional igneous cookie is accepted", async () => {
+  const session = { ipb_member_id: IPB_ID, ipb_pass_hash: IPB_HASH };
+  const response = await app.request(
     "/api/settings/ehentai",
-    json("PUT", { session: badSessions[0], expectedRevision: 4 })
+    json("PUT", { session, expectedRevision: 4 })
   );
-  assert.equal(ok.status, 200);
+  assert.equal(response.status, 200);
+});
 
+test("session validation rejects malformed cookie input", async () => {
   const cases: Array<unknown> = [
     { ipb_member_id: "1\r2", ipb_pass_hash: IPB_HASH },
     { ipb_member_id: IPB_ID, ipb_pass_hash: "hash;with=semicolon" },

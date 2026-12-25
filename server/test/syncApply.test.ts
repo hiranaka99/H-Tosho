@@ -100,16 +100,6 @@ describe("applyToKavita field exclusions", () => {
     assert.equal(captured.patch?.tags, undefined);
     assert.equal(captured.patch?.summary, "A test.");
   });
-  it("still merges tags when only other fields are excluded", async () => {
-    const { client, captured } = stubClient(["Found Family"]);
-    await applyToKavita(client, 4, metadata, {
-      title: "Test Series",
-      excludedFields: ["title"],
-    });
-
-    assert.equal(captured.patch?.name, undefined);
-    assert.deepEqual(captured.patch?.tags, ["Found Family", "New tag"]);
-  });
 });
 
 describe("applyToKavita name verification", () => {

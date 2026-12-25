@@ -49,6 +49,8 @@ interface FakeState {
 interface Options {
   number?: string;
   timeoutMs?: number;
+  /** Simulated time between two looks at the job. */
+  tickMs?: number;
   respond?: (url: string, state: FakeState) => Response | undefined;
 }
 
@@ -127,7 +129,7 @@ async function edit(t: TestContext, options: Options = {}) {
         logs: jobQueue.logs(state.id),
       };
     }
-    t.mock.timers.tick(5_000);
+    t.mock.timers.tick(options.tickMs ?? 5_000);
   }
   return assert.fail("Edit did not reach a terminal job status");
 }
@@ -268,7 +270,7 @@ test("stale chapter numbers time out as failed without flooding Kavita with scan
   });
   assert.equal(job.status, "failed");
   assert.match(job.errorMessage!, /as chapter 5/);
-  assert.match(job.errorMessage!, /ComicInfo.xml was saved/);
+  assert.match(job.errorMessage!, /ComicInfo.xml was saved.*manual scan/);
   assert.equal(fields.Number, "5");
   assert.equal(state.scans, 1);
   assert.ok(!logs.some((log) => log.message === "Completed edit-comicinfo"));
@@ -366,20 +368,38 @@ test("a scan that never drains fails at the deadline, including edits without a 
   assert.equal(state.scans, 1);
 });
 
-test("a successfully indexed chapter completes normally", async (t) => {
-  const { job, state, fields } = await edit(t);
+test("a chapter-only edit preserves the Kavita series name when it differs from ComicInfo.Series", async (t) => {
+  const { job, state, fields, logs } = await edit(t);
   assert.equal(job.status, "completed");
   assert.equal(state.scans, 1);
   assert.equal(fields.Number, "5");
-});
-
-test("a chapter-only edit preserves the Kavita series name when it differs from ComicInfo.Series", async (t) => {
-  const { job, state, fields } = await edit(t);
-  assert.equal(job.status, "completed");
+  assert.ok(
+    logs.some(
+      (l) => l.level === "success" && l.message.includes("as chapter 5")
+    )
+  );
   assert.equal(fields.Series, "Archive series name");
   assert.ok(
     !state.requests.some(({ url }) => url.endsWith("/api/Series/update"))
   );
+});
+
+test("a fast Kavita scan settles within seconds instead of the full grace window", async (t) => {
+  const { job, state } = await edit(t, {
+    tickMs: 100,
+    respond(url) {
+      // The scan finishes before the first poll: Kavita never shows it running.
+      if (url.includes("/api/Server/is-task-running"))
+        return Response.json(false);
+      return undefined;
+    },
+  });
+  assert.equal(job.status, "completed");
+  const { at } = state.requests.find(({ url }) =>
+    url.endsWith("/api/Series/scan")
+  )!;
+  const settledIn = Date.now() - at;
+  assert.ok(settledIn <= 3_000, `settled after ${settledIn}ms`);
 });
 
 for (const correctFirst of [false, true]) {

@@ -25,7 +25,6 @@ const RECORDED = [
   "Series B/1.cbz",
   "Series C/1.cbz",
   "Solo/1.cbz",
-  "Chapter 1.cbz",
   "Chapter.cbz",
   "Volume A/Part 1/Disc 1/a.cbz",
   "Volume B/Part 2/b.CBZ",
@@ -68,38 +67,6 @@ function cbz(file: string): string {
   fs.writeFileSync(file, buildZip([]));
   return file;
 }
-
-describe("a series folder only the shared download directory holds", () => {
-  // Kavita sees the library at a path this machine does not have, and no
-  // Library Path Mapping applies; the series was downloaded into the shared
-  // download directory under its own folder names.
-  const downloads = path.join(dataDir, "only-discovery", "downloads");
-  const discovered = path.join(downloads, "Artist", "Work");
-  const chapter = cbz(path.join(discovered, "Chapter 1.cbz"));
-  const libraries = [
-    { id: 3, path: "/kavita/Doujins", paths: ["/kavita/Doujins"] },
-  ];
-  const series = { libraryId: 3, folderPath: "/kavita/Doujins/Artist/Work" };
-  const settings = { ...DEFAULT_DOWNLOADER, downloadDirectory: downloads };
-
-  it("is refused to a change, with the mount advice", async () => {
-    setDownloaderSettings(settings);
-    const archives = await resolveSeriesArchives(libraries, series, "root");
-    assert.deepEqual(archives, {
-      dir: null,
-      reason: mountAdvice(series.folderPath),
-      files: [],
-    });
-  });
-
-  it("is discovered for a listing, with its archives", async () => {
-    setDownloaderSettings(settings);
-    const archives = await listSeriesArchives(libraries, series, "root");
-    assert.equal(archives.dir, discovered);
-    assert.equal(archives.reason, null);
-    assert.deepEqual(archives.files, [chapter]);
-  });
-});
 
 describe("a series folder under a Library Path Mapping", () => {
   const local = path.join(dataDir, "mapped", "Manga");
@@ -348,6 +315,22 @@ describe("resolving a series folder through both entries", () => {
       });
     });
 
+    it(`does not fall back to a download folder when a mapped folder cannot be read, for ${intent}`, async (t) => {
+      const mapped = path.join(zMount, "Series A");
+      use(downloads, [{ kavitaPath: "/kavita/Manga", localPath: zMount }]);
+      denyDirectoryRead(t, mapped);
+      const archives = await entry(
+        library("/kavita/Manga"),
+        { libraryId: 1, folderPath: "/kavita/Manga/Series A" },
+        "root"
+      );
+      assert.deepEqual(archives, {
+        dir: null,
+        reason: mappedUnavailable("/kavita/Manga/Series A", mapped),
+        files: [],
+      });
+    });
+
     // Each folder a traversal aims at exists, through Kavita's own path, a
     // mapping or the download directory, so only the rejection stops it.
     const local = path.join(base, "local");
@@ -460,7 +443,10 @@ describe("resolving a series folder through both entries", () => {
       const series = { libraryId: 1, folderPath: d.folderPath };
       const listed = await listSeriesArchives(libraries, series, "root");
       assert.equal(listed.dir, d.found);
-      if (d.files) assert.deepEqual(listed.files, d.files);
+      if (d.files) {
+        assert.equal(listed.reason, null);
+        assert.deepEqual(listed.files, d.files);
+      }
       const changed = await resolveSeriesArchives(libraries, series, "root");
       assert.deepEqual(changed, {
         dir: null,

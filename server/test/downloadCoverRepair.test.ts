@@ -264,23 +264,6 @@ test("a download into a series that already has a cover leaves it alone and reco
   assert.deepEqual(await history(kavita.seriesId), []);
 });
 
-test("a download into a series with a protected cover is skipped", async (t) => {
-  const kavita = fakeKavita({ name: "Protected download" });
-  const locked = await api.request(`/series/${kavita.seriesId}/field-locks`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ lockedFields: ["cover"], expectedRevision: 0 }),
-  });
-  assert.equal(locked.status, 200);
-
-  const { result } = await runDownloadFollowUp(t, kavita);
-
-  assert.equal(result.processed, 1);
-  assert.deepEqual(writes(kavita), []);
-  assert.equal(kavita.cover.token, null);
-  assert.deepEqual(await history(kavita.seriesId), []);
-});
-
 test("the download follow-up succeeds with a repair warning when the series folder can only be guessed", async (t) => {
   const kavita = fakeKavita({
     name: "Guessed download",

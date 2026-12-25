@@ -133,6 +133,27 @@
       }
     },
     {
+      "files": ["server/src/**"],
+      "excludeFiles": [
+        "server/src/routes/**",
+        "server/src/app.ts",
+        "server/src/index.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/routes/**", "**/routes"],
+                "message": "Only the entry points wire routes in."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "server/test/**/*.ts",
         "web/test/**/*.ts",

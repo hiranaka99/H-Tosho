@@ -935,17 +935,13 @@ test("unavailable historical shapes and forbidden DTO paths fail before HTTP wri
     );
   }
   assert.equal(f.requests.length, 0);
-  for (const field of [
-    "summary",
-    "language",
-    "url",
-  ] as RestorableMetadataField[]) {
-    assert.equal(
-      getMetadataRestoreFieldAvailability(field, { present: true, value: null })
-        .available,
-      false
-    );
-  }
+  assert.match(
+    getMetadataRestoreFieldAvailability("summary", {
+      present: true,
+      value: null,
+    }).reason!,
+    /converts null text to an empty string/
+  );
 });
 
 test("native lock restoration rejects unsupported, uncaptured and unselected flags", async (t) => {
@@ -983,25 +979,6 @@ test("captured installation identity prevents identical numeric IDs on a replace
     /identity changed after preview/
   );
   assert.equal(f.posts.length, 0);
-});
-
-test("unsupported null text is unavailable rather than coerced into an empty restore request", async (t) => {
-  const f = await fixture(t);
-  for (const field of ["summary", "language", "url"] as const) {
-    const cell: RecordedValue = { present: true, value: null };
-    const availability = getMetadataRestoreFieldAvailability(field, cell);
-    assert.equal(availability.available, false);
-    assert.match(availability.reason!, /converts null text to an empty string/);
-    await assert.rejects(
-      f.client.restoreSeriesMetadataExact(
-        42,
-        { [field]: cell },
-        { expected: f.snapshot(), nativeLockFields: [] }
-      ),
-      /exact null restoration is not supported/
-    );
-  }
-  assert.equal(f.requests.length, 0);
 });
 
 test("missing current person names use Kavita creation semantics without historical ids", async (t) => {

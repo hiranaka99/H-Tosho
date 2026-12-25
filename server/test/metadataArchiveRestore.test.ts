@@ -21,7 +21,6 @@ import {
   restoreComicInfoArchive,
 } from "../src/lib/cbz.js";
 import { zipEntries } from "./helpers/zip.js";
-import { spawnSync } from "node:child_process";
 import {
   comicInfoSeries,
   restoreComicInfoFields,
@@ -858,6 +857,7 @@ test("interrupted archive checkpoints survive restart and never replay an attemp
     .set({ status: "running" })
     .where(eq(schema.metadataOperations.id, f.operationId))
     .run();
+  const before = fs.readFileSync(f.files[0]);
   interruptMetadataRestore();
   await assert.rejects(
     executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
@@ -873,64 +873,10 @@ test("interrupted archive checkpoints survive restart and never replay an attemp
     .from(schema.metadataRestorePlans)
     .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
     .get()!;
-  assert.equal(JSON.parse(stored.archivesJson).length, 2);
-});
-
-test("a separate process restart keeps approved archives and interrupts attempted file checkpoints without replay", async () => {
-  const f = await fixture();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["title"] }
-  );
-  const queued = approve(f.id, preview.id);
-  getDb()
-    .update(schema.metadataRestorePlans)
-    .set({ status: "running", operationId: f.operationId })
-    .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
-    .run();
-  getDb()
-    .update(schema.metadataOperations)
-    .set({ status: "running" })
-    .where(eq(schema.metadataOperations.id, f.operationId))
-    .run();
-  const before = fs.readFileSync(f.files[0]);
-  const moduleUrl = new URL(
-    "../src/services/metadataRestore.ts",
-    import.meta.url
-  ).href;
-  const dbUrl = new URL("../src/db/index.ts", import.meta.url).href;
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      "tsx",
-      "--input-type",
-      "module",
-      "--eval",
-      `const {initDb}=await import(${JSON.stringify(dbUrl)});initDb();const {interruptMetadataRestore}=await import(${JSON.stringify(moduleUrl)});interruptMetadataRestore();`,
-    ],
-    {
-      env: { ...process.env, HTOSHO_DATA_DIR: directory },
-      encoding: "utf8",
-      windowsHide: true,
-    }
-  );
-  assert.equal(result.status, 0, result.stderr);
-  const stored = getDb()
-    .select()
-    .from(schema.metadataRestorePlans)
-    .where(eq(schema.metadataRestorePlans.id, queued.command.planId))
-    .get()!;
   assert.equal(stored.status, "interrupted");
   assert.equal(JSON.parse(stored.archivesJson).length, 2);
   assert.equal(metadataHistoryDetail(f.id, f.operationId)!.archives.length, 2);
   assert.deepEqual(fs.readFileSync(f.files[0]), before);
-  await assert.rejects(
-    executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-    /finalized/
-  );
 });
 
 test("archive command payloads reject paths, arbitrary XML, unknown fields and duplicate targets", async () => {

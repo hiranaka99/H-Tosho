@@ -223,11 +223,17 @@ test("a long gallery title scans through the real MAL adapter without provider w
 
 test("accepted and removed galleries disappear from suggestions, and scans support cancellation", async () => {
   await scan();
-  getDb()
-    .insert(schema.seriesMatches)
-    .values({ kavitaSeriesId: 1, status: "matched" })
-    .run();
-  assert.equal(listMatchSuggestions().length, 0);
+  for (const status of ["syncing", "matched"]) {
+    getDb()
+      .insert(schema.seriesMatches)
+      .values({ kavitaSeriesId: 1, status })
+      .onConflictDoUpdate({
+        target: schema.seriesMatches.kavitaSeriesId,
+        set: { status },
+      })
+      .run();
+    assert.equal(listMatchSuggestions().length, 0, status);
+  }
   await scan();
   assert.equal(getDb().select().from(schema.matchSuggestions).all().length, 0);
   await assert.rejects(
@@ -413,31 +419,6 @@ async function etagOf(url: string): Promise<string> {
 }
 const revalidate = async (url: string, etag: string) =>
   (await api.request(url, { headers: { "If-None-Match": etag } })).status;
-
-test("Home matches with no suggestions stay empty however many matches and rejections exist", async () => {
-  const db = getDb();
-  db.insert(schema.rejectedMatchCandidates)
-    .values({
-      connectionKey: "https://kavita.test",
-      seriesId: 9,
-      providerId: "anilist",
-      providerSeriesId: "old",
-      rejectedAt: "2026-11-15T09:00:00Z",
-    })
-    .run();
-  const body = await readJson(await api.request("/home/matches"));
-  assert.deepEqual(body.items, []);
-  await scan();
-  getDb()
-    .insert(schema.seriesMatches)
-    .values({ kavitaSeriesId: 1, status: "syncing" })
-    .run();
-  assert.deepEqual(
-    (await readJson(await api.request("/home/matches"))).items,
-    [],
-    "a series being synced is no longer suggested"
-  );
-});
 
 test("unchanged Home matches revalidate as 304 until a suggestion, rejection, match or scan changes", async () => {
   await scan();

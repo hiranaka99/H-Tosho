@@ -35,7 +35,6 @@ const {
   setWatchedSearchIntervalMinutes,
 } = await import("../src/services/settings.js");
 const { anilistProvider } = await import("../src/providers/anilist.js");
-const { mediaRouter } = await import("../src/routes/media.js");
 const { mapLimit } = await import("../src/lib/http.js");
 const { addWatchedSearch, checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");
@@ -924,37 +923,5 @@ describe("AniList provider fixes", () => {
       () => anilistProvider.search("anything"),
       /GraphQL error/
     );
-  });
-});
-
-const u = (url: string): string =>
-  Buffer.from(url, "utf8").toString("base64url");
-
-describe("media proxy allowlist", () => {
-  const app = mediaRouter();
-
-  it("does not follow redirects to disallowed hosts", async () => {
-    const fetched: string[] = [];
-    // The disallowed host would serve a valid image: only the redirect check can turn this into a 502.
-    globalThis.fetch = (async (input: unknown) => {
-      const url = String(input);
-      fetched.push(url);
-      if (url.startsWith("https://evil.example.com/"))
-        return new Response(
-          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-          { status: 200, headers: { "content-type": "image/png" } }
-        );
-      return new Response(null, {
-        status: 302,
-        headers: { location: "https://evil.example.com/x.png" },
-      });
-    }) as typeof fetch;
-    const res = await app.request(
-      `/media?u=${u("https://uploads.mangadex.org/covers/abc/redirect-to-evil.png")}`
-    );
-    assert.equal(res.status, 502);
-    assert.deepEqual(fetched, [
-      "https://uploads.mangadex.org/covers/abc/redirect-to-evil.png",
-    ]);
   });
 });

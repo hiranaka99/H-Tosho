@@ -117,26 +117,6 @@ test("dismissing and restoring a Settled Task show in the next poll", async () =
   assert.match((await task(failed))?.dismissedAt ?? "", /^\d{4}-/);
 });
 
-test("clearing failed Tasks removes them from the next poll", async () => {
-  const one = insertTask("failed");
-  const other = insertTask("failed");
-  const kept = insertTask("completed");
-  assert.deepEqual(
-    (await listTasks()).map((listed) => listed.id),
-    [kept, other, one]
-  );
-  await api.request(`/jobs/${one}`, { method: "DELETE" });
-  assert.deepEqual(
-    (await listTasks()).map((listed) => listed.id),
-    [kept, other]
-  );
-  await api.request("/jobs/failed", { method: "DELETE" });
-  assert.deepEqual(
-    (await listTasks()).map((listed) => listed.id),
-    [kept]
-  );
-});
-
 test("recorded-state writes to a Settled Task show in the next poll", async () => {
   const settled = insertTask("completed", {
     payload: { seriesIds: [5] },

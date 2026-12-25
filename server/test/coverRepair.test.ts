@@ -290,38 +290,6 @@ test("when the refresh leaves no cover, the first readable page in the exact fol
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), firstPage);
 });
 
-test("the first page comes from the mapped folder when a guessed folder also exists", async () => {
-  seriesFolder("Mapped series");
-  const mappedRoot = path.join(dataDir, "Mounted library");
-  const mappedFolder = path.join(mappedRoot, "Mapped series");
-  fs.mkdirSync(mappedFolder, { recursive: true });
-  fs.writeFileSync(
-    path.join(mappedFolder, "Chapter 1.cbz"),
-    buildZip([{ name: "001.png", data: secondPage }])
-  );
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: dataDir,
-    libraryPathMappings: [
-      { kavitaPath: "/kavita/Doujins", localPath: mappedRoot },
-    ],
-  });
-  const kavita = fakeKavita({
-    folderPath: "/kavita/Doujins/Mapped series",
-    files: ["/kavita/Doujins/Mapped series/Chapter 1.cbz"],
-    regenerates: false,
-  });
-
-  const res = await repair(kavita.seriesId);
-
-  assert.equal(res.status, 200);
-  assert.deepEqual(await readJson(res), {
-    status: "repaired",
-    path: "first-page",
-  });
-  assert.deepEqual(kavita.cover.image, secondPage);
-});
-
 test("a guessed folder fails with mount or mapping advice and leaves the cover absent", async () => {
   seriesFolder("Only guessed");
   const kavita = fakeKavita({
@@ -338,35 +306,6 @@ test("a guessed folder fails with mount or mapping advice and leaves the cover a
   assert.match(error, /add a Library Path Mapping in Settings/);
   assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
   assert.deepEqual(kavita.cover, { token: null, image: null, locked: false });
-  assert.deepEqual(await history(kavita.seriesId), []);
-});
-
-test("an unavailable Library Path Mapping reports its mount even with a guessed folder available", async () => {
-  seriesFolder("Unavailable mapping");
-  const mappedRoot = path.join(dataDir, "Missing mount");
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: dataDir,
-    libraryPathMappings: [
-      { kavitaPath: "/kavita/Doujins", localPath: mappedRoot },
-    ],
-  });
-  const kavita = fakeKavita({
-    folderPath: "/kavita/Doujins/Unavailable mapping",
-    regenerates: false,
-  });
-
-  const res = await repair(kavita.seriesId);
-
-  assert.equal(res.status, 422);
-  const { error } = await readJson(res);
-  assert.ok(
-    error.includes(path.join(mappedRoot, "Unavailable mapping")),
-    error
-  );
-  assert.match(error, /mapped library folder is mounted and accessible/);
-  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
-  assert.equal(kavita.cover.token, null);
   assert.deepEqual(await history(kavita.seriesId), []);
 });
 

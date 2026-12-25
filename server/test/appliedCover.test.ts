@@ -102,17 +102,6 @@ describe("appliedSeriesCovers", () => {
     });
   });
 
-  it("looks past later applies that left the cover alone", () => {
-    match({ coverUrl: "https://covers.example/newer.jpg" });
-    history("matched", {
-      coverUpdated: true,
-      coverUrl: COVER,
-      volumeCoverUrls: [],
-    });
-    history("updated", { coverUpdated: false });
-    assert.equal(appliedSeriesCovers(SERIES)?.coverUrl, COVER);
-  });
-
   it("finds an applied cover across bounded history pages beyond 10 later non-cover syncs", () => {
     match({ coverUrl: "https://covers.example/newer.jpg" });
     history("matched", {

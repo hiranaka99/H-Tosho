@@ -8,7 +8,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import type {
   DoujinSource,
   UnifiedSearchEntry,
@@ -411,37 +410,4 @@ test("recommendations return proxied covers, while the stored set stays raw", as
   });
   assert.ok(storedCovers().length > 0);
   for (const cover of storedCovers()) assert.equal(cover, HITOMI_COVER);
-});
-
-test("no service, downloader or other inner module imports a route module", () => {
-  const src = fileURLToPath(new URL("../src/", import.meta.url));
-  // Only the entry points wire routes in.
-  const entryPoints = new Set(["app.ts", "index.ts"]);
-  const offenders: string[] = [];
-  for (const file of fs.readdirSync(src, {
-    recursive: true,
-    encoding: "utf8",
-  })) {
-    const rel = file.split(path.sep).join("/");
-    if (
-      !rel.endsWith(".ts") ||
-      rel.startsWith("routes/") ||
-      entryPoints.has(rel)
-    )
-      continue;
-    const text = fs.readFileSync(path.join(src, file), "utf8");
-    for (const [, specifier] of text.matchAll(
-      /\b(?:import|export)\b[^"';]*?from\s*["']([^"']+)["']/g
-    )) {
-      const target = path
-        .relative(
-          src,
-          path.resolve(path.dirname(path.join(src, file)), specifier)
-        )
-        .split(path.sep)
-        .join("/");
-      if (target.startsWith("routes/")) offenders.push(`${rel} → ${specifier}`);
-    }
-  }
-  assert.deepEqual(offenders, []);
 });
