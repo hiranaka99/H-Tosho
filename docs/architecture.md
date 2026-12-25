@@ -18,7 +18,7 @@ behaviour is documented in the [README](../README.md) and the
   by every write to a Task row, whether the queue, a job-type module writing
   recorded state (Protected Merge) or the Kavita connection swap makes it.
   `GET /jobs` tags the Task list with it and answers an idle poll `304` before
-  reading any Task row; reuse `taskRevision()` for anything else built from
+  reading any Task row; reuse `taskListRevision()` for anything else built from
   Task rows. `onTaskRowChange()` reports the individual rows written: the
   queue's bounded cache of hydrated **Settled** Tasks evicts on it, so list
   polls while other Tasks run reuse them without reading their rows again.
@@ -112,33 +112,13 @@ behaviour is documented in the [README](../README.md) and the
   deletion use the same coordinator with ancestor/descendant conflicts.
   Waiting for ownership is cancellable.
 - `kavita/libraryPaths.ts` is the Library Path Mapping module and owns
-  filesystem translation. Its entry is `createPathTranslator(source?)`: it
-  reads the mappings once (by default from the downloader settings; Protected
-  Merge passes its settings port) and returns a translator with `toHost`
-  (mapped, or Kavita's own path), `toHostOrNull` (mapped, or null for callers
-  that branch on an unmapped path), `toKavita` (the inverse, mapped or the host
-  path) and `hostRoots()` (each mapping's host folder as configured). An
-  operation creates one translator at its start, so a settings save during it
-  cannot mix two versions of the mappings. The directions are deliberately
-  asymmetric. Kavita→host follows the remote filesystem's case rules (Windows
-  drive and UNC `//server/share` roots case-insensitive, POSIX case-sensitive;
-  a POSIX root shaped `//host/share` is indistinguishable and reads as UNC),
-  takes the most specific root, refuses `..` and `.` segments and results
-  outside the mapped folder, and resolves no symlinks. Host→Kavita resolves
-  symlinks on both sides, compares by plain host containment and joins with
-  `/`, so a Windows Kavita root yields mixed separators (`Z:\Manga/sub`).
-  Two mappings may share a host folder; host→Kavita then answers with the
-  first in mapping order. The remote-root
-  identity and dot-segment rules live in the leaf `kavita/remoteRoots.ts`,
-  shared with settings validation: saving a mapping whose Kavita root
-  duplicates an earlier one is refused, while loading stored settings drops
-  that later mapping (translation never used it) instead of resetting the
-  downloader settings. The series-folder resolver and ownership matcher
-  entries in the same file still take the mappings as a parameter, and
-  `services/seriesFiles.ts` reads them for itself, once per lookup. It returns
-  the translator of that read with the folder (`paths`), and callers such as
-  `services/seriesDeletion.ts` use it for every later step, so the folder, its
-  trusted roots and the series' files come from one version.
+  filesystem translation in both directions; its comments hold the rules. An
+  operation creates one `createPathTranslator()` at its start, so a settings
+  save during it cannot mix two versions of the mappings. Saving a mapping whose
+  Kavita root duplicates an earlier one is refused, while loading stored
+  settings drops that later mapping instead of resetting the downloader
+  settings. `services/seriesFiles.ts` returns the translator it used with the
+  folder (`paths`), and callers use it for every later step.
 - `kavita/scans.ts` distinguishes completed, unavailable and timed-out waits;
   callers retain operation-specific verification in `libraryOperations.ts`.
   Inside the grace window (15 s by default) polling ramps up from 0.5 s, 1 s,
@@ -353,32 +333,12 @@ behaviour is documented in the [README](../README.md) and the
   Saving and testing a connection use the stored Auth Key only for the address
   it was saved for (`keyForAddress()`); another address without a key is refused
   before any request is sent to it.
-- Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
-  shares Kavita's library list across every client of one connection (base
-  URL and Auth Key), since requests and Tasks each build short-lived clients.
-  Kavita's latest answer is kept for 30 seconds from when it came; a caller
-  with no answer to use shares the request in flight. `fresh: true` (for a
-  caller whose writes trust the library roots) always asks Kavita and stores
-  its answer; a failed request leaves the earlier answer in place. A
-  connection change clears every connection's entry.
-- Kavita server-info cache: `KavitaClient.getServerInfo()` (`kavita/client.ts`)
-  shares Kavita's install id and version across every client of one
-  connection, kept for 60 seconds from when Kavita answered. Concurrent
-  lookups share the request in flight; a failed request is not kept, and a
-  connection change clears every entry (an answer arriving after the change is
-  not kept either).
-- Library series listing cache: `services/librarySeriesListings.ts` keeps each
-  `GET /kavita/libraries/:id/series` reply (its JSON, weak ETag and each
-  compressed form once asked for) for 8 seconds, at most 16 listings, least
-  recently used evicted first (`lib/boundedTtlCache.ts`), so reopening
-  Libraries or returning from a dialog skips the Kavita fan-out. Concurrent
-  requests share one build. Match writes (`upsertMatch`) and series metadata
-  or cover invalidations drop the listings that show the series; a Kavita
-  connection change, and the Settle of any Task that can change a listing,
-  drop every listing. Tasks that write only suggestions, provider state,
-  library settings or finds (`LISTING_NEUTRAL_TASKS`) leave them, as the web
-  Settle tracker leaves the shelves. A build that started before an
-  invalidation, or that stood in for a failed read, is not kept.
+- `KavitaClient.getLibraries()` and `getServerInfo()` answer from short caches
+  that every client of one connection shares. A caller whose writes trust the
+  library roots passes `fresh: true`. `services/librarySeriesListings.ts` keeps
+  series listings for a few seconds: a new write that changes what a listing
+  shows must drop it, and a Task type that cannot change one belongs in
+  `LISTING_NEUTRAL_TASKS`.
 - `services/downloadDiscovery.ts` queues persistent `scan-downloaded` jobs after
   publication, imports only the output folder through Kavita's path mappings,
   waits for indexing, and scopes candidate discovery to the resulting series.
@@ -1083,605 +1043,152 @@ behaviour is documented in the [README](../README.md) and the
   - Archives, ComicInfo, Kavita and `gallery_tags` are never written, so
     recommendations read the same tags as before.
 - `services/betterEditionSearch.ts` is the **Better Edition Search** module
-  ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md),
-  [ADR 0002](adr/0002-better-edition-search-compares-images.md)). It owns
-  candidate selection, grouping by artist, querying, the memory of what was
-  searched and the stored finds; the job executor, the routes and the tests
-  reach it only through its exported functions:
-  `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal, onProgress })`,
-  `seriesScope()`, `libraryScope()`, `listBetterEditionFinds()`,
-  `listBetterEditionFindsPage({ offset, limit })`,
-  `countWaitingBetterEditionFinds()` and `pruneBetterEditionSearch()`.
-  Between calls it keeps only the brief cache of the finds lists
-  (`services/betterEditionFindsCache.ts`, described under Listing rules).
-  The module exports the cache's lifetime (`betterEditionFindsCache`); the
-  writers outside it that clear the cache (`downloader/engine.ts`,
-  `services/galleryDuplicates.ts`) import `invalidateBetterEditionFinds()`
-  from `betterEditionFindsCache.ts` itself, which depends on nothing of the
-  search, so no import cycle runs through the module.
-  - Task: `find-better-editions` names one series (`{ seriesId }`) or 1 to 200
-    Kavita libraries (`{ libraryIds }`, `BETTER_EDITION_LIBRARY_LIMIT`), never
-    both, shown as **Find better editions**, with an optional
-    `searchEverythingAgain` flag. The executor picks `seriesScope()` or
-    `libraryScope()` from the command. One Task covers every library it
-    names. It is read-only and cancellable. `jobs/queue.ts` refuses to enqueue
-    one while another is queued or running, whichever way it is started. A
-    cancelled or failed Task records no result; its finds and its memory are
-    kept because they are written as each query completes. It sends no Discord
-    message in any outcome: the module never calls `notify()`.
-  - Scope: a `BetterEditionSearchScope` resolves its own archives when the
-    search starts (`resolve(log)`) and says whether a search over it honours
-    the memory (`honoursMemory`). Both scopes read from Kavita themselves,
-    fail with a plain reason when Kavita does not answer, and hand the library
-    folders to `rememberDuplicateLibraryRoots()` so the scan covers them.
-    - `seriesScope(seriesId)`: the series' own archives, from
-      `listOwnSeriesArchives()`. It ignores the memory.
-    - `libraryScope(libraryIds)`: every archive that belongs to one of the
-      named libraries. It honours the memory. The folders are the ones Kavita
-      reports when the search starts, translated by the library path mappings.
-      `owningLibraryMatcher()` in `kavita/libraryPaths.ts` resolves each
-      library folder once and names the library an archive belongs to: the one
-      with the innermost folder that contains it. Archives are placed folder by
-      folder, and where a folder really lies is found out once
-      (`realpathMemo()` in `lib/paths.ts`), so a search over thousands of
-      archives does not resolve each archive's path on its own.
-      (`libraryPathMatcher()`, behind
-      `libraryContainingPath()`, names the first library that contains a path
-      and is what download discovery uses). Every library Kavita has is given
-      to it, and an archive is in scope when the library it belongs to is
-      named, so an unticked library whose folder lies inside a ticked
-      library's folder stays out of the search. An archive outside every
-      library folder (the download directory, for one) is in no library and is
-      never in scope. A named library that Kavita no longer has is left out
-      and the Task log says so; when none is left the search fails with a
-      plain reason. Because scope is decided per archive and the queries are
-      grouped by artist afterwards, an artist with copies in several libraries
-      is searched once.
-  - Owned Copies: `snapshotLibrary()` in `services/galleryDuplicates.ts`
-    runs the duplicate-library scan within its usual 5-minute cache (the Task
-    does not force a rescan) once per search and returns a `LibrarySnapshot`:
-    the stored copies that have an archive, the archives the scan left out
-    for lack of title or artist metadata, and the one Better Edition checker
-    every lane of the search uses. The checker keeps its own copy of
-    ownership and its own record of which archives are on disk: each archive
-    is looked up once per search, asynchronously and within the server's
-    limit on storage lookups (`asyncDiskLookup()`, under Listing rules). A copy in scope is eligible when `galleryEdition()` reads it as
-    censored or unmarked and it has a title and an artist. Copies marked
-    uncensored or with contradictory labels are skipped silently; copies
-    without a title or an artist are counted.
-  - Queries: one per artist and language on each Doujin Provider, worded by
-    that descriptor's `uncensoredArtistQuery()`. Artists and languages are
-    grouped with the keys the Better Edition check compares (`artistKey()`,
-    `languageKey()`); a copy with no known language counts as the provider's
-    `defaultLanguage`. The language key is the language's lowercase English
-    name, which is also what the query asks the provider for, so
-    `languageKey()` knows the ISO codes of the languages the providers name
-    and reads a code with a region or script ("en-US", "zh_Hant") as its
-    language. Each query is one call to the adapter's `searchPage`
-    for the first 100 results (`BETTER_EDITION_RESULT_LIMIT`), so the
-    adapter's banned tags and gallery-type exclusions apply. A `total` above
-    100 names the artist in the summary. The search sets the paged search's
-    `requireMetadata` option (`DoujinSearchPageOptions` in
-    `downloader/types.ts`): the adapter then fails the search when it could
-    not ask the Doujin Provider for a result's metadata, where it otherwise
-    returns the result without its artists and tags (E-Hentai, nHentai) or
-    leaves it out (Hitomi). A result read that way could never be a find, so
-    its query has not covered its copies. No other caller sets the option;
-    E-Hentai keeps the walks of searches that set it apart from the others
-    in its paged-search cache.
-  - Lanes: every Doujin Provider (`DOUJIN_SOURCES`) has a lane. The lanes
-    run side by side and each sends its queries in planned order, at the pace
-    its adapter keeps. Hitomi has up to three queries waiting for an answer at
-    once (`QUERIES_AT_ONCE`), and so has nHentai: it limits searches and
-    artist listings apart, so its adapter answers a query from the artist's
-    listing when that is free sooner (`uncensoredArtistRows()`), and sends the
-    search when the listing doesn't settle it: an artist it can't find by name
-    or with more than 200 galleries. Tag lookups that wait for their turn are
-    sent as one. More at once would keep a search the user starts waiting
-    behind them. E-Hentai paces every request alike, so its lane sends one
-    search at a time, which covers as many artists as fit (next point).
-    Whichever query is answered, the lane
-    sends its next one, so a slow query holds up no other. Answers may arrive
-    in any order, but a lane accepts them in planned order: only an accepted
-    query is stored, remembered, reported in the progress and counted toward
-    the failures in a row, so a query answered past the point where the lane
-    stopped is sent again by the next search. A lane sends nothing past a
-    query that its answers already show it will stop at (a lasting refusal,
-    or the last of three failed queries in a row), however long an earlier
-    query takes to answer. Cancellation is checked before every query, the
-    Task's abort signal goes to `searchPage`, and a lane ends only once every
-    query it sent has been answered.
-  - Joint searches: where the adapter has `uncensoredArtistsQueries()`, today
-    E-Hentai's, a lane's queries are ordered by language and one search
-    (`jointSearch()`) covers as many of the next ones as fit, for up to 200
-    results per query. The results are told apart by their artists; one
-    credited to none of those asked for goes to each. Every artist's query is
-    then accepted, stored and remembered by itself. When the search fails, or
-    finds more than 200, its artists are asked about one by one before
-    anything else is sent, so a failure still counts for one artist and three
-    in a row still stop the lane. A refusal that lasts stops it at once.
-  - E-Hentai: its lane is started only while an E-Hentai account is saved
-    (`isAccountConfigured()`, read once when the search starts; which Doujin
-    Providers need the account is `watchNeedsAccount()` in
-    `contracts/watchRules.ts`, the rule watches go by), and searches
-    the site that account selects, E-Hentai or ExHentai. Without an account
-    its plan is skipped with that reason (`skipReason()`), so no query is
-    sent, its progress reads as `skipped`, and the summary lists it under
-    `skipped`; that is information, not a warning. Its queries
-    go through the shared request gate (`downloader/ehentaiGate.ts`) like
-    every other E-Hentai request, and the search adds no cap or pacing of its
-    own: a query costs one list request per 50 results and one metadata
-    request per 25, each at least 3 seconds after the previous one of its
-    kind, and downloads, searches and Following checks take their turns at
-    the same gate while it runs. A wait on the gate ends when the Task is
-    cancelled. A find keeps the gallery's own link (`url`), which names the
-    site it was found on; a download started from its card sends that link,
-    so an ExHentai find still resolves against ExHentai after the account
-    switches to E-Hentai. The gallery ID is the same on both sites, so the
-    memory and the stored finds treat them as one Doujin Provider.
-  - Failures: one Doujin Provider's trouble does not lose the search. A query
-    that throws is a failed query: it is logged as a warning, nothing is
-    stored for it, and the lane goes on to its next query. After three failed
-    queries in a row (`BETTER_EDITION_FAILURES_TO_STOP`; a completed query
-    starts the count again) the lane stops, and the other lanes finish.
-    A query whose results could not all be read with their metadata throws
-    too (`requireMetadata`, above), so it is a failed query like any other.
-    A refusal that lasts stops the lane on that query, without waiting for
-    three: E-Hentai reporting an exhausted quota, a temporary ban, too many
-    requests or a refused account (`EHENTAI_REFUSALS`, by the kind of the
-    adapter's `EhentaiUpstreamError`), on the list request or on the metadata
-    request. An E-Hentai outage or unreadable page is an ordinary failed
-    query.
-    `stopReasonAfter()` is the one place that decides whether a failed query
-    stops its lane and gives the plain reason. Every reason a lane stops or
-    is skipped for is worded in `contracts/betterEditionSearch.ts`
-    (`LANE_STOP_REASONS`, `LANE_SKIP_REASONS`), beside the sentences of the
-    summary; the Task's result and progress keep the words themselves. A stopped lane reports
-    `stopped: { reason, artistsLeft }`, where `artistsLeft` counts its artists
-    with no completed query. The next search sends those queries again. A
-    query that fails because the Task was cancelled is not a failed query: the
-    Task settles as cancelled. Only a fault that is not a Doujin Provider's
-    (Kavita unreachable, a storage error) fails the Task; the other lanes then
-    stop before their next query.
-  - Progress: the search reports how far every lane is through `onProgress`,
-    as a `BetterEditionSearchProgress`
-    (`contracts/betterEditionSearchProgress.ts`): one entry per lane with its
-    state (`searching`, `done`, `stopped` or `skipped`), `artistsDone`,
-    `artistsTotal` and, for a stopped or skipped lane, the `reason`, plus the
-    count of new finds so far. Each report is the whole picture. The first is
-    made once the lanes are planned and before any query, so every lane has its
-    total from the start; a lane then reports when it is through an artist
-    (every query for that artist was sent, completed or failed), when it stops
-    and when it finishes. A lane with no query to send is `skipped` with the
-    reason from its `LanePlan.skipped` (no copies to search for, or every
-    artist searched in the last 30 days) and never appears as zero progress.
-    E-Hentai without a saved account sets the same field, and a lane that
-    E-Hentai refuses is `stopped` with the reason its summary gives. The
-    executor keeps each report on the Task: `jobQueue.setProgressWithDetail()`
-    writes the Task's own progress pair, the sum over the lanes
-    (`totalBetterEditionProgress()`), and the report in its stored state
-    (`jobs.state_json`, key `progressDetail`) in one transaction, so a reader
-    never sees the counts of one report beside the lanes of another. Every
-    read of the Task returns the report as `Job.progressDetail`, an opaque
-    value to the queue.
-    Unlike a result, the last report stays with a Task that is cancelled or
-    fails, which is where the count of new finds of such a search comes from.
-    The lanes of a search that ended early stay as last reported, so one that
-    was still `searching` did not finish. A search that fails before its lanes
-    are planned has no progress.
-  - Memory: `better_edition_searched` (migration 26; migration 29 indexes it
-    by server address and time, and by archive path; migration 46 adds
-    `rule_version`) holds one row per Owned
-    Copy, Doujin Provider and artist, scoped to the Kavita server address
-    (`connection_key`): when a completed query last covered the copy
-    (`searched_at`, epoch milliseconds) and the metadata the copy had then.
-    A copy is its archive path together with the title, artists and language
-    the scan read; editing any of them makes it new again. A query for an
-    artist, language and provider is skipped when every in-scope eligible copy
-    it would cover has a matching row from the last 30 days
-    (`BETTER_EDITION_MEMORY_DAYS`), and sent otherwise. A completed query
-    records every in-scope copy it covered, in one transaction, as soon as its
-    finds are stored, also when it reached the 100-result limit; a query that
-    failed, was interrupted or got no answer to any image it asked for records
-    nothing, so the next search sends it again. The artist is part of the row so that a search that stopped between
-    two artists of one copy continues with the second. The memory is read
-    once, when the search starts. `searchEverythingAgain` ignores it, and so
-    does a scope with `honoursMemory: false` (a series search); both still
-    record what they cover. E-Hentai and ExHentai are one provider to the
-    memory. `pruneBetterEditionSearch()` deletes the rows of copies that no
-    longer exist: archives the duplicate-library scan no longer holds
-    (`scannedArchivePaths()` in `services/galleryDuplicates.ts`; the scan
-    drops an archive once it is gone from every folder it could list).
-    Each row also carries the version of the matching rule its query was
-    checked with (`rule_version`). A row from another version, or from before
-    versions were kept (NULL), doesn't count, so the first library search after
-    an update that improves matching covers every copy once more, without
-    **Search everything again**. The finds and their dismissals don't depend on
-    the version. **Raise `MATCHING_RULE_VERSION`** in
-    `services/betterEditionSearch.ts` by one, with no migration, whenever a
-    release changes what counts as a find, so that a search could list
-    something it left out before. That covers the Better Edition check
-    (`betterEditionReasons()`, the title, part, artist, language and edition
-    helpers it compares with, the page tolerance), what the check is given
-    (`searchResultIdentity()`, the metadata an adapter returns) and image
+  ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md), [ADR
+  0002](adr/0002-better-edition-search-compares-images.md)). It owns candidate
+  selection, grouping by artist, querying, the memory of what was searched and
+  the stored finds. The job executor, the routes and the tests reach it only
+  through its exported functions, whose comments hold the details. Writers
+  outside it that clear the finds cache import `invalidateBetterEditionFinds()`
+  from `betterEditionFindsCache.ts`, which depends on nothing of the search, so
+  no import cycle runs through the module.
+  - Task: `find-better-editions` names one series or up to 200 Kavita libraries,
+    never both. It is read-only and cancellable, and `jobs/queue.ts` refuses a
+    second one while another is queued or running. A cancelled or failed Task
+    records no result, but keeps its finds, its memory and its last progress
+    report, because those are written as each query completes. It never sends a
+    Discord message.
+  - Scope: `seriesScope()` ignores the memory; `libraryScope()` honours it. An
+    archive belongs to the library with the innermost folder that contains it
+    (`owningLibraryMatcher()` in `kavita/libraryPaths.ts`), so an unticked
+    library inside a ticked one's folder stays out, and an archive outside every
+    library folder is never in scope. `libraryPathMatcher()`, which download
+    discovery uses, names the first library that contains a path instead.
+  - Owned Copies: `snapshotLibrary()` in `services/galleryDuplicates.ts` runs
+    the duplicate-library scan once per search, within its usual cache, and
+    gives every lane the same Better Edition checker. A copy is searched for
+    when it reads as censored or unmarked and has a title and an artist.
+  - Queries: one per artist and language on each Doujin Provider, worded by the
+    descriptor's `uncensoredArtistQuery()`. `languageKey()` must know the ISO
+    codes of the languages the providers name, because the key is also what the
+    query asks for. The search sets `requireMetadata`, so an adapter fails a
+    query rather than return results without their artists; no other caller
+    does, and E-Hentai keeps those walks apart in its paged-search cache.
+  - Lanes: each Doujin Provider has a lane and the lanes run side by side
+    (`runLane()`). Answers are accepted in planned order, and only an accepted
+    query is stored, remembered and counted. E-Hentai's lane asks about several
+    artists in one search (`jointSearch()`), runs only while an account is
+    saved, and shares the request gate with downloads, searches and Following.
+  - Failures: a query that throws is a warning and its lane goes on. Three in a
+    row, or one refusal that lasts (`EHENTAI_REFUSALS`), stop that lane only;
+    `stopReasonAfter()` is the one place that decides. Only a fault that is not
+    a Doujin Provider's (Kavita unreachable, a storage error) fails the Task.
+    Reasons are worded in `contracts/betterEditionSearch.ts`. In the summary,
+    `failed` is the only key that counts as a warning
+    (`contracts/jobAttention.ts`); `skipped` and `galleriesNotCompared` are
+    information.
+  - Progress: `jobQueue.setProgressWithDetail()` stores the lanes' report and
+    the Task's own progress pair in one transaction, so a reader never sees the
+    counts of one report beside the lanes of another. `Job.progressDetail` is
+    opaque to the queue.
+  - Memory: `better_edition_searched` holds one row per Owned Copy, Doujin
+    Provider and artist, scoped to the Kavita server address: when a completed
+    query last covered the copy and the metadata it had then. Editing its title,
+    artists or language makes a copy new again. A query is skipped when every
+    copy it would cover has a matching row from the last 30 days. The artist is
+    part of the row so that a search that stopped between two artists of one
+    copy continues with the second. E-Hentai and ExHentai are one provider to
+    the memory.
+
+    Each row also carries the version of the matching rule its query was checked
+    with. A row from another version doesn't count, so the first library search
+    after an update that improves matching covers every copy once more. The
+    finds and their dismissals don't depend on the version. **Raise
+    `MATCHING_RULE_VERSION`** in `services/betterEditionSearch.ts` by one, with
+    no migration, whenever a release changes what counts as a find, so that a
+    search could list something it left out before. That covers the Better
+    Edition check (`betterEditionReasons()`, the title, part, artist, language
+    and edition helpers it compares with, the page tolerance), what the check is
+    given (`searchResultIdentity()`, the metadata an adapter returns) and image
     comparison. One rise per release is enough, however many changes it holds.
     Leave it alone for changes to the wording of queries, pacing, progress or
     how finds are listed: a rise makes the next search of every library a full
     one, of several minutes for a few hundred artists.
-  - Images: `services/imageComparison.ts` owns comparing images, and the
-    search knows nothing of hashes. `openImageComparison(stampOf, signal)` loads `sharp`
-    once the search starts and returns one search's `ImageComparison`, whose
-    `compare(gallery, copies, requests)` gives an `ImageVerdict` per archive: what
-    the covers said and, where they were needed, what the inside pages said.
-    For a copy whose title matches (`titlesMatch`) those are needed when the
-    covers don't match; for any other, only when they do. Each is
-    `same`, `different`, `unclear` (read, but it doesn't tell), `unread` (could
-    not be fetched or read) or `not-offered` (the Doujin Provider lists none).
-    `matchAfter()` turns a verdict into what a find says. `commitQuery()` asks
-    for the verdicts of a query's results (`compareResults()`) before it
-    commits anything: of its finds, against the archives in scope that each
-    improves on, and of the results below. Four modules do the work:
+
+  - Images: `services/imageComparison.ts` decides which images a verdict needs,
+    and the search knows nothing of hashes. The rule, the thresholds and their
+    measurements are in ADR 0002. When `sharp` can't load, the search runs on
+    metadata alone and says so. Following checks and Discover badges never
+    compare images.
     - `services/comparedImages.ts` fetches a gallery's images and reads an
-      archive's, each only when asked for and not known from an earlier search,
-      and tried twice. A gallery's come through `fetchCover()`, so the media
-      proxy's hosts, redirect checks and size cap apply, at most four at once
-      per Doujin Provider. An image that is in the cover cache is taken from
-      it, but none is added (`keep: false`): its fingerprint is kept, so it
-      isn't asked for again, and a search's thumbnails would push the covers
-      that pages show out of a cache of 500. The
-      cover's address is the listed one, or the smaller one the adapter's
-      optional `smallCoverUrl()` gives. The pages' come from the adapter's
-      optional `getSmallPages(galleryId, signal)`, one request that also gives
-      page sizes where the source states them. Hitomi has both
-      (`webpsmallsmalltn` thumbnails). nHentai has only the latter: a gallery's
-      details list a thumbnail and a size for every page, and cost a request in
-      its throttle, so they are asked for only once a page check needs them.
-      Their addresses are used exactly as listed, because nHentai bans clients
-      that guess them. A Doujin Provider without
-      `getSmallPages()` is asked for no page: E-Hentai's count against the
-      account's image quota. An archive's cover is read with
-      `readCoverImage()` and its sampled pages with `withPageImages()`, each
-      once per search, two archives at a time, and only once the gallery's side
-      is known. An adapter whose image server refuses too many requests gives an
-      `imageLimit`, which each image compared waits for. nHentai's is a class of
-      the adapter's own throttle (`nhentaiRateLimits.intervalMs.image`, about
-      two a second), and after an HTTP 429 (`rate-limited` from `fetchCover()`)
-      no image is asked for there for 15 minutes (`imagePauseMs`). Covers and
-      previews a page shows don't wait for it. nHentai's gallery details are
-      asked for one at a time, so a gallery the user opens waits behind at most
-      one, and after a 429 for the same 15 minutes `getSmallPages()` rejects without
-      asking. Tag checks for cut-off editions go by that pause too but never
-      start it. Browsing and downloads ignore it.
-    - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
-      and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
-      by their bytes, whatever they are called, so SVG never reaches the
-      decoder. One image is decoded at a time, on one thread, and none above
-      60 megapixels, or 25 for AVIF, which keeps a decode under about 450 MB.
-      **Raise `FINGERPRINT_VERSION`** by one, with no migration, whenever the
-      same file would give another fingerprint. A new field needs no rise: a kept
-      fingerprint without it isn't used, so its image is looked at again.
+      archive's. A gallery's come through `fetchCover()`, so the media proxy's
+      hosts, redirect checks and size cap apply, with `keep: false`, so a
+      search's thumbnails don't push the covers that pages show out of the
+      cache. nHentai's page addresses are used exactly as listed, because it
+      bans clients that guess them, and after an HTTP 429 no image is compared
+      there for 15 minutes. A Doujin Provider without `getSmallPages()` is asked
+      for no page: E-Hentai's count against the account's image quota.
+    - `services/imageFingerprint.ts` decodes an image and reduces it to its
+      hashes. It accepts JPEG, PNG, WebP, AVIF and GIF by their bytes, so SVG
+      never reaches the decoder. **Raise `FINGERPRINT_VERSION`** by one, with no
+      migration, whenever the same file would give another fingerprint. A new
+      field needs no rise: a kept fingerprint without it isn't used, so its
+      image is looked at again.
     - `services/storedFingerprints.ts` keeps fingerprints between searches in
-      `image_fingerprints` (migration 47), for any Kavita server: one row per
-      gallery, by Doujin Provider and gallery ID, or per archive, by path and
-      the library scan's change stamp (`stamp` of the scanned copy). A row
-      holds the page count and, for the cover and each page looked at, the two
-      hashes, whether it is nearly blank and the image's size, and the typical size
-      of its pages, for a gallery once its page list stated sizes and for an
-      archive once a search asked for it (`page_width` and `page_height`, migration 48); never an image or its
-      address. So a
-      gallery whose cover or pages change under the same ID keeps its old
-      fingerprints, unless a page that isn't known yet is asked for and the
-      gallery then lists another number of pages: all its pages are forgotten.
-      A row with another stamp or `FINGERPRINT_VERSION` isn't used and is
-      replaced. An image that could not be had isn't stored, so the next search
-      tries it again, and only it. Rows asked for in one turn are read
-      together, and what a query's comparisons learnt is written in one
-      transaction when they end, also when the search is cancelled. A row that
-      can't be written is a warning in the server's log and costs the search
-      nothing.
+      `image_fingerprints`, for any Kavita server; never an image or its
+      address. A gallery whose images change under the same ID keeps its old
+      fingerprints, unless its page list is asked for and has another length.
     - `services/pageSampling.ts` holds which pages are looked at and what they
-      add up to. Six pages of the Owned Copy, at 10, 25, 40, 55, 70 and 85% of
-      its length, are each looked for near the same position in the gallery,
-      nearest first, as many pages away as the two lengths differ by and one
-      more. A gallery more than 30% longer than the copy (`compareLengths()`) is searched
-      whole, up to its first 120 pages. Nearly blank pages are skipped, and so is a page that wasn't found
-      while one it could have been failed to load. At least half found is
-      `same`, at most one in six is `different`, and anything else, or fewer
-      than three usable pages, is `unclear`.
-
-    The thresholds, their measurements and why the last resize step isn't
-    sharp's are in ADR 0002. Images never overrule a title match, except to
-    show that the work is already owned uncensored.
-
-    They were measured on Hitomi, and tested unchanged on nHentai on 2026-12-24,
-    before it was compared by pages or found by cover: covers match within 8 of
-    64 bits, pages within 10 of 64 and 70 of 256. The sample was 7 random pages
-    of nHentai's uncensored English results (175 galleries) and the newest 100
-    English galleries, or all there were, of each of 30 of their artists (1,257
-    in all), without galleries tagged as depicting minors. Every uncensored
-    gallery was compared with the artist's other ones, which stood in for Owned
-    Copies, by the search's own code and on the images it would use. The pages
-    decided whether a match was right; nobody checked by eye.
-    - Titles: the rule accepted 101 pairs, and the pages of 87 were compared. 84
-      were confirmed, 1 looked different and 2 were unclear. The other 14 were not
-      reached.
-    - Covers: 27 pairs with other titles, from 13 artists, had a matching cover
-      and page counts the search accepts. The pages confirmed 19, 4 looked different
-      and 4 unclear, so the cover alone isn't enough and only the 19 would be
-      finds. Each of them shared at least three pages. They raised the copies
-      with a confirmed Better Edition from 63 to 80.
-    - Unrelated images: none of 942,985 random pairs of covers by different
-      artists matched, and none of 902,237 pairs of pages.
-    - Full size against small: 26 covers and 26 inside pages, as an archive holds
-      them, all matched nHentai's small versions, by at most 2 of 64 and 7 of
-      256 bits.
-    - Limits: about 200 thumbnails in a few seconds were refused with HTTP 429,
-      and connections after that too, for less than 13 minutes. 964 in a row at
-      1.8 a second were not.
-      To test another Doujin Provider, repeat this within its request limits.
-
-    `services/coverMatches.ts` holds the rule for finds whose title differs.
-    `mayMatchByCover()` picks the pairs from metadata alone, before any image is
-    asked for: a gallery marked uncensored, an artist in common, no different
-    language, and at most 30% more or fewer pages than the copy, or a longer gallery
-    where the adapter has `getSmallPages()`. Unknown page counts rule a pair
-    out. `matchesByCover()` then accepts a matching cover with matching pages,
-    or with pages that are `not-offered`; pages that are `unread` don't count.
-    The rule applies to the Doujin Providers whose descriptor declares the
-    `foundByCover` capability, today all three: turn it on for another once the
-    thresholds were tested on it. The copies compared
-    are those the query covers. A result that would be a find is then compared
-    with the same artist's uncensored copies in every library
-    (`uncensoredCopies()`), and a match there means the work is already owned,
-    so it is no find. Where the adapter has `getSmallPages()`, that includes
-    copies more than 30% longer or shorter. In a much longer copy
-    (`muchLonger`) most pages aren't the gallery's, so the gallery's six sampled
-    pages are looked for among the archive's first 120 instead
-    (`CopyImages.withPages()`, which opens the archive only for a page no
-    search has read). One stored by an earlier search then keeps those copies'
-    archive paths in its row (`owned_uncensored_json`, migration 50), which
-    takes it off the lists. The Better Edition check gives the same answer from
-    titles first: a result it reports as `held` is not compared at all.
-    When `sharp` can't load, the search runs on metadata alone, logs why
-    and sets `imagesNotCompared` in its summary, which is not a warning.
-    Following checks and Discover badges never compare images.
-
-    An image that fails never fails its query, so it neither counts towards
-    stopping a lane nor sets `failed`. `commitQuery()` counts in two ways.
-    `isNotCompared()` says whether a failed image kept a verdict from settling,
-    and the gallery then counts once towards the summary's
-    `galleriesNotCompared`; a page that was `not-offered` is no failure.
-    `ImageRequests` counts this query's own requests: `answered` ones brought an
-    image, `failed` ones none after the second try. An image an earlier search
-    kept wasn't asked for, so it counts as neither: an outage is noticed however
-    many are known. When some failed and none
-    was answered, the query's finds are stored and its copies aren't
-    remembered, and the log says so. A query that had nothing to ask for is
-    remembered as usual. An image that is damaged, too large to
-    compare or gone (HTTP 404 or 410) was answered: it would be the same next time, and must not make the
-    query repeat for ever. So was a page list whose gallery is gone or lists no
-    pages (`ImagesGoneError`). One that arrives doesn't count, because no image has come yet, and an
-    address `fetchCover()` never fetches (`not-allowed`) doesn't count.
-    `refused` is set when an image or page list was lost to a rate limit. The
-    query's copies aren't remembered then either, whatever else was answered,
-    so the finds its images would have given aren't missed for 30 days.
-
-  - Finds: once a query is accepted and its images are compared,
-    `commitQuery()` puts its results, with the metadata the search returned,
-    through the snapshot's checker
-    (`LibrarySnapshot.withBetterEditions()`, the same verdicts as
-    `findBetterEditions()`). The archives the check asks about are looked up
-    first; the check runs again until it asks about none it has not looked
-    up, so an archive that turns up meanwhile (a download that just
-    completed) is looked up before any verdict is drawn from it. From that
-    check to the commit of the query's finds and memory nothing else runs,
-    so lanes never interleave their writes. A result is a find when it is a Better Edition, by that
-    check or by its images, and at
-    least one Owned Copy it improves on is an archive in scope. Finds live in
-    `better_edition_finds` (migration 25, with a partial index for each
-    view in display order), one row per gallery and Kavita
-    server address (`connection_key`): title, artists, language, page count,
-    raw cover URL, the gallery's own link, when it was found, when it was
-    dismissed, its typical page size (`page_width` and `page_height`,
-    migration 48), and the Owned Copies it improves on. Of the copies the check
-    reported, a row names those a search was asked about: the ones in this
-    search's scope, the ones an earlier search stored, and galleries on
-    record with no archive, which lie in no library. A copy in a library left
-    out of every search is therefore never named by a find (`storeFind()`).
-    Seeing a stored find again updates the row and keeps `found_at` and
-    `dismissed_at`; a later search whose scope holds another copy the gallery
-    improves on adds that copy. Each copy carries what the match rests on
-    (`match`: `cover`, `pages`, `pages-different` or `title`, worded by
-    `EDITION_MATCH_LABELS`), and the card shows the first copy's. None of them
-    hides a find or blocks its download. Rows from before images were compared have
-    none. A search that couldn't compare a copy, or didn't have it in scope,
-    keeps what an earlier search saw; without that the match rests on the
-    title. A copy found by its images stays named the same way, until a search
-    reads images that say otherwise or its metadata rules it out
-    (`matchStands()`). A search cancelled while it compares a query's images stores that
-    query's finds without remembering its copies, so the next search compares
-    them.
-  - Page sizes and page counts: a gallery's typical page size is that of the
-    page with the median number of pixels (`typicalPageSize()` in
-    `contracts/pageSize.ts`), so it is always a real page's. Hitomi's search
-    results carry it as `pageSize`, from the gallery details the search reads
-    anyway. nHentai's don't, but its page list does, so an nHentai find has a
-    size when its pages were compared (`ImageComparison.listedPageSize()`), by
-    this search or by an earlier one whose fingerprints it reuses. No
-    find costs a request for its size, and E-Hentai states none. For a copy it is that of the sampled pages. Once a query's
-    images are compared, `measureCopies()` asks
-    `ImageComparison.copyPageSize()` for the copies in scope of each find whose
-    own size is known: from the fingerprints when the pages were compared, and
-    otherwise from the pages' headers, without decoding them. It is kept with
-    the archive's fingerprints, so an unchanged archive is measured once. No archive is
-    opened for a find with no size of its own. Each copy in a find's row carries
-    `pageSize` and `pageCount`, the latter from the library scan. A size a
-    search didn't learn stays as an earlier one stored it. `compareWithCopy()`
-    in `contracts/betterEditionSearch.ts` words the card's comparison with the
-    first copy: a value known on one side only is left out, **Lower resolution**
-    means less than 70% of the copy's pixels, and **Fewer pages** more than two
-    pages missing. Neither decides what counts as a find.
-  - Summary: the Task's result is a `BetterEditionSearchSummary`
-    (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists
-    searched, artists skipped as recently searched (`artistsRecentlySearched`,
-    left out when there are none; an artist with a query left in one language
-    counts as searched) and artists that reached the limit; new finds; copies
-    not searched for lack of metadata. A Doujin Provider that was left out
-    is not among the providers: it is listed under `skipped` with the reason,
-    a key that is not read as a warning. The same module words it for the Tasks
-    page. `galleriesNotCompared` counts the galleries that failed images kept
-    from being compared, left out when there are none and absent from earlier
-    Tasks; that is information, not a warning. A lane with failed queries also carries `failed`, their count, and a
-    lane that stopped carries `stopped`. `failed` is the only key that counts
-    as a warning (`contracts/jobAttention.ts`), so the Task completes with
-    warnings, and shows under Needs attention, exactly when a query failed; a
-    stop always follows a failed query. Both keys are absent from a clean run.
-  - Listing rules: which finds are listed is decided when they are read, never
-    by changing a row. `listBetterEditionFinds(view)` returns the finds of the
-    current Kavita server address in one of two views: `waiting` (the
-    default), newest first, or `dismissed`, latest dismissal first. In either
-    view it leaves a find out once its gallery is owned (`owned_galleries`) or
-    has a completed download, once none of the archives it improves on exist
-    any more, and while one of four rules says the work is taken care of:
-    - By archive (`archivesTaken()`): each archive it improves on has another
-      find that is owned, downloaded, or in the download queue (queued,
-      downloading or paused). Titles don't matter, so this covers finds made by
-      comparing images. The other find counts whichever view it is in, but only
-      on the same Kavita server address. A find that improves on several
-      archives stays listed while one of them has no such other find.
-    - By title (`heldEditionKeys()` in `services/galleryDuplicates.ts`): another
-      copy of its work is held in the same or an uncensored edition. The
-      gallery has a library match that is not an earlier edition and is not the
-      gallery itself, or an owned uncensored edition of its work. This covers
-      editions no search stored as a find. The title is compared along with the
-      alternate title the search result gave (`title_alt`, migration 49; NULL
-      in earlier rows until a search sees them again). The rule runs no scan,
-      so it knows the archives of the last scan and every gallery on record,
-      and a copy H-Tosho has not read yet hides nothing.
-    - By images (`owned_uncensored_json`): a search saw that an uncensored copy
-      shows the same work under another title, and that archive is still on
-      disk. The row keeps its dismissal and still hides the copy's other finds
-      once the gallery is queued. A later search that can compare the two and
-      sees another work clears it.
-    - By edition (`isUncensoredArchive()`): an archive it improves on is now
-      read as uncensored, because its tags changed or its cut-off edition was
-      restored. This covers finds with another title.
-
-    So queueing or downloading one find removes the copy's others, and they
-    come back if that download fails or is cancelled. The queued find itself
-    stays until its download completes, unless another find of the same archives
-    is queued as well: two queued finds hide each other. Of the
-    archives, only an Owned Copy with an archive decides whether any exist: it
-    exists
-    while that file is on disk. One without an archive is a gallery H-Tosho
-    downloaded and keeps on record; no search was asked about it and it cannot
-    be deleted from a library, so it is named on a find that is listed and
-    never keeps a find listed, counted or stored on its own. A listed find
-    names the archives that still exist and those gallery records. Archives
-    are looked up with `fs.promises.access`, each once per list
-    (`asyncDiskLookup()` in `services/galleryDuplicates.ts`), so a slow or
-    unmounted share never blocks the event loop. Every lookup of whether an
-    archive or library folder is there (or, for the maintenance, holds
-    anything), by a list, a search's checker, a duplicate check or the
-    maintenance, goes through `lib/storageLookups.ts`, which keeps at most 16
-    in flight across the server. The duplicate-library scan, which reads
-    folders and archives to index them, keeps its own limits.
-    `listBetterEditionFindsPage()` is one page of a view with the view's
-    total, and `countWaitingBetterEditionFinds()` (Home's count) is the
-    waiting view's total. Both read one computed list per Kavita server
-    address and view, kept for 60 seconds (`betterEditionFindsCache.ttlMs`).
-    The ownership set and incremental download index exclude acquired finds.
-    A search clears the cache once after all its lanes settle if it wrote
-    finds, including partial results on cancellation or failure.
-    `invalidateBetterEditionFinds()` clears it at once when stored finds are
-    pruned, dismissed or restored, a gallery becomes owned, a cut-off edition is restored, the duplicate library is invalidated (every Task
-    that changes archives, such as deleting a series, and a change of the
-    library folders) or rescanned, and when the Kavita connection changes. The
-    download queue has many writers, so a read compares its revision
-    (`module:duplicate_tasks`) instead, and works the lists out again when a
-    download was queued, failed, completed or removed since. A
-    list still being worked out when the cache is cleared is never kept. A
-    change made outside H-Tosho, such as an archive deleted by hand, shows
-    once the cached list lapses.
-
-  - Dismissal: a find is dismissed while `dismissed_at` on its own row holds a
-    time, and waiting while it is NULL. `dismissBetterEditionFinds()` and
-    `restoreBetterEditionFinds()` (`services/betterEditionFindDismissal.ts`,
-    exported through the module) set and clear it for finds named by Doujin
-    Provider and gallery ID on the current Kavita server address, and return
-    how many of them are stored finds. Dismissing a dismissed find keeps its
-    first time. A search writes every column of a stored find except
-    `found_at` and `dismissed_at`, so a dismissed find stays dismissed however
-    often it is found again, and it is not counted as a new find. Nothing else
-    records a dismissal: once maintenance deletes a dismissed find's row (the
-    archives it improves on were all deleted),
-    a later search that finds the gallery again stores it as a new, waiting
-    find.
-  - Maintenance: `pruneBetterEditionSearch()` is the module's share of the
-    daily database maintenance, for the memory (above), the finds and the
-    fingerprints (`pruneStoredFingerprints()`). It
-    deletes the finds with no archive left to improve on, on any Kavita
-    server address (an Owned Copy without an archive does not keep the row).
-    An owned or downloaded find stays until then: its row hides other finds
-    for the same archives, and removing the download lists it again. An
-    archive counts as deleted only when it is missing and the nearest folder
-    that remains is readable and not empty, so the finds of a library on an
-    unmounted share are kept. The fingerprints of an archive are deleted by the
-    same rule, and those of a gallery once no search has used them for 90 days
-    (`used_at`, renewed at most once a day). The sweep is asynchronous: library storage is
-    asked through `lib/storageLookups.ts` (within the server's limit of 16
-    lookups at a time), each archive and folder once per sweep, and a later
-    sweep asks afresh, since a share that was unmounted may be back. A find
-    that a search stores again while the sweep waits on storage is kept: it
-    was found for copies the search had just read. `index.ts` starts one
-    sweep just after boot (`setImmediate`, so a slow share delays nothing of
-    the startup) and hands it to `startDatabaseMaintenance()`
-    (`db/index.ts`), whose one daily timer runs it after the retention sweep;
-    `db/index.ts` knows none of these tables.
-  - Routes (`routes/api/betterEditions.ts`, with the shared types and guards
-    in `contracts/betterEditionSearch.ts`):
-    - `GET /doujin/better-editions?view&offset&limit` (`view` is `waiting`,
-      the default, or `dismissed`; limit 1 to 100, default 25) answers
-      `{ items, total }`, the total being the view's. Covers are made public
-      here with `publicCover()`; stored rows keep the raw URL. It answers 400
-      for a view or page it does not have.
-    - `GET /doujin/better-editions/count` answers `{ count }`, the total of
-      the waiting view (`countWaitingBetterEditionFinds()`, which is the
-      length of that list, so the two cannot disagree). Home reads it.
-      Both endpoints return an ETag and answer 304 on unchanged revalidation.
-    - `POST /doujin/better-editions/dismiss` and
-      `POST /doujin/better-editions/restore` take
-      `{ items: [{ source, galleryId }] }` with 1 to 100 finds and answer
-      `{ ok: true }`. They answer 400 when the body names its finds wrongly
-      (any other key included) and 404 when none of them is a stored find.
-      Naming a find that is already in the view asked for is not an error.
-    - `POST /doujin/better-editions/search` takes the Task's command
-      (`{ seriesId }` or `{ libraryIds }`, with the optional
-      `searchEverythingAgain`), resolves a series' name for the Tasks page and
-      answers `202 { id }`. It answers 400 for a malformed command, 503 when
-      Kavita is not connected, and 409 with the queue's reason while another
-      search is queued or running. It does not ask Kavita whether the
-      libraries exist or answer; the Task finds that out and fails with the
-      reason.
-    - `GET /doujin/better-editions/search` answers the queued or running
-      search, else the latest one, else `null`: the whole Task. Its
-      `progressDetail` is the search's last progress report
-      (`readBetterEditionSearchProgress()`), also after it settled. Known
-      limit: this status is not scoped to the Kavita server address, unlike
-      the finds, the count and the ticked libraries. A Task does not record
-      the server it searched, so after the saved Kavita server changes, the
-      tab shows the outcome and the count of new finds of the last search on
-      the previous server until a search runs on the new one. Scoping it
-      needs the server address on the Task's command (stamped by both routes
-      that start one) and a queue lookup of the latest Task for an address.
-    - `GET` and `PUT /doujin/better-editions/libraries` read and replace the
-      ticked libraries, `{ libraryIds }`: the libraries the Better editions
-      tab searches. `services/betterEditionLibraries.ts` keeps them in
-      `key_value_store` under `better-edition-libraries:<connection key>`, so
-      they are scoped to the Kavita server address and nothing is ticked on a
-      server until the user ticks a library. `PUT` answers what was saved,
-      each ID once, and 400 for anything but up to 200 library IDs. A search
-      does not read them: the web sends the ticked IDs in the command.
+      add up to; `services/coverMatches.ts` holds the rule for finds whose title
+      differs. It applies where the descriptor declares the `foundByCover`
+      capability: turn it on for a new Doujin Provider once the thresholds were
+      tested on it.
+  - Failed images: an image that fails never fails its query, so it neither
+    counts towards stopping a lane nor sets `failed`. A query's finds are always
+    stored, but its copies aren't remembered, so the next search sends it again,
+    when
+    - some of its image requests failed and none was answered. Images an earlier
+      search kept count as neither, so an outage is noticed however many are
+      known. An image that is damaged, too large or gone (HTTP 404 or 410) was
+      answered: it would be the same next time, and must not make the query
+      repeat for ever;
+    - an image or page list was lost to a rate limit, whatever else was
+      answered;
+    - the search was cancelled while its images were compared.
+  - Finds: `better_edition_finds` holds one row per gallery and Kavita server
+    address. `commitQuery()` looks up the archives first; from the check to the
+    commit it is synchronous, so lanes never interleave their writes. A find
+    names only copies a search was asked about, never one in a library left out
+    of every search (`storeFind()`). Seeing a find again keeps `found_at` and
+    `dismissed_at`, so a dismissed find stays dismissed. What this search
+    couldn't compare or measure stays as an earlier one stored it. Page sizes
+    never cost a request: Hitomi's come with its results, nHentai's with a page
+    list read for a comparison, and E-Hentai states none.
+  - Listing: which finds are listed is decided when they are read, never by
+    changing a row (`listBetterEditionFinds()`). So queueing or downloading one
+    find hides the copy's others, and they come back if that download fails or
+    is cancelled. Two queued finds of the same archives hide each other. The
+    title rule runs no scan, so a copy H-Tosho has not read yet hides nothing.
+    Both views and Home's count read one computed list, kept for 60 seconds
+    (`services/betterEditionFindsCache.ts` lists what clears it). A new write
+    that changes which finds are listed must clear it.
+  - Storage: every lookup of whether an archive or library folder is there goes
+    through `lib/storageLookups.ts`, which never blocks the event loop and keeps
+    at most 16 in flight across the server.
+  - Maintenance: `pruneBetterEditionSearch()` runs just after boot and daily,
+    handed to `startDatabaseMaintenance()` by `index.ts`, because `db/index.ts`
+    knows none of these tables. An archive counts as deleted only when the
+    nearest folder that remains is readable and not empty, so an unmounted share
+    loses nothing. An acquired find's row is kept while it hides another find.
+  - Routes: `routes/api/betterEditions.ts`, with shared types and guards in
+    `contracts/betterEditionSearch.ts`. Covers are made public there with
+    `publicCover()`; stored rows keep the raw URL. The ticked libraries are kept
+    per Kavita server address, and a search doesn't read them: the web sends the
+    ticked IDs in the command. Known limit: the search status is not scoped to
+    the Kavita server address, unlike the finds, the count and the ticked
+    libraries. After the saved Kavita server changes, the tab shows the last
+    search on the previous server until one runs on the new one. Scoping it
+    needs the server address on the Task's command (stamped by both routes that
+    start one) and a queue lookup of the latest Task for an address.
 
 ## Recommendations and Following
 
@@ -1926,66 +1433,20 @@ behaviour is documented in the [README](../README.md) and the
   the resolved variant. `ownership.ts` turns library reports into one verdict
   per card (in library, downloaded, possible duplicate, better edition).
 - `downloader/BetterEditionsTab.tsx` is Discover's **Better editions** tab
-  (`?tab=better-editions`). A **Waiting** / **Dismissed** filter chooses the
-  view; the tab pages its finds (`queryKeys.betterEditions(view, page)`) and
-  reads the initial search status (`queryKeys.betterEditionSearch()`) to choose
-  between its empty states: no libraries ticked, no search yet, a search
-  running, nothing waiting, and no dismissed finds.
-  `downloader/BetterEditionSearchStatus.tsx` sits under the controls and shows
-  the latest search from that same status, whichever way it was started: while
-  the Task is queued or running, one line per Doujin Provider
-  (`components/BetterEditionSearchLanes.tsx`, worded by
-  `describeLaneProgress()`: artists done out of artists to search with a bar,
-  or "Skipped: …" without one); once it has settled, how it ended (completed,
-  completed with warnings, failed or cancelled) and its count of new finds.
-  Both link to the Task. Everything shown comes from the Task and its
-  `progressDetail`, so a reload shows the same. The status component selects
-  live progress from the shared `queryKeys.jobs()` poll. The library controls
-  receive only a searching flag. Progress and outcome are a status
-  region (`role="status"`); while the search runs only the line that changed
-  is read out. The Task's details on the Tasks page show the same lines, and
-  the summary of a completed or cancelled search there links to the tab
-  (`BETTER_EDITIONS_TAB` in `pages/downloader/state.ts`, the one place the web
-  spells the tab's address).
-  `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
-  library picker (Kavita's libraries from `recommendationLibraries` in
-  `lib/api/recommendations.ts`, the
-  ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
-  toggle), **Find better editions** and **Search everything again**. Both
-  buttons start one Task for the ticked libraries that Kavita still has. One
-  `disabledReason` disables both and is shown beside them and tied to them
-  with `aria-describedby`: Kavita unreachable or not connected (the library
-  list failed to load), a search queued or running, or nothing ticked. While
-  an E-Hentai account is saved (`useEhentaiAccount()`), a note under the
-  buttons says that the search shares E-Hentai's request limit
-  (`BETTER_EDITION_EHENTAI_LIMIT_NOTE` in `contracts/betterEditionSearch.ts`);
-  it is part of the buttons' description too. The
-  finds lists do not depend on Kavita, so they stay usable while the buttons
-  are disabled. Each find is a `GalleryCard` with the Better edition
-  verdict and the card's `improvesOn` line, which names the Owned Copies, with
-  what the match rests on and the comparison with the first of them.
-  Details, page preview and **Download** are the page's own
-  (`GalleryDetailModal`, `useGalleryDownload`), so a find downloads by its own
-  link through the **Download better edition** review.
-  **Dismiss** and **Restore** are the card's `review` action, which Following
-  also uses; its `wording` gives the tooltips and the accessible name for the
-  list the card is in (Following's Inbox when left out). `useFindDismissal.ts`
-  updates the cached pages at once: the card leaves its page (or comes back
-  where it was), the views' totals and Home's count of waiting finds change
-  with it, and reads of those already on their way are cancelled so they do
-  not put the card back. Requests for one find are sent one after the other,
-  so an Undo reaches the server after its dismissal; a refused request
-  reverses only its own find's change. Once no request is left on its way,
-  only the two views and the count (`queryKeys.betterEditions("waiting" |
-"dismissed" | "count")`) are read again, never the search status. A
-  dismissal shows a notice with **Undo**, and focus moves from the card that
-  left to the next find, or to the filter when none is left.
-  The finds lists have no polling of their own: the Settle tracker refreshes
-  them. On
-  Libraries, a series' ⋮ menu starts the search for that series and its toast
-  links to the tab. Both places start a search through
-  `useStartBetterEditionSearch()` (`lib/betterEditions.ts`), which refreshes
-  the Task list and shows a refusal.
+  (`?tab=better-editions`; `BETTER_EDITIONS_TAB` in `pages/downloader/state.ts`
+  is the one place the web spells its address). `BetterEditionSearchStatus.tsx`
+  shows the latest search from the Task and its `progressDetail`, so a reload
+  shows the same, and `components/BetterEditionSearchLanes.tsx` shows the same
+  lines on the Tasks page. The status component alone selects live progress from
+  the shared `queryKeys.jobs()` poll, so progress never re-renders the library
+  controls. The finds lists do not depend on Kavita and stay usable while the
+  search buttons are disabled. They have no polling of their own: the Settle
+  tracker refreshes them. `useFindDismissal.ts` updates the cached pages and
+  Home's count at once and sends requests for one find one after the other, so
+  an Undo reaches the server after its dismissal. A find downloads by its own
+  link through the page's usual review. Both places that start a search, the tab
+  and a series' ⋮ menu, use `useStartBetterEditionSearch()`
+  (`lib/betterEditions.ts`).
 - Doujin Provider names, colours and sort menus come from the descriptors
   (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
   `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in

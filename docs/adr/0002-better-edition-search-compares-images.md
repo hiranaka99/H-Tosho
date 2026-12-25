@@ -56,6 +56,18 @@ Decoding is what costs memory. Peak use of one decode with sharp 0.35.6, on gene
 
 Two at once took twice as much. So images are decoded one at a time, up to 25 megapixels for AVIF and 60 for the other formats. An A4 page scanned at 600 dpi has 35.
 
+### nHentai
+
+The thresholds were tested unchanged on nHentai on 2026-12-24, before it was compared by pages or found by cover. The sample was 7 random pages of its uncensored English results (175 galleries) and the newest 100 English galleries, or all there were, of each of 30 of their artists (1,257 in all), without galleries tagged as depicting minors. Every uncensored gallery was compared with the artist's other ones, which stood in for Owned Copies, by the search's own code. The pages decided whether a match was right; nobody checked by eye.
+
+- The title rule accepted 101 pairs, and the pages of 87 were compared: 84 confirmed, 1 different, 2 unclear.
+- 27 pairs with other titles, from 13 artists, had a matching cover and acceptable page counts. The pages confirmed 19, 4 looked different and 4 unclear, so the cover alone isn't enough. The 19 raised the copies with a confirmed Better Edition from 63 to 80.
+- None of 942,985 random pairs of covers by different artists matched, and none of 902,237 pairs of pages.
+- 26 covers and 26 inside pages at full size all matched nHentai's small versions, by at most 2 of 64 and 7 of 256 bits.
+- About 200 thumbnails in a few seconds were refused with HTTP 429, and connections after that too, for less than 13 minutes. 964 in a row at 1.8 a second were not.
+
+To test another Doujin Provider, repeat this within its request limits.
+
 ## Considered Options
 
 - **Keep to metadata.** Rejected: better title rules can't tell two works with the same short title apart, or say which finds are doubtful.
@@ -68,4 +80,4 @@ Two at once took twice as much. So images are decoded one at a time, up to 25 me
 - A search requests one cover for each result whose page count allows a match with one of the artist's copies. It reads the first page of each copy compared, once. In the sample, an artist's query returned 7 uncensored galleries at the median and 39 at the 90th percentile, and nearly all of their covers were requested when the user owned several of the artist's works. Where the titles match but the covers don't, or the covers match but the titles don't, it also requests, on Hitomi and nHentai, the gallery's details and usually 6 to 18 thumbnails, more when the lengths differ, and reads six pages of the archive. Where the user owns a much longer uncensored release with the same cover, up to 120 of that archive's pages are read, once. For any other Hitomi find it still reads those six pages of the copy once, without decoding them, to state its page size. The library's images never leave the user's server.
 - Fingerprints are kept, by gallery ID and by archive path and change stamp, so a repeated search doesn't send those requests or read those archives again. A gallery whose images change under the same ID is therefore judged by the old ones until no search has used them for 90 days. We accept that, because checking would cost the requests this saves, and a Doujin Provider rarely changes a gallery in place.
 - nHentai's image server bans clients that ask too fast, so the images compared there are requested at about two a second, and none for 15 minutes after a refusal. That makes a search of a large library slower on nHentai.
-- The thresholds were measured on Hitomi and tested on nHentai, in English only. The nHentai test is under "Downloads, duplicates and better editions" in [the architecture notes](../architecture.md). E-Hentai covers use them untested.
+- The thresholds were measured on Hitomi and tested on nHentai, in English only. The nHentai test is under [nHentai](#nhentai) above. E-Hentai covers use them untested.
