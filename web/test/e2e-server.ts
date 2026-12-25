@@ -90,9 +90,7 @@ const unifiedNhentaiWork = {
 };
 const unifiedChunk = (items: DoujinSearchResult[]) => ({
   items,
-  nextCursor: null,
-  exhausted: true,
-  total: items.length,
+  next: null,
 });
 // Better Edition Search fixture: for the fixture artists only, Hitomi answers
 // the paged search with one decensored edition and nHentai with nothing. The
@@ -167,7 +165,7 @@ doujinProviders.hitomi = {
       pageCount: 28,
     }));
   },
-  async searchChunk(query, _cursor, limit, _sort, _opts, _signal) {
+  async searchChunk(query, _from, limit) {
     if (query === UNIFIED_OK) return unifiedChunk(unifiedWorks.slice(0, limit));
     if (query === UNIFIED_PARTIAL)
       return unifiedChunk(unifiedPartialWorks.slice(0, limit));
@@ -193,7 +191,7 @@ doujinProviders.nhentai = {
       throw new Error("Live provider queries are disabled in browser tests");
     return { items: [], total: 0 };
   },
-  async searchChunk(query, _cursor, _limit, _sort, _opts, _signal) {
+  async searchChunk(query) {
     if (query === `artist:"e2e-unified"`)
       return unifiedChunk([unifiedNhentaiWork]);
     if (query === UNIFIED_PARTIAL)

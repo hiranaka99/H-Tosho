@@ -1,18 +1,24 @@
 import crypto from "node:crypto";
 import vm from "node:vm";
 import {
+  ALL_GALLERIES,
   foldHitomiLanguage,
   hitomiNozomiPath,
   hitomiStateForTerm,
+  hitomiTerms,
+  type HitomiSearchState,
   normalizeHitomiQuery,
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import {
+  BROWSER_USER_AGENT,
+  discardBody,
   fetchBuffer,
   fetchJson,
   HttpStatusError,
   isGone,
+  mapLimit,
 } from "../lib/http.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { getDownloaderSettings } from "../services/settings.js";
@@ -30,7 +36,6 @@ import type {
 } from "./types.js";
 import { descriptorIdentity, ImagesGoneError } from "./types.js";
 import { awaitWithSignal } from "../lib/abort.js";
-import { boundedSet, deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
 import {
   pageSizeOf,
@@ -79,8 +84,6 @@ export const HITOMI_IMAGE_HOST = /^[aw]?\d*\.gold-usergeneratedcontent\.net$/i;
 // array of [name, count, namespace] triples for the character-prefix query — this
 // is exactly what powers the live site's search dropdown (see search.js).
 const TAG_INDEX = "https://tagindex.hitomi.la";
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
 /** A Hitomi gallery ID from a bare ID or any Hitomi gallery link. */
 function galleryIdFromInput(input: string): string | null {
   return (
@@ -102,7 +105,7 @@ const GG_RELOAD_COOLDOWN_MS = 5 * 1000;
 
 function headers(): Record<string, string> {
   return {
-    "User-Agent": UA,
+    "User-Agent": BROWSER_USER_AGENT,
     Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
     Referer: `${BASE}/`,
   };
@@ -224,35 +227,26 @@ function originalUrl(gg: GG, hash: string, ext: string): string {
   return `https://${host}.${HITOMI_CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
 }
 
-/** Per-page source metadata needed to rebuild a fresh image URL on demand. */
-export interface HitomiPageRef {
-  hash: string;
-  /** Preferred compressed extension ('avif' | 'webp'), when the file has one. */
-  ext?: "avif" | "webp";
-  /** Fallback compressed extension (used when the primary fails to download). */
-  fallbackExt?: "avif" | "webp";
-  /** Original-format extension for files with no webp/avif rendition. */
-  origExt?: string;
-}
-
 /**
- * Build a Hitomi image URL from a page ref using the *current* gg.js routing
- * table (freshly fetched when its cache has expired). Because the CDN only
- * serves the current base path, URLs must be constructed close to the moment of
- * the request — this is what lets downloads survive mid-run CDN rotation.
+ * The URLs a page is served at, best first: AVIF, then WebP, else the original
+ * file. The CDN only serves the current base path, so build them from the
+ * current routing table close to the moment of the request.
  */
-export async function buildHitomiPageUrl(
-  ref: HitomiPageRef,
-  opts?: { forceGgRefresh?: boolean; preloadedGg?: GG }
-): Promise<string> {
-  const gg = opts?.preloadedGg ?? (await loadGG(opts?.forceGgRefresh));
-  if (ref.ext) return imageUrl(gg, ref.hash, ref.ext);
-  // Original format — no compressed rendition; bare numeric subdomain.
-  return originalUrl(gg, ref.hash, ref.origExt ?? "jpg");
+function pageUrls(gg: GG, file: HitomiFile): string[] {
+  const urls: string[] = [];
+  if (file.hasavif) urls.push(imageUrl(gg, file.hash, "avif"));
+  if (file.haswebp) urls.push(imageUrl(gg, file.hash, "webp"));
+  if (!urls.length) {
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
+    urls.push(originalUrl(gg, file.hash, ext));
+  }
+  return urls;
 }
 
-/** The page ref inside a Hitomi compressed-image URL; null for any other URL. */
-function hitomiImageRef(url: string): HitomiPageRef | null {
+/** The file and format of a Hitomi compressed-image URL; null for any other URL. */
+function hitomiImageRef(
+  url: string
+): { hash: string; ext: "avif" | "webp" } | null {
   const parsed = URL.parse(url);
   if (!parsed || !HITOMI_IMAGE_HOST.test(parsed.hostname)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
@@ -284,7 +278,7 @@ function smallCoverUrl(url: string): string | null {
 export function routeHitomiImageUrl(url: string): string | null {
   const ref = hitomiImageRef(url);
   const gg = warmGG();
-  return ref?.ext && gg ? imageUrl(gg, ref.hash, ref.ext) : null;
+  return ref && gg ? imageUrl(gg, ref.hash, ref.ext) : null;
 }
 
 /**
@@ -299,12 +293,12 @@ export async function refreshHitomiImageUrl(
 ): Promise<string | null> {
   const ref = hitomiImageRef(url);
   if (!ref) return null;
-  const cached = await buildHitomiPageUrl(ref);
+  const cached = imageUrl(await loadGG(), ref.hash, ref.ext);
   if (cached !== url) return cached;
   // A reload already in flight is joined below: the table above predates it.
   if (!ggLoading && ggCache && Date.now() - ggCache.at < GG_RELOAD_COOLDOWN_MS)
     return cached;
-  return buildHitomiPageUrl(ref, { forceGgRefresh: true });
+  return imageUrl(await loadGG(true), ref.hash, ref.ext);
 }
 
 // ---------------------------------------------------------------------------
@@ -344,7 +338,8 @@ const flag = (value: unknown) =>
   typeof value === "string" || typeof value === "number" ? value : undefined;
 
 function toFile(value: unknown): HitomiFile | null {
-  if (!hasFields(value, { name: "string", hash: "string" })) return null;
+  if (!hasFields(value, { name: "string", hash: "string" }) || !value.hash)
+    return null;
   return {
     name: value.name,
     hash: value.hash,
@@ -474,11 +469,8 @@ function tagNamespace(t: HitomiTagEntry | string): string | undefined {
  * `/doujinshi/nozokare-roshutsu-shoujo-ii-english-4114741.html`. The bare
  * `/{id}` path 404s on the live site, so prefer the API's `galleryurl` field.
  */
-function galleryUrlFor(info: { galleryurl?: unknown }, id: string): string {
-  const path =
-    typeof info.galleryurl === "string" && info.galleryurl
-      ? info.galleryurl
-      : `/${id}`;
+function galleryUrlFor(info: HitomiGalleryInfo, id: string): string {
+  const path = info.galleryurl || `/${id}`;
   return `${BASE}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
@@ -489,10 +481,9 @@ function coverExt(file: HitomiFile | undefined): "webp" | "avif" | null {
   return null;
 }
 
-function coverUrlFor(gg: GG, files: HitomiFile[]): string | undefined {
-  const f = files?.[0];
-  const ext = coverExt(f);
-  return f && ext ? imageUrl(gg, f.hash, ext) : undefined;
+function coverUrlFor(gg: GG, [first]: HitomiFile[]): string | undefined {
+  const ext = coverExt(first);
+  return ext ? imageUrl(gg, first.hash, ext) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -510,9 +501,18 @@ const RANGE_TIMEOUT_MS = 15_000;
 const NOZOMI_TIMEOUT_MS = 30_000;
 const SUGGEST_TIMEOUT_MS = 10_000;
 
-/** Release an unread response body so undici can reuse the socket. */
-function discardBody(r: Response): void {
-  void r.body?.cancel().catch(() => undefined);
+/** The read under `key` already in flight, else the one `load` starts. */
+function shareInflight<T>(
+  inflight: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>
+): Promise<T> {
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = load().finally(() => inflight.delete(key));
+    inflight.set(key, pending);
+  }
+  return pending;
 }
 
 async function rangeFetch(
@@ -616,9 +616,10 @@ async function getGalleriesIndexVersion(): Promise<string> {
  * key makes a version change miss every entry (implicit invalidation). The
  * final gallery-id data read is kept separately (`keywordIdsCache`).
  */
-const btreeNodeCache = new Map<string, BTreeNode>();
+const btreeNodeCache = new BoundedTtlCache<BTreeNode>({
+  maxEntries: 256,
+});
 const btreeNodeInflight = new Map<string, Promise<BTreeNode>>();
-const BTREE_NODE_CACHE_MAX = 256;
 
 async function loadBTreeNode(
   indexUrl: string,
@@ -626,31 +627,17 @@ async function loadBTreeNode(
   addr: bigint
 ): Promise<BTreeNode> {
   const nodeKey = `${version}:${addr}`;
-  const cached = btreeNodeCache.get(nodeKey);
-  if (cached) {
-    btreeNodeCache.delete(nodeKey);
-    btreeNodeCache.set(nodeKey, cached);
-    return cached;
-  }
-  let pending = btreeNodeInflight.get(nodeKey);
-  if (!pending) {
-    pending = rangeFetch(
-      indexUrl,
-      Number(addr),
-      Number(addr) + MAX_NODE_SIZE - 1
-    )
-      .then((buf) => {
-        const node = decodeNode(buf);
-        boundedSet(btreeNodeCache, BTREE_NODE_CACHE_MAX, nodeKey, node);
-        return node;
-      })
-      .finally(() => {
-        if (btreeNodeInflight.get(nodeKey) === pending)
-          btreeNodeInflight.delete(nodeKey);
-      });
-    btreeNodeInflight.set(nodeKey, pending);
-  }
-  return pending;
+  return (
+    btreeNodeCache.get(nodeKey) ??
+    shareInflight(btreeNodeInflight, nodeKey, async () => {
+      const start = Number(addr);
+      const node = decodeNode(
+        await rangeFetch(indexUrl, start, start + MAX_NODE_SIZE - 1)
+      );
+      btreeNodeCache.set(nodeKey, node);
+      return node;
+    })
+  );
 }
 
 /**
@@ -772,27 +759,9 @@ async function readGalleryIdsForTerm(
 // Nozomi-based filtered search (namespaced queries, e.g. artist:charu language:english)
 // ---------------------------------------------------------------------------
 
-/**
- * A parsed Hitomi filter query for the `.nozomi` endpoint. Mirrors the live
- * client's state object in `nozomi_address_from_state`: a single optional
- * tag/area pair plus an optional language, all ANDed together.
- */
-interface NozomiFilter {
-  /** The nozomi area, e.g. "artist", "character". Undefined for language-only. */
-  area?: string;
-  /** The tag to filter on (or "index" for a language-only filter). */
-  tag: string;
-  /** Language filter, e.g. "english" or "all". */
-  language: string;
-}
-
-/** Build the `.nozomi` URL for a filter (mirrors get_galleryids_from_nozomi). */
-function nozomiUrl(f: NozomiFilter): string {
-  const tail = `${f.tag}-${f.language}`;
-  return f.area
-    ? `${API_BASE}/n/${f.area}/${tail}.nozomi`
-    : `${API_BASE}/n/${tail}.nozomi`;
-}
+/** The `.nozomi` index a search state reads. */
+const nozomiUrl = (state: HitomiSearchState) =>
+  `${API_BASE}${hitomiNozomiPath(state)}`;
 
 /** Parse a nozomi payload: big-endian int32 gallery-id list. */
 function parseNozomiIds(buf: Buffer): Int32Array {
@@ -818,31 +787,25 @@ const nozomiInflight = new Map<
   string,
   Promise<{ status: number; ids: Int32Array }>
 >();
+
 async function loadNozomi(
   url: string
 ): Promise<{ status: number; ids: Int32Array }> {
   const cached = nozomiCache.get(url);
   if (cached) return { status: 200, ids: cached.ids };
-  let pending = nozomiInflight.get(url);
-  if (!pending) {
-    pending = (async () => {
-      const r = await fetch(url, {
-        headers: { ...headers() },
-        signal: AbortSignal.timeout(NOZOMI_TIMEOUT_MS),
-      });
-      if (r.status !== 200) {
-        discardBody(r);
-        return { status: r.status, ids: new Int32Array() };
-      }
-      const ids = parseNozomiIds(Buffer.from(await r.arrayBuffer()));
-      nozomiCache.set(url, { ids });
-      return { status: 200, ids };
-    })().finally(() => {
-      if (nozomiInflight.get(url) === pending) nozomiInflight.delete(url);
+  return shareInflight(nozomiInflight, url, async () => {
+    const r = await fetch(url, {
+      headers: headers(),
+      signal: AbortSignal.timeout(NOZOMI_TIMEOUT_MS),
     });
-    nozomiInflight.set(url, pending);
-  }
-  return pending;
+    if (r.status !== 200) {
+      discardBody(r);
+      return { status: r.status, ids: new Int32Array() };
+    }
+    const ids = parseNozomiIds(Buffer.from(await r.arrayBuffer()));
+    nozomiCache.set(url, { ids });
+    return { status: 200, ids };
+  });
 }
 
 /**
@@ -852,7 +815,7 @@ async function loadNozomi(
  */
 async function fetchNozomiUrl(
   url: string,
-  strict = false
+  strict: boolean
 ): Promise<Int32Array> {
   try {
     const { status, ids } = await loadNozomi(url);
@@ -872,10 +835,7 @@ async function fetchNozomiUrl(
 async function getNozomiSet(url: string): Promise<IdLookup> {
   const ids = await fetchNozomiUrl(url, true);
   const entry = nozomiCache.get(url);
-  if (entry && entry.ids === ids) {
-    return (entry.set ??= idLookup([ids]));
-  }
-  return idLookup([ids]);
+  return entry?.ids === ids ? (entry.set ??= idLookup([ids])) : idLookup([ids]);
 }
 
 /** In-place Fisher-Yates shuffle (non-cryptographic: this is display order only). */
@@ -886,26 +846,6 @@ function shuffleInPlace(ids: Int32Array): void {
     ids[index] = ids[other];
     ids[other] = value;
   }
-}
-
-/**
- * Build a nozomi filter from a single `ns:tag` term, mirroring the live
- * client's `get_galleryids_for_query`. Handles artist:/character:/series:/
- * group:/parody:/type:, plus the special female:/male: (area "tag") and
- * language: (no area, tag "index") cases.
- */
-function nozomiFilterFromTerm(term: string): NozomiFilter | null {
-  const [ns, ...rest] = term.split(":");
-  // The `.nozomi` endpoint is case-sensitive (its indices are built from
-  // lowercased tags), so normalize the area and tag value to lowercase.
-  const val = rest.join(":").toLowerCase();
-  if (!val) return null;
-  const area = ns.toLowerCase();
-  if (area === "female" || area === "male")
-    return { area: "tag", tag: term.toLowerCase(), language: "all" };
-  if (area === "language")
-    return { area: undefined, tag: "index", language: val };
-  return { area, tag: val, language: "all" };
 }
 
 /** Weight counts input IDs, including overlaps between lists. */
@@ -1005,25 +945,6 @@ function excludeFromRanking(ids: Int32Array, excluded: IdLookup): Int32Array {
 }
 
 /**
- * Split a query into terms the way hitomi.la's results.js does: whitespace is
- * the term separator, and underscores act as escaped spaces *inside* a term
- * ("To enter a tag name with spaces, use the _ character"). So
- * `female:schoolgirl_uniform` stays one namespaced term whose value is
- * "schoolgirl uniform", while bare keywords are de-underscored for the B-tree.
- */
-function tokenizeQuery(query: string): { ns?: string; val: string }[] {
-  return normalizeHitomiQuery(query)
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((t) => {
-      const ci = t.indexOf(":");
-      if (ci <= 0) return { val: t.replace(/_/g, " ") };
-      // Keep the namespace intact; de-underscore only the tag value.
-      return { ns: t.slice(0, ci), val: t.slice(ci + 1).replace(/_/g, " ") };
-    });
-}
-
-/**
  * Search gallery ids for a query. Plain keywords use the B-tree index; any
  * namespaced/filtered term (`ns:tag`) is resolved via the nozomi endpoint. When
  * the query mixes terms (e.g. `artist:charu language:english`), each term is
@@ -1059,16 +980,11 @@ async function searchGalleryIds(
   // caller that remembers its answers would remember that one.
   const resolveList = (term: string) =>
     term.includes(":")
-      ? fetchNozomiUrl(
-          `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`,
-          true
-        )
+      ? fetchNozomiUrl(nozomiUrl(hitomiStateForTerm(term, state)), true)
       : getGalleryIdsForTerm(term, version);
   const resolveSet = (term: string) =>
     term.includes(":")
-      ? getNozomiSet(
-          `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`
-        )
+      ? getNozomiSet(nozomiUrl(hitomiStateForTerm(term, state)))
       : getGalleryIdSetForTerm(term, version);
   // The first positive namespace determines the ranking index on the website.
   // May be a shared cached array: never reorder it in place (the filter loop
@@ -1082,15 +998,9 @@ async function searchGalleryIds(
     ReturnType<typeof resolveList>,
     string[],
   ] = folded
-    ? [
-        fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(folded.primary)}`, true),
-        folded.rest,
-      ]
+    ? [fetchNozomiUrl(nozomiUrl(folded.primary), true), folded.rest]
     : useIndexRanking
-      ? [
-          fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, true),
-          positive,
-        ]
+      ? [fetchNozomiUrl(nozomiUrl(state), true), positive]
       : [resolveList(positive[0]), positive.slice(1)];
   const [ids, allowed, alternativeSets, excludedSets, banned] =
     await Promise.all([
@@ -1143,19 +1053,21 @@ async function searchGalleryIds(
 async function resolveBannedEntry(
   entry: string,
   version: string,
-  strict = false
+  strict: boolean
 ): Promise<Int32Array> {
-  const terms = tokenizeQuery(entry);
-  if (!terms.length) return new Int32Array();
-  const sets = await Promise.all(
-    terms.map(async (t) => {
-      const f = t.ns ? nozomiFilterFromTerm(`${t.ns}:${t.val}`) : null;
-      return f
-        ? fetchNozomiUrl(nozomiUrl(f), strict)
-        : getGalleryIdsForTerm(t.val.toLowerCase(), version);
+  const lists = await Promise.all(
+    hitomiTerms(entry).map((term) => {
+      const colon = term.indexOf(":");
+      const name = colon > 0 ? term.slice(colon + 1) : term;
+      return colon > 0 && name
+        ? fetchNozomiUrl(
+            nozomiUrl(hitomiStateForTerm(term, ALL_GALLERIES)),
+            strict
+          )
+        : getGalleryIdsForTerm(name, version);
     })
   );
-  return intersectIds(sets);
+  return intersectIds(lists);
 }
 
 /**
@@ -1165,129 +1077,54 @@ async function resolveBannedEntry(
  * still returns results.
  *
  * Resolved entries are immutable for a given galleriesindex version, so they
- * are cached per version (an index rebuild bumps the version and misses every
- * entry). Empty resolutions are deliberately not cached: a transient CDN
+ * are cached under it. An empty resolution is not cached: a transient CDN
  * failure must fail open on the next search instead of silently disabling a
  * ban until the index changes.
  */
 const BANNED_CACHE_MAX_IDS = 2_000_000;
-let bannedCache: {
-  version: string;
-  entries: BoundedTtlCache<Int32Array>;
-} | null = null;
-/**
- * Merged exclusion sets for the current index version, keyed by the exact list
- * of applicable entries. Only memoize complete, non-empty resolutions so
- * a transient failure is never frozen in.
- */
-let bannedMerged: { version: string; sets: Map<string, IdLookup> } | null =
-  null;
-const BANNED_MERGED_MAX = 2;
-const BANNED_RESOLVE_CONCURRENCY = 4;
-
-const termKey = (t: { ns?: string; val: string }) =>
-  t.ns ? `${t.ns.toLowerCase()}:${t.val}` : t.val.toLowerCase();
+const bannedCache = new BoundedTtlCache<Int32Array>({
+  maxEntries: 512,
+  maxWeight: BANNED_CACHE_MAX_IDS,
+  weight: (ids) => ids.length,
+});
+/** Merged sets of complete, non-empty resolutions, by version and entries. */
+const bannedMerged = new BoundedTtlCache<IdLookup>({
+  maxEntries: 2,
+});
 
 async function bannedIdSet(
   query: string,
   version: string,
   strict = false
 ): Promise<IdLookup | null> {
-  const rawTags = getDownloaderSettings().hitomiBannedTags;
-  if (!rawTags.length) return null;
-
-  const queryTerms = new Set(tokenizeQuery(query).map(termKey));
-
-  if (!bannedCache || bannedCache.version !== version) {
-    bannedCache = {
-      version,
-      entries: new BoundedTtlCache({
-        maxEntries: 512,
-        maxWeight: BANNED_CACHE_MAX_IDS,
-        weight: (ids) => ids.length,
-      }),
-    };
-  }
-  if (!bannedMerged || bannedMerged.version !== version) {
-    bannedMerged = { version, sets: new Map() };
-  }
-  const entries = bannedCache.entries;
-  const merged = bannedMerged.sets;
-  const active = new Set<string>();
-  for (const raw of rawTags) {
-    const entry = raw.trim();
-    if (!entry) continue;
-    const terms = tokenizeQuery(entry);
-    // Explicitly searched (every term of the entry appears verbatim) — this
-    // ban doesn't apply to the current query.
-    if (
-      !strict &&
-      terms.length &&
-      terms.every((t) => queryTerms.has(termKey(t)))
-    )
-      continue;
-    active.add(entry);
-  }
-  if (!active.size) return null;
-
-  const activeKey = JSON.stringify([...active]);
-  const memo = merged.get(activeKey);
-  if (memo) {
-    merged.delete(activeKey);
-    merged.set(activeKey, memo);
-    return memo;
-  }
-
-  // Resolve cold entries with bounded parallelism (each one is a few CDN
-  // range reads or a nozomi fetch).
-  // Keep this search's lists even if a later read evicts one of them.
-  const resolved = new Map<string, Int32Array>();
-  const cold: string[] = [];
-  for (const entry of active) {
-    const ids = entries.get(entry);
-    if (ids) resolved.set(entry, ids);
-    else cold.push(entry);
-  }
-  let firstError: unknown = null;
-  let next = 0;
-  await Promise.all(
-    Array.from(
-      { length: Math.min(BANNED_RESOLVE_CONCURRENCY, cold.length) },
-      async () => {
-        // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- strict is a fixed mode flag; next and firstError change inside the loop
-        while (next < cold.length && !(strict && firstError)) {
-          const entry = cold[next++];
-          try {
-            const ids = await resolveBannedEntry(entry, version, strict);
-            if (!ids.length) continue;
-            resolved.set(entry, ids);
-            if (ids.length <= BANNED_CACHE_MAX_IDS) {
-              entries.set(entry, ids);
-              entries.trim(ids);
-            }
-          } catch (error) {
-            // Strict callers fail closed; manual search can still fail open.
-            if (strict) firstError ??= error;
-          }
-        }
-      }
-    )
+  const queryTerms = new Set(hitomiTerms(query));
+  const active = getDownloaderSettings().hitomiBannedTags.filter(
+    (entry) => !hitomiTerms(entry).every((term) => queryTerms.has(term))
   );
-  if (strict && firstError)
-    throw firstError instanceof Error
-      ? firstError
-      : new Error(
-          typeof firstError === "string"
-            ? firstError
-            : (JSON.stringify(firstError) ?? "Unknown error")
-        );
+  if (!active.length) return null;
 
-  const banned = idLookup([...resolved.values()]);
+  const activeKey = JSON.stringify([version, active]);
+  const memo = bannedMerged.get(activeKey);
+  if (memo) return memo;
+
+  const lists = await mapLimit(active, 4, async (entry) => {
+    const key = `${version}:${entry}`;
+    const cached = bannedCache.get(key);
+    if (cached) return cached;
+    try {
+      const ids = await resolveBannedEntry(entry, version, strict);
+      if (ids.length) bannedCache.set(key, ids);
+      return ids;
+    } catch (error) {
+      // Strict callers fail closed; manual search can still fail open.
+      if (strict) throw error;
+      return new Int32Array();
+    }
+  });
+  const banned = idLookup(lists);
   if (!banned.size) return null;
-  if (resolved.size === active.size && banned.size <= BANNED_CACHE_MAX_IDS) {
-    while (merged.size >= BANNED_MERGED_MAX) deleteOldest(merged);
-    merged.set(activeKey, banned);
-  }
+  if (lists.every((ids) => ids.length) && banned.size <= BANNED_CACHE_MAX_IDS)
+    bannedMerged.set(activeKey, banned);
   return banned;
 }
 
@@ -1372,14 +1209,11 @@ async function readTagSuggestions(
 // Provider
 // ---------------------------------------------------------------------------
 
-/** Gallery types omitted from every hitomi search result (hitomi's "image set"). */
-const EXCLUDED_GALLERY_TYPES: Record<string, true> = { imageset: true };
-
 let imageSetIndex: { version: string; ids: Promise<IdLookup> } | null = null;
 async function imageSetIds(version: string): Promise<IdLookup> {
   if (imageSetIndex?.version === version) return imageSetIndex.ids;
   const ids = fetchNozomiUrl(
-    nozomiUrl({ area: "type", tag: "imageset", language: "all" }),
+    nozomiUrl({ ...ALL_GALLERIES, area: "type", tag: "imageset" }),
     true
   ).then((list) => idLookup([list]));
   imageSetIndex = { version, ids };
@@ -1438,16 +1272,15 @@ async function pagedSearchIds(
   return awaitWithSignal(ids, signal);
 }
 
-const tagInfoCache = new Map<
-  string,
-  { name: string; ns: string; count: number } | null
->();
-const TAG_INFO_CACHE_MAX = 1024;
+type TagInfo = { name: string; ns: string; count: number } | null;
+const tagInfoCache = new BoundedTtlCache<{ info: TagInfo }>({
+  maxEntries: 1024,
+});
 
 async function resolveHitomiTagInfo(
   rawName: string,
   ns?: string
-): Promise<{ name: string; ns: string; count: number } | null> {
+): Promise<TagInfo> {
   const key = rawName
     .trim()
     .toLowerCase()
@@ -1455,7 +1288,8 @@ async function resolveHitomiTagInfo(
     .replace(/\s+/g, " ");
   if (!key) return null;
   const cacheKey = ns ? `${ns}:${key}` : key;
-  if (tagInfoCache.has(cacheKey)) return tagInfoCache.get(cacheKey) ?? null;
+  const cached = tagInfoCache.get(cacheKey);
+  if (cached) return cached.info;
   const suggestions = await readTagSuggestions("global", key);
   const tagMatches = suggestions.filter(
     (s) =>
@@ -1464,12 +1298,9 @@ async function resolveHitomiTagInfo(
   );
   // Prefer highest gallery count when a tag exists in multiple areas (e.g. female vs male).
   tagMatches.sort((a, b) => b.count - a.count);
-  const match = tagMatches[0] ?? null;
-  const resolved = match
-    ? { name: match.name, ns: match.ns, count: match.count }
-    : null;
-  boundedSet(tagInfoCache, TAG_INFO_CACHE_MAX, cacheKey, resolved);
-  return resolved;
+  const info = tagMatches[0] ?? null;
+  tagInfoCache.set(cacheKey, { info });
+  return info;
 }
 
 const HITOMI_HYDRATE_CONCURRENCY = 12;
@@ -1485,20 +1316,13 @@ async function loadGalleryInfo(
   signal?: AbortSignal
 ): Promise<HitomiGalleryInfo> {
   const key = String(id);
-  let pending = galleryInfoInflight.get(key);
-  if (!pending) {
-    pending = fetchText(`${API_BASE}/galleries/${key}.js`)
-      .then(parseGalleryInfo)
-      .then((info) => {
-        rememberSearchDetail(key, info);
-        return info;
-      })
-      .finally(() => {
-        if (galleryInfoInflight.get(key) === pending)
-          galleryInfoInflight.delete(key);
-      });
-    galleryInfoInflight.set(key, pending);
-  }
+  const pending = shareInflight(galleryInfoInflight, key, async () => {
+    const info = parseGalleryInfo(
+      await fetchText(`${API_BASE}/galleries/${key}.js`)
+    );
+    searchDetailCache.set(key, searchDetailFrom(key, info));
+    return info;
+  });
   return awaitWithSignal(pending, signal);
 }
 
@@ -1523,9 +1347,6 @@ const checkGalleryInfo = (
 // URL: the cover's file identity is kept and routed through the current gg.js
 // table at build time, so rotating routing never yields a stale cover.
 
-const SEARCH_DETAIL_TTL_MS = 6 * 60 * 60_000;
-const SEARCH_DETAIL_MAX = 5_000;
-
 interface HitomiSearchDetail {
   title: string;
   /** Normalized gallery type (lowercase letters only), e.g. "artistcg". */
@@ -1546,11 +1367,10 @@ interface HitomiSearchDetail {
   searchText: string[];
 }
 
-/** Least recently used first (Map insertion order, bumped on every hit). */
-const searchDetailCache = new Map<
-  string,
-  { at: number; detail: HitomiSearchDetail }
->();
+const searchDetailCache = new BoundedTtlCache<HitomiSearchDetail>({
+  ttlMs: 6 * 60 * 60_000,
+  maxEntries: 5_000,
+});
 
 function normalizeGalleryType(type: string): string {
   return type.toLowerCase().replace(/[^a-z]/g, "");
@@ -1591,11 +1411,8 @@ function searchDetailFrom(
   const ext = coverExt(first);
   return {
     title: stripTags(info.title ?? "") || `Gallery ${id}`,
-    type: typeof info.type === "string" ? normalizeGalleryType(info.type) : "",
-    language:
-      typeof info.language === "string" && info.language
-        ? info.language
-        : undefined,
+    type: normalizeGalleryType(info.type ?? ""),
+    language: info.language || undefined,
     artists: names(info.artists),
     groups: names(info.groups),
     parodies: names(info.parodys ?? info.parody),
@@ -1607,18 +1424,8 @@ function searchDetailFrom(
     uploadedAt: toIsoDate(info.date),
     url: galleryUrlFor(info, id),
     searchText: searchTextFrom(info),
-    ...(first?.hash && ext ? { cover: { hash: first.hash, ext } } : {}),
+    ...(ext ? { cover: { hash: first.hash, ext } } : {}),
   };
-}
-
-function rememberSearchDetail(id: string, info: HitomiGalleryInfo): void {
-  searchDetailCache.delete(id);
-  searchDetailCache.set(id, {
-    at: Date.now(),
-    detail: searchDetailFrom(id, info),
-  });
-  while (searchDetailCache.size > SEARCH_DETAIL_MAX)
-    deleteOldest(searchDetailCache);
 }
 
 /** A gallery's search details, from memory when seen within the TTL. */
@@ -1628,15 +1435,9 @@ async function loadSearchDetail(
 ): Promise<HitomiSearchDetail> {
   const key = String(id);
   const cached = searchDetailCache.get(key);
-  if (cached) {
-    searchDetailCache.delete(key);
-    if (Date.now() - cached.at < SEARCH_DETAIL_TTL_MS) {
-      searchDetailCache.set(key, cached);
-      return cached.detail;
-    }
-  }
+  if (cached) return cached;
   const info = await loadGalleryInfo(id, signal);
-  return searchDetailCache.get(key)?.detail ?? searchDetailFrom(key, info);
+  return searchDetailCache.get(key) ?? searchDetailFrom(key, info);
 }
 
 function searchResultFrom(
@@ -1691,9 +1492,11 @@ async function hydrateSearchIds(
         : 0
       : Math.min(rawSkip, ids.length);
   const scanLimit = Math.min(ids.length - start, target * 4);
-  const excludedTypes = new Set(Object.keys(EXCLUDED_GALLERY_TYPES));
-  for (const type of opts?.excludeTypes ?? [])
-    excludedTypes.add(normalizeGalleryType(type));
+  // Every search leaves out hitomi's "image set" galleries.
+  const excludedTypes = new Set([
+    "imageset",
+    ...(opts?.excludeTypes ?? []).map(normalizeGalleryType),
+  ]);
   const out: DoujinSearchResult[] = [];
   if (scanLimit <= 0) return out;
   // Routing is needed for every cover, so it loads alongside the first lookups.
@@ -1794,29 +1597,7 @@ export const hitomiProvider: DoujinProvider = {
 
     // A bare gallery id / URL resolves to that single gallery.
     const directId = galleryIdFromInput(q);
-    if (directId) {
-      const g = await this.getGallery(directId);
-      return [
-        {
-          source: "hitomi",
-          galleryId: g.galleryId,
-          title: g.title,
-          coverUrl: g.coverUrl,
-          language: g.language,
-          tags: g.tags,
-          ...(g.tagNamespaces?.some((ns) => ns !== undefined)
-            ? { tagNamespaces: g.tagNamespaces }
-            : {}),
-          artists: g.artists,
-          ...(g.parodies?.length ? { parodies: g.parodies } : {}),
-          ...(g.groups?.length ? { groups: g.groups } : {}),
-          ...(g.characters?.length ? { characters: g.characters } : {}),
-          pageCount: g.pageCount,
-          url: g.url,
-          uploadedAt: g.uploadedAt,
-        },
-      ];
-    }
+    if (directId) return [await this.getGallery(directId)];
 
     const version = await getGalleriesIndexVersion();
     let ids = await searchGalleryIds(
@@ -1941,55 +1722,15 @@ export const hitomiProvider: DoujinProvider = {
     if (!files.length)
       throw new Error(`Could not find any images for Hitomi gallery ${id}.`);
 
-    // Per-page refs capture just enough (hash + renditions) to rebuild a fresh
-    // image URL at download time. The static `pages`/`pageFallbacks` below are
-    // built once for compatibility, but the engine re-resolves via
-    // `resolvePageUrl` so long downloads survive CDN base-path rotation.
-    const refs: HitomiPageRef[] = [];
-    for (const f of files) {
-      if (!f?.hash) continue;
-      const ref: HitomiPageRef = { hash: f.hash };
-      if (f.hasavif) {
-        ref.ext = "avif";
-        if (f.haswebp) ref.fallbackExt = "webp";
-      } else if (f.haswebp) {
-        ref.ext = "webp";
-      } else {
-        // Original format — no compressed rendition; keep the original extension.
-        ref.origExt = f.name.split(".").pop()?.toLowerCase() ?? "jpg";
-      }
-      refs.push(ref);
-    }
-
-    // Primary pages: AVIF when available (best compression/quality), else WEBP,
-    // else a constructed original URL. Fallbacks give the engine a second path.
-    const pages: string[] = [];
-    const pageFallbacks: (string | null)[] = [];
-    for (const ref of refs) {
-      if (ref.ext) {
-        pages.push(imageUrl(gg, ref.hash, ref.ext));
-        pageFallbacks.push(
-          ref.fallbackExt && ref.fallbackExt !== ref.ext
-            ? imageUrl(gg, ref.hash, ref.fallbackExt)
-            : null
-        );
-      } else {
-        // Original format — bare numeric subdomain (no letter prefix).
-        pages.push(originalUrl(gg, ref.hash, ref.origExt ?? "jpg"));
-        pageFallbacks.push(null);
-      }
-    }
+    // Built once for callers that show pages; downloads resolve each page again
+    // through `resolvePageUrl`, so they survive the CDN's base path rotating.
+    const urls = files.map((file) => pageUrls(gg, file));
 
     const title = stripTags(info.title ?? "") || `Gallery ${id}`;
     const artists = tagNames(info.artists);
     const characters = tagNames(info.characters);
     const groups = tagNames(info.groups);
     const parodies = tagNames(info.parodys ?? info.parody);
-    const series = parodies[0] ?? undefined;
-    const language =
-      typeof info.language === "string" && info.language
-        ? info.language
-        : undefined;
     // Tags keep their search area (female/male) so the UI can build a namespaced
     // query per tag; unflagged tags stay plain keywords.
     const tags: string[] = [];
@@ -2000,15 +1741,14 @@ export const hitomiProvider: DoujinProvider = {
       tags.push(name);
       tagNamespaces.push(tagNamespace(t));
     }
-    const uploadedAt = toIsoDate(info.date);
 
     return {
       source: "hitomi",
       galleryId: id,
       title,
       coverUrl: coverUrlFor(gg, files),
-      language,
-      series,
+      language: info.language || undefined,
+      series: parodies[0],
       characters,
       parodies,
       artists,
@@ -2016,9 +1756,9 @@ export const hitomiProvider: DoujinProvider = {
       tagNamespaces,
       groups,
       pageCount: files.length,
-      pages,
-      pageFallbacks,
-      uploadedAt,
+      pages: urls.map(([primary]) => primary),
+      pageFallbacks: urls.map(([, fallback]) => fallback ?? null),
+      uploadedAt: toIsoDate(info.date),
       // The image CDN rejects requests that lack a hitomi.la Referer.
       requestHeaders: { Referer: `${BASE}/` },
       url: galleryUrlFor(info, id),
@@ -2026,33 +1766,9 @@ export const hitomiProvider: DoujinProvider = {
       // engine can build it moments before the request (and force-refresh after a
       // 404, in case the CDN base path rotated mid-download).
       resolvePageUrl: async (index, opts) => {
-        const ref = refs[index];
-        if (!ref) return null;
-        if (!opts?.forceRefresh) {
-          // Normal path: both builders share the short-lived gg cache, so the
-          // second lookup does not re-fetch.
-          const url = await buildHitomiPageUrl(ref);
-          const fallback = await buildHitomiPageFallbackUrlLive(ref);
-          return { url, fallbacks: fallback ? [fallback] : [] };
-        }
-        // Force-refresh path: load the routing table ONCE and hand it to both
-        // builders — letting each force-refresh would fetch gg.js twice for a
-        // single page resolution.
-        const shared = { preloadedGg: await loadGG(true) };
-        const url = await buildHitomiPageUrl(ref, shared);
-        const fallback = await buildHitomiPageFallbackUrlLive(ref, shared);
-        return { url, fallbacks: fallback ? [fallback] : [] };
+        const file = files[index];
+        return file ? pageUrls(await loadGG(opts?.forceRefresh), file) : [];
       },
     };
   },
 };
-
-/** Async fallback builder (fresh routing table) for the live resolver. */
-async function buildHitomiPageFallbackUrlLive(
-  ref: HitomiPageRef,
-  opts?: { forceGgRefresh?: boolean; preloadedGg?: GG }
-): Promise<string | null> {
-  if (!ref.fallbackExt || ref.fallbackExt === ref.ext) return null;
-  const gg = opts?.preloadedGg ?? (await loadGG(opts?.forceGgRefresh));
-  return imageUrl(gg, ref.hash, ref.fallbackExt);
-}

@@ -1,4 +1,4 @@
-import { BaseProvider } from "./base.js";
+import { BaseProvider, distinctTitles } from "./base.js";
 import { ProviderLookupCache } from "./lookupCache.js";
 import type {
   MediaType,
@@ -172,18 +172,11 @@ class MyAnimeListProvider extends BaseProvider {
             // Approved clients expose `mal_id`; the public stub exposes `id`.
             providerSeriesId: String(a.mal_id ?? a.id ?? ""),
             title: a.title ?? "Unknown",
-            altTitles: [
-              ...new Set<string>(
-                [
-                  a.alternative_titles?.en,
-                  a.alternative_titles?.ja,
-                  ...(a.alternative_titles?.synonyms ?? []),
-                ].filter(
-                  (title): title is string =>
-                    typeof title === "string" && !!title.trim()
-                )
-              ),
-            ],
+            altTitles: distinctTitles([
+              a.alternative_titles?.en,
+              a.alternative_titles?.ja,
+              ...(a.alternative_titles?.synonyms ?? []),
+            ]),
             type: malMediaType(a),
             oneShot: (a.media_type ?? a.type) === "one_shot",
             year: malYear(a.start_date),
@@ -242,19 +235,12 @@ class MyAnimeListProvider extends BaseProvider {
           providerSeriesId,
           title: node.title ?? "Unknown",
           type: malMediaType(node),
-          titleOptions: [
-            ...new Set<string>(
-              [
-                node.title,
-                node.alternative_titles?.en,
-                node.alternative_titles?.ja,
-                ...(node.alternative_titles?.synonyms ?? []),
-              ].filter(
-                (title): title is string =>
-                  typeof title === "string" && !!title.trim()
-              )
-            ),
-          ],
+          titleOptions: distinctTitles([
+            node.title,
+            node.alternative_titles?.en,
+            node.alternative_titles?.ja,
+            ...(node.alternative_titles?.synonyms ?? []),
+          ]),
           // MAL's main title is the romaji one.
           titlesByLanguage: languageTitles({
             english: node.alternative_titles?.en,

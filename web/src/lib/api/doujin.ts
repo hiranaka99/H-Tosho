@@ -11,20 +11,11 @@ import type {
 import { isRecord, parseJson } from "../../../../server/src/contracts/guards";
 import type {
   DoujinGallery,
-  DoujinProvider,
   DoujinSearchPage,
   DoujinSearchResult,
   DoujinSuggestion,
 } from "../../../../server/src/contracts/replies";
-import {
-  ApiError,
-  asReply,
-  apiError,
-  apiFetch,
-  type RequestSignalOption,
-  request,
-  requestGet,
-} from "./core";
+import { ApiError, asReply, apiError, apiFetch, request } from "./core";
 
 export type {
   DoujinSearchResult,
@@ -142,9 +133,6 @@ async function* detailsIn(
 ): AsyncGenerator<UnifiedSearchDetails, void> {
   for await (const event of events) if (event.type === "details") yield event;
 }
-
-export const doujinProviders = (options?: RequestSignalOption) =>
-  requestGet<DoujinProvider[]>("/doujin/providers", options);
 
 export const doujinSearchPage = (
   source: DoujinSource,

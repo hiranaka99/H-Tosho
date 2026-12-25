@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { ehentaiSiteForHost } from "../src/contracts/doujin.js";
 import {
   classifyAccessEvidence,
+  isPublicAddress,
   testEhentaiAccess,
 } from "../src/downloader/ehentaiClient.js";
 import {
@@ -20,6 +21,39 @@ test("family site lookup accepts only the exact hosts", () => {
   assert.equal(ehentaiSiteForHost("e-hentai.org"), "e-hentai");
   assert.equal(ehentaiSiteForHost("www.e-hentai.org"), null);
   assert.equal(ehentaiSiteForHost("exhentai.org.evil.test"), null);
+});
+
+test("only public internet addresses may be connected to", () => {
+  for (const address of [
+    "0.0.0.0",
+    "10.0.0.1",
+    "100.64.0.1",
+    "127.0.0.1",
+    "169.254.169.254",
+    "172.31.255.255",
+    "192.168.1.1",
+    "224.0.0.1",
+    "::",
+    "::1",
+    "0:0:0:0:0:0:0:1",
+    "::ffff:10.0.0.1",
+    "::ffff:a00:1",
+    "fc00::1",
+    "fe80::1",
+    "fe90::1",
+    "ff02::1",
+    "not-an-address",
+    "",
+  ])
+    assert.equal(isPublicAddress(address), false, address);
+  for (const address of [
+    "1.1.1.1",
+    "100.128.0.1",
+    "172.32.0.1",
+    "::ffff:1.1.1.1",
+    "2606:4700::1111",
+  ])
+    assert.equal(isPublicAddress(address), true, address);
 });
 
 // ---------------- access classification ----------------

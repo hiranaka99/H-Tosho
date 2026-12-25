@@ -5,12 +5,7 @@ import type { DownloaderSettings } from "../services/settings.js";
 import { mapLimit, sleep } from "../lib/http.js";
 import { extFromUrl, padPage } from "./util.js";
 import { createPageTransfer } from "./pageTransfer.js";
-import {
-  DownloadPausedError,
-  DownloadShutdownError,
-  type RunContext,
-  type LiveFields,
-} from "./runtime.js";
+import { throwIfStopped, type RunContext, type LiveFields } from "./runtime.js";
 import { isRecord } from "../contracts/guards.js";
 export async function downloadPages(
   gallery: DoujinGallery,
@@ -96,7 +91,13 @@ export async function downloadPages(
   // Pages land complete-or-absent (fetch writes to `i.part`, atomic rename to
   // `i`), so an interrupted fetch never shows up here — leftover `.part`
   // files are simply never counted.
-  const resumedSizes = new Map<number, number>();
+  const pageBytes = Array.from({ length: total }, () => ({
+    received: 0,
+    /** The length the server reported, when it did. */
+    size: null as number | null,
+    done: false,
+  }));
+  let resumed = 0;
   let prefixLen = 0;
   try {
     const existingNames = new Set(await fs.promises.readdir(tmpDir));
@@ -115,206 +116,114 @@ export async function downloadPages(
         return 0;
       }
     });
-    for (let i = 0; i < sizes.length; i++) {
-      if (sizes[i] <= 0) break;
-      resumedSizes.set(i, sizes[i]);
+    for (const size of sizes) {
+      if (size <= 0) break;
+      pageBytes[resumed] = { received: size, size, done: true };
+      out[resumed] = {
+        name:
+          savedNames[String(resumed)] ??
+          `${padPage(resumed + 1, total)}.${extFromUrl(pages[resumed])}`,
+        path: path.join(tmpDir, String(resumed)),
+      };
+      resumed++;
     }
-  }
-  for (const [i] of resumedSizes) {
-    out[i] = {
-      name:
-        savedNames[String(i)] ??
-        `${padPage(i + 1, total)}.${extFromUrl(pages[i])}`,
-      path: path.join(tmpDir, String(i)),
-    };
   }
 
-  // Per-run byte-level accounting used to derive a live bytes-current/total.
-  // Running sums are maintained incrementally so every progress tick is O(1)
-  // instead of re-summing per-page maps (O(pages) on each chunk).
-  const bs = {
-    actual: new Map<number, number>(), // index -> final page size
-    inflight: new Map<number, number>(), // index -> partial bytes received
-    inflightCounted: new Map<number, number>(), // index -> its (capped) share of inflightSum
-    known: new Map<number, number>(), // index -> content-length (when the server reports it)
-    completed: new Set<number>(),
-    actualSum: 0,
-    inflightSum: 0,
-    knownPendingSum: 0, // content-lengths of pages not yet completed
-    knownPendingCount: 0,
-    lastT: Date.now(),
-    lastBytes: 0,
-    ema: 0,
-  };
-  const recountInflight = (i: number): void => {
-    const received = bs.inflight.get(i);
-    const before = bs.inflightCounted.get(i) ?? 0;
-    if (received === undefined) {
-      bs.inflightSum -= before;
-      bs.inflightCounted.delete(i);
-      return;
-    }
-    const cap = bs.known.get(i);
-    const counted = cap ? Math.min(received, cap) : received;
-    bs.inflightSum += counted - before;
-    bs.inflightCounted.set(i, counted);
-  };
-  const setInflight = (i: number, received: number): void => {
-    bs.inflight.set(i, received);
-    recountInflight(i);
-  };
-  const clearInflight = (i: number): void => {
-    bs.inflight.delete(i);
-    recountInflight(i);
-  };
-  const setKnown = (i: number, length: number): void => {
-    const previous = bs.known.get(i);
-    if (previous === length) return;
-    bs.known.set(i, length);
-    if (!bs.completed.has(i)) {
-      if (previous === undefined) bs.knownPendingCount++;
-      bs.knownPendingSum += length - (previous ?? 0);
-    }
-    recountInflight(i);
-  };
-  const markCompleted = (i: number, size: number): void => {
-    bs.actualSum += size - (bs.actual.get(i) ?? 0);
-    bs.actual.set(i, size);
-    if (!bs.completed.has(i)) {
-      bs.completed.add(i);
-      const length = bs.known.get(i);
-      if (length !== undefined) {
-        bs.knownPendingCount--;
-        bs.knownPendingSum -= length;
+  /** The run's progress; a page of unknown size counts as an average one. */
+  const totals = () => {
+    let completed = 0;
+    let completedBytes = 0;
+    let inflightBytes = 0;
+    let pendingBytes = 0;
+    let unknown = 0;
+    for (const { received, size, done } of pageBytes) {
+      if (done) {
+        completed++;
+        completedBytes += received;
+      } else if (size === null) {
+        unknown++;
+        inflightBytes += received;
+      } else {
+        inflightBytes += Math.min(received, size);
+        pendingBytes += size;
       }
     }
-    clearInflight(i);
-  };
-  // Seed the byte accounting with the resumed pages so speed/bytes never
-  // report a spurious re-download of data already on disk.
-  for (const [i, size] of resumedSizes) markCompleted(i, size);
-  const currentBytes = (): number => bs.actualSum + bs.inflightSum;
-  // Baseline the speed window at the resumed byte total so the EMA does not
-  // spike on the first tick after a resume.
-  bs.lastBytes = currentBytes();
-
-  const estimateTotal = (): number => {
-    const completedCount = bs.completed.size;
-    const avg = completedCount > 0 ? bs.actualSum / completedCount : 0;
-    const unknownCount = Math.max(
-      0,
-      total - completedCount - bs.knownPendingCount
-    );
-    const est = bs.actualSum + bs.knownPendingSum + unknownCount * avg;
-    return Math.max(Math.round(est), Math.round(currentBytes()));
+    const current = completedBytes + inflightBytes;
+    const average = completed > 0 ? completedBytes / completed : 0;
+    return {
+      progressCurrent: completed,
+      progressTotal: total,
+      bytesCurrent: current,
+      bytesTotal: Math.max(
+        Math.round(completedBytes + pendingBytes + unknown * average),
+        current
+      ),
+    };
   };
 
-  const speed = (): number => {
-    const now = Date.now();
-    const dt = (now - bs.lastT) / 1000;
-    if (dt > 0.05) {
-      const cur = currentBytes();
-      const inst = Math.max(0, (cur - bs.lastBytes) / dt);
-      bs.ema = bs.ema === 0 ? inst : bs.ema * 0.6 + inst * 0.4;
-      bs.lastT = now;
-      bs.lastBytes = cur;
-    }
-    return Math.round(bs.ema);
-  };
-
-  let lastFileName: string | null = null;
+  // Speed is measured from the resumed total, so a resume shows no spike.
+  let speed = 0;
+  let measuredAt = Date.now();
+  let measuredBytes = totals().bytesCurrent;
   // Pages download concurrently, so the raw "last network event" would make
   // the label bounce backwards within the in-flight window (e.g. a late chunk
   // from page 83 after page 87). Track the frontier — the highest page index
   // touched so far — which only ever moves forward.
-  let frontier = resumedSizes.size;
-  let lastReport = 0;
-  const touchPage = (i: number): void => {
-    if (i + 1 > frontier) frontier = i + 1;
-    lastFileName = `Page ${frontier}/${total}`;
-  };
-  // A throttled tick schedules one trailing report, so the latest state (e.g.
-  // a page that completed just after a tick) is never stranded until the next
-  // chunk arrives.
-  let trailingReport: ReturnType<typeof setTimeout> | null = null;
-  const report = (immediate: boolean): void => {
+  let frontier = resumed;
+  const report = (): void => {
+    const progress = totals();
     const now = Date.now();
-    if (!immediate && now - lastReport < 100) {
-      trailingReport ??= setTimeout(
-        () => {
-          trailingReport = null;
-          report(false);
-        },
-        100 - (now - lastReport)
+    if (now - measuredAt >= 100) {
+      const latest = Math.max(
+        0,
+        ((progress.bytesCurrent - measuredBytes) * 1000) / (now - measuredAt)
       );
-      return;
+      speed = speed === 0 ? latest : speed * 0.6 + latest * 0.4;
+      measuredAt = now;
+      measuredBytes = progress.bytesCurrent;
     }
-    if (trailingReport) {
-      clearTimeout(trailingReport);
-      trailingReport = null;
-    }
-    lastReport = now;
     updateProgress(taskId, {
-      progressCurrent: bs.completed.size,
-      progressTotal: total,
-      speed: speed(),
-      currentFile: lastFileName,
-      bytesCurrent: Math.round(currentBytes()),
-      bytesTotal: estimateTotal(),
+      ...progress,
+      speed: Math.round(speed),
+      currentFile: `Page ${frontier}/${total}`,
     });
-  };
-
-  const onChunk = (
-    i: number,
-    received: number,
-    totalBytes: number | null
-  ): void => {
-    if (totalBytes && totalBytes > 0) setKnown(i, totalBytes);
-    setInflight(i, received);
-    touchPage(i);
-    report(false);
-  };
-
-  const onPageDone = (i: number, size: number): void => {
-    markCompleted(i, size);
-    touchPage(i);
-    // Throttled like byte ticks, except the final page: the queue's own
-    // throttle then carries it on the packing phase change that follows.
-    report(bs.completed.size >= total);
   };
 
   // Emit resumed progress immediately so the UI shows already-saved pages/bytes
   // right away instead of flashing 0 of N until the next page finishes.
-  if (resumedSizes.size > 0) {
-    lastFileName =
-      resumedSizes.size < total ? `Page ${resumedSizes.size}/${total}` : null;
-    report(true);
-  }
+  if (resumed > 0 && resumed < total) report();
 
-  const checkStop = (): void => {
-    if (ctx.cancelled) throw new Error("Cancelled by user");
-    if (ctx.paused) throw new DownloadPausedError();
-    if (ctx.shuttingDown) throw new DownloadShutdownError();
-  };
-
-  let nextIndex = resumedSizes.size;
+  let nextIndex = resumed;
   const transferPage = createPageTransfer(gallery, ctx.controller.signal);
   const worker = async (): Promise<void> => {
     while (true) {
-      checkStop();
-      if (ctx.stopped) return;
+      throwIfStopped(ctx);
+      if (ctx.controller.signal.aborted) return;
       const i = nextIndex++;
       if (i >= total) break;
       const filePath = path.join(tmpDir, String(i));
+      const page = pageBytes[i];
       const { bytes, ext } = await transferPage(i, filePath, {
-        onAttemptStart: () => setInflight(i, 0),
-        onProgress: (received, totalBytes) => onChunk(i, received, totalBytes),
-        onDiscard: () => clearInflight(i),
+        onAttemptStart: () => {
+          page.received = 0;
+        },
+        onProgress: (received, totalBytes) => {
+          page.received = received;
+          if (totalBytes) page.size = totalBytes;
+          frontier = Math.max(frontier, i + 1);
+          report();
+        },
+        onDiscard: () => {
+          page.received = 0;
+        },
       });
       const name = `${padPage(i + 1, total)}.${ext}`;
       out[i] = { name, path: filePath };
       recordPageName(i, name);
-      onPageDone(i, bytes);
+      page.received = bytes;
+      page.done = true;
+      frontier = Math.max(frontier, i + 1);
+      report();
       if (delay > 0 && nextIndex < total)
         await sleep(delay, ctx.controller.signal);
     }
@@ -322,16 +231,11 @@ export async function downloadPages(
 
   const workers = Array.from({ length: Math.min(concurrency, total) }, () =>
     worker().catch((error: unknown) => {
-      ctx.stopped = true;
       ctx.controller.abort(error);
       throw error;
     })
   );
   const settled = await Promise.allSettled(workers);
-  if (trailingReport) {
-    clearTimeout(trailingReport);
-    trailingReport = null;
-  }
   await flushPageNames();
   const failed = settled.find(
     (result): result is PromiseRejectedResult => result.status === "rejected"
@@ -339,14 +243,7 @@ export async function downloadPages(
   if (failed) throw failed.reason;
   updateProgress(
     taskId,
-    {
-      progressCurrent: bs.completed.size,
-      progressTotal: total,
-      speed: 0,
-      currentFile: null,
-      bytesCurrent: Math.round(currentBytes()),
-      bytesTotal: estimateTotal(),
-    },
+    { ...totals(), speed: 0, currentFile: null },
     { persist: true }
   );
   return out;

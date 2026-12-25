@@ -210,12 +210,8 @@ async function capture(
   seriesId: number
 ): Promise<MetadataSnapshot> {
   const snapshot = await captureMetadataSnapshot(client, seriesId, true);
-  // H1 test clients and older integrations may lack server-info; captured evidence is mandatory on recheck.
-  if (typeof client.getServerInfo === "function") {
-    const info = await client.getServerInfo();
-    if (typeof info.installId === "string" && info.installId.length)
-      snapshot.installationId = info.installId;
-  }
+  const { installId } = await client.getServerInfo();
+  if (installId) snapshot.installationId = installId;
   return snapshot;
 }
 function sameIdentity(
@@ -813,16 +809,13 @@ async function executeApprovedMetadataRestore(
       if (connection() !== plan.connectionKey)
         throw new Error("Connection changed");
       after = await captureMetadataSnapshot(client, plan.seriesId, true);
-      if (typeof client.getServerInfo === "function") {
-        try {
-          const info = await client.getServerInfo();
-          if (typeof info.installId === "string" && info.installId.length)
-            after.installationId = info.installId;
-        } catch {
-          problems.push(
-            "Could not verify Kavita installation identity after restore"
-          );
-        }
+      try {
+        const { installId } = await client.getServerInfo();
+        if (installId) after.installationId = installId;
+      } catch {
+        problems.push(
+          "Could not verify Kavita installation identity after restore"
+        );
       }
       const finalIdentity = fields.includes("title")
         ? {

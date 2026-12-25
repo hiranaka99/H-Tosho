@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import dns from "node:dns";
 import https from "node:https";
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { after, mock, test } from "node:test";
 
 const { initDb } = await import("../src/db/index.js");
@@ -56,12 +57,6 @@ const requests: Array<{
 const realRequest = https.request;
 const realLookup = dns.lookup;
 
-interface FakeSocketEvents {
-  on(event: "data", cb: (chunk: Buffer) => void): unknown;
-  on(event: "end", cb: () => void): unknown;
-  on(event: "error", cb: (error: Error) => void): unknown;
-}
-
 function fakeRequest(
   options: {
     servername?: string;
@@ -69,13 +64,7 @@ function fakeRequest(
     method?: string;
     headers?: Record<string, string>;
   },
-  onResponse: (
-    res: {
-      statusCode: number;
-      headers: Record<string, string>;
-      resume(): void;
-    } & FakeSocketEvents
-  ) => void
+  onResponse: (res: Readable) => void
 ): unknown {
   const reqEvents = new EventEmitter();
   const req = {
@@ -99,20 +88,16 @@ function fakeRequest(
         return req;
       }
       process.nextTick(() => {
-        const resEvents = new EventEmitter();
-        onResponse({
-          statusCode: response.status,
-          headers: {
-            "content-type": response.contentType ?? "text/html; charset=utf-8",
-            "content-length": String(Buffer.byteLength(response.body, "utf8")),
-          },
-          on: (event, cb) => resEvents.on(event, cb),
-          resume: () => {
-            /* fixture: body delivered in one chunk */
-          },
-        });
-        resEvents.emit("data", Buffer.from(response.body, "utf8"));
-        resEvents.emit("end");
+        onResponse(
+          Object.assign(Readable.from([Buffer.from(response.body)]), {
+            statusCode: response.status,
+            headers: {
+              "content-type":
+                response.contentType ?? "text/html; charset=utf-8",
+              "content-length": String(Buffer.byteLength(response.body)),
+            },
+          })
+        );
       });
       return req;
     },
@@ -668,11 +653,10 @@ test("search returns an empty list (not a parse error) on a zero-result page", a
 
   const chunk = await searchChunk("nothing matches this at all", null, 25);
   assert.deepEqual(chunk.items, []);
-  assert.equal(chunk.exhausted, true);
-  assert.equal(chunk.nextCursor, null);
+  assert.equal(chunk.next, null);
 });
 
-test("searchChunk walks two continuation pages with bounded limits and no fabricated total", async () => {
+test("searchChunk walks two continuation pages with bounded limits", async () => {
   resetRequests();
   const page1: FixtureGallery[] = Array.from({ length: 30 }, (_, i) => ({
     gid: String(3000001 + i),
@@ -721,16 +705,13 @@ test("searchChunk walks two continuation pages with bounded limits and no fabric
 
   const chunk1 = await searchChunk("bar", null, 25);
   assert.equal(chunk1.items.length, 25);
-  assert.equal(chunk1.exhausted, false);
-  assert.ok(chunk1.nextCursor, "chunk 1 must carry a continuation");
-  assert.equal(chunk1.total, undefined, "the provider must not invent totals");
+  assert.ok(chunk1.next, "chunk 1 must carry a continuation");
   assert.equal(listRequests().length, 1);
 
   // Chunk 2 is served from the in-page remainder: no new list fetch.
-  const chunk2 = await searchChunk("bar", chunk1.nextCursor!, 25);
+  const chunk2 = await searchChunk("bar", chunk1.next, 25);
   assert.equal(chunk2.items.length, 5);
-  assert.equal(chunk2.exhausted, false, "page 2 has not been loaded yet");
-  assert.ok(chunk2.nextCursor);
+  assert.ok(chunk2.next, "page 2 has not been loaded yet");
   assert.equal(
     listRequests().length,
     1,
@@ -738,10 +719,9 @@ test("searchChunk walks two continuation pages with bounded limits and no fabric
   );
 
   // Chunk 3 fetches the second list page and exhausts.
-  const chunk3 = await searchChunk("bar", chunk2.nextCursor!, 25);
+  const chunk3 = await searchChunk("bar", chunk2.next, 25);
   assert.equal(chunk3.items.length, 3);
-  assert.equal(chunk3.exhausted, true);
-  assert.equal(chunk3.nextCursor, null);
+  assert.equal(chunk3.next, null);
   assert.equal(
     listRequests().length,
     2,
@@ -1053,58 +1033,9 @@ test("metadata outages preserve list results and foreign or changed-search conti
     const chunk = await searchChunk("fallback", null, 25);
     assert.equal(chunk.items[0]?.title, "Fallback");
     assert.equal(chunk.items[0]?.pageCount, 9);
-    assert.equal(chunk.exhausted, true);
-    assert.equal(chunk.nextCursor, null);
+    assert.equal(chunk.next, null);
     assert.equal(listRequests().length, 1);
   }
-});
-
-test("a cursor from an older account revision is rejected after an account change", async () => {
-  resetRequests();
-  const page: FixtureGallery[] = [
-    {
-      gid: "5555555",
-      token: "dddddddddd",
-      title: "Rev Gallery",
-      pages: 3,
-      language: "English",
-      date: "2026-11-15 12:34",
-    },
-  ];
-  const nextUrl =
-    "https://exhentai.org/?f_search=rev%20language%3Aenglish%24&next=5555555";
-  route = (hostname) => {
-    if (hostname === "api.e-hentai.org") {
-      return {
-        status: 200,
-        body: gdataJson([
-          {
-            gid: "5555555",
-            token: "dddddddddd",
-            language: "English",
-            pages: 3,
-            uploadedTs: "1763278440",
-          },
-        ]),
-        contentType: "application/json",
-      };
-    }
-    return { status: 200, body: listPageHtml(page, nextUrl) };
-  };
-  const chunk = await searchChunk("rev", null, 5);
-  assert.ok(chunk.nextCursor);
-
-  // Save a new session: the revision changes and the old cursor dies.
-  saveEhentaiAccount({
-    site: "exhentai",
-    session: { ...SESSION, ipb_pass_hash: "1111111111111111" },
-    expectedRevision: 1,
-  });
-  await assert.rejects(
-    searchChunk("rev", chunk.nextCursor!, 5),
-    (error: unknown) =>
-      error instanceof Error && /no longer valid/.test(error.message)
-  );
 });
 
 // ---------------- direct gallery lookup ----------------
@@ -1294,8 +1225,7 @@ test("the chunked search returns a pasted gallery as one exhausted chunk", async
       ["4335424-4a8e3b6ce0"],
       query
     );
-    assert.equal(chunk.exhausted, true);
-    assert.equal(chunk.nextCursor, null);
+    assert.equal(chunk.next, null);
   }
   setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
 });

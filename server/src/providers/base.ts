@@ -14,6 +14,13 @@ import {
   type Guard,
 } from "../contracts/guards.js";
 
+/** The titles that are not blank, trimmed and without repeats. */
+export function distinctTitles(
+  titles: ReadonlyArray<string | null | undefined>
+): string[] {
+  return [...new Set(titles.flatMap((title) => title?.trim() || []))];
+}
+
 /**
  * Base class offering shared HTTP helpers for providers. Concrete providers
  * extend this and implement the `MetadataProvider` interface.

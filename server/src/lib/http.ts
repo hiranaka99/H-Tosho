@@ -1,5 +1,6 @@
 import * as fsp from "node:fs/promises";
 import { abortError } from "./abort.js";
+import { BufferedWriter } from "./bufferedWriter.js";
 
 /**
  * Small shared HTTP helpers for outbound calls to providers & Kavita.
@@ -71,6 +72,15 @@ export function configureOutboundHttpDispatcher(
   }
 }
 
+/** The User-Agent for hosts that refuse clients that do not look like a browser. */
+export const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
+
+/** Release an unread response body so undici can reuse the connection. */
+export function discardBody(res: Response): void {
+  void res.body?.cancel().catch(() => undefined);
+}
+
 /** A signal that fires after `timeoutMs` or when the caller aborts, whichever is first. */
 function withTimeout(init: RequestInit, timeoutMs: number): AbortSignal {
   init.signal?.throwIfAborted();
@@ -112,38 +122,31 @@ export async function readBodyWithCap(
   maxBytes: number
 ): Promise<Buffer> {
   if (Number(res.headers.get("content-length")) > maxBytes) {
-    void res.body?.cancel().catch(() => undefined);
+    discardBody(res);
     throw new SizeCapError();
   }
-  // Test doubles and some fetch polyfills hand back a body without a reader.
-  const body = res.body;
-  if (body && typeof body.getReader === "function") {
-    const reader = body.getReader();
-    const chunks: Buffer[] = [];
-    let received = 0;
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      const value: unknown = chunk.value;
-      if (value instanceof Uint8Array) {
-        received += value.byteLength;
-        if (received > maxBytes) {
-          void reader.cancel?.().catch(() => undefined);
-          throw new SizeCapError();
-        }
-        // Zero-copy view; the single concat below is the only copy.
-        chunks.push(
-          Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-        );
+  if (!res.body) return Buffer.alloc(0);
+  const reader: ReadableStreamDefaultReader<unknown> = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value instanceof Uint8Array) {
+      received += value.byteLength;
+      if (received > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        throw new SizeCapError();
       }
+      // Zero-copy view; the single concat below is the only copy.
+      chunks.push(
+        Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+      );
     }
-    // Always concat (even a single chunk) so a cached entry never pins a
-    // larger pooled upstream ArrayBuffer.
-    return Buffer.concat(chunks, received);
   }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new SizeCapError();
-  return buf;
+  // Always concat (even a single chunk) so a cached entry never pins a
+  // larger pooled upstream ArrayBuffer.
+  return Buffer.concat(chunks, received);
 }
 
 export async function fetchBuffer(
@@ -157,7 +160,7 @@ export async function fetchBuffer(
     redirect: "follow",
   });
   if (!res.ok) {
-    void res.body?.cancel().catch(() => {});
+    discardBody(res);
     throw new HttpStatusError(
       `Download failed: HTTP ${res.status}`,
       res.status
@@ -336,17 +339,7 @@ export async function fetchToFileStreaming(
   const partPath = `${destPath}.part`;
   // Opened lazily, once a 2xx response is in hand: failed requests (404s,
   // challenges, timeouts) never touch the filesystem.
-  let fh: fsp.FileHandle | null = null;
-  let closed = false;
-  const openFile = async (): Promise<fsp.FileHandle> => {
-    fh = await fsp.open(partPath, "w");
-    return fh;
-  };
-  const closeFile = async (): Promise<void> => {
-    if (closed || !fh) return;
-    closed = true;
-    await fh.close();
-  };
+  let file: fsp.FileHandle | undefined;
   const controller = new AbortController();
   const signal = init.signal
     ? AbortSignal.any([controller.signal, init.signal])
@@ -356,15 +349,12 @@ export async function fetchToFileStreaming(
   const armTimer = (): void => {
     timer.refresh();
   };
-  let reader: {
-    read(): Promise<{ done: boolean; value?: Uint8Array }>;
-    cancel?: () => Promise<unknown>;
-  } | null = null;
+  let reader: ReadableStreamDefaultReader<unknown> | undefined;
   try {
     signal.throwIfAborted();
     const res = await fetch(url, { ...init, signal, redirect: "follow" });
     if (!res.ok) {
-      void res.body?.cancel().catch(() => {}); // free the socket for reuse
+      discardBody(res);
       throw new HttpStatusError(
         `Download failed: HTTP ${res.status}`,
         res.status,
@@ -378,7 +368,7 @@ export async function fetchToFileStreaming(
         .trim()
         .toLowerCase();
       if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
-        void res.body?.cancel().catch(() => {});
+        discardBody(res);
         throw new Error(
           "Download failed: unexpected HTML response instead of image"
         );
@@ -391,70 +381,41 @@ export async function fetchToFileStreaming(
     const hasEncoding = Boolean(res.headers.get("content-encoding"));
     handlers.onAttemptStart?.();
 
-    // Test doubles and some fetch polyfills hand back a body without a reader.
-    const body = res.body;
-    if (!body || typeof body.getReader !== "function") {
-      const buf = Buffer.from(await res.arrayBuffer());
-      signal.throwIfAborted();
-      if (buf.length === 0) throw new Error("Empty response body (0 bytes)");
-      if (totalBytes !== null && !hasEncoding && buf.length < totalBytes) {
-        throw new Error(
-          `Incomplete download: received ${buf.length} of ${totalBytes} bytes`
-        );
-      }
-      await (await openFile()).write(buf);
-      handlers.onProgress?.(buf.length, totalBytes ?? buf.length);
-      await closeFile();
-      await fsp.rename(partPath, destPath);
-      return buf.length;
-    }
-
-    reader = body.getReader();
-    const file = await openFile();
-    // Coalesce small network chunks into ~256 KiB writes. Everything pending
-    // is flushed before the size checks and close; on any failure the .part
-    // file is deleted, so unflushed bytes never need to reach disk.
-    let pending: Uint8Array[] = [];
-    let pendingBytes = 0;
-    const flush = async (): Promise<void> => {
-      if (!pendingBytes) return;
-      const batch =
-        pending.length === 1
-          ? pending[0]
-          : Buffer.concat(pending, pendingBytes);
-      pending = [];
-      pendingBytes = 0;
-      await file.write(batch);
-    };
-    let written = 0;
+    if (!res.body) throw new Error("Empty response body (0 bytes)");
+    reader = res.body.getReader();
+    file = await fsp.open(partPath, "w");
+    const writer = new BufferedWriter(
+      file,
+      "the downloaded file",
+      STREAM_WRITE_COALESCE_BYTES
+    );
     for (;;) {
-      const chunk = await reader.read();
+      const { done, value } = await reader.read();
       signal.throwIfAborted();
-      if (chunk.done) break;
-      const value: unknown = chunk.value;
+      if (done) break;
       if (value instanceof Uint8Array) {
         armTimer(); // bytes arrived — reset the idle window
-        pending.push(value);
-        pendingBytes += value.byteLength;
-        written += value.byteLength;
-        if (pendingBytes >= STREAM_WRITE_COALESCE_BYTES) await flush();
-        handlers.onProgress?.(written, totalBytes);
+        await writer.write(
+          Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+        );
+        handlers.onProgress?.(writer.offset, totalBytes);
       }
     }
-    await flush();
+    await writer.flush();
+    const written = writer.offset;
     if (written === 0) throw new Error("Empty response body (0 bytes)");
     if (totalBytes !== null && !hasEncoding && written < totalBytes) {
       throw new Error(
         `Incomplete download: received ${written} of ${totalBytes} bytes`
       );
     }
-    await closeFile();
+    await file.close();
     await fsp.rename(partPath, destPath);
     return written;
   } catch (e) {
-    await reader?.cancel?.().catch(() => {});
-    if (fh) {
-      await closeFile().catch(() => {});
+    await reader?.cancel().catch(() => {});
+    if (file) {
+      await file.close().catch(() => {});
       await fsp.unlink(partPath).catch(() => {});
     }
     throw e;

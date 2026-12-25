@@ -124,15 +124,22 @@ export function nhentaiAutocompleteQuery(
   return { type, query: field[2].replace(/^"|"$/g, "") };
 }
 
-export function nhentaiBannedTerm(value: string): string {
-  const raw = value.trim().replace(/^-/g, "");
-  const field = /^([a-z_]+):(.*)$/is.exec(raw);
-  if (field && NHENTAI_TAG_NAMESPACES[field[1].toLowerCase()]) {
-    const name = field[2].trim().replace(/"/g, "");
-    return name
-      ? `-${NHENTAI_TAG_NAMESPACES[field[1].toLowerCase()]}:"${name}"`
-      : "";
-  }
-  const name = raw.replace(/"/g, "");
-  return name ? `-"${name}"` : "";
+/** A banned tag: one name in a namespace, or anywhere when it has none. */
+export interface NhentaiBan {
+  ns?: string;
+  name: string;
 }
+
+export function parseNhentaiBan(value: string): NhentaiBan | null {
+  const raw = value.trim().replace(/^-/, "");
+  const field = /^([a-z_]+):(.*)$/is.exec(raw);
+  const ns = field && NHENTAI_TAG_NAMESPACES[field[1].toLowerCase()];
+  const name = (ns ? field[2].trim() : raw).replace(/"/g, "");
+  if (!name) return null;
+  return ns ? { ns, name } : { name };
+}
+
+/** The query term that leaves a banned tag out. Quoted, so that a tag of
+ *  several words is matched whole. */
+export const nhentaiBanTerm = ({ ns, name }: NhentaiBan): string =>
+  `-${ns ? `${ns}:` : ""}"${name}"`;

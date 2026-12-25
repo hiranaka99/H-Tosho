@@ -177,8 +177,7 @@ async function cardsOf(
     });
     ehentai.searchChunk = async () => ({
       items: ehentaiRows,
-      nextCursor: null,
-      exhausted: true,
+      next: null,
     });
   }
   try {
@@ -1257,8 +1256,7 @@ async function askEverySource(query: string) {
     ehentaiQueries.push(asked);
     return {
       items: [item("ehentai", "970-abcdef012345", { artists: ["Eh"] })],
-      nextCursor: null,
-      exhausted: true,
+      next: null,
     };
   };
   nhentaiQueries.length = 0;
@@ -1825,8 +1823,7 @@ test("under a Popular sort the E-Hentai lane is skipped as Sort not supported, a
     ehentaiCalls++;
     return {
       items: [item("ehentai", "777-abcdef012345", { artists: ["Eh"] })],
-      nextCursor: null,
-      exhausted: true,
+      next: null,
     };
   };
   try {
@@ -1910,8 +1907,7 @@ test("under Newest the cards of every source merge newest-first, each source kee
       dated("ehentai", "901-aaaaaaaaaa01", "18"),
       dated("ehentai", "902-aaaaaaaaaa02", "05"),
     ],
-    nextCursor: null,
-    exhausted: true,
+    next: null,
   });
   try {
     const page = await sorted("newest merge", "default");
@@ -2366,18 +2362,16 @@ test("under Newest a retried lane's cards left over from its catch-up merge by t
   nhentaiItems = [];
   let ehentaiDown = true;
   // E-Hentai answers with a whole result page, more than the 4 cards asked for.
-  ehentai.searchChunk = async (_query: string, cursor: string | null) => {
+  ehentai.searchChunk = async (_query, from) => {
     if (ehentaiDown) throw new Error("upstream down");
-    return cursor === null
+    return from === null
       ? {
           items: ["29", "25", "22", "20", "18", "15"].map(datedEhentai),
-          nextCursor: "2",
-          exhausted: false,
+          next: { buffer: [], nextUrl: "2" },
         }
       : {
           items: ["12", "11"].map(datedEhentai),
-          nextCursor: null,
-          exhausted: true,
+          next: null,
         };
   };
   try {

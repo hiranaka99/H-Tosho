@@ -137,7 +137,6 @@ test("prefetchLandingRouteData prefetches primary queries per route without disp
     [
       "/downloader",
       [
-        "/api/doujin/providers",
         "/api/downloads/completed",
         "/api/watched-searches?includeResults=false",
       ],

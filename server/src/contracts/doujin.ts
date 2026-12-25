@@ -9,7 +9,7 @@
  * live page resolvers, provider closures) lives in the downloader
  * implementation, never here.
  */
-import { isOneOf, isStringArray, oneOf } from "./guards.js";
+import { isOneOf, oneOf } from "./guards.js";
 
 // ---------------------------------------------------------------------------
 // Registered sources
@@ -99,83 +99,8 @@ export interface PublicDoujinSearchResult {
   detailsPending?: boolean;
 }
 
-function publicText(value: unknown): string | null {
-  return typeof value === "string" && value ? value : null;
-}
-
-/**
- * Coerce a provider result (a superset of the public fields) into the public
- * DTO. Returns null when the row does not name a registered source —
- * callers must not serialize unknown sources.
- */
-export function toPublicSearchResult(r: {
-  source: string;
-  galleryId: string;
-  title: string;
-  titleAlt?: string;
-  groups?: string[];
-  coverUrl?: string | null;
-  language?: string | null;
-  tags?: string[];
-  artists?: string[];
-  pageCount?: number | null;
-  url?: string | null;
-  uploadedAt?: string | null;
-  site?: string | null;
-}): PublicDoujinSearchResult | null {
-  if (
-    !isDoujinSource(r.source) ||
-    typeof r.galleryId !== "string" ||
-    !r.galleryId.trim() ||
-    typeof r.title !== "string"
-  )
-    return null;
-  const out: PublicDoujinSearchResult = {
-    source: r.source,
-    galleryId: r.galleryId,
-    title: r.title,
-    ...(typeof r.titleAlt === "string" && r.titleAlt
-      ? { titleAlt: r.titleAlt }
-      : {}),
-    ...(isStringArray(r.groups) && r.groups.length ? { groups: r.groups } : {}),
-    coverUrl: publicText(r.coverUrl),
-    language: publicText(r.language),
-    tags: Array.isArray(r.tags)
-      ? r.tags.filter((t) => typeof t === "string")
-      : [],
-    artists: Array.isArray(r.artists)
-      ? r.artists.filter((a) => typeof a === "string")
-      : [],
-    pageCount:
-      typeof r.pageCount === "number" &&
-      Number.isFinite(r.pageCount) &&
-      r.pageCount >= 0
-        ? r.pageCount
-        : null,
-    url: publicText(r.url),
-    uploadedAt: publicText(r.uploadedAt),
-  };
-  if (r.source === "ehentai" && isEhentaiSite(r.site)) out.site = r.site;
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// Bounded provider search seam (cursor chunks)
-// ---------------------------------------------------------------------------
-
-/** Opaque server-issued continuation cursor. Clients must never parse, log,
- *  or mutate it; it is bound server-side to query, options, site, and account
- *  revisions. */
+/** Opaque key the server issues for the next page of a unified search. */
 export type SearchCursor = string;
-
-/** One bounded chunk of provider results plus its continuation. */
-export interface SearchChunk<T> {
-  items: T[];
-  nextCursor: SearchCursor | null;
-  exhausted: boolean;
-  /** The provider's exact total for the query, when it exposes one. */
-  total?: number;
-}
 
 // ---------------------------------------------------------------------------
 // Unified search DTOs

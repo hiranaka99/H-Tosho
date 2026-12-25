@@ -22,8 +22,15 @@ export interface RunContext {
   paused?: boolean;
   shuttingDown?: boolean;
   controller: AbortController;
-  stopped: boolean;
   committing: boolean;
+}
+
+/** Unwind a run the user cancelled or paused, or that the shutdown ends. The
+ *  flags decide, as the signal keeps the reason of its first abort only. */
+export function throwIfStopped(ctx: RunContext): void {
+  if (ctx.cancelled) throw new Error("Cancelled by user");
+  if (ctx.paused) throw new DownloadPausedError();
+  if (ctx.shuttingDown) throw new DownloadShutdownError();
 }
 
 /** Volatile progress fields that update faster than the throttled DB write. */

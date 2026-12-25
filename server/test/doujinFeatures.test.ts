@@ -219,7 +219,6 @@ test("HTTP gallery requests are refused with a clear reason while off, while met
     .run();
   const refused: [string, string, unknown?][] = [
     ["POST", "/jobs/" + String(failed.lastInsertRowid) + "/retry"],
-    ["GET", "/doujin/providers"],
     ["POST", "/doujin/search", { source: "hitomi", query: "artist:test" }],
     ["POST", "/doujin/search/unified", { query: "artist:test" }],
     ["POST", "/doujin/suggestions", { source: "hitomi", query: "art" }],

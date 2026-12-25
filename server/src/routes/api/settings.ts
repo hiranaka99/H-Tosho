@@ -53,7 +53,6 @@ import {
 } from "../../services/ehentaiAccount.js";
 import {
   parseEhentaiSession,
-  parseEhentaiSite,
   type EhentaiSessionInput,
 } from "../../contracts/ehentai.js";
 import {
@@ -376,16 +375,11 @@ api.put("/settings/ehentai", async (c) => {
   );
   if (unknownKeys)
     return c.json({ error: "Unsupported E-Hentai account fields" }, 400);
-  const parsedSession = parseEhentaiSession(body.session);
-  if (parsedSession.error) return c.json({ error: parsedSession.error }, 400);
-  const parsedSite = parseEhentaiSite(body.site, getEhentaiAccountView().site);
-  if (parsedSite.error !== undefined)
-    return c.json({ error: parsedSite.error }, 400);
   try {
     return c.json(
       saveEhentaiAccount({
-        site: parsedSite.site,
-        session: parsedSession.session,
+        site: body.site,
+        session: body.session,
         expectedRevision: body.expectedRevision,
       })
     );

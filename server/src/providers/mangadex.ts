@@ -1,4 +1,6 @@
-import { BaseProvider } from "./base.js";
+import { BaseProvider, distinctTitles } from "./base.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { PUBLICATION_STATUSES } from "../contracts/providerResults.js";
 import { ProviderLookupCache } from "./lookupCache.js";
 import {
   type CoverListItem,
@@ -22,7 +24,6 @@ import {
   type LanguageTitles,
 } from "../contracts/titleLanguage.js";
 import { distinctNames } from "../contracts/metadata.js";
-import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { mapLimit } from "../lib/http.js";
 import {
   anyOf,
@@ -56,30 +57,11 @@ const CONTENT_RATINGS = [
  * query with those words removed preserves distinctive terms while allowing
  * MangaDex's search index to bridge wording changes such as rejected/dumped.
  */
-const TITLE_SEARCH_STOP_WORDS: Record<string, true> = {
-  a: true,
-  an: true,
-  and: true,
-  at: true,
-  by: true,
-  for: true,
-  from: true,
-  her: true,
-  his: true,
-  in: true,
-  into: true,
-  its: true,
-  me: true,
-  my: true,
-  of: true,
-  on: true,
-  our: true,
-  the: true,
-  their: true,
-  to: true,
-  with: true,
-  your: true,
-};
+const TITLE_SEARCH_STOP_WORDS = new Set(
+  "a an and at by for from her his in into its me my of on our the their to with your".split(
+    " "
+  )
+);
 
 /** The language of a MangaDex code: `ko-ro` and `zh-hk` are forms of `ko` and `zh`. */
 const baseLanguage = (code: string | undefined): string =>
@@ -88,7 +70,8 @@ const baseLanguage = (code: string | undefined): string =>
 function fallbackTitleQuery(query: string): string | null {
   const words = query.match(/[\p{L}\p{N}]+/gu) ?? [];
   const meaningful = words.filter(
-    (word) => word.length > 1 && !TITLE_SEARCH_STOP_WORDS[word.toLowerCase()]
+    (word) =>
+      word.length > 1 && !TITLE_SEARCH_STOP_WORDS.has(word.toLowerCase())
   );
   const reduced = meaningful.join(" ");
   return meaningful.length >= 2 &&
@@ -208,7 +191,7 @@ interface MangaDexLocalizedMap {
   [lang: string]: string | undefined;
 }
 interface MangaDexTag {
-  attributes?: { name?: string | MangaDexLocalizedMap; group?: string };
+  attributes?: { name?: MangaDexLocalizedMap; group?: string };
 }
 interface MangaDexRelationship {
   id?: string;
@@ -267,7 +250,7 @@ const isRelationship: Guard<MangaDexRelationship> = objectOf({
 const isMangaDexTag: Guard<MangaDexTag> = objectOf({
   attributes: optional(
     objectOf({
-      name: optional(anyOf(isString, isLocalizedMap)),
+      name: optional(isLocalizedMap),
       group: optional(isString),
     })
   ),
@@ -413,16 +396,12 @@ class MangaDexProvider extends BaseProvider {
   }
 
   /** Pick the best human title. English may live on the main `title` object or in `altTitles`. */
-  private pickTitle(a: MangaDexAttributes | undefined): string {
-    const t = a?.title ?? {};
-    const alt = Array.isArray(a?.altTitles) ? a.altTitles : [];
-    const en = t.en || t.english || alt.find((x) => x.en)?.en;
+  private pickTitle(a: MangaDexAttributes): string {
+    const t = a.title ?? {};
     return (
-      en ||
-      t.original ||
+      t.en ||
+      a.altTitles?.find((x) => x.en)?.en ||
       t["ja-ro"] ||
-      t.romaji ||
-      alt[0]?.original ||
       // The main title is under whichever language it was entered in
       // (`ko-ro`, `zh-ro`, `ko`, ...), and can be the only title there is.
       Object.values(t).find((value) => value?.trim()) ||
@@ -438,32 +417,22 @@ class MangaDexProvider extends BaseProvider {
    * romanized or alternate title still matches. Translations into other
    * languages are left out. The display title from pickTitle is one of these.
    */
-  private titleVariants(a: MangaDexAttributes | undefined): string[] {
-    const t = a?.title ?? {};
-    const alts = Array.isArray(a?.altTitles) ? a.altTitles : [];
-    const own = baseLanguage(a?.originalLanguage);
-    const out: string[] = [];
-    const push = (v: unknown) => {
-      if (typeof v === "string" && v.trim()) out.push(v.trim());
-    };
-    push(t.en);
-    push(t.english);
-    push(t.original);
-    push(t["ja-ro"]);
-    push(t.romaji);
-    for (const value of Object.values(t)) push(value);
-    for (const alt of alts) {
-      push(alt.en);
-      push(alt.original);
+  private titleVariants(a: MangaDexAttributes): string[] {
+    const t = a.title ?? {};
+    const own = baseLanguage(a.originalLanguage);
+    const out: Array<string | undefined> = [
+      t.en,
+      t["ja-ro"],
+      ...Object.values(t),
+    ];
+    for (const alt of a.altTitles ?? []) {
+      out.push(alt.en);
       // Older records may omit originalLanguage. Preserve their Japanese alternatives.
-      if (!own || own === "ja") {
-        push(alt["ja-ro"]);
-        push(alt.ja);
-      }
+      if (!own || own === "ja") out.push(alt["ja-ro"], alt.ja);
       for (const [language, value] of Object.entries(alt))
-        if (own && baseLanguage(language) === own) push(value);
+        if (own && baseLanguage(language) === own) out.push(value);
     }
-    return [...new Set(out)];
+    return distinctTitles(out);
   }
 
   /**
@@ -471,19 +440,17 @@ class MangaDexProvider extends BaseProvider {
    * romanized. The main `title` object comes first, then the alternates in
    * order. Japanese is assumed for an older record without originalLanguage.
    */
-  private titlesByLanguage(a: MangaDexAttributes | undefined): LanguageTitles {
-    const entries = [a?.title ?? {}, ...(a?.altTitles ?? [])].flatMap((map) =>
+  private titlesByLanguage(a: MangaDexAttributes): LanguageTitles {
+    const entries = [a.title ?? {}, ...(a.altTitles ?? [])].flatMap((map) =>
       Object.entries(map).filter(([, title]) => title?.trim())
     );
     const first = (matches: (language: string) => boolean) =>
       entries.find(([language]) => matches(language.toLowerCase()))?.[1];
-    const original = (a?.originalLanguage ?? "ja").toLowerCase();
+    const original = (a.originalLanguage ?? "ja").toLowerCase();
     const own = baseLanguage(original);
     return languageTitles({
-      english: first((language) => language === "en" || language === "english"),
-      romaji: first(
-        (language) => language === `${own}-ro` || language === "romaji"
-      ),
+      english: first((language) => language === "en"),
+      romaji: first((language) => language === `${own}-ro`),
       native:
         first((language) => language === original) ??
         first(
@@ -493,20 +460,9 @@ class MangaDexProvider extends BaseProvider {
     });
   }
 
-  /** MangaDex tag labels may be a plain string or a localized object ({en, ja, ...}). */
-  private tagLabel(t: MangaDexTag | undefined): string {
-    const n = t?.attributes?.name;
-    if (typeof n === "string") return n;
-    if (n && typeof n === "object") {
-      return (
-        n.en ||
-        Object.values(n).find(
-          (v): v is string => typeof v === "string" && v.trim().length > 0
-        ) ||
-        ""
-      );
-    }
-    return "";
+  private tagLabel(tag: MangaDexTag): string {
+    const name = tag.attributes?.name ?? {};
+    return name.en || Object.values(name).find((value) => value?.trim()) || "";
   }
 
   async testConnection(): Promise<void> {
@@ -517,83 +473,9 @@ class MangaDexProvider extends BaseProvider {
       throw new Error("MangaDex: unexpected response");
   }
 
-  /**
-   * Resolve a cover_art relationship id to an image URL. The CDN path needs
-   * the cover's fileName (served by /cover/{id}), not the relationship id —
-   * using the id as the file name 404s on uploads.mangadex.org.
-   */
-  private async resolveCoverUrl(
-    coverId: string | undefined,
-    mangaId: string,
-    signal?: AbortSignal
-  ): Promise<string | undefined> {
-    if (!coverId) return undefined;
-    try {
-      const res = await this.get(
-        `/cover/${coverId}`,
-        objectOf({
-          data: optional(
-            objectOf({
-              attributes: optional(objectOf({ fileName: optional(isString) })),
-            })
-          ),
-        }),
-        this.init(signal)
-      );
-      const fileName = res.data?.attributes?.fileName;
-      if (fileName) return `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`;
-    } catch {
-      signal?.throwIfAborted();
-      /* fall through to no cover */
-    }
-    return undefined;
-  }
-
-  /**
-   * Resolve many candidates' cover fileNames in bulk via the /cover
-   * collection — one request per 100 manga instead of one GET /cover/{id}
-   * per search result. Builds a mangaId -> fileName map from each row's
-   * `manga` relationship; when a manga's known cover_art id (its main cover)
-   * appears among the rows, that row wins so thumbnails resolve to the same
-   * cover the per-id lookup used to pick. A failed chunk leaves those
-   * candidates unresolved (no thumbnail) instead of failing the search.
-   */
-  private async bulkCoverFileNames(
-    entries: ReadonlyArray<{ mangaId: string; coverId?: string }>,
-    signal?: AbortSignal
-  ): Promise<Map<string, string>> {
-    const byManga = new Map<string, string>();
-    for (let i = 0; i < entries.length; i += 100) {
-      const chunk = entries.slice(i, i + 100);
-      const query = chunk
-        .map((entry) => `manga%5B%5D=${encodeURIComponent(entry.mangaId)}`)
-        .join("&");
-      try {
-        const res = await this.get(
-          `/cover?${query}&limit=100`,
-          isCoverList,
-          this.init(signal)
-        );
-        const preferred = new Set(
-          chunk
-            .map((entry) => entry.coverId)
-            .filter((id): id is string => Boolean(id))
-        );
-        for (const item of res.data ?? []) {
-          const fileName = item.attributes?.fileName;
-          const mangaId = (item.relationships ?? []).find(
-            (rel) => rel.type === "manga"
-          )?.id;
-          if (!fileName || !mangaId) continue;
-          if (preferred.has(item.id) || !byManga.has(mangaId))
-            byManga.set(mangaId, fileName);
-        }
-      } catch {
-        signal?.throwIfAborted();
-        /* candidates in this chunk keep no thumbnail */
-      }
-    }
-    return byManga;
+  /** The CDN path needs the cover's fileName; its relationship id 404s there. */
+  private coverFileUrl(mangaId: string, fileName: string): string {
+    return `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`;
   }
 
   /** Fetch the preferred cover of each published volume for Apply & Sync. */
@@ -616,7 +498,7 @@ class MangaDexProvider extends BaseProvider {
     }
     return covers.files().map(({ number, fileName }) => ({
       number,
-      url: `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`,
+      url: this.coverFileUrl(mangaId, fileName),
     }));
   }
 
@@ -669,9 +551,7 @@ class MangaDexProvider extends BaseProvider {
       if (chunkOk) {
         for (const mangaId of chunk) {
           const fileName = covers.fileName(mangaId);
-          const url = fileName
-            ? `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`
-            : null;
+          const url = fileName ? this.coverFileUrl(mangaId, fileName) : null;
           preferredCoverCache.set(mangaId, url);
           out.set(mangaId, url ?? undefined);
         }
@@ -721,77 +601,38 @@ class MangaDexProvider extends BaseProvider {
         const fallback = found.length === 0 ? fallbackTitleQuery(query) : null;
         if (fallback) found = await search(fallback);
 
-        return this.mapSearchResults(found, fetchSignal);
+        return this.mapSearchResults(found);
       },
       { signal }
     );
   }
 
-  private async mapSearchResults(
-    found: MangaListItem[],
-    signal?: AbortSignal
-  ): Promise<SearchResult[]> {
-    // List items only carry cover_art relationship stubs ({id, type}), so the
-    // fileNames the CDN actually serves must be resolved through the /cover
-    // collection — in bulk (one request per 100 manga) instead of one GET per
-    // candidate. A candidate whose cover cannot be resolved keeps no thumbnail.
-    const items = found.map((m) => {
+  private mapSearchResults(found: MangaListItem[]): SearchResult[] {
+    return found.map((m) => {
       const attrs = m.attributes ?? {};
       const title = this.pickTitle(attrs);
-      const cover = (m.relationships ?? []).find((r) => r.type === "cover_art");
-      const inlineFileName = cover?.attributes?.fileName;
+      const altTitles = this.titleVariants(attrs).filter((v) => v !== title);
+      const coverFileName = (m.relationships ?? []).find(
+        (r) => r.type === "cover_art"
+      )?.attributes?.fileName;
       const tags = new Set((attrs.tags ?? []).map((t) => this.tagLabel(t)));
       return {
-        mangaId: m.id,
+        providerId: this.id,
+        providerSeriesId: m.id,
         title,
-        altTitles: this.titleVariants(attrs).filter((v) => v !== title),
+        altTitles: altTitles.length ? altTitles : undefined,
+        type: "MANGA" as const,
         year: attrs.year ? Number(attrs.year) : undefined,
-        summary:
-          typeof attrs.description?.en === "string"
-            ? attrs.description.en
-            : undefined,
-        coverId: cover?.id,
-        coverUrl: inlineFileName
-          ? `${this.imageBaseUrl}/covers/${m.id}/${inlineFileName}`
-          : (undefined as string | undefined),
+        coverUrl: coverFileName
+          ? this.coverFileUrl(m.id, coverFileName)
+          : undefined,
+        summary: attrs.description?.en,
         sameWork: linkedEntries(attrs.links),
         oneShot: tags.has("Oneshot"),
         // "Full Color" also marks works that were never black and white.
         colored: tags.has("Official Colored") || tags.has("Fan Colored"),
       };
     });
-
-    // Only candidates whose cover was not inlined fall back to the batched
-    // /cover collection lookup.
-    const unresolved = items.filter((item) => !item.coverUrl);
-    if (unresolved.length) {
-      const coverFileNames = await this.bulkCoverFileNames(
-        unresolved.map((item) => ({
-          mangaId: item.mangaId,
-          coverId: item.coverId,
-        })),
-        signal
-      );
-      for (const item of unresolved) {
-        const fileName = coverFileNames.get(item.mangaId);
-        if (fileName)
-          item.coverUrl = `${this.imageBaseUrl}/covers/${item.mangaId}/${fileName}`;
-      }
-    }
-
-    return items.map((item) => ({
-      providerId: this.id,
-      providerSeriesId: item.mangaId,
-      title: typeof item.title === "string" ? item.title : "Unknown",
-      altTitles: item.altTitles.length ? item.altTitles : undefined,
-      type: "MANGA" as const,
-      year: item.year,
-      coverUrl: item.coverUrl,
-      summary: item.summary,
-      sameWork: item.sameWork,
-      oneShot: item.oneShot,
-      colored: item.colored,
-    }));
   }
 
   private artist(item: {
@@ -854,19 +695,18 @@ class MangaDexProvider extends BaseProvider {
       { headers: this.headers() }
     );
     return {
-      items: await this.mapSearchResults(data.data),
+      items: this.mapSearchResults(data.data),
       page,
       hasNextPage: data.offset + data.limit < data.total,
     };
   }
 
-  private async mapMangaToSeriesMetadata(
+  private mapMangaToSeriesMetadata(
     m: MangaDexManga,
-    volumeCovers: VolumeCover[] | undefined,
-    signal?: AbortSignal
-  ): Promise<SeriesMetadata> {
+    volumeCovers: VolumeCover[] | undefined
+  ): SeriesMetadata {
     const providerSeriesId = String(m.id ?? "");
-    const a: MangaDexAttributes = m.attributes ?? {};
+    const a = m.attributes ?? {};
     const title = this.pickTitle(a);
     // The matcher scores every known variant (autoMatch.bestVariant), so the
     // ComicInfo.Series choices must cover the same set — otherwise a candidate
@@ -887,8 +727,7 @@ class MangaDexProvider extends BaseProvider {
     // Kavita receives clean prose. Only tags MangaDex classifies as `genre`
     // feed the genres field — themes, format tags, and description-extracted
     // tags land in tags only, mirroring the page's Genres/Themes/Format split.
-    const rawDescription =
-      typeof a.description?.en === "string" ? a.description.en : undefined;
+    const rawDescription = a.description?.en;
     const tags: string[] = [];
     const genres: string[] = [];
     const tagSeen = new Set<string>();
@@ -901,7 +740,7 @@ class MangaDexProvider extends BaseProvider {
         tagSeen.add(key);
         tags.push(label);
       }
-      if (t?.attributes?.group === "genre" && !genreSeen.has(key)) {
+      if (t.attributes?.group === "genre" && !genreSeen.has(key)) {
         genreSeen.add(key);
         genres.push(label);
       }
@@ -921,54 +760,30 @@ class MangaDexProvider extends BaseProvider {
       (cleanedDescription ?? rawDescription)?.trim() ||
       (rawDescription ? "" : undefined);
 
-    // In the detail response, author/artist relationships are inlined with
-    // attributes ({ id, type, attributes: { name } }), and cover_art carries
-    // { fileName }; only a stub without one falls back to /cover/{id}.
+    // Author, artist and cover_art relationships arrive with their attributes.
     const people: string[] = [];
-    let coverId: string | undefined;
     let coverFileName: string | undefined;
     for (const rel of m.relationships ?? []) {
-      const rt = rel.type;
-      if (rt === "cover_art") {
-        coverId = rel.id ?? coverId;
-        if (
-          typeof rel.attributes?.fileName === "string" &&
-          rel.attributes.fileName
-        )
-          coverFileName = rel.attributes.fileName;
-      } else if (rt === "author" || rt === "artist") {
+      if (rel.type === "cover_art") {
+        coverFileName = rel.attributes?.fileName || coverFileName;
+      } else if (rel.type === "author" || rel.type === "artist") {
         const name = rel.attributes?.name;
         if (name && !people.includes(name)) people.push(name);
       }
     }
-    signal?.throwIfAborted();
 
     // The series cover is always the Volume 1 cover when one exists; otherwise
-    // fall back to the manga's main cover_art (which also skips the extra
-    // /cover/{id} lookup, since the collection already yielded the fileName).
-    const vol1Cover = volumeCovers?.find((v) => v.number === 1);
+    // the manga's main cover_art.
     const coverUrl =
-      vol1Cover?.url ??
+      volumeCovers?.find((v) => v.number === 1)?.url ??
       (coverFileName
-        ? `${this.imageBaseUrl}/covers/${providerSeriesId}/${coverFileName}`
-        : await this.resolveCoverUrl(coverId, providerSeriesId, signal));
-
-    const statusUpper = (a.status ?? "").toUpperCase();
-    const status =
-      statusUpper === "ONGOING"
-        ? "ONGOING"
-        : statusUpper === "COMPLETED"
-          ? "COMPLETED"
-          : statusUpper === "HIATUS"
-            ? "HIATUS"
-            : statusUpper === "CANCELLED"
-              ? "CANCELLED"
-              : "UNKNOWN";
+        ? this.coverFileUrl(providerSeriesId, coverFileName)
+        : undefined);
 
     return {
       providerId: this.id,
       providerSeriesId,
-      title: typeof title === "string" ? title : "Unknown",
+      title,
       type: "MANGA",
       titleOptions,
       titlesByLanguage,
@@ -980,7 +795,10 @@ class MangaDexProvider extends BaseProvider {
       writers: people,
       artists: people,
       language: a.originalLanguage,
-      status: status as SeriesMetadata["status"],
+      status:
+        PUBLICATION_STATUSES.find(
+          (status) => status === a.status?.toUpperCase()
+        ) ?? "UNKNOWN",
       url: `https://mangadex.org/title/${providerSeriesId}`,
       volumeCovers,
     };
@@ -1012,7 +830,7 @@ class MangaDexProvider extends BaseProvider {
         if (!m)
           throw new Error(`MangaDex: manga ${providerSeriesId} not found`);
         const volumeCovers = await volumeCoversPromise;
-        return this.mapMangaToSeriesMetadata(m, volumeCovers, fetchSignal);
+        return this.mapMangaToSeriesMetadata(m, volumeCovers);
       },
       { signal, bypassCache: opts?.bypassCache }
     );
@@ -1041,7 +859,7 @@ class MangaDexProvider extends BaseProvider {
       );
       const rows = data.data ?? [];
       const needCovers = rows
-        .map((m) => String(m?.id ?? ""))
+        .map((m) => String(m.id ?? ""))
         .filter((id) => id && !opts?.skipVolumeCovers?.has(id));
       const volumeCoverEntries = needCovers.length
         ? await mapLimit(needCovers, 4, async (id) => {
@@ -1056,16 +874,11 @@ class MangaDexProvider extends BaseProvider {
         volumeCoverEntries
       );
       for (const m of rows) {
-        const mangaId = String(m?.id ?? "");
+        const mangaId = String(m.id ?? "");
         if (!mangaId) continue;
-        signal?.throwIfAborted();
         out.set(
           mangaId,
-          await this.mapMangaToSeriesMetadata(
-            m,
-            volumeCoversById.get(mangaId),
-            signal
-          )
+          this.mapMangaToSeriesMetadata(m, volumeCoversById.get(mangaId))
         );
       }
     }

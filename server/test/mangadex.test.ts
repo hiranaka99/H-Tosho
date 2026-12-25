@@ -14,91 +14,6 @@ afterEach(() => {
 });
 
 describe("MangaDexProvider cover URLs", () => {
-  it("resolves search candidate covers in one batched /cover collection request", async () => {
-    const coverRequests: string[] = [];
-    const searchUrls: string[] = [];
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.startsWith("https://api.mangadex.org/manga?")) {
-        searchUrls.push(url);
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [
-            {
-              id: "manga-1",
-              attributes: {
-                title: { en: "Series One" },
-                year: 2025,
-                description: { en: "Desc one" },
-              },
-              relationships: [{ id: "cover-uuid-1", type: "cover_art" }],
-            },
-            {
-              id: "manga-2",
-              attributes: { title: { en: "Series Two" } },
-              relationships: [{ id: "cover-uuid-2", type: "cover_art" }],
-            },
-            {
-              id: "manga-3",
-              attributes: { title: { en: "No Cover" } },
-              relationships: [],
-            },
-          ],
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover?")) {
-        coverRequests.push(url);
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [
-            // Only manga-1's cover resolves; manga-2's row is absent, which is
-            // the bulk equivalent of the old per-id 404 → no thumbnail.
-            {
-              id: "cover-uuid-1",
-              attributes: { fileName: "file-one.jpg" },
-              relationships: [{ id: "manga-1", type: "manga" }],
-            },
-          ],
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-
-    const results = await mangaDexProvider.search("test");
-
-    assert.equal(results.length, 3);
-    // MangaDex's default search scope hides pornographic-rated titles; without
-    // requesting every rating explicitly, adult series are invisible to live
-    // search and can never be identified.
-    const searchParams = new URL(searchUrls[0]).searchParams;
-    for (const rating of ["safe", "suggestive", "erotica", "pornographic"]) {
-      assert.ok(
-        searchParams.getAll("contentRating[]").includes(rating),
-        `missing contentRating[]=${rating}`
-      );
-    }
-    // The CDN path must use the fileName served by the /cover collection; using
-    // the raw cover relationship id as the file name 404s on uploads.mangadex.org.
-    assert.equal(
-      results[0].coverUrl,
-      "https://uploads.mangadex.org/covers/manga-1/file-one.jpg"
-    );
-    // An unresolvable cover degrades to no thumbnail instead of a broken URL.
-    assert.equal(results[1].coverUrl, undefined);
-    assert.equal(results[2].coverUrl, undefined);
-    // One batched collection request covers every cover-bearing candidate.
-    assert.equal(coverRequests.length, 1);
-    const coverParams = new URL(coverRequests[0]).searchParams;
-    assert.deepEqual(coverParams.getAll("manga[]").toSorted(), [
-      "manga-1",
-      "manga-2",
-      "manga-3",
-    ]);
-    assert.equal(coverParams.get("limit"), "100");
-  });
-
   it("retries an empty long-title search without glue words", async () => {
     const searchQueries: string[] = [];
     globalThis.fetch = async (input) => {
@@ -129,13 +44,6 @@ describe("MangaDexProvider cover URLs", () => {
               relationships: [],
             },
           ],
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover?")) {
-        return Response.json({
-          result: "ok",
-          response: "collection",
-          data: [],
         });
       }
       throw new Error(`Unexpected fetch: ${url}`);
@@ -176,7 +84,11 @@ describe("MangaDexProvider cover URLs", () => {
               originalLanguage: "ja",
             },
             relationships: [
-              { id: "cover-uuid-1", type: "cover_art" },
+              {
+                id: "cover-uuid-1",
+                type: "cover_art",
+                attributes: { fileName: "file-one.jpg" },
+              },
               {
                 id: "user-1",
                 type: "author",
@@ -191,13 +103,6 @@ describe("MangaDexProvider cover URLs", () => {
           result: "ok",
           response: "collection",
           data: [],
-        });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover/")) {
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: { attributes: { fileName: "file-one.jpg" } },
         });
       }
       throw new Error(`Unexpected fetch: ${url}`);
@@ -276,19 +181,18 @@ describe("MangaDexProvider cover URLs", () => {
               status: "ongoing",
               originalLanguage: "ja",
             },
-            relationships: [{ id: "cover-uuid-1", type: "cover_art" }],
+            relationships: [
+              {
+                id: "cover-uuid-1",
+                type: "cover_art",
+                attributes: { fileName: "file-one.jpg" },
+              },
+            ],
           },
         });
       }
       if (url.startsWith("https://api.mangadex.org/cover?")) {
         return new Response("boom", { status: 500 });
-      }
-      if (url.startsWith("https://api.mangadex.org/cover/")) {
-        return Response.json({
-          result: "ok",
-          response: "entity",
-          data: { attributes: { fileName: "file-one.jpg" } },
-        });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
@@ -849,6 +753,11 @@ describe("MangaDexProvider inlined cover_art", () => {
                 },
               ],
             },
+            {
+              id: "manga-10",
+              attributes: { title: { en: "No Cover" } },
+              relationships: [],
+            },
           ],
         });
       }
@@ -877,14 +786,22 @@ describe("MangaDexProvider inlined cover_art", () => {
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
-    const [result] = await mangaDexProvider.search("inline");
+    const [result, noCover] = await mangaDexProvider.search("inline");
     assert.equal(
       result.coverUrl,
       "https://uploads.mangadex.org/covers/manga-9/inline.jpg"
     );
-    assert.ok(
-      new URL(urls[0]).searchParams.getAll("includes[]").includes("cover_art")
-    );
+    assert.equal(noCover.coverUrl, undefined);
+    const searchParams = new URL(urls[0]).searchParams;
+    assert.ok(searchParams.getAll("includes[]").includes("cover_art"));
+    // MangaDex hides pornographic titles from search unless every rating is
+    // requested, so such series could never be identified.
+    assert.deepEqual(searchParams.getAll("contentRating[]"), [
+      "safe",
+      "suggestive",
+      "erotica",
+      "pornographic",
+    ]);
     const meta = await mangaDexProvider.getSeriesMetadata("manga-9");
     assert.equal(
       meta.coverUrl,
@@ -1004,18 +921,6 @@ describe("MangaDex titles in the work's own language", () => {
       },
       relationships: [],
     },
-    {
-      id: "spelled-out",
-      attributes: {
-        title: { ja: "月路郵便局" },
-        altTitles: [
-          { english: "Moontrail Post Office" },
-          { romaji: "Tsukiji Yuubinkyoku" },
-        ],
-        originalLanguage: "ja",
-      },
-      relationships: [],
-    },
   ];
   const stub = () => {
     globalThis.fetch = async (input) => {
@@ -1050,7 +955,6 @@ describe("MangaDex titles in the work's own language", () => {
         ["Amber Mailroom", undefined],
         ["Moontrail Post Office", ["Dalgil Ucheguk", "달길 우체국"]],
         ["Yun Deng Zhan", ["雲燈站", "云灯站"]],
-        ["月路郵便局", undefined],
       ]
     );
   });
@@ -1087,14 +991,6 @@ describe("MangaDex titles in the work's own language", () => {
     assert.deepEqual(await metadataTitles("hong-kong"), [
       "Yun Deng Zhan",
       ["Yun Deng Zhan", "雲燈站", "云灯站"],
-    ]);
-  });
-
-  it("keeps English and romaji alternatives selectable when their keys are spelled out", async () => {
-    stub();
-    assert.deepEqual(await metadataTitles("spelled-out"), [
-      "月路郵便局",
-      ["月路郵便局", "Moontrail Post Office", "Tsukiji Yuubinkyoku"],
     ]);
   });
 });

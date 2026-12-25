@@ -9,9 +9,11 @@ import { offeredSort } from "../contracts/doujinProviders/index.js";
 import {
   nhentaiArtistSearch,
   nhentaiAutocompleteQuery,
-  nhentaiBannedTerm,
+  nhentaiBanTerm,
   nhentaiSearchQuery,
   nhentaiUncensoredArtistSearch,
+  parseNhentaiBan,
+  type NhentaiBan,
 } from "./nhentaiSearch.js";
 import {
   descriptorIdentity,
@@ -267,28 +269,22 @@ function getApiKey(): string {
 }
 
 /**
- * Build the nHentai query fragment that excludes every configured banned tag.
- * Returns a space-separated list of `-"<tag>"` terms (empty when nothing is set).
- *
- * nHentai's search grammar negates a term with a leading `-`. Quoting the name
- * makes multi-word tags (e.g. "big breasts") match as a single tag rather than
- * excluding anything containing either word. A direct gallery-ID lookup is an
- * explicit request, so banned tags only affect keyword/tag searches.
+ * The configured banned tags, each once. A direct gallery-ID lookup is an
+ * explicit request, so they only affect keyword/tag searches.
  */
-function buildBannedExclusions(): string {
-  const tags = getDownloaderSettings().nhentaiBannedTags;
-  const seen = new Set<string>();
-  const parts: string[] = [];
-  for (const raw of tags) {
-    const exclusion = nhentaiBannedTerm(raw);
-    if (!exclusion) continue;
-    const key = exclusion.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    parts.push(exclusion);
+function bannedTags(): NhentaiBan[] {
+  const bans = new Map<string, NhentaiBan>();
+  for (const value of getDownloaderSettings().nhentaiBannedTags) {
+    const ban = parseNhentaiBan(value);
+    const key = ban && nhentaiBanTerm(ban).toLowerCase();
+    if (key && !bans.has(key)) bans.set(key, ban);
   }
-  return parts.join(" ");
+  return [...bans.values()];
 }
+
+/** The query fragment that excludes every banned tag; empty when none is set. */
+const buildBannedExclusions = (): string =>
+  bannedTags().map(nhentaiBanTerm).join(" ");
 
 function headers(): Record<string, string> {
   const h: Record<string, string> = {
@@ -1189,10 +1185,8 @@ async function fetchTagBySlug(
 }
 
 // Artist pages have no language/exclusion parameters. Cache their native rows
-// briefly, then filter before slicing so page offsets and totals stay exact.
-// Pages are fetched lazily: a capped search() and a searchPage() without
-// exactTotal stop as soon as they have enough rows; only a searchPage() that
-// asks for an exact total reads to the end.
+// briefly, then filter before slicing so page offsets stay exact. Pages are
+// fetched lazily, only until there are enough rows.
 interface ArtistListing {
   until: number;
   rows: ArtistRow[];
@@ -1255,8 +1249,8 @@ async function fetchArtistListingPage(
 /** The artist's native rows, read until `enough(rows)` holds or the listing ends. */
 async function artistRows(
   artist: KnownTag,
-  sort?: DoujinSort,
-  enough?: (rows: readonly ApiGalleryListItem[]) => boolean,
+  sort: DoujinSort | undefined,
+  enough: (rows: readonly ApiGalleryListItem[]) => boolean,
   signal?: AbortSignal
 ): Promise<{ rows: ArtistRow[]; done: boolean }> {
   const order = nhentaiSearchOrder(sort);
@@ -1276,8 +1270,7 @@ async function artistRows(
   }
   const current = entry;
   try {
-    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- enough() re-reads current.rows, which each page fetch grows
-    while (!current.done && !enough?.(current.rows)) {
+    while (!current.done && !enough(current.rows)) {
       signal?.throwIfAborted();
       current.loading ??= fetchArtistListingPage(
         current,
@@ -1296,9 +1289,7 @@ async function artistRows(
   return { rows: current.rows, done: current.done };
 }
 
-interface BannedExclusion {
-  ns?: string;
-  name: string;
+interface BannedExclusion extends NhentaiBan {
   /** Bare bans only: the ban as a whole word or phrase in a title. */
   title?: RegExp;
 }
@@ -1313,40 +1304,31 @@ function normalizeTagName(name: string): string {
  * that name in any namespace, or a whole word or phrase in a title.
  */
 function parseBannedExclusions(): BannedExclusion[] {
-  const exclusions = buildBannedExclusions().match(/-([a-z]+:)?"[^"]*"/g) ?? [];
-  const out: BannedExclusion[] = [];
-  for (const exclusion of exclusions) {
-    const match = /^-(?:([a-z]+):)?"([^"]*)"$/.exec(exclusion);
-    if (!match) continue;
-    const name = normalizeTagName(match[2]);
-    if (!name) continue;
-    if (match[1]) {
-      out.push({ ns: match[1], name });
-      continue;
-    }
+  return bannedTags().flatMap((ban) => {
+    const name = normalizeTagName(ban.name);
+    if (!name) return [];
+    if (ban.ns) return { ns: ban.ns, name };
     const phrase = name
       .split(" ")
       .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
       .join("\\s+");
-    out.push({
+    return {
       name,
       title: new RegExp(`(?<![\\p{L}\\p{N}])${phrase}(?![\\p{L}\\p{N}])`, "iu"),
-    });
-  }
-  return out;
+    };
+  });
 }
 
 /**
- * The artist's rows after language and ban filtering. With `need`, listing
- * pages are only fetched until at least that many rows survive the filters
- * (or the listing ends); without it, the whole catalog is read. Null when the
- * artist or language slug doesn't resolve, so the caller falls back to the
- * search engine.
+ * The artist's rows after language and ban filtering. Listing pages are only
+ * fetched until at least `need` rows survive the filters or the listing ends.
+ * Null when the artist or language slug doesn't resolve, so the caller falls
+ * back to the search engine.
  */
 async function exactArtistRows(
   lookup: NonNullable<ReturnType<typeof nhentaiArtistSearch>>,
-  sort?: DoujinSort,
-  need = Infinity,
+  sort: DoujinSort | undefined,
+  need: number,
   signal?: AbortSignal
 ): Promise<{ rows: ApiGalleryListItem[]; done: boolean } | null> {
   const artist = await tagBySlug("artist", lookup.slug, signal);
@@ -1357,14 +1339,14 @@ async function exactArtistRows(
       : await tagBySlug("language", lookup.language, signal);
   if (lookup.language !== "all" && !language) return null;
   const exclusions = parseBannedExclusions();
-  let minRows = Number.isFinite(need) ? need : Infinity;
+  let minRows = need;
   let processed = 0;
   const kept: ApiGalleryListItem[] = [];
   for (;;) {
     const listing = await artistRows(
       artist,
       sort,
-      Number.isFinite(minRows) ? (rows) => rows.length >= minRows : undefined,
+      (rows) => rows.length >= minRows,
       signal
     );
     const batch = listing.rows.slice(processed);
@@ -1506,53 +1488,48 @@ async function mapSearchRows(
   opts: Pick<DoujinSearchPageOptions, "requireMetadata" | "deferMetadata"> = {}
 ): Promise<NhentaiSearchRow[]> {
   if (!items.length) return [];
-  const tagIds = items.flatMap((item) =>
-    Array.isArray(item?.tag_ids) ? item.tag_ids : []
-  );
+  const tagIds = items.flatMap((item) => item.tag_ids ?? []);
   const [cdn, tagsById] = await Promise.all([
     awaitWithSignal(getCdn(), signal),
     opts.deferMetadata
       ? tagCache
       : resolveTags(tagIds, signal, opts.requireMetadata),
   ]);
-  return items
-    .filter((item) => item && typeof item.id === "number")
-    .map((item) => {
-      const id = String(item.id);
-      const title =
-        item.english_title || item.japanese_title || `Gallery ${id}`;
-      const resolved = (item.tag_ids ?? [])
-        .map((tagId) => tagsById.get(tagId))
-        .filter((tag): tag is ApiTag => !!tag);
-      const detailsPending =
-        opts.deferMetadata === true &&
-        (item.tag_ids ?? []).some((tagId) => !tagsById.has(tagId));
-      if (detailsPending) boundedSet(deferredRows, DEFERRED_ROWS_MAX, id, item);
-      // Some of the artists would read as all of them, so a pending row gives
-      // only its language.
-      const split = splitTags(detailsPending ? [] : resolved);
-      const { langTags } = splitTags(resolved);
-      return {
-        ...(detailsPending ? { detailsPending } : {}),
-        source: "nhentai",
-        galleryId: id,
-        title,
-        titleAlt: item.japanese_title || undefined,
-        coverUrl: item.thumbnail
-          ? joinServer(cdn.thumbServers[0], searchCoverPath(item.thumbnail))
-          : undefined,
-        tags: split.tags,
-        tagNamespaces: split.tagNamespaces,
-        artists: split.artists,
-        series: split.parodies[0],
-        parodies: split.parodies,
-        groups: split.groups,
-        characters: split.characters,
-        language: detectLanguage(langTags, title),
-        pageCount: item.num_pages ?? undefined,
-        url: `${BASE}/g/${id}/`,
-      };
-    });
+  return items.map((item) => {
+    const id = String(item.id);
+    const title = item.english_title || item.japanese_title || `Gallery ${id}`;
+    const resolved = (item.tag_ids ?? [])
+      .map((tagId) => tagsById.get(tagId))
+      .filter((tag): tag is ApiTag => !!tag);
+    const detailsPending =
+      opts.deferMetadata === true &&
+      (item.tag_ids ?? []).some((tagId) => !tagsById.has(tagId));
+    if (detailsPending) boundedSet(deferredRows, DEFERRED_ROWS_MAX, id, item);
+    // Some of the artists would read as all of them, so a pending row gives
+    // only its language.
+    const split = splitTags(detailsPending ? [] : resolved);
+    const { langTags } = splitTags(resolved);
+    return {
+      ...(detailsPending ? { detailsPending } : {}),
+      source: "nhentai",
+      galleryId: id,
+      title,
+      titleAlt: item.japanese_title || undefined,
+      coverUrl: item.thumbnail
+        ? joinServer(cdn.thumbServers[0], searchCoverPath(item.thumbnail))
+        : undefined,
+      tags: split.tags,
+      tagNamespaces: split.tagNamespaces,
+      artists: split.artists,
+      series: split.parodies[0],
+      parodies: split.parodies,
+      groups: split.groups,
+      characters: split.characters,
+      language: detectLanguage(langTags, title),
+      pageCount: item.num_pages,
+      url: `${BASE}/g/${id}/`,
+    };
+  });
 }
 
 /**
@@ -1678,68 +1655,15 @@ export const nhentaiProvider: DoujinProvider = {
   getGalleryTags,
   imageLimit,
 
-  async search(
-    query: string,
-    limit = 24,
-    sort?: DoujinSort
-  ): Promise<DoujinSearchResult[]> {
-    const q = query.trim();
-    if (!q) return [];
-
-    // A bare gallery id / URL should resolve to that single gallery. The full
-    // DoujinGallery doubles as a search row (it extends DoujinSearchResult).
-    const id = directGalleryId(q);
-    if (id) return [await this.getGallery(id)];
-    // An artist or language slug that doesn't resolve falls through to the
-    // search engine.
-    const artist = nhentaiArtistSearch(q);
-    const cap = Math.min(Math.max(1, limit), 250);
-    const artistListing = artist
-      ? await exactArtistRows(artist, sort, cap)
-      : null;
-    if (artistListing) return mapSearchRows(artistListing.rows.slice(0, cap));
-
-    // Append configured banned-tag exclusions so galleries carrying any of them
-    // never show up in keyword/tag searches. (A bare gallery-ID lookup above is
-    // an explicit request and intentionally skips this filter.)
-    const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
-    if (!searchQuery) return [];
-    const want = Math.max(limit, 1);
-    // The API serves a fixed page size (`per_page`, 25 live-observed; there is
-    // no `limit` parameter) and paginates via `page`. Walk the pages until
-    // we've collected `want` results or run out of pages. A hard cap keeps
-    // open-ended queries (e.g. a single common tag) from issuing dozens of
-    // sequential page requests — which is slow and easily trips nHentai's rate
-    // limits, especially without a valid API key.
-    const MAX_RESULTS = 250;
-    const target = Math.min(want, MAX_RESULTS);
-    const out: NhentaiSearchRow[] = [];
-    const seen = new Set<string>();
-
-    const maxPages = Math.ceil(MAX_RESULTS / SEARCH_PAGE_SIZE);
-    let page = 1;
-    while (page <= maxPages) {
-      // throttledFetchJson spaces pages through the shared throttle and retries
-      // transient 429/5xx with capped exponential backoff, so a multi-page
-      // search doesn't fail on a single throttled request.
-      const res = await fetchSearchPage(searchQuery, page, sort);
-      const items = res.result;
-      if (!items.length) break;
-
-      for (const item of await mapSearchRows(items)) {
-        if (seen.has(item.galleryId)) continue;
-        seen.add(item.galleryId);
-        out.push(item);
-        if (out.length >= target) return out;
-      }
-
-      const totalPages = res.num_pages ?? 0;
-      page++;
-      if (page > totalPages) break;
-      // Page spacing is enforced by the shared throttle — no extra pause needed.
-    }
-
-    return out.slice(0, want);
+  async search(query, limit = 24, sort) {
+    const { items } = await this.searchPage(
+      query,
+      0,
+      Math.min(Math.max(1, limit), 250),
+      sort
+    );
+    // Search pages can overlap when galleries are added between two reads.
+    return [...new Map(items.map((item) => [item.galleryId, item])).values()];
   },
 
   async searchPage(
@@ -1759,12 +1683,7 @@ export const nhentaiProvider: DoujinProvider = {
     }
     const artist = nhentaiArtistSearch(q);
     const artistListing = artist
-      ? await exactArtistRows(
-          artist,
-          sort,
-          opts?.exactTotal === false ? offset + limit : Infinity,
-          signal
-        )
+      ? await exactArtistRows(artist, sort, offset + limit, signal)
       : null;
     if (artistListing) {
       const { rows, done } = artistListing;
@@ -1794,14 +1713,8 @@ export const nhentaiProvider: DoujinProvider = {
       };
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
     if (!searchQuery) return { items: [], total: 0 };
-    const fetched = new Map<number, ApiSearchResponse>();
-    const getPage = async (page: number) => {
-      const cached = fetched.get(page);
-      if (cached) return cached;
-      const loaded = await fetchSearchPage(searchQuery, page, sort, signal);
-      fetched.set(page, loaded);
-      return loaded;
-    };
+    const getPage = (page: number) =>
+      fetchSearchPage(searchQuery, page, sort, signal);
     let page = Math.floor(offset / SEARCH_PAGE_SIZE) + 1;
     let response = await getPage(page);
     const reportedPerPage = response.per_page;
@@ -1818,22 +1731,16 @@ export const nhentaiProvider: DoujinProvider = {
     }
     const numPages = response.num_pages;
     const reportedTotal = response.total;
-    let total: number;
-    // The public schema permits a null total; skip fetching the last page when
-    // exact totals aren't requested unless we're already reading it.
-    if (
+    // The public schema permits a null total: the page count gives an upper
+    // bound, exact when this is the last page.
+    const total =
       reportedTotal !== undefined &&
       Number.isSafeInteger(reportedTotal) &&
       reportedTotal >= 0
-    ) {
-      total = reportedTotal;
-    } else if (opts?.exactTotal === false && page < numPages) {
-      total = numPages * perPage;
-    } else {
-      total = numPages
-        ? (numPages - 1) * perPage + (await getPage(numPages)).result.length
-        : 0;
-    }
+        ? reportedTotal
+        : page === numPages
+          ? (numPages - 1) * perPage + response.result.length
+          : numPages * perPage;
     const rows = response.result.slice(
       offset % perPage,
       (offset % perPage) + limit
@@ -1890,14 +1797,14 @@ export const nhentaiProvider: DoujinProvider = {
 
     const out: DoujinSuggestion[] = [];
     for (const t of data) {
-      if (!t?.name) continue;
+      if (!t.name) continue;
       // Quote the name in the filter so names with spaces/specials survive.
       const filter = `${mapTagType(t.type)}:"${t.name}"`;
       out.push({
         source: "nhentai",
         type: mapTagType(t.type),
         name: t.name,
-        count: typeof t.count === "number" ? t.count : undefined,
+        count: t.count,
         filter,
         url: t.url ? `${BASE}${t.url}` : undefined,
       });
@@ -1931,14 +1838,10 @@ export const nhentaiProvider: DoujinProvider = {
 
     // Pages: prefer the explicit pages[] list, else synthesize from num_pages.
     const cdn = await getCdn();
-    const imageServers = cdn.imageServers;
-    const thumbServer = cdn.thumbServers[0];
     const mediaId = g.media_id != null ? String(g.media_id) : "";
 
-    const apiPages: ApiPage[] =
-      Array.isArray(g.pages) && g.pages.length ? g.pages : [];
-    // Index the page list once: both the URL build below and resolvePageUrl
-    // look pages up by number, and a per-page find() is O(n²) across a gallery.
+    const apiPages = g.pages ?? [];
+    // Index the page list once: a per-page find() is O(n²) across a gallery.
     // First entry wins so duplicate `number` fields keep the old find() match.
     const pageByNumber = new Map<number, ApiPage>();
     for (const ap of apiPages) {
@@ -1950,43 +1853,34 @@ export const nhentaiProvider: DoujinProvider = {
         `Could not determine the page count for nHentai gallery ${id}.`
       );
 
+    const synthesizedExt = apiPages[0]?.path.split(".").pop() || "jpg";
+    /** A page's URLs, best first; none when its path can't be told. */
+    const pageUrls = (servers: CdnConfig, n: number): string[] => {
+      const page = pageByNumber.get(n);
+      const path =
+        page?.path ||
+        (mediaId && `galleries/${mediaId}/${n}.${synthesizedExt}`);
+      if (!path) return [];
+      const urls = new Set(
+        servers.imageServers.map((server) => joinServer(server, path))
+      );
+      // With no other full-size image server, the low-res thumbnail is the
+      // last resort.
+      if (urls.size < 2 && page?.thumbnail)
+        urls.add(joinServer(servers.thumbServers[0], page.thumbnail));
+      return [...urls].filter(Boolean);
+    };
+
     const pages: string[] = [];
     const pageFallbacks: (string | null)[] = [];
     for (let n = 1; n <= pageCount; n++) {
-      const p = pageByNumber.get(n);
-      let relPath = "";
-      if (p?.path) {
-        relPath = p.path;
-      } else if (mediaId) {
-        // Synthesize the canonical path: galleries/<mediaId>/<n>.<ext>
-        const ext = apiPages[0]?.path?.split(".").pop() ?? "jpg";
-        relPath = `galleries/${mediaId}/${n}.${ext}`;
-      }
-      if (!relPath)
+      const [primary, fallback] = pageUrls(cdn, n);
+      if (!primary)
         throw new Error(
           `Could not resolve image URLs for nHentai gallery ${id} (page ${n}).`
         );
-      const primary = joinServer(imageServers[0], relPath);
-      // The engine keeps a single static fallback per page, so order the
-      // alternates same-quality first: the other full-res image servers, then
-      // the low-res thumbnail as the last resort. resolvePageUrl below
-      // re-resolves against the current CDN config at download time anyway.
-      let fallback: string | null = null;
-      for (let s = 1; s < imageServers.length; s++) {
-        const alt = joinServer(imageServers[s], relPath);
-        if (alt && alt !== primary) {
-          fallback = alt;
-          break;
-        }
-      }
-      if (!fallback) {
-        const thumbUrl = p?.thumbnail
-          ? joinServer(thumbServer, p.thumbnail)
-          : null;
-        if (thumbUrl && thumbUrl !== primary) fallback = thumbUrl;
-      }
       pages.push(primary);
-      pageFallbacks.push(fallback);
+      pageFallbacks.push(fallback ?? null);
     }
 
     // Tags: typed tags[] -> artists, characters, parodies, groups + flat list.
@@ -1996,7 +1890,7 @@ export const nhentaiProvider: DoujinProvider = {
     // Cover: prefer the dedicated cover, else the first thumbnail.
     const coverRel = typeof g.cover === "string" ? g.cover : g.cover?.path;
     const coverUrl = coverRel
-      ? joinServer(thumbServer, coverRel)
+      ? joinServer(cdn.thumbServers[0], coverRel)
       : (pageFallbacks[0] ?? undefined);
 
     return {
@@ -2022,27 +1916,8 @@ export const nhentaiProvider: DoujinProvider = {
       // fetching (and after a failure with forceRefresh), so long downloads
       // survive image-server rotation that would 404 stale pre-built URLs.
       resolvePageUrl: async (index, opts) => {
-        if (index < 0 || index >= pageCount) return null;
-        const cdnNow = await getCdn(opts?.forceRefresh === true);
-        const p = pageByNumber.get(index + 1);
-        let relPath = p?.path ?? "";
-        if (!relPath && mediaId) {
-          const ext = apiPages[0]?.path?.split(".").pop() ?? "jpg";
-          relPath = `galleries/${mediaId}/${index + 1}.${ext}`;
-        }
-        if (!relPath) return null;
-        const url2 = joinServer(cdnNow.imageServers[0], relPath);
-        if (!url2) return null;
-        const alts: string[] = [];
-        for (let s = 1; s < cdnNow.imageServers.length; s++) {
-          const alt = joinServer(cdnNow.imageServers[s], relPath);
-          if (alt && alt !== url2 && !alts.includes(alt)) alts.push(alt);
-        }
-        const thumbUrl = p?.thumbnail
-          ? joinServer(cdnNow.thumbServers[0], p.thumbnail)
-          : null;
-        if (!alts.length && thumbUrl && thumbUrl !== url2) alts.push(thumbUrl);
-        return { url: url2, fallbacks: alts };
+        if (index >= pageCount) return [];
+        return pageUrls(await getCdn(opts?.forceRefresh), index + 1);
       },
     };
   },

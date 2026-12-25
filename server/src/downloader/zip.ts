@@ -3,6 +3,11 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { BufferedWriter } from "../lib/bufferedWriter.js";
+import {
+  dosDateTime,
+  encodeHeaders,
+  endOfCentralDirectory,
+} from "../lib/zipRecords.js";
 
 const deflateRawAsync = promisify(deflateRaw);
 // 0xffff in the EOCD entry count is the ZIP64 marker; readers (including
@@ -31,19 +36,6 @@ interface Entry {
   data: Buffer;
 }
 
-function dosDateTime(date: Date): { time: number; date: number } {
-  const year = Math.max(1980, date.getFullYear());
-  const time =
-    ((date.getHours() & 0x1f) << 11) |
-    ((date.getMinutes() & 0x3f) << 5) |
-    (Math.floor(date.getSeconds() / 2) & 0x1f);
-  const d =
-    (((year - 1980) & 0x7f) << 9) |
-    ((date.getMonth() + 1) << 5) |
-    date.getDate();
-  return { time, date: d };
-}
-
 /** One encoded entry: local header (incl. name), payload, central record (incl. name). */
 interface EncodedEntry {
   local: Buffer;
@@ -59,8 +51,6 @@ function encodeEntryWithPayload(
   offset: number,
   now: { time: number; date: number }
 ): EncodedEntry {
-  const nameBuf = Buffer.from(name, "utf8");
-  const crc = crc32(data);
   if (
     offset > MAX_ZIP32_OFFSET ||
     payload.length > MAX_ZIP32_OFFSET ||
@@ -71,43 +61,16 @@ function encodeEntryWithPayload(
     );
   }
 
-  // Local file header (30 bytes + name). Every byte is written below.
-  const local = Buffer.allocUnsafe(30 + nameBuf.length);
-  local.writeUInt32LE(0x04034b50, 0); // signature
-  local.writeUInt16LE(20, 4); // version needed to extract
-  local.writeUInt16LE(0x0800, 6); // general purpose flags: UTF-8 name
-  local.writeUInt16LE(method, 8); // compression method
-  local.writeUInt16LE(now.time, 10);
-  local.writeUInt16LE(now.date, 12);
-  local.writeUInt32LE(crc, 14);
-  local.writeUInt32LE(payload.length, 18); // compressed size
-  local.writeUInt32LE(data.length, 22); // uncompressed size
-  local.writeUInt16LE(nameBuf.length, 26);
-  local.writeUInt16LE(0, 28); // extra field length
-  nameBuf.copy(local, 30);
-
-  // Central directory record (46 bytes + name). Every byte is written below.
-  const central = Buffer.allocUnsafe(46 + nameBuf.length);
-  central.writeUInt32LE(0x02014b50, 0); // signature
-  central.writeUInt16LE(20, 4); // version made by
-  central.writeUInt16LE(20, 6); // version needed to extract
-  central.writeUInt16LE(0x0800, 8); // flags: UTF-8 name
-  central.writeUInt16LE(method, 10);
-  central.writeUInt16LE(now.time, 12);
-  central.writeUInt16LE(now.date, 14);
-  central.writeUInt32LE(crc, 16);
-  central.writeUInt32LE(payload.length, 20);
-  central.writeUInt32LE(data.length, 24);
-  central.writeUInt16LE(nameBuf.length, 28);
-  central.writeUInt16LE(0, 30); // extra field length
-  central.writeUInt16LE(0, 32); // comment length
-  central.writeUInt16LE(0, 34); // disk number start
-  central.writeUInt16LE(0, 36); // internal attrs
-  central.writeUInt32LE(0, 38); // external attrs
-  central.writeUInt32LE(offset, 42); // local header offset
-  nameBuf.copy(central, 46);
-
-  return { local, payload, central };
+  const headers = encodeHeaders({
+    name,
+    method,
+    crc: crc32(data),
+    compressedSize: payload.length,
+    uncompressedSize: data.length,
+    offset,
+    ...now,
+  });
+  return { ...headers, payload };
 }
 
 function encodeEntry(
@@ -163,23 +126,6 @@ const STORE_EXTENSIONS: Record<string, true> = {
   heic: true,
   heif: true,
 };
-
-function endOfCentralDirectory(
-  count: number,
-  centralStart: number,
-  centralSize: number
-): Buffer {
-  const eocd = Buffer.allocUnsafe(22);
-  eocd.writeUInt32LE(0x06054b50, 0); // signature
-  eocd.writeUInt16LE(0, 4); // disk number
-  eocd.writeUInt16LE(0, 6); // disk with central dir
-  eocd.writeUInt16LE(count, 8); // entries on this disk
-  eocd.writeUInt16LE(count, 10); // total entries
-  eocd.writeUInt32LE(centralSize, 12);
-  eocd.writeUInt32LE(centralStart, 16);
-  eocd.writeUInt16LE(0, 20); // comment length
-  return eocd;
-}
 
 /** Build a ZIP archive (Buffer) from the given named entries. */
 export function buildZip(entries: Entry[]): Buffer {

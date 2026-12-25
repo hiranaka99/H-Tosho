@@ -1,4 +1,4 @@
-import { BaseProvider } from "./base.js";
+import { BaseProvider, distinctTitles } from "./base.js";
 import type {
   MediaType,
   MetadataFetchOptions,
@@ -50,7 +50,6 @@ const isAniListMedia = objectOf({
     objectOf({ extraLarge: maybe(isString), large: maybe(isString) })
   ),
   description: maybe(isString),
-  averageScore: maybe(isNumber),
   startDate: maybe(
     objectOf({
       year: maybe(isNumber),
@@ -60,11 +59,6 @@ const isAniListMedia = objectOf({
   ),
   genres: maybe(arrayOf(isString)),
   tags: maybe(arrayOf(objectOf({ name: isString }))),
-  // NOTE: AniList removed the `authors`/`artists` fields and `Studio.isMain`;
-  // `studios` is now a connection exposing `nodes`.
-  studios: maybe(
-    objectOf({ nodes: maybe(arrayOf(objectOf({ name: maybe(isString) }))) })
-  ),
   status: maybe(isString),
 });
 type AniListMedia = Guarded<typeof isAniListMedia>;
@@ -73,6 +67,28 @@ type AniListMedia = Guarded<typeof isAniListMedia>;
 function displayTitle(title: AniListMedia["title"]): string {
   return title.romaji || title.english || title.native || "Unknown";
 }
+
+/** Every known title of a work: its main titles, then the community's synonyms. */
+function mediaTitles({ title, synonyms }: AniListMedia): string[] {
+  return distinctTitles([
+    title.romaji,
+    title.english,
+    title.native,
+    title.userPreferred,
+    ...(synonyms ?? []),
+  ]);
+}
+
+function plainSummary(m: AniListMedia): string | undefined {
+  return m.description?.replace(/<[^>]*>/g, "").trim();
+}
+
+/** What toSearchResult reads. */
+const RESULT_FIELDS =
+  "id title { romaji english native } synonyms format coverImage { extraLarge } startDate { year } description";
+/** What mapMediaToSeriesMetadata reads. */
+const METADATA_FIELDS =
+  "id title { romaji english native userPreferred } synonyms format coverImage { extraLarge large } startDate { year month day } description genres tags { name } status";
 
 const isAniListStaff = objectOf({
   id: isNumber,
@@ -184,15 +200,7 @@ export class AniListProvider extends BaseProvider {
       `query ($search: String) {
         Page(perPage: 20, page: 1) {
           media(format_in: [${formatIn}] search: $search sort: SEARCH_MATCH) {
-            id
-            idMal
-            title { romaji english native }
-            synonyms
-            format
-            coverImage { extraLarge }
-            averageScore
-            startDate { year }
-            description
+            idMal ${RESULT_FIELDS}
           }
         }
       }`,
@@ -203,56 +211,29 @@ export class AniListProvider extends BaseProvider {
     const media: AniListMedia[] = result?.Page?.media ?? [];
     return media
       .filter((m) => (isNovel ? m.format === "NOVEL" : true))
-      .map((m) => ({
-        providerId: this.id,
-        providerSeriesId: String(m.id),
-        title: displayTitle(m.title),
-        altTitles: [
-          ...new Set(
-            [
-              m.title.romaji,
-              m.title.english,
-              m.title.native,
-              ...(m.synonyms ?? []),
-            ]
-              .filter(
-                (value): value is string =>
-                  typeof value === "string" && !!value.trim()
-              )
-              .map((value) => value.trim())
-          ),
-        ],
-        type: (m.format === "NOVEL"
-          ? "NOVEL"
-          : "MANGA") as SearchResult["type"],
-        year: m.startDate?.year ?? undefined,
-        coverUrl: m.coverImage?.extraLarge ?? undefined,
-        summary: m.description?.replace(/<[^>]*>/g, "").trim(),
-        oneShot: m.format === "ONE_SHOT",
-        sameWork: m.idMal ? { myanimelist: String(m.idMal) } : undefined,
-      }));
+      .map((m) => this.toSearchResult(m));
+  }
+
+  private toSearchResult(m: AniListMedia): SearchResult {
+    return {
+      providerId: this.id,
+      providerSeriesId: String(m.id),
+      title: displayTitle(m.title),
+      altTitles: mediaTitles(m),
+      type: m.format === "NOVEL" ? "NOVEL" : "MANGA",
+      year: m.startDate?.year ?? undefined,
+      coverUrl: m.coverImage?.extraLarge ?? undefined,
+      summary: plainSummary(m),
+      oneShot: m.format === "ONE_SHOT",
+      sameWork: m.idMal ? { myanimelist: String(m.idMal) } : undefined,
+    };
   }
 
   private mapMediaToSeriesMetadata(m: AniListMedia): SeriesMetadata {
-    const date = m.startDate;
-    // Every known title (main fields + community synonyms) as plain strings —
-    // the same convention as MangaDex's titleVariants: the identify dialog
-    // offers each one for the ComicInfo.Series value, and apply validates
-    // selectedTitle against this list. Synonyms may carry stray whitespace.
+    // The identify dialog offers each of these for the ComicInfo.Series value,
+    // and apply validates selectedTitle against the list.
     const title = displayTitle(m.title);
-    const titleOptions = [
-      ...new Set(
-        [
-          m.title.romaji,
-          m.title.english,
-          m.title.native,
-          m.title.userPreferred,
-          ...(m.synonyms ?? []),
-        ]
-          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
-          .map((v) => v.trim())
-      ),
-    ];
+    const titleOptions = mediaTitles(m);
     if (!titleOptions.includes(title)) titleOptions.unshift(title);
 
     return {
@@ -266,8 +247,8 @@ export class AniListProvider extends BaseProvider {
         romaji: m.title.romaji,
         native: m.title.native,
       }),
-      year: date?.year ?? undefined,
-      summary: m.description?.replace(/<[^>]*>/g, "").trim(),
+      year: m.startDate?.year ?? undefined,
+      summary: plainSummary(m),
       coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || undefined,
       genres: m.genres ?? [],
       tags: m.tags?.map((t) => t.name) ?? [],
@@ -286,20 +267,7 @@ export class AniListProvider extends BaseProvider {
   ): Promise<SeriesMetadata> {
     const result = await this.gql(
       `query ($id: Int) {
-        Media(id: $id) {
-          id
-          title { romaji english native userPreferred }
-          format
-          coverImage { extraLarge large }
-          description
-          averageScore
-          startDate { year month day }
-          genres
-          tags { name }
-          studios { nodes { name } }
-          status
-          synonyms
-        }
+        Media(id: $id) { ${METADATA_FIELDS} }
       }`,
       { id: Number(providerSeriesId) },
       objectOf({ Media: maybe(isAniListMedia) }),
@@ -330,20 +298,7 @@ export class AniListProvider extends BaseProvider {
       const result = await this.gql(
         `query ($ids: [Int]) {
           Page(page: 1, perPage: 50) {
-            media(id_in: $ids) {
-              id
-              title { romaji english native userPreferred }
-              format
-              coverImage { extraLarge large }
-              description
-              averageScore
-              startDate { year month day }
-              genres
-              tags { name }
-              studios { nodes { name } }
-              status
-              synonyms
-            }
+            media(id_in: $ids) { ${METADATA_FIELDS} }
           }
         }`,
         { ids },
@@ -413,7 +368,7 @@ export class AniListProvider extends BaseProvider {
         Staff(id: $id) {
           staffMedia(type: MANGA, page: $page, perPage: 25, sort: [TITLE_ROMAJI, ID]) {
             pageInfo { hasNextPage }
-            nodes { id title { romaji english native } synonyms format coverImage { extraLarge } startDate { year } description }
+            nodes { ${RESULT_FIELDS} }
           }
         }
       }`,
@@ -433,27 +388,9 @@ export class AniListProvider extends BaseProvider {
     const works = result.Staff.staffMedia;
     // staffMedia includes every production role and has no title-search filter.
     // Keep the whole page; title similarity must not hide manual candidates.
-    const items: SearchResult[] = [
+    const items = [
       ...new Map(works.nodes.map((media) => [media.id, media])).values(),
-    ].map((media) => ({
-      providerId: this.id,
-      providerSeriesId: String(media.id),
-      title: displayTitle(media.title),
-      altTitles: [
-        ...new Set(
-          [
-            media.title.romaji,
-            media.title.english,
-            media.title.native,
-            ...(media.synonyms ?? []),
-          ].filter((value): value is string => !!value?.trim())
-        ),
-      ],
-      type: media.format === "NOVEL" ? "NOVEL" : "MANGA",
-      year: media.startDate?.year ?? undefined,
-      coverUrl: media.coverImage?.extraLarge ?? undefined,
-      summary: media.description?.replace(/<[^>]*>/g, "").trim(),
-    }));
+    ].map((media) => this.toSearchResult(media));
     return { items, page, hasNextPage: works.pageInfo.hasNextPage };
   }
 }

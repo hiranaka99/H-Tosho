@@ -1,6 +1,5 @@
 import type {
   DoujinGallery,
-  DoujinProvider,
   DoujinSearchPage,
   DoujinSearchResult,
   DoujinSuggestion,
@@ -10,11 +9,7 @@ import {
   resolveDuplicateGallery,
 } from "../../services/galleryDuplicates.js";
 import { Hono } from "hono";
-import {
-  getDoujinProvider,
-  listDoujinProviders,
-} from "../../downloader/providers.js";
-import { getEhentaiAccountSite } from "../../services/ehentaiAccount.js";
+import { getDoujinProvider } from "../../downloader/providers.js";
 import { authenticatedUsername } from "../../services/auth.js";
 import { unifiedSuggestions } from "../../services/unifiedSuggestions.js";
 import {
@@ -41,17 +36,6 @@ import { upstreamFailure } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { isStringArray } from "../../contracts/guards.js";
 export const api = new Hono();
-api.get("/doujin/providers", (c) => {
-  // The E-Hentai entry reflects the saved account's family site (E-Hentai vs
-  // ExHentai) so the UI labels and origin follow the user's configuration.
-  try {
-    return c.json<DoujinProvider[]>(
-      listDoujinProviders(getEhentaiAccountSite())
-    );
-  } catch {
-    return c.json<DoujinProvider[]>(listDoujinProviders());
-  }
-});
 
 /** Search a doujinshi source by keyword/tag/artist/id-or-url. */
 api.post("/doujin/search", async (c) => {
@@ -93,11 +77,7 @@ api.post("/doujin/search", async (c) => {
     );
   }
   try {
-    // A pager only needs to know whether another page exists, so a request
-    // never asks for an exact total: an nHentai artist search reads just the
-    // listing pages that cover the window instead of the whole catalogue.
     const page = await provider.searchPage(body.query, offset, limit, sort, {
-      exactTotal: false,
       deferMetadata: body.deferDetails === true,
     });
     return c.json<DoujinSearchPage>({

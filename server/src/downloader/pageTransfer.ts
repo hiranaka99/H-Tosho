@@ -1,11 +1,15 @@
-import { sleep, type StreamProgressHandlers } from "../lib/http.js";
+import {
+  BROWSER_USER_AGENT,
+  sleep,
+  type StreamProgressHandlers,
+} from "../lib/http.js";
 import {
   errorRetryAfterMs,
   fetchCandidatesToFileWithRetry,
   isRouteRefreshableError,
   isTransientError,
-  jitterDelay,
   resolvePageCandidates,
+  retryDelay,
 } from "./requests.js";
 import type { DoujinGallery } from "./types.js";
 import { extFromUrl } from "./util.js";
@@ -22,11 +26,6 @@ type PageTransfer = (
 ) => Promise<{ bytes: number; ext: string }>;
 
 const PROVIDER_BACKOFF_MS = [2_000, 6_000, 15_000];
-
-function retryDelay(error: unknown, baseMs: number): number {
-  const advised = errorRetryAfterMs(error);
-  return advised === null ? jitterDelay(baseMs) : Math.max(advised, 250);
-}
 
 function pageError(error: unknown, index: number): Error {
   return error instanceof Error
@@ -61,7 +60,7 @@ export function createPageTransfer(
         const delay = PROVIDER_BACKOFF_MS[attempt];
         if (delay === undefined) throw pageError(error, index);
         if (isTransientError(error)) {
-          await sleep(retryDelay(error, delay), signal);
+          await sleep(retryDelay(errorRetryAfterMs(error), delay), signal);
         } else if (!isRouteRefreshableError(error)) {
           throw pageError(error, index);
         }
@@ -75,8 +74,7 @@ function createMirrorTransfer(
   signal: AbortSignal
 ): PageTransfer {
   const headers = {
-    "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0",
+    "User-Agent": BROWSER_USER_AGENT,
     ...gallery.requestHeaders,
   };
   let preferredMirror = 0;
@@ -112,7 +110,7 @@ function createMirrorTransfer(
         // Only the last mirror failure decides whether to re-resolve.
         if (isRouteRefreshableError(error)) continue;
         if (!isTransientError(error)) break;
-        await sleep(retryDelay(error, 15_000), signal);
+        await sleep(retryDelay(errorRetryAfterMs(error), 15_000), signal);
       }
     }
     throw pageError(lastError, index);

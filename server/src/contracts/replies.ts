@@ -5,7 +5,6 @@
  */
 import type { DownloadTask } from "./downloads.js";
 import type { DoujinFeatures } from "./doujinFeatures.js";
-import type { DoujinSortOption } from "./doujinProviders/types.js";
 import type { DoujinSource } from "./doujin.js";
 import type { EhentaiSiteAccess } from "./ehentai.js";
 import type { SuggestedFollow } from "./following.js";
@@ -417,20 +416,6 @@ export interface TestEhentaiAccountReply {
 }
 
 // --------------------------------------------------------------- Discover
-
-export interface DoujinProvider {
-  id: DoujinSource;
-  name: string;
-  color: string;
-  /** The descriptor's sorts, with labels (the UI reads the descriptor). */
-  sorts?: readonly DoujinSortOption[];
-  /** Paging model: offset (hitomi/nhentai) or opaque cursor (E-Hentai). */
-  paging?: "offset" | "cursor";
-  /** E-Hentai only: the family site of the saved account. */
-  site?: "e-hentai" | "exhentai";
-  /** E-Hentai only: site-specific display name (E-Hentai vs ExHentai). */
-  displayName?: string;
-}
 
 export interface DoujinSearchResult {
   source: DoujinSource;

@@ -631,6 +631,34 @@ test("search excludes galleries matching a namespaced banned tag via nozomi", as
   );
 });
 
+// A list the site does not have counts as empty, so a wrong address would
+// silently disable the ban.
+for (const [ban, address] of [
+  ["artist:evil", "/n/artist/evil-all.nozomi"],
+  ["female:blue_sky", "/n/tag/female:blue sky-all.nozomi"],
+  ["male:Night", "/n/tag/male:night-all.nozomi"],
+  ["language:korean", "/n/index-korean.nozomi"],
+  ["series:re:zero", "/n/series/re:zero-all.nozomi"],
+  ["group:sample_group", "/n/group/sample group-all.nozomi"],
+])
+  test(`the ban ${ban} reads ${address}`, async () => {
+    // A new index version, so that no ban is remembered.
+    servedVersion = `ban-${ban}`;
+    setDownloaderSettings({ ...DEFAULT_DOWNLOADER, hitomiBannedTags: [ban] });
+    await hitomiProvider.filterRecommendations!([]);
+    assert.deepEqual(
+      fetchedUrls.filter((url) => url.endsWith(".nozomi")),
+      [API_BASE + address]
+    );
+  });
+
+test("a searched name may contain a colon", async () => {
+  await hitomiProvider.search("series:re:zero", 24);
+  assert.ok(
+    fetchedUrls.includes(`${API_BASE}/n/series/re:zero-english.nozomi`)
+  );
+});
+
 // Ordered expectations derived from the official results.js/search.js algorithm.
 for (const { query, sort, expected } of [
   { query: "CAT -loli", expected: [101, 103, 104, 108] },

@@ -539,8 +539,8 @@ behaviour is documented in the [README](../README.md) and the
   how its gallery references parse, and how many of its watches a Following
   check searches at once (`watchCheckConcurrency`; Hitomi 3, others 1). It never imports server I/O, and the
   contract suite (`test/doujinProviderDescriptors.test.ts`) checks this. Facts
-  that change at runtime, such as the active E-Hentai site, stay in the
-  providers payload (`listDoujinProviders`).
+  that change at runtime, such as the active E-Hentai site, stay on
+  the server.
 - Gallery references: `parseGalleryReference(input, source?)` turns an ID or
   URL into `{ source, galleryId, key }`, or null. Keys are the stored forms
   `hitomi:<id>`, `nhentai:<id>` and `ehentai:<gid>-<token>`. A bare ID counts
@@ -701,8 +701,8 @@ behaviour is documented in the [README](../README.md) and the
   grid of 404s reloads it at most once. Only full-size image hosts are
   rerouted: thumbnails (`tn.`) have a fixed address.
 - Paged-search caches: single-source search pages (`POST /doujin/search` with
-  an offset or limit) always go through the Doujin Provider's `searchPage`; a
-  provider without it answers 400, never a slice of one capped search. Hitomi
+  an offset or limit) always go through the Doujin Provider's `searchPage`,
+  never a slice of one capped search. Hitomi
   keeps each search's ranked gallery ids, and E-Hentai keeps each search's
   walk of list pages (the filtered rows read so far and the site's next
   continuation link, so a later page follows the site's own links in order).

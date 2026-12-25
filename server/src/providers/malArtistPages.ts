@@ -10,55 +10,19 @@ import {
   type ArtistWorksPage,
 } from "../contracts/artists.js";
 import type { SearchResult } from "./types.js";
-import { deleteOldest } from "../lib/collections.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { readField } from "../contracts/guards.js";
 
 const origin = "https://myanimelist.net";
 /** Gap between MAL page requests. Tests shorten it so they do not sleep for real. */
 export const malPagePacing = { intervalMs: 1_050 };
-const CACHE_TTL_MS = 5 * 60_000;
-/**
- * Fetched pages, with each parser's result memoized next to the HTML: page
- * flips and profile/works lookups of one artist re-use the parse instead of
- * re-scanning ~200 KB of markup. Each parser kind keeps its own results, so
- * one page parsed two ways never confuses the result types.
- */
-interface CachedPage {
-  expires: number;
-  html: string;
-}
-const cache = new Map<string, CachedPage>();
-
-/** One way of parsing a page, with its results memoized per cached page. */
-class PageKind<T> {
-  private readonly parsed = new WeakMap<CachedPage, { value: T }>();
-  read(page: CachedPage): { value: T } | undefined {
-    return this.parsed.get(page);
-  }
-  remember(page: CachedPage, value: T): void {
-    this.parsed.set(page, { value });
-  }
-}
-const artistPage = new PageKind<ProviderArtist>();
-const worksPage = new PageKind<SearchResult[]>();
-const searchPage = new PageKind<ArtistSearchPage>();
+/** The HTML of fetched pages. */
+const cache = new BoundedTtlCache<string>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 128,
+});
 let tail: Promise<unknown> = Promise.resolve();
 let nextAt = 0;
-
-/** A fresh cache hit for `path`, parsed (and memoized) as `kind`; undefined on a miss. */
-function fromCache<T>(
-  path: string,
-  kind: PageKind<T>,
-  parse: (html: string) => T
-): { value: T } | undefined {
-  const hit = cache.get(path);
-  if (!hit || hit.expires <= Date.now()) return undefined;
-  const memoized = kind.read(hit);
-  if (memoized) return memoized;
-  const value = parse(hit.html); // a parse failure is not memoized
-  kind.remember(hit, value);
-  return { value };
-}
 
 /** GET a public MAL page as text (never JSON-decoded). */
 async function fetchPage(
@@ -73,19 +37,15 @@ async function fetchPage(
 }
 
 /** Read public MAL pages only; never send API credentials or fetch user URLs. */
-async function get<T>(
-  path: string,
-  kind: PageKind<T>,
-  parse: (html: string) => T
-): Promise<T> {
+async function get<T>(path: string, parse: (html: string) => T): Promise<T> {
   // Cache hits never wait behind the rate-limit queue (or a 429 cooldown).
-  const early = fromCache(path, kind, parse);
-  if (early) return early.value;
+  const early = cache.get(path);
+  if (early) return parse(early);
   // oxlint-disable-next-line promise/always-return -- the retry loop below only exits by returning or throwing
   const run = tail.then(async () => {
     // Another queued request may have fetched this page meanwhile.
-    const queued = fromCache(path, kind, parse);
-    if (queued) return queued.value;
+    const queued = cache.get(path);
+    if (queued) return parse(queued);
     for (let attempt = 0; ; attempt++) {
       while (nextAt > Date.now())
         await sleep(Math.min(60_000, nextAt - Date.now()));
@@ -124,10 +84,7 @@ async function get<T>(
           "MyAnimeList returned an unexpected artist page. Please retry later."
         );
       const data = parse(response.body);
-      if (cache.size >= 128) deleteOldest(cache);
-      const page = { expires: Date.now() + CACHE_TTL_MS, html: response.body };
-      cache.set(path, page);
-      kind.remember(page, data);
+      cache.set(path, response.body);
       return data;
     }
   });
@@ -135,13 +92,11 @@ async function get<T>(
   return run;
 }
 
-const attributePatterns = new Map<string, RegExp>();
 function attribute(tag: string, name: string): string {
-  let pattern = attributePatterns.get(name);
-  if (!pattern) {
-    pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i");
-    attributePatterns.set(name, pattern);
-  }
+  const pattern = new RegExp(
+    `(?:^|\\s)${name}\\s*=\\s*(["'])([\\s\\S]*?)\\1`,
+    "i"
+  );
   return decodeHtmlEntities(tag.match(pattern)?.[2] ?? "");
 }
 function artist(
@@ -289,18 +244,17 @@ export function searchMalArtists(
 ): Promise<ArtistSearchPage> {
   return get(
     `/people.php?${new URLSearchParams({ q: query, show: String((page - 1) * 50) }).toString()}`,
-    searchPage,
     (html) => parseMalArtistSearch(html, page)
   );
 }
 export function getMalArtist(id: string): Promise<ProviderArtist> {
-  return get(`/people/${id}`, artistPage, (html) => parseMalArtist(html, id));
+  return get(`/people/${id}`, (html) => parseMalArtist(html, id));
 }
 export async function getMalArtistWorks(
   id: string,
   page = 1
 ): Promise<ArtistWorksPage> {
-  const items = await get(`/people/${id}`, worksPage, parseMalArtistWorks),
+  const items = await get(`/people/${id}`, parseMalArtistWorks),
     offset = (page - 1) * 25;
   return {
     items: items.slice(offset, offset + 25),

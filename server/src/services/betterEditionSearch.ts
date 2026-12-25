@@ -1209,7 +1209,7 @@ function sendQuery(
         // that returned one has not covered its copies: it fails instead.
         // Only whether the artist has more than the limit matters, so no
         // page is read just to count the results exactly.
-        { signal, requireMetadata: true, exactTotal: false }
+        { signal, requireMetadata: true }
       )
     )
   ).then(
