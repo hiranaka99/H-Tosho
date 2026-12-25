@@ -122,6 +122,24 @@ test("generic job enqueue cannot bypass review or enqueue a gallery download", a
   assert.deepEqual(getDb().select().from(schema.downloadQueue).all(), []);
 });
 
+test("a restore approved with a cover before cover restore was removed is refused without writes", async () => {
+  const operationId = await source(9);
+  const preview = await createMetadataRestorePreview(client, 9, operationId, {
+    snapshot: "before",
+    fields: ["summary"],
+  });
+  getDb()
+    .update(schema.metadataRestorePreviews)
+    .set({ coversJson: '[{"target":{"kind":"series"}}]' })
+    .run();
+  const before = writes;
+  assert.throws(
+    () => enqueueMetadataRestore(9, preview.id, "with-cover", () => 1),
+    /Covers can no longer be restored/
+  );
+  assert.equal(writes, before);
+});
+
 test("queued restore cancellation prevents writes and invalidates its approved plan", async () => {
   const operationId = await source(1);
   const preview = await createMetadataRestorePreview(client, 1, operationId, {

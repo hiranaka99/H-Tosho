@@ -12,7 +12,6 @@ const dataDir = fs.mkdtempSync(
 );
 const output = path.join(dataDir, "downloads");
 process.env.HTOSHO_DATA_DIR = dataDir;
-process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");

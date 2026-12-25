@@ -112,9 +112,7 @@ test("preview undo checks series on demand and shows protected fields and skippe
           reason: null,
         },
       ],
-      covers: [],
-      unavailableCovers: 1,
-      coverProtected: false,
+      keptCovers: 1,
     };
     return route.fulfill({
       json: {
@@ -146,7 +144,7 @@ test("preview undo checks series on demand and shows protected fields and skippe
   ).toBeVisible();
   await expect(panel.getByText(/stays unless you unlock/)).toBeVisible();
   await expect(panel.getByText(/Skipped · Series edited/)).toBeVisible();
-  await expect(panel.getByText(/cover cannot be restored/)).toBeVisible();
+  await expect(panel.getByText(/cover this Task set stays/)).toBeVisible();
   await page.route("**/api/jobs/520/undo", (route) =>
     route.fulfill({ status: 202, json: { id: 521 } })
   );
@@ -172,7 +170,6 @@ test("preview undo checks series on demand and shows protected fields and skippe
       { seriesId: 51, review: "review-one", unlock: ["genres"] },
       { seriesId: 52, review: null, unlock: [] },
     ],
-    acceptCoverConversion: false,
   });
   await expect(page).toHaveURL(/job=521/);
   await expect(

@@ -148,41 +148,6 @@ function approve(id: number, previewId: string, key = `approval-${id}`) {
   return { command: command!, jobId: result.id };
 }
 
-test("creating a preview leaves unreferenced image collection to background work", async () => {
-  const f = await fixture();
-  const request = { snapshot: "before", fields: ["summary"] };
-  const expired = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    request
-  );
-  getDb()
-    .update(schema.metadataRestorePreviews)
-    .set({ expiresAt: "2000-01-01T00:00:00Z" })
-    .where(eq(schema.metadataRestorePreviews.id, expired.id))
-    .run();
-  getDb()
-    .insert(schema.metadataAssets)
-    .values({
-      id: "orphan",
-      data: Buffer.from([1]),
-      byteSize: 1,
-      mediaType: "image/png",
-    })
-    .run();
-  const orphan = () =>
-    getDb()
-      .select({ id: schema.metadataAssets.id })
-      .from(schema.metadataAssets)
-      .where(eq(schema.metadataAssets.id, "orphan"))
-      .get();
-  await createMetadataRestorePreview(f.client, f.id, f.operationId, request);
-  assert.ok(orphan());
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(orphan(), undefined);
-});
-
 test("exact selective clearing preserves unselected metadata, native flags, and provider approval", async () => {
   const f = await fixture();
   getDb()

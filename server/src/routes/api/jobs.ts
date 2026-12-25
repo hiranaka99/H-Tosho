@@ -178,14 +178,12 @@ api.post("/jobs/:id/undo", async (c) => {
   if (!job) return c.json({ error: "Task not found" }, 404);
   if (!canPreviewUndo(job) || !reviewedAll(id, body.reviews))
     return c.json({ error: "Review all series before undoing this Task" }, 409);
-  const { reviews, acceptCoverConversion } = body;
   return c.json(
     {
       id: jobQueue.enqueue("undo-task", {
         sourceJobId: id,
         connectionKey: currentMatchConnection(),
-        reviews,
-        acceptCoverConversion,
+        reviews: body.reviews,
       }),
     },
     202

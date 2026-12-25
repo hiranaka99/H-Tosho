@@ -9,7 +9,6 @@ import type { TaskUndoPage } from "../../../server/src/contracts/taskUndo";
 import { taskUndoPreview, undoTask } from "../lib/api/taskUndo";
 import { queryKeys } from "../lib/queryKeys";
 import { recordedValue } from "../lib/recordedValue";
-import { RecordedCoverImage } from "./MetadataCoverHistory";
 import { Button, Spinner } from "./ui";
 
 type Item = TaskUndoPage["items"][number];
@@ -32,17 +31,7 @@ function SeriesPreview({
       Unlock {PROTECTED_FIELD_LABELS[field]} for this undo
     </label>
   );
-  const {
-    seriesId,
-    name,
-    operationId,
-    skipReason,
-    fields,
-    covers,
-    archiveCount,
-    unavailableCovers,
-    coverProtected,
-  } = item;
+  const { name, skipReason, fields, archiveCount, keptCovers } = item;
   return (
     <li className="space-y-2 border-t border-border py-3 [overflow-wrap:anywhere]">
       <h4 className="font-semibold">{name}</h4>
@@ -51,7 +40,7 @@ function SeriesPreview({
       ) : (
         <>
           <p>{item.matchAction}</p>
-          {!fields.length && !covers.length && !unavailableCovers && (
+          {!fields.length && !keptCovers && (
             <p>No metadata changes to restore.</p>
           )}
           <dl className="space-y-2">
@@ -103,24 +92,11 @@ function SeriesPreview({
               </div>
             ))}
           </dl>
-          {coverProtected && covers.length > 0 && control("cover")}
-          {covers.map((cover) => (
-            <RecordedCoverImage
-              key={
-                cover.target.kind === "series"
-                  ? "series"
-                  : cover.target.volumeId
-              }
-              operationId={operationId}
-              seriesId={seriesId}
-              label={cover.name}
-              cover={cover.restoreTo}
-            />
-          ))}
-          {unavailableCovers > 0 && (
+          {keptCovers > 0 && (
             <p className="text-muted">
-              {unavailableCovers} {unavailableCovers === 1 ? "cover" : "covers"}{" "}
-              cannot be restored from cover history.
+              {keptCovers === 1
+                ? "The cover this Task set stays."
+                : `The ${keptCovers} covers this Task set stay.`}
             </p>
           )}
         </>
@@ -138,14 +114,9 @@ export default function TaskUndoPreview({
 }) {
   const qc = useQueryClient();
   const [pages, setPages] = useState<
-    {
-      next: number;
-      items: Pick<Item, "seriesId" | "review">[];
-      hasCovers: boolean;
-    }[]
+    { next: number; items: Pick<Item, "seriesId" | "review">[] }[]
   >([]);
   const [unlocks, setUnlocks] = useState<Record<string, ProtectedField[]>>({});
-  const [accept, setAccept] = useState(false);
   const cursor = pages.at(-1)?.next ?? 0;
   const preview = useQuery({
     queryKey: queryKeys.taskUndo(id, cursor),
@@ -158,18 +129,11 @@ export default function TaskUndoPreview({
   const items = preview.data?.items ?? [];
   const unlockFor = (review: string | null) =>
     review ? (unlocks[review] ?? []) : [];
-  const hasCovers = items.some(
-    (item) =>
-      item.covers.length > 0 &&
-      (!item.coverProtected || unlockFor(item.review).includes("cover"))
-  );
-  const needsConsent = hasCovers || pages.some((p) => p.hasCovers);
   const reviews = [...pages.flatMap((p) => p.items), ...items].map(
     ({ seriesId, review }) => ({ seriesId, review, unlock: unlockFor(review) })
   );
   const undo = useMutation({
-    mutationFn: () =>
-      undoTask(id, { reviews, acceptCoverConversion: needsConsent && accept }),
+    mutationFn: () => undoTask(id, { reviews }),
     onSuccess: ({ id: jobId }) => {
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       onQueued?.(jobId);
@@ -218,20 +182,8 @@ export default function TaskUndoPreview({
             Scans can suggest cleared matches again but won’t apply them
             automatically. Undo skips any series edited after this preview.
           </p>
-          {needsConsent && (
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={accept}
-                onChange={(event) => setAccept(event.target.checked)}
-              />
-              I understand Kavita may resize or re-encode restored covers.
-            </label>
-          )}
           <Button
-            disabled={
-              undo.isPending || undo.isSuccess || (needsConsent && !accept)
-            }
+            disabled={undo.isPending || undo.isSuccess}
             onClick={() => undo.mutate()}
           >
             Undo this Task
@@ -244,10 +196,7 @@ export default function TaskUndoPreview({
           <Button
             variant="outline"
             disabled={undo.isPending}
-            onClick={() => {
-              setAccept(false);
-              setPages(pages.slice(0, -1));
-            }}
+            onClick={() => setPages(pages.slice(0, -1))}
           >
             Previous series
           </Button>
@@ -260,7 +209,6 @@ export default function TaskUndoPreview({
                 ...pages,
                 {
                   next,
-                  hasCovers,
                   items: items.map(({ seriesId, review }) => ({
                     seriesId,
                     review,

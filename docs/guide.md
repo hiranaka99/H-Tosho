@@ -106,14 +106,14 @@ The ComicInfo editor shows protection scope but still permits deliberate authori
 series-associated edits retain protection and enter metadata history.
 
 Open a finished matching Task in **Tasks** and choose **Preview undo** to
-see earlier values, including retained covers. This option appears for runs
+see earlier values. This option appears for runs
 that applied matches after the upgrade. Use **Next series** to review large
 runs in groups of 20. The preview skips series edited since the Task and
 explains when it cannot verify a series or find its history. Protected Fields
 stay unless you unlock them for this undo. Your saved protection stays in place.
 
-On the last page, choose **Undo this Task**. If covers can return, first
-confirm that Kavita may resize or re-encode them. The new Task checks each
+Covers the Task set stay as they are. On the last page, choose
+**Undo this Task**. The new Task checks each
 series again before restoring it, including its indexed CBZ files. It lists
 restored, skipped and failed series under **Recorded result**. You can stop
 the Task between series. Each restore appears in **Metadata history**.
@@ -146,7 +146,7 @@ Snapshots are retained for 180 days plus the latest 20 finished updates per
 series, independently of Task/activity cleanup. Earlier activity, path-only edits,
 and newly created merge targets have no snapshots. Null/absent Kavita fields and
 values Kavita normalizes or ignores are shown as unsupported rather than coerced
-into empty values. Retained cover images use the separately reviewed API workflow below.
+into empty values. Covers are not saved and cannot be restored.
 
 Title restoration updates **ComicInfo.Series in every indexed CBZ** before the
 Kavita title. It requires complete agreement between Kavita's file index and the
@@ -164,47 +164,6 @@ grouping conflicts block this action. Archive restores require content identity
 captured by this version: older snapshots remain browseable but cannot authorize
 an XML restore. Moves and whole merges are not reversed. XML-only changes reach
 Kavita on its next library scan; restoration does not start a scan or a download.
-
-### Cover history and restoration
-
-**Cover history** retains original series and volume image bytes served by Kavita
-before and after provider cover updates and unmatch. To enable capture, choose a
-storage budget with the server/container environment variable
-`HTOSHO_COVER_HISTORY_LIMIT_MIB` (an integer from 10 through 16384), then restart
-H-Tosho. For example, add `HTOSHO_COVER_HISTORY_LIMIT_MIB=256` to your Compose
-service's `environment` list for a 256 MiB image budget. Capture is off until an
-explicit budget is configured; existing cover updates continue to work.
-
-With capture enabled, a failed required image read, stale image/identity, or full
-budget prevents the affected cover write. Missing native series locks also block
-capture; unavailable volume-lock flags are recorded as unknown, never inferred.
-Provider updates can still apply other eligible metadata; unmatch prepares its
-required cover backups before cleanup writes. History distinguishes absent images,
-failed capture, and unavailable readback, and retains observations after partial
-failure or cancellation. Protected series and volume covers are neither read nor changed.
-
-Images are deduplicated in the persistent database and follow the history
-retention policy. Each image is limited to 5 MiB; capacity for a 5 MiB readback is
-reserved before a cover write. Retained or pinned images are never evicted to
-admit new ones. Raise the configured budget and restart before retrying a write
-blocked by capacity. The limit counts image payloads and reservations, with
-additional disk space needed for SQLite bookkeeping and its write-ahead log.
-Review capacity against your library before enabling capture widely.
-
-Select retained series or volume images under **Retained cover images to restore**,
-then use **Preview restore** to compare **Current** with **Saved image to upload**.
-Explicitly accept Kavita's image conversion and the reviewed native-lock choices
-before **Queue restore**. Kavita may resize/re-encode the original backup using
-its current cover settings: this is **not byte-exact restoration**. The original
-backup remains retained; the actual output and available native flags are journaled.
-
-Native locks are preserved by default when readable, or can be restored from the
-snapshot or explicitly set. If Kavita does not expose a volume's native lock,
-choose **Apply Locked explicitly** or **Apply Unlocked explicitly** and refresh.
-The API acknowledgement is recorded separately from independent lock readback.
-Absent, missing or unverified image snapshots cannot authorize an upload. Earlier
-operations have no invented backups. Browsing and restoring covers never start
-downloads or scans; changed images, membership, protection or identity require fresh review.
 
 ### Choose the title language
 

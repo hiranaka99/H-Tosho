@@ -58,10 +58,6 @@ export type CoverRepairClient = Pick<
   KavitaClient,
   | "getSeriesDto"
   | "getSeriesMetadata"
-  | "getServerInfo"
-  | "getSeriesCoverForHistory"
-  | "getVolumeCoverForHistory"
-  | "getVolumeForCoverHistory"
   | "refreshSeriesMetadata"
   | "getLibraries"
   | "getChaptersBySeries"
@@ -98,8 +94,7 @@ export async function repairSeriesCoverWithinLock(
     "cover-repair",
     {},
     async (journal): Promise<CoverRepairOutcome> => {
-      // Nothing has run since the before read, so the capture reuses it.
-      await journal.captureSeriesCover(series);
+      journal.recordCoverField();
       await client.refreshSeriesMetadata(series.libraryId, seriesId);
       if (await refreshedCover(client, seriesId, options.signal)) {
         journal.setOrigin("cover-regenerated");

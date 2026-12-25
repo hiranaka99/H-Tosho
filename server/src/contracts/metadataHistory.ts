@@ -1,5 +1,4 @@
 import type { RestoreFieldAvailability } from "./metadataRestore.js";
-import { isCoverHistory, type CoverHistory } from "./metadataCovers.js";
 import {
   arrayOf,
   isBoolean,
@@ -109,7 +108,6 @@ export interface ArchiveHistory {
   changes: { field: string; before: RecordedValue; after?: RecordedValue }[];
 }
 export interface MetadataHistoryDetail extends MetadataHistoryEntry {
-  covers?: CoverHistory;
   before: MetadataSnapshot;
   after: MetadataSnapshot | null;
   archives: ArchiveHistory[];
@@ -120,7 +118,6 @@ export interface MetadataHistoryDetail extends MetadataHistoryEntry {
   availability: {
     metadata: string;
     archives: string;
-    covers: string;
     restore: string;
   };
 }
@@ -175,7 +172,6 @@ export const isMetadataHistoryDetail: Guard<MetadataHistoryDetail> = objectOf({
   message: nullable(isString),
   jobId: nullable(isNumber),
   restoredFromOperationId: nullable(isString),
-  covers: optional(isCoverHistory),
   before: isMetadataSnapshot,
   after: nullable(isMetadataSnapshot),
   archives: arrayOf(isArchiveHistory),
@@ -186,7 +182,6 @@ export const isMetadataHistoryDetail: Guard<MetadataHistoryDetail> = objectOf({
   availability: objectOf({
     metadata: isString,
     archives: isString,
-    covers: isString,
     restore: isString,
   }),
 });

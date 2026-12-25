@@ -523,7 +523,7 @@ api.get("/kavita/volumes/:id/cover", async (c) => {
       let pending = volumeCoverInflight.get(cacheKey);
       if (!pending) {
         pending = client
-          .getVolumeCoverForHistory(volumeId)
+          .getVolumeCover(volumeId)
           .then((cover) => {
             if (!cover) return null;
             const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;

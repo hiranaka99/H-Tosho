@@ -23,17 +23,9 @@ import {
 } from "../../services/listingMatches.js";
 import type { KavitaClient } from "../../kavita/client.js";
 import { readJsonObject } from "../../lib/requestBody.js";
-import {
-  hasRetainedCoverAsset,
-  retainedCoverAsset,
-} from "../../services/metadataCovers.js";
-import {
-  hasRetainedPreviewCoverAsset,
-  retainedPreviewCoverAsset,
-} from "../../services/metadataCoverRestore.js";
 import { protectedMerge } from "../../merge/index.js";
 import { parseJobCommand, type JobPayloads } from "../../contracts/jobs.js";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { getProvider } from "../../providers/registry.js";
@@ -69,7 +61,6 @@ import type { KavitaLibrary, KavitaSeries } from "../../kavita/types.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { mapLimit } from "../../lib/http.js";
-import { etagMatches } from "../../lib/httpCompress.js";
 import {
   librarySeriesListingResponse,
   type BuiltListing,
@@ -81,72 +72,6 @@ import {
   kavitaCoverUrl,
 } from "./helpers.js";
 export const api = new Hono();
-function serveRetainedCoverAsset(
-  c: Context,
-  assetId: string,
-  notFoundError: string,
-  hasAsset: () => boolean,
-  loadAsset: () => { data: Buffer; mediaType: string } | null
-) {
-  const etag = `"${assetId}"`;
-  if (etagMatches(c.req.header("If-None-Match"), etag)) {
-    if (!hasAsset()) return c.json({ error: notFoundError }, 404);
-    return new Response(null, {
-      status: 304,
-      headers: {
-        "Cache-Control": "private, no-cache",
-        ETag: etag,
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-      },
-    });
-  }
-  const asset = loadAsset();
-  if (!asset) return c.json({ error: notFoundError }, 404);
-  c.header("Cache-Control", "private, no-cache");
-  c.header("ETag", etag);
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("Content-Security-Policy", "default-src 'none'; sandbox");
-  c.header("Content-Type", asset.mediaType);
-  const buffer = asset.data.buffer;
-  const bytes =
-    buffer instanceof ArrayBuffer
-      ? new Uint8Array(buffer, asset.data.byteOffset, asset.data.byteLength)
-      : Uint8Array.from(asset.data);
-  return c.body(bytes);
-}
-
-api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
-  const operationId = c.req.param("operationId");
-  const assetId = c.req.param("assetId");
-  return serveRetainedCoverAsset(
-    c,
-    assetId,
-    "Retained cover image not found for this operation",
-    () => hasRetainedCoverAsset(id, operationId, assetId),
-    () => retainedCoverAsset(id, operationId, assetId)
-  );
-});
-api.get(
-  "/series/:id/metadata-restore-previews/:previewId/assets/:assetId",
-  (c) => {
-    const id = intParam(c.req.param("id"));
-    if (id === null || id <= 0)
-      return c.json({ error: "Invalid series id" }, 400);
-    const previewId = c.req.param("previewId");
-    const assetId = c.req.param("assetId");
-    return serveRetainedCoverAsset(
-      c,
-      assetId,
-      "Current preview image not found for this series",
-      () => hasRetainedPreviewCoverAsset(id, previewId, assetId),
-      () => retainedPreviewCoverAsset(id, previewId, assetId)
-    );
-  }
-);
 api.get("/series/:id/metadata-history", (c) => {
   const id = intParam(c.req.param("id")),
     raw = c.req.query("cursor");
@@ -207,15 +132,12 @@ api.post("/series/:id/metadata-restore", async (c) => {
     typeof body !== "object" ||
     Array.isArray(body) ||
     Object.keys(body).some(
-      (key) =>
-        !["previewId", "idempotencyKey", "acceptCoverConversion"].includes(key)
+      (key) => !["previewId", "idempotencyKey"].includes(key)
     ) ||
     !("previewId" in body) ||
     typeof body.previewId !== "string" ||
     !("idempotencyKey" in body) ||
-    typeof body.idempotencyKey !== "string" ||
-    ("acceptCoverConversion" in body &&
-      typeof body.acceptCoverConversion !== "boolean")
+    typeof body.idempotencyKey !== "string"
   ) {
     return c.json({ error: "Invalid restore approval request" }, 400);
   }
@@ -234,8 +156,7 @@ api.post("/series/:id/metadata-restore", async (c) => {
             ...command,
             context,
             contextPendingSeriesIds: target.contextPendingSeriesIds,
-          }),
-        "acceptCoverConversion" in body && body.acceptCoverConversion === true
+          })
       ),
       202
     );

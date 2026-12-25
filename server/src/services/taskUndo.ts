@@ -16,7 +16,7 @@ import {
   isArchiveSnapshot,
   type ApprovedArchiveRestore,
 } from "./metadataArchiveRestore.js";
-import { coverHistory } from "./metadataCovers.js";
+import { writtenCoverCount } from "./metadataCovers.js";
 import {
   parseMetadataSnapshot,
   type MetadataSnapshot,
@@ -26,7 +26,6 @@ import {
   getMetadataRestoreFieldAvailability,
   titleRestoreCapability,
 } from "../contracts/metadataRestore.js";
-import { prepareCoverRestores } from "./metadataCoverRestore.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { captureMetadataSnapshotWithRaw } from "./metadataHistory.js";
 import { currentMatchConnection } from "./matchSuggestions.js";
@@ -194,9 +193,7 @@ export async function previewTaskUndo(
         skipReason,
         archiveCount: 0,
         fields: [],
-        covers: [],
-        unavailableCovers: 0,
-        coverProtected: false,
+        keptCovers: 0,
       });
       if (!beforeJson)
         return skip("Metadata history no longer covers this series.");
@@ -271,27 +268,6 @@ export async function previewTaskUndo(
             reason,
           };
         });
-        const history = coverHistory(operationId);
-        const checkpoints = [
-          ...(history?.series ? [history.series] : []),
-          ...(history?.volumes ?? []),
-        ].filter(
-          (c) =>
-            c.changed === true || (c.changed === null && c.writeAcknowledged)
-        );
-        const { previews } = await prepareCoverRestores(
-          client,
-          current,
-          beforeSnapshot,
-          operationId,
-          "before",
-          checkpoints.map(({ kind, volumeId }) => ({ kind, volumeId })),
-          [],
-          null
-        );
-        if (previews.some((c) => c.laterEdit))
-          return skip("Cover edited since this Task.");
-        const covers = previews.filter((c) => c.available);
         const item = {
           ...base,
           matchAction: previous.match?.providerId
@@ -301,9 +277,7 @@ export async function previewTaskUndo(
           archiveCount,
           archiveOnly,
           fields,
-          covers,
-          unavailableCovers: checkpoints.length - covers.length,
-          coverProtected: policy.lockedFields.includes("cover"),
+          keptCovers: writtenCoverCount(operationId),
         };
         // Bind the review to the installation and the visible restore options.
         const review = createHash("sha256")

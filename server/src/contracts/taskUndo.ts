@@ -11,7 +11,6 @@ import {
 } from "./guards.js";
 import { isProtectedField } from "./metadata.js";
 import { isRecordedValue } from "./metadataHistory.js";
-import { isCoverRestorePreview } from "./metadataCovers.js";
 
 export const isTaskUndoPage = objectOf({
   nextCursor: nullable(isNumber),
@@ -33,9 +32,8 @@ export const isTaskUndoPage = objectOf({
           reason: nullable(isString),
         })
       ),
-      covers: arrayOf(isCoverRestorePreview),
-      coverProtected: isBoolean,
-      unavailableCovers: isNumber,
+      /** Covers the Task wrote, which an undo leaves as they are. */
+      keptCovers: isNumber,
     })
   ),
 });
@@ -49,7 +47,6 @@ export const isUndoApproval = objectOf({
       unlock: arrayOf(isProtectedField),
     })
   ),
-  acceptCoverConversion: isBoolean,
 });
 export type UndoApproval = Guarded<typeof isUndoApproval>;
 export type UndoCommand = UndoApproval & {

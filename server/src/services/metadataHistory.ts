@@ -40,13 +40,11 @@ import { matchSnapshot } from "./matchRecords.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
-import type { CoverObservationClient } from "./coverObservations.js";
 import {
-  coverJournal,
-  coverHistoryBatch,
-  interruptCoverHistory,
+  acknowledgeCoverWrite,
+  beginCoverWrite,
+  type CoverTarget,
 } from "./metadataCovers.js";
-import type { CoverHistory, CoverTarget } from "../contracts/metadataCovers.js";
 
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 export function describeMetadataPatch(
@@ -76,9 +74,6 @@ export type MetadataSnapshotClient = Pick<
   KavitaClient,
   "getSeriesDto" | "getSeriesMetadata"
 >;
-/** Snapshot reads plus the cover reads the operation's cover journal may make. */
-export type MetadataHistoryClient = MetadataSnapshotClient &
-  CoverObservationClient;
 
 export async function captureMetadataSnapshotWithRaw(
   client: MetadataSnapshotClient,
@@ -188,17 +183,9 @@ export interface MetadataJournal {
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
   skipFieldVerification: (field: SyncField) => void;
-  /**
-   * `series`: the series DTO the operation has just read under its lock
-   * (normally the history's before read), so a first capture reuses it.
-   */
-  captureSeriesCover: (series?: KavitaSeriesDto) => Promise<void>;
-  captureVolumeCover: (volumeId: number) => Promise<void>;
-  beginCoverWrite: (
-    target: CoverTarget,
-    lock: boolean,
-    assetId?: string
-  ) => void;
+  /** Record that the operation is meant to change covers. */
+  recordCoverField: () => void;
+  beginCoverWrite: (target: CoverTarget, lock: boolean) => void;
   acknowledgeCoverWrite: (target: CoverTarget) => void;
   /** Name the operation's kind once it is known, e.g. which path a repair took. */
   setOrigin: (origin: string) => void;
@@ -285,7 +272,7 @@ function discardOperation(id: string): void {
 
 /** The caller owns the series mutation boundary. Journal preparation fails closed. */
 export async function withMetadataHistory<T>(
-  client: MetadataHistoryClient,
+  client: MetadataSnapshotClient,
   seriesId: number,
   origin: string,
   desired: Record<string, unknown>,
@@ -328,7 +315,6 @@ export async function withMetadataHistory<T>(
     })
     .run();
   const files = new Set<string>();
-  const covers = coverJournal(client, id, seriesId, before, key);
   const expected = { ...desired };
   let capturedBytes = 0;
   // Only this journal edits its operation's fieldsJson, so once 'cover' is recorded it stays recorded.
@@ -352,17 +338,12 @@ export async function withMetadataHistory<T>(
   const journal: MetadataJournal = {
     operationId: id,
     beforeMetadata,
-    captureSeriesCover: async (series) => {
+    recordCoverField,
+    beginCoverWrite: (target, lock) => {
       recordCoverField();
-      await covers.capture({ kind: "series" }, { series });
+      beginCoverWrite(id, target, lock);
     },
-    captureVolumeCover: async (volumeId) => {
-      recordCoverField();
-      await covers.capture({ kind: "volume", volumeId });
-    },
-    beginCoverWrite: (target, lock, assetId) =>
-      covers.beginWrite(target, lock, assetId),
-    acknowledgeCoverWrite: (target) => covers.acknowledge(target),
+    acknowledgeCoverWrite: (target) => acknowledgeCoverWrite(id, target),
     setOrigin: (value) => {
       db.update(schema.metadataOperations)
         .set({ origin: value })
@@ -425,12 +406,9 @@ export async function withMetadataHistory<T>(
   const failure = outcome.failed ? outcome.error : undefined;
   const result = outcome.failed ? undefined : outcome.result;
   const problems: string[] = [];
-  // Cover readback and the metadata snapshot are independent reads.
-  const [coverResult, after] = await Promise.all([
-    covers.finish(),
-    captureMetadataSnapshot(client, seriesId).catch(() => null),
-  ]);
-  problems.push(...coverResult.problems);
+  const after = await captureMetadataSnapshot(client, seriesId).catch(
+    () => null
+  );
   if (!after)
     problems.push("Could not verify current metadata after the operation");
   if (after && after.series.libraryId !== before.series.libraryId)
@@ -506,7 +484,6 @@ export async function withMetadataHistory<T>(
     jobId &&
     (origin === "provider-apply" || origin === "automatic-sync") &&
     (changes.length ||
-      coverResult.changed ||
       readField(result, "coverUpdated") ||
       readField(result, "volumeCoversUpdated") ||
       readField(result, "titleFilesUpdated") ||
@@ -537,7 +514,6 @@ export async function withMetadataHistory<T>(
               : String(failure)
             : "",
           ...problems,
-          ...coverResult.warnings,
           ...resultWarnings,
         ]
           .filter(Boolean)
@@ -568,7 +544,7 @@ type Row = Omit<
   | "beforeJson"
   | "afterJson"
 >;
-function summary(row: Row, cover?: CoverHistory): MetadataHistoryEntry {
+function summary(row: Row): MetadataHistoryEntry {
   return {
     id: row.id,
     sequence: row.sequence,
@@ -577,13 +553,7 @@ function summary(row: Row, cover?: CoverHistory): MetadataHistoryEntry {
     createdAt: row.createdAt,
     finishedAt: row.finishedAt,
     fields: parseFieldList(row.fieldsJson),
-    changedFields: [
-      ...parseFieldList(row.changedFieldsJson),
-      ...(cover?.series?.changed ||
-      cover?.volumes.some((volume) => volume.changed)
-        ? ["cover"]
-        : []),
-    ],
+    changedFields: parseFieldList(row.changedFieldsJson),
     message: row.message,
     jobId: row.jobId,
     restoredFromOperationId: row.restoredFromOperationId,
@@ -617,8 +587,7 @@ export function listMetadataHistory(seriesId: number, cursor?: number) {
     .limit(21)
     .all();
   const page = rows.slice(0, 20);
-  const coversByOp = coverHistoryBatch(page);
-  const items = page.map((row) => summary(row, coversByOp.get(row.id)));
+  const items = page.map(summary);
   return {
     items,
     nextCursor: rows.length > 20 ? (items.at(-1)?.sequence ?? null) : null,
@@ -643,7 +612,6 @@ export function metadataHistoryDetail(
   const before = parseMetadataSnapshot(row.beforeJson);
   const after = row.afterJson ? parseMetadataSnapshot(row.afterJson) : null;
   const policy = getFieldPolicy(seriesId);
-  const covers = coverHistoryBatch([row]).get(id);
   const availability = (
     value: MetadataSnapshot | null,
     side: "before" | "after"
@@ -677,10 +645,9 @@ export function metadataHistoryDetail(
         : result;
     });
   return {
-    ...summary(row, covers),
+    ...summary(row),
     before: publicSnapshot(before),
     after: after ? publicSnapshot(after) : null,
-    ...(covers ? { covers } : {}),
     archives: getDb()
       .select()
       .from(schema.metadataOperationSteps)
@@ -695,11 +662,8 @@ export function metadataHistoryDetail(
       metadata: row.afterJson ? "captured" : "unverified",
       archives:
         "Captured files only; current identity and fingerprints must pass preview. Moves are not reversible.",
-      covers: covers
-        ? "Retained series/volume images; API restoration requires current identity/protection checks and explicit conversion review"
-        : "No cover mutation was captured; earlier history has no image backup",
       restore:
-        "Selected metadata, paired titles, ComicInfo XML and retained covers; preview and approval required",
+        "Selected metadata, paired titles and ComicInfo XML; preview and approval required",
     },
   };
 }
@@ -770,5 +734,4 @@ export function interruptMetadataHistory(): void {
     })
     .where(eq(schema.metadataOperations.status, "running"))
     .run();
-  interruptCoverHistory();
 }

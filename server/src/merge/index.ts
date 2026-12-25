@@ -58,13 +58,6 @@ function createHttpKavitaMergeAdapter(): KavitaMergePort {
         isTaskRunning: () => client.isTaskRunning(),
         getSeriesDto: (seriesId) => client.getSeriesDto(seriesId),
         getSeriesMetadata: (seriesId) => client.getSeriesMetadata(seriesId),
-        getServerInfo: (signal) => client.getServerInfo(signal),
-        getSeriesCoverForHistory: (seriesId) =>
-          client.getSeriesCoverForHistory(seriesId),
-        getVolumeCoverForHistory: (volumeId) =>
-          client.getVolumeCoverForHistory(volumeId),
-        getVolumeForCoverHistory: (volumeId) =>
-          client.getVolumeForCoverHistory(volumeId),
       };
     },
   };

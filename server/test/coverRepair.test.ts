@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +9,6 @@ import { readJson } from "./helpers/json.js";
 // DATA_DIR is read when the db module loads, so set it before importing.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cover-repair-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
-process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
 
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
@@ -226,20 +224,6 @@ async function history(seriesId: number) {
   return list.items;
 }
 
-async function historyCovers(seriesId: number, operationId: string) {
-  const detail: {
-    covers: {
-      series: {
-        before: { state: string };
-        after: { state: string; assetId: string | null };
-      };
-    };
-  } = await readJson(
-    await api.request(`/series/${seriesId}/metadata-history/${operationId}`)
-  );
-  return detail.covers.series;
-}
-
 const posts = (kavita: FakeKavita) =>
   kavita.requests
     .filter((request) => request.method === "POST")
@@ -270,9 +254,6 @@ test("Kavita regenerates a cover even when the series folder is unreachable", as
   });
   const [entry] = await history(kavita.seriesId);
   assert.equal(entry.origin, "cover-regenerated");
-  const covers = await historyCovers(kavita.seriesId, entry.id);
-  assert.equal(covers.before.state, "absent");
-  assert.equal(covers.after.state, "captured");
 });
 
 test("when the refresh leaves no cover, the first readable page in the exact folder is uploaded unlocked", async () => {
@@ -304,13 +285,6 @@ test("when the refresh leaves no cover, the first readable page in the exact fol
   });
   const [entry] = await history(kavita.seriesId);
   assert.equal(entry.origin, "cover-first-page");
-  const covers = await historyCovers(kavita.seriesId, entry.id);
-  assert.equal(covers.before.state, "absent");
-  assert.equal(covers.after.state, "captured");
-  assert.equal(
-    covers.after.assetId,
-    createHash("sha256").update(firstPage).digest("hex")
-  );
   const served = await api.request(`/kavita/series/${kavita.seriesId}/cover`);
   assert.equal(served.status, 200);
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), firstPage);
@@ -558,9 +532,6 @@ test("once Kavita's cover task finishes without a cover, the first page is uploa
   );
   const [entry] = await history(kavita.seriesId);
   assert.equal(entry.origin, "cover-first-page");
-  const covers = await historyCovers(kavita.seriesId, entry.id);
-  assert.equal(covers.before.state, "absent");
-  assert.equal(covers.after.state, "captured");
 });
 
 test("a cover Kavita generates during its cover task is kept and no first page is uploaded", async () => {
@@ -582,9 +553,6 @@ test("a cover Kavita generates during its cover task is kept and no first page i
   assert.deepEqual(kavita.cover.image, regenerated);
   const [entry] = await history(kavita.seriesId);
   assert.equal(entry.origin, "cover-regenerated");
-  const covers = await historyCovers(kavita.seriesId, entry.id);
-  assert.equal(covers.before.state, "absent");
-  assert.equal(covers.after.state, "captured");
 });
 
 test("on Kavita that cannot report its cover task, repair polls for the cover instead of uploading the first page", async () => {

@@ -6,7 +6,7 @@ import type { MergeProtectionPreview } from "../contracts/mergeProtection.js";
 import type { DownloadPublicationTarget } from "../downloader/publishGuard.js";
 import type { JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
-import type { MetadataHistoryClient } from "../services/metadataHistory.js";
+import type { MetadataSnapshotClient } from "../services/metadataHistory.js";
 import type {
   KavitaChapterDto,
   KavitaLibrary,
@@ -71,7 +71,7 @@ export interface MergeJobResult {
  * Remote Kavita seam: what Protected Merge reads and writes, plus the reads
  * its metadata history journal needs (snapshot and cover observation).
  */
-export interface KavitaMergeClient extends MetadataHistoryClient {
+export interface KavitaMergeClient extends MetadataSnapshotClient {
   getLibraries(): Promise<KavitaLibrary[]>;
   getSeries(libraryId: number): Promise<KavitaSeries[]>;
   getSeriesById(seriesId: number): Promise<KavitaSeries>;

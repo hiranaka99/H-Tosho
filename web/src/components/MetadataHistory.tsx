@@ -8,7 +8,6 @@ import {
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { MetadataRestoreReview } from "./MetadataRestoreReview";
-import { MetadataCoverHistory } from "./MetadataCoverHistory";
 import { LazyDetails } from "./LazyDetails";
 import { metadataHistoryDetail, metadataHistory } from "../lib/api/metadata";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
@@ -117,9 +116,8 @@ export function MetadataHistory({
           <p className="max-w-prose text-xs text-muted">
             Saved before-and-after metadata from new updates. Earlier activity
             and archive edits without a connected series have no snapshots.
-            Review selected metadata, archive values and retained series/volume
-            covers before restoring. Cover uploads may be resized/re-encoded by
-            Kavita; original backups remain retained.
+            Review selected metadata and archive values before restoring. Covers
+            cannot be restored.
           </p>
           {list.isPending ? (
             <p role="status" className="flex items-center gap-2 text-sm">
@@ -350,11 +348,6 @@ export function MetadataHistory({
                             )}
                           </LazyDetails>
                         ))}
-                        <MetadataCoverHistory
-                          seriesId={seriesId}
-                          operationId={detail.data.id}
-                          history={detail.data.covers}
-                        />
                         <MetadataRestoreReview
                           key={`${seriesId}:${detail.data.id}`}
                           seriesId={seriesId}
@@ -391,11 +384,6 @@ export function MetadataHistory({
                     <h3 className="break-all text-sm font-semibold">
                       Source operation {detail.data.id}
                     </h3>
-                    <MetadataCoverHistory
-                      seriesId={seriesId}
-                      operationId={detail.data.id}
-                      history={detail.data.covers}
-                    />
                     <MetadataRestoreReview
                       key={`${seriesId}:${detail.data.id}`}
                       seriesId={seriesId}

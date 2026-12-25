@@ -212,7 +212,6 @@ describe("the usage report", () => {
       .run();
 
     const report = buildUsageReport(INSTALL_ID, facts, {
-      HTOSHO_COVER_HISTORY_LIMIT_MIB: "512",
       HTOSHO_UPDATE_CHECK_DISABLED: "1",
     });
     assert.deepEqual(parseUsageReport(report), report, "The Worker accepts it");
@@ -233,7 +232,6 @@ describe("the usage report", () => {
     assert.equal(report.followed_searches, "1-9");
     assert.equal(report.protected_fields, true);
     assert.equal(report.discord, true);
-    assert.equal(report.cover_history, true);
     assert.equal(report.update_checks, false);
 
     const sent = JSON.stringify(report).toLowerCase();

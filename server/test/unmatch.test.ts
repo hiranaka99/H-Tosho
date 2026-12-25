@@ -11,7 +11,6 @@ import { readJson } from "./helpers/json.js";
 // syncApply.test.ts): DATA_DIR is a module-level const in db/index.js.
 const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-unmatch-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
-process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
@@ -32,13 +31,10 @@ afterEach(() => {
 });
 
 function stubKavita(
-  requests: Array<{ url: string; init?: RequestInit }> = [],
-  failVolumeRead = false
+  requests: Array<{ url: string; init?: RequestInit }> = []
 ): void {
   let coverLocked = true,
-    coverImage: string | null = "series.png",
-    volumeLocked = true,
-    volumeImage: string | null = "volume.png";
+    coverImage: string | null = "series.png";
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     requests.push({ url, init });
@@ -78,41 +74,7 @@ function stubKavita(
       coverImage = "regenerated.png";
       return new Response(null, { status: 200 });
     }
-    if (url.endsWith("/api/Upload/volume")) {
-      volumeLocked = false;
-      volumeImage = null;
-      return Response.json({ ok: true });
-    }
-    if (url.includes("/api/Series/volume?"))
-      return failVolumeRead
-        ? Response.json(
-            { error: "Volume identity unavailable" },
-            { status: 403 }
-          )
-        : Response.json({
-            id: 71,
-            seriesId: 7,
-            name: "1",
-            createdUtc: "2020-01-01T00:00:00Z",
-            coverImage: volumeImage,
-            coverImageLocked: volumeLocked,
-            chapters: [
-              {
-                id: 701,
-                files: [{ id: 7001, filePath: "/fixture/Series7/Volume1.cbz" }],
-              },
-            ],
-          });
-    if (url.includes("/api/Image/volume-cover"))
-      return volumeImage
-        ? new Response(
-            Buffer.from(
-              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6XxkAAAAASUVORK5CYII=",
-              "base64"
-            ),
-            { headers: { "content-type": "image/png" } }
-          )
-        : new Response(null, { status: 404 });
+    if (url.endsWith("/api/Upload/volume")) return Response.json({ ok: true });
     if (url.includes("/api/Series/metadata?"))
       return Response.json({
         id: 1,
@@ -281,86 +243,12 @@ describe("DELETE /series/:id/match (manual unmatch)", () => {
     assert.ok(
       requests.some((request) => request.url.endsWith("/api/Series/scan"))
     );
-    // Each original cover is downloaded once before its reset, not re-downloaded to verify it.
-    const downloadsBefore = (image: string, upload: string) =>
-      requests
-        .slice(
-          0,
-          requests.findIndex((request) => request.url.endsWith(upload))
-        )
-        .filter((request) => request.url.includes(image)).length;
-    assert.equal(
-      downloadsBefore("/api/Image/series-cover", "/api/Upload/series"),
-      1
-    );
-    assert.equal(
-      downloadsBefore("/api/Image/volume-cover", "/api/Upload/volume"),
-      1
-    );
-
     const history = getDb()
       .select()
       .from(schema.syncHistory)
       .where(eq(schema.syncHistory.kavitaSeriesId, 7))
       .all();
     assert.equal(history.at(-1)?.action, "unmatched");
-  });
-
-  it("a missing required volume backup blocks metadata and series-cover cleanup before any write", async () => {
-    const requests: Array<{ url: string; init?: RequestInit }> = [];
-    stubKavita(requests, true);
-    getDb()
-      .insert(schema.seriesMatches)
-      .values({
-        kavitaSeriesId: 7,
-        status: "matched",
-        providerId: "mangadex",
-        providerSeriesId: "md-volume-failure",
-        metadataJson: JSON.stringify({
-          providerId: "mangadex",
-          providerSeriesId: "md-volume-failure",
-          title: "Provider title",
-          summary: "Provider summary",
-        }),
-      })
-      .run();
-    getDb()
-      .insert(schema.syncHistory)
-      .values({
-        kavitaSeriesId: 7,
-        seriesTitle: "Series 7",
-        action: "matched",
-        detailsJson: JSON.stringify({
-          pushed: ["summary"],
-          coverUpdated: true,
-          volumeCoversUpdated: 1,
-          volumeCoverIds: [71],
-        }),
-      })
-      .run();
-    try {
-      const response = await api.request("/series/7/match", {
-        method: "DELETE",
-      });
-      assert.equal(response.status, 502);
-      assert.deepEqual(
-        requests.filter((request) => request.init?.method === "POST"),
-        []
-      );
-      assert.equal(
-        getDb()
-          .select()
-          .from(schema.seriesMatches)
-          .where(eq(schema.seriesMatches.kavitaSeriesId, 7))
-          .get()!.providerSeriesId,
-        "md-volume-failure"
-      );
-    } finally {
-      getDb()
-        .delete(schema.seriesMatches)
-        .where(eq(schema.seriesMatches.kavitaSeriesId, 7))
-        .run();
-    }
   });
 
   it("is a no-op when the series has no match row", async () => {
