@@ -27,7 +27,6 @@ const dataDir = fs.mkdtempSync(
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
 // Cover repairs record their before and after images in Metadata history.
-process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
 
 // The path helpers capture fs.realpath via promisify at module load.
 let observeRealpath: ((file: string) => void) | undefined;
@@ -299,19 +298,6 @@ function createInMemoryKavita(
             seriesId,
             summary: "Fixture summary",
           }) as KavitaSeriesMetadataDto,
-        // Merges never capture covers; any cover read is a test failure.
-        getServerInfo: async () => {
-          throw new Error("Protected Merge must not read cover history");
-        },
-        getSeriesCoverForHistory: async () => {
-          throw new Error("Protected Merge must not read cover history");
-        },
-        getVolumeCoverForHistory: async () => {
-          throw new Error("Protected Merge must not read cover history");
-        },
-        getVolumeForCoverHistory: async () => {
-          throw new Error("Protected Merge must not read cover history");
-        },
       });
     },
   };
@@ -348,15 +334,6 @@ function inMemoryCoverClient(state: FakeKavitaState, port: KavitaMergePort) {
     getLibraries: async () => state.libraries,
     getChaptersBySeries: (seriesId: number) =>
       session().getChaptersBySeries(seriesId),
-    getServerInfo: async () => ({ version: "0.9.1", installId: "install" }),
-    getSeriesCoverForHistory: async (seriesId: number) => {
-      const image = state.covers.get(seriesId)?.image;
-      return image ? { data: image, contentType: "image/png" } : null;
-    },
-    getVolumeCoverForHistory: async () => null,
-    getVolumeForCoverHistory: async () => {
-      throw new Error("A series cover repair reads no volume cover");
-    },
     // Kavita's cover task finishes as soon as the refresh is requested.
     isTaskRunning: async () => false,
     refreshSeriesMetadata: async (_libraryId: number, seriesId: number) => {
@@ -3105,10 +3082,6 @@ test("a merged series left without a cover is repaired from its first page, with
     "cover-first-page",
     "merge-metadata",
   ]);
-  const [repair] = listMetadataHistory(f.targetId).items;
-  const covers = metadataHistoryDetail(f.targetId, repair!.id)?.covers?.series;
-  assert.equal(covers?.before.state, "absent");
-  assert.equal(covers?.after.state, "captured");
 });
 
 test("a merged series that still has its cover is not touched", async () => {

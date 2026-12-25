@@ -20,15 +20,6 @@ import {
 } from "../../../server/src/contracts/metadataRestore";
 import { RESTORABLE_COMICINFO_FIELDS } from "../../../server/src/lib/comicInfoRestore";
 import type { ProtectedField } from "../../../server/src/contracts/metadata";
-import {
-  COVER_RESTORE_CONVERSION_WARNING,
-  type CoverCheckpoint,
-  type CoverRestoreSelection,
-} from "../../../server/src/contracts/metadataCovers";
-import {
-  CoverRestoreSelectionControls,
-  CoverRestorePreviewImages,
-} from "./CoverRestoreControls";
 import { readField } from "../../../server/src/contracts/guards";
 import { queryKeys } from "../lib/queryKeys";
 
@@ -94,8 +85,6 @@ export function MetadataRestoreReview({
     RestorableMetadataField[]
   >([]);
   const [archives, setArchives] = React.useState<ArchiveRestoreSelection[]>([]);
-  const [covers, setCovers] = React.useState<CoverRestoreSelection[]>([]);
-  const [coverReviewed, setCoverReviewed] = React.useState(false);
   const [preview, setPreview] = React.useState<MetadataRestorePreview | null>(
     null
   );
@@ -113,19 +102,10 @@ export function MetadataRestoreReview({
   const previewHeading = React.useRef<HTMLHeadingElement>(null);
   const availability = detail.restoreAvailability?.[side] ?? [];
   const expired = !!preview && expiredPreview === preview;
-  const coverCheckpoints = React.useMemo<CoverCheckpoint[]>(
-    () => [
-      ...(detail.covers?.series ? [detail.covers.series] : []),
-      ...(detail.covers?.volumes ?? []),
-    ],
-    [detail.covers]
-  );
-  const needsCoverReview = !!preview?.covers?.some((cover) => cover.available);
   const invalidate = React.useCallback(() => {
     generation.current++;
     setPreview(null);
     setReviewed(false);
-    setCoverReviewed(false);
     setError(null);
     setTaskId(null);
   }, []);
@@ -148,7 +128,6 @@ export function MetadataRestoreReview({
   ) {
     setPreview(null);
     setReviewed(false);
-    setCoverReviewed(false);
     setError(null);
     setTaskId(null);
   }
@@ -158,14 +137,12 @@ export function MetadataRestoreReview({
     setError(null);
     setPreview(null);
     setReviewed(false);
-    setCoverReviewed(false);
     try {
       const result = await metadataRestorePreview(seriesId, detail.id, {
         snapshot: side,
         fields,
         nativeLockFields: nativeFields,
         ...(archives.length ? { archives } : {}),
-        ...(covers.length ? { covers } : {}),
       });
       if (generation.current !== version) return;
       approvalKey.current = crypto.randomUUID();
@@ -209,14 +186,7 @@ export function MetadataRestoreReview({
     }
   }
   async function queue() {
-    if (
-      !preview ||
-      !reviewed ||
-      (needsCoverReview && !coverReviewed) ||
-      expired ||
-      !preview.canRestore ||
-      pending
-    )
+    if (!preview || !reviewed || expired || !preview.canRestore || pending)
       return;
     setPending("queue");
     setError(null);
@@ -224,7 +194,6 @@ export function MetadataRestoreReview({
       const result = await restoreMetadata(seriesId, {
         previewId: preview.id,
         idempotencyKey: approvalKey.current,
-        ...(needsCoverReview ? { acceptCoverConversion: coverReviewed } : {}),
       });
       setTaskId(result.id);
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -281,10 +250,6 @@ export function MetadataRestoreReview({
                   detail.archives.some(
                     (file) =>
                       file.afterPresent !== null && file.status === "observed"
-                  ) ||
-                  coverCheckpoints.some(
-                    (checkpoint) =>
-                      checkpoint.restoreAvailability.after.available
                   )
                 )
               }
@@ -294,7 +259,6 @@ export function MetadataRestoreReview({
                 setFields([]);
                 setNativeFields([]);
                 setArchives([]);
-                setCovers([]);
               }}
             />
             {snapshot === "before" ? "Before" : "After (observed)"}
@@ -376,18 +340,6 @@ export function MetadataRestoreReview({
           );
         })}
       </fieldset>
-      <CoverRestoreSelectionControls
-        checkpoints={coverCheckpoints}
-        side={side}
-        selections={covers}
-        disabled={!!pending || taskId !== null}
-        protectedCover={policy.data?.lockedFields.includes("cover") ?? false}
-        onChange={(selections) => {
-          invalidate();
-          setCovers(selections);
-        }}
-        onUnlock={() => void unlock("cover")}
-      />
       {!!detail.archives.length && (
         <fieldset
           disabled={!!pending || taskId !== null}
@@ -499,15 +451,12 @@ export function MetadataRestoreReview({
       )}
       <p className="text-xs text-muted">
         Restores do not download galleries or reverse file moves and merges.
-        Retained cover uploads use Kavita's API with explicit conversion review.
       </p>
-      {!availability.length &&
-        !detail.archives.length &&
-        !coverCheckpoints.length && (
-          <p className="text-xs text-foreground dark:text-warning">
-            No supported restore values were recorded for this snapshot.
-          </p>
-        )}
+      {!availability.length && !detail.archives.length && (
+        <p className="text-xs text-foreground dark:text-warning">
+          No supported restore values were recorded for this snapshot.
+        </p>
+      )}
       {policy.isError && (
         <p role="alert" className="text-sm text-danger">
           Could not load field protection.{" "}
@@ -525,9 +474,7 @@ export function MetadataRestoreReview({
         className="min-h-11"
         variant="outline"
         disabled={
-          (!fields.length && !archives.length && !covers.length) ||
-          !!pending ||
-          taskId !== null
+          (!fields.length && !archives.length) || !!pending || taskId !== null
         }
         onClick={() => void loadPreview()}
       >
@@ -556,12 +503,10 @@ export function MetadataRestoreReview({
             Review restore preview
           </h4>
           <p className="text-xs text-muted">
-            {preview.effectiveFields.length} metadata field(s),{" "}
+            {preview.effectiveFields.length} metadata field(s) and{" "}
             {preview.archives?.filter((archive) => archive.available).length ??
               0}{" "}
-            archive(s), and{" "}
-            {preview.covers?.filter((cover) => cover.available).length ?? 0}{" "}
-            cover image(s) eligible. Excluded metadata:{" "}
+            archive(s) eligible. Excluded metadata:{" "}
             {preview.requestedFields
               .filter((field) => !preview.effectiveFields.includes(field))
               .map((field) => labels[field] ?? field)
@@ -697,29 +642,6 @@ export function MetadataRestoreReview({
               ))}
             </div>
           )}
-          <CoverRestorePreviewImages
-            seriesId={seriesId}
-            operationId={detail.id}
-            previewId={preview.id}
-            covers={preview.covers ?? []}
-          />
-          {needsCoverReview && (
-            <div className="space-y-2">
-              <p className="max-w-prose text-xs text-foreground dark:text-warning">
-                {COVER_RESTORE_CONVERSION_WARNING}
-              </p>
-              <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={coverReviewed}
-                  disabled={!!pending || expired || !preview.canRestore}
-                  onChange={(event) => setCoverReviewed(event.target.checked)}
-                />
-                I accept Kavita's image conversion and the explicitly reviewed
-                native-lock choices/readback limits.
-              </label>
-            </div>
-          )}
           {!!preview.conflicts.length && (
             <div
               role="alert"
@@ -760,11 +682,7 @@ export function MetadataRestoreReview({
               <Button
                 className="min-h-11"
                 disabled={
-                  !!pending ||
-                  !reviewed ||
-                  (needsCoverReview && !coverReviewed) ||
-                  expired ||
-                  !preview.canRestore
+                  !!pending || !reviewed || expired || !preview.canRestore
                 }
                 onClick={() => void queue()}
               >

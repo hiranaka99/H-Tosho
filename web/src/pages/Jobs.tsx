@@ -475,17 +475,6 @@ function jobOutcome(job: Job): string {
       parts.push(
         `ComicInfo.xml verified in ${result.restoredArchives} ${result.restoredArchives === 1 ? "archive" : "archives"}`
       );
-    if (typeof result.restoredCovers === "number" && result.restoredCovers > 0)
-      parts.push(
-        `${result.restoredCovers} ${result.restoredCovers === 1 ? "cover restored" : "covers restored"} through Kavita's supported API with reviewed resize/re-encoding`
-      );
-    if (
-      typeof result.unverifiedCoverLocks === "number" &&
-      result.unverifiedCoverLocks > 0
-    )
-      parts.push(
-        `Native lock readback unavailable for ${result.unverifiedCoverLocks} ${result.unverifiedCoverLocks === 1 ? "cover" : "covers"}; the explicitly reviewed lock choice was submitted, not verified`
-      );
     return `${parts.length ? parts.join(". ") : "Restore completed"}. Inspect linked history for metadata and archive results.`;
   }
   if (job.type === "scan-matchable" || job.type === "scan-downloaded") {
@@ -631,17 +620,6 @@ function jobSummary(job: Job): string | null {
     )
       restored.push(
         `${result.restoredArchives} ${result.restoredArchives === 1 ? "archive" : "archives"}`
-      );
-    if (typeof result.restoredCovers === "number" && result.restoredCovers > 0)
-      restored.push(
-        `${result.restoredCovers} ${result.restoredCovers === 1 ? "cover" : "covers"} (API resize/re-encoding)`
-      );
-    if (
-      typeof result.unverifiedCoverLocks === "number" &&
-      result.unverifiedCoverLocks > 0
-    )
-      restored.push(
-        `native lock readback unavailable for ${result.unverifiedCoverLocks}`
       );
     return restored.length
       ? `Restored: ${restored.join(", ")}`

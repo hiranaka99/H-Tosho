@@ -26,7 +26,6 @@ type Result = {
   reason?: string;
   fields?: string[];
   archives?: number;
-  covers?: number;
   kept?: string[];
   keptCovers?: number;
 };
@@ -79,10 +78,6 @@ async function restoreMatch(
     const remote = selected.filter(
       (f) => !(item.archiveOnly && f.field === "title")
     );
-    const covers =
-      item.coverProtected && !unlock.includes("cover") ? [] : item.covers;
-    if (covers.length && !command.acceptCoverConversion)
-      return skip("Cover conversion was not approved.");
     const previous = execution.previous;
     if (!previous || !execution.libraryId)
       return skip("Could not verify the library.");
@@ -109,17 +104,12 @@ async function restoreMatch(
         nativeLockFields: remote
           .filter((f) => f.before.nativeLocked !== undefined)
           .map((f) => f.field),
-        covers: covers.map((c) => ({
-          ...c.target,
-          nativeLock: c.restoreTo.nativeLocked === null ? "preserve" : "saved",
-        })),
       },
       undo
     );
     if (
       !plan.canRestore ||
-      plan.fields.some((f) => !f.available || f.laterEdit) ||
-      plan.covers?.some((c) => c.laterEdit)
+      plan.fields.some((f) => !f.available || f.laterEdit)
     )
       return skip(plan.conflicts.join(", ") || "Series changed during review.");
     checkCancelled();
@@ -132,7 +122,6 @@ async function restoreMatch(
         restore = cmd;
         return jobId;
       },
-      command.acceptCoverConversion,
       undo
     );
     if (!restore) throw new Error("Restore plan was not approved.");
@@ -168,11 +157,10 @@ async function restoreMatch(
       status: "restored",
       fields: result.restored,
       archives: result.restoredArchives,
-      covers: result.restoredCovers,
       kept: item.fields
         .filter((f) => !selected.includes(f))
         .map((f) => f.field),
-      keptCovers: item.unavailableCovers + item.covers.length - covers.length,
+      keptCovers: item.keptCovers,
     };
   } catch (error) {
     if (error instanceof JobCancelled) throw error;

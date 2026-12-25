@@ -83,7 +83,7 @@ export interface UsageReport {
   protected_fields: boolean;
   /** Discord notifications are on with a webhook saved. */
   discord: boolean;
-  /** `HTOSHO_COVER_HISTORY_LIMIT_MIB` is set. */
+  /** Always false. The feature is gone, but the collector still expects the field. */
   cover_history: boolean;
   /** Automatic update checks are on (`HTOSHO_UPDATE_CHECK_DISABLED` is not `1`). */
   update_checks: boolean;

@@ -13,9 +13,7 @@ test("a failed page can be retried without losing the previous page", async (t) 
     review: "review-one",
     skipReason: null,
     fields: [],
-    covers: [],
-    coverProtected: false,
-    unavailableCovers: 1,
+    keptCovers: 1,
     archiveCount: 0,
   };
   t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
@@ -51,7 +49,7 @@ test("a failed page can be retried without losing the previous page", async (t) 
   );
   await screen.findByText("Morning");
   assert.equal(screen.queryByRole("button", { name: "Undo this Task" }), null);
-  await screen.findByText(/cover cannot be restored/i);
+  await screen.findByText(/cover this Task set stays/i);
   fireEvent.click(screen.getByRole("button", { name: "Next series" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByText(/Series edited since/);

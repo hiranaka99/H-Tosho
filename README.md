@@ -124,16 +124,15 @@ volume, use [`docker-compose.example.yml`](docker-compose.example.yml) instead.
 Everything else is set in the app. These optional environment variables cover
 the rest:
 
-| Variable                         | Default                                      | Purpose                                                                                            |
-| -------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `PORT`                           | `8787`                                       | Port to listen on.                                                                                 |
-| `HOST`                           | `127.0.0.1` (`0.0.0.0` in the Compose files) | Address to listen on. Use `0.0.0.0` to reach H-Tosho from other devices.                           |
-| `HTOSHO_DATA_DIR`                | `server/data` (`/data` in the Compose files) | Where the database and app data are stored.                                                        |
-| `HTOSHO_COVER_HISTORY_LIMIT_MIB` | off                                          | Keep original covers so they can be restored later. Set a storage budget from `10` to `16384` MiB. |
-| `NHENTAI_API_KEY`                | none                                         | nHentai API key for higher rate limits. A key saved in Settings → Sources takes precedence.        |
-| `HTOSHO_GITHUB_TOKEN`            | none                                         | GitHub token for update checks, if you hit GitHub's rate limit.                                    |
-| `HTOSHO_UPDATE_CHECK_DISABLED`   | off                                          | Set to `1` to turn off automatic update checks.                                                    |
-| `DO_NOT_TRACK`                   | unset                                        | Set to `1` to turn off [anonymous usage data](#anonymous-usage-data), whatever the setting says.   |
+| Variable                       | Default                                      | Purpose                                                                                          |
+| ------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `PORT`                         | `8787`                                       | Port to listen on.                                                                               |
+| `HOST`                         | `127.0.0.1` (`0.0.0.0` in the Compose files) | Address to listen on. Use `0.0.0.0` to reach H-Tosho from other devices.                         |
+| `HTOSHO_DATA_DIR`              | `server/data` (`/data` in the Compose files) | Where the database and app data are stored.                                                      |
+| `NHENTAI_API_KEY`              | none                                         | nHentai API key for higher rate limits. A key saved in Settings → Sources takes precedence.      |
+| `HTOSHO_GITHUB_TOKEN`          | none                                         | GitHub token for update checks, if you hit GitHub's rate limit.                                  |
+| `HTOSHO_UPDATE_CHECK_DISABLED` | off                                          | Set to `1` to turn off automatic update checks.                                                  |
+| `DO_NOT_TRACK`                 | unset                                        | Set to `1` to turn off [anonymous usage data](#anonymous-usage-data), whatever the setting says. |
 
 ## Updating
 
@@ -248,8 +247,8 @@ Each report contains:
   searches on, how many searches you follow, as a range such as `10-49`, which
   site a saved E-Hentai account uses, and whether an nHentai API key is set.
 - Whether you ran a Better Edition Search in the last 30 days, have any
-  Protected Fields, have Discord notifications on, keep cover history, and
-  have automatic update checks on.
+  Protected Fields, have Discord notifications on, and have
+  automatic update checks on.
 
 Reports never include addresses, user names, API keys, passwords, cookies,
 webhook URLs, searches, tags, titles, file names, paths or exact counts. Your IP

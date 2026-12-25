@@ -8,7 +8,6 @@ import { getFieldPolicy } from "./fieldPolicies.js";
 import { EXCLUDABLE_FIELDS } from "../contracts/metadata.js";
 import { withMetadataHistory } from "./metadataHistory.js";
 import { protectedMerge } from "../merge/index.js";
-import { mapLimit } from "../lib/http.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 import { isRecord } from "../contracts/guards.js";
 import type { UnmatchResult } from "../contracts/unmatch.js";
@@ -129,11 +128,6 @@ export function removeSeriesMatch(
               )
                 volumeCoverIds.push(volume.id);
           }
-          // Every original cover must be durable before any metadata or cover cleanup.
-          if (coverUpdated) await journal.captureSeriesCover();
-          await mapLimit(volumeCoverIds, 4, (volumeId) =>
-            journal.captureVolumeCover(volumeId)
-          );
           if (metadata && pushed.length > 0)
             await client.removeSeriesMetadata(
               seriesId,
@@ -141,13 +135,11 @@ export function removeSeriesMatch(
               pushed
             );
           if (coverUpdated) {
-            await journal.captureSeriesCover();
             journal.beginCoverWrite({ kind: "series" }, false);
             await client.resetSeriesCover(seriesId);
             journal.acknowledgeCoverWrite({ kind: "series" });
           }
           for (const volumeId of volumeCoverIds) {
-            await journal.captureVolumeCover(volumeId);
             journal.beginCoverWrite({ kind: "volume", volumeId }, false);
             await client.resetVolumeCover(volumeId);
             journal.acknowledgeCoverWrite({ kind: "volume", volumeId });

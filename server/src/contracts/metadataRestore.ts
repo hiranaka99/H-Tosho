@@ -18,13 +18,8 @@ import {
   readField,
   type Guard,
 } from "./guards.js";
-import {
-  isCoverRestorePreview,
-  type CoverRestoreSelection,
-  type CoverRestorePreview,
-} from "./metadataCovers.js";
 
-/** Title requires complete accessible archive inventory; retained images have separately reviewed API restore plans. */
+/** Title requires complete accessible archive inventory. */
 export const RESTORABLE_METADATA_FIELDS = [
   "title",
   "summary",
@@ -119,10 +114,7 @@ export function getMetadataRestoreFieldAvailability(
     reason,
     nativeLockAvailable,
   });
-  if (field === "cover")
-    return unavailable(
-      "Cover images use the retained-image restore controls, not scalar metadata fields."
-    );
+  if (field === "cover") return unavailable("Covers cannot be restored.");
   if (!mapping)
     return unavailable(
       "This field is not supported by selective metadata restoration."
@@ -237,7 +229,6 @@ export interface RestorePreviewRequest {
   fields: RestorableMetadataField[];
   nativeLockFields?: RestorableMetadataField[];
   archives?: ArchiveRestoreSelection[];
-  covers?: CoverRestoreSelection[];
 }
 export interface ArchiveRestoreSelection {
   id: number;
@@ -285,7 +276,6 @@ export interface MetadataRestorePreview {
   conflicts: string[];
   canRestore: boolean;
   archives?: ArchiveRestorePreview[];
-  covers?: CoverRestorePreview[];
 }
 export interface RestoreMetadataCommand {
   seriesId: number;
@@ -295,8 +285,6 @@ export interface RestoreMetadataCommand {
 export type MetadataRestoreResult = {
   restored: RestorableMetadataField[];
   restoredArchives?: number;
-  restoredCovers?: number;
-  unverifiedCoverLocks?: number;
   operationId: string;
 };
 export interface ExactMetadataRestoreOptions {
@@ -411,6 +399,5 @@ export const isMetadataRestorePreview: Guard<MetadataRestorePreview> = objectOf(
     conflicts: isStringArray,
     canRestore: isBoolean,
     archives: optional(arrayOf(isArchiveRestorePreview)),
-    covers: optional(arrayOf(isCoverRestorePreview)),
   }
 );

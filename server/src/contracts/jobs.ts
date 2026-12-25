@@ -201,12 +201,7 @@ const fieldsByType: Record<JobType, readonly string[]> = {
     "cover",
     "score",
   ],
-  "undo-task": [
-    "sourceJobId",
-    "connectionKey",
-    "reviews",
-    "acceptCoverConversion",
-  ],
+  "undo-task": ["sourceJobId", "connectionKey", "reviews"],
   "restore-metadata": ["seriesId", "connectionKey", "planId"],
   "clear-overrides": ["libraryId"],
   "check-watched-searches": ["mode", "watchIds"],

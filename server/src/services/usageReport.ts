@@ -222,7 +222,7 @@ export function buildUsageReport(
     discord: Boolean(
       notifications.discord.enabled && notifications.discord.webhookUrl
     ),
-    cover_history: env.HTOSHO_COVER_HISTORY_LIMIT_MIB !== undefined,
+    cover_history: false,
     update_checks: env.HTOSHO_UPDATE_CHECK_DISABLED !== "1",
   };
 }

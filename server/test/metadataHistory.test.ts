@@ -89,7 +89,6 @@ test("commits actual before values before mutation and retains null, absent, emp
     nativeLocked: true,
   });
   assert.deepEqual(entry.changedFields, ["summary"]);
-  assert.equal(detail.covers, undefined);
   assert.match(detail.availability.restore, /preview and approval required/);
   assert.equal(detail.restoredFromOperationId, null);
   assert.equal(
@@ -586,5 +585,32 @@ test("migration upgrades existing databases and retention keeps 180 days plus la
   assert.ok(
     sqlite.prepare("SELECT id FROM metadata_operations WHERE id='active'").get()
   );
+  sqlite.close();
+});
+
+test("covers saved by earlier versions stay until their history entry expires", () => {
+  const sqlite = new Database(":memory:");
+  migrateSchema(sqlite);
+  const operation = sqlite.prepare(
+    `INSERT INTO metadata_operations(id,connection_key,series_id,origin,status,fields_json,desired_json,policy_revision,before_json,created_at,finished_at) VALUES (?,'one',1,'provider-apply','completed','[]','{}',0,'{}','2020-01-01','2020-01-01')`
+  );
+  for (let index = 0; index < 21; index++) operation.run(`old-${index}`);
+  for (const [id, owner] of [
+    ["expired", "old-0"],
+    ["kept", "old-20"],
+  ]) {
+    sqlite
+      .prepare("INSERT INTO metadata_assets VALUES (?,'image/png',1,x'00')")
+      .run(id);
+    sqlite
+      .prepare(
+        "INSERT INTO metadata_series_covers(operation_id,before_asset_id) VALUES (?,?)"
+      )
+      .run(owner, id);
+  }
+  pruneMetadataHistory(sqlite);
+  assert.deepEqual(sqlite.prepare("SELECT id FROM metadata_assets").all(), [
+    { id: "kept" },
+  ]);
   sqlite.close();
 });

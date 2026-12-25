@@ -213,26 +213,21 @@ export async function applyToKavita(
     if (coversProtected || !(opts.coverUrl || coverImage?.length))
       return { updated: false };
     try {
-      // Both URL-path writes re-capture immediately before uploading, so only
-      // the inline-buffer write needs its own capture here.
       if (opts.coverUrl) {
         await applyCover(
           client,
           opts.coverUrl,
           (url) =>
             client.updateSeriesCoverFromUrl(seriesId, url, true, async () => {
-              await opts.journal?.captureSeriesCover();
               opts.journal?.beginCoverWrite({ kind: "series" }, true);
             }),
           async (image) => {
-            await opts.journal?.captureSeriesCover();
             opts.journal?.beginCoverWrite({ kind: "series" }, true);
             await client.updateSeriesCover(seriesId, image, true);
           },
           opts.cover
         );
       } else if (coverImage) {
-        await opts.journal?.captureSeriesCover();
         opts.journal?.beginCoverWrite({ kind: "series" }, true);
         await client.updateSeriesCover(seriesId, coverImage, true);
       }
@@ -370,8 +365,6 @@ export async function applyVolumeCovers(
     3,
     async (assignment) => {
       try {
-        // Each write path captures immediately before its upload; an extra
-        // capture ahead of the Kavita-side staging fetch would repeat the whole observation.
         await applyCover(
           client,
           assignment.url,
@@ -381,7 +374,6 @@ export async function applyVolumeCovers(
               url,
               true,
               async () => {
-                await journal?.captureVolumeCover(assignment.volumeId);
                 journal?.beginCoverWrite(
                   { kind: "volume", volumeId: assignment.volumeId },
                   true
@@ -389,7 +381,6 @@ export async function applyVolumeCovers(
               }
             ),
           async (image) => {
-            await journal?.captureVolumeCover(assignment.volumeId);
             journal?.beginCoverWrite(
               { kind: "volume", volumeId: assignment.volumeId },
               true
@@ -696,22 +687,12 @@ async function applyResolvedSeriesMatchRecorded(
     opts
   );
   const preflightWarnings: string[] = [];
-  let seriesCoverReady = true;
-  const coverCaptureErrors: string[] = [];
   if (
     opts.cover !== false &&
     !protectedFields.includes("cover") &&
     meta.coverUrl
-  ) {
-    try {
-      await journal.captureSeriesCover();
-    } catch (error) {
-      seriesCoverReady = false;
-      coverCaptureErrors.push(
-        `cover: ${error instanceof Error ? error.message : "Could not retain the current series cover"}; series cover was skipped`
-      );
-    }
-  }
+  )
+    journal.recordCoverField();
   const newTitle = meta.title.trim();
   if (
     newTitle &&
@@ -748,7 +729,7 @@ async function applyResolvedSeriesMatchRecorded(
     .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
     .get();
   const result = await applyToKavita(client, seriesId, meta, {
-    coverUrl: pushCovers && seriesCoverReady ? meta.coverUrl : undefined,
+    coverUrl: pushCovers ? meta.coverUrl : undefined,
     volumeCovers: pushCovers ? meta.volumeCovers : undefined,
     excludedFields,
     journal,
@@ -760,7 +741,6 @@ async function applyResolvedSeriesMatchRecorded(
   });
   if (result.volumeCoversKept > 0) keptProtected.push("cover");
   result.warnings.unshift(...preflightWarnings);
-  result.errors.unshift(...coverCaptureErrors);
   // History/notifications show the name Kavita displays after this sync.
   const renamed =
     !excludedFields.includes("title") &&

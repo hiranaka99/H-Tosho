@@ -1514,18 +1514,6 @@ test("merge execution rechecks duplicates discovered after queueing before start
         // The merge reads only the series id from this payload.
         getSeriesMetadata: async () =>
           ({ seriesId: 50 }) as KavitaSeriesMetadataDto,
-        getServerInfo: async () => {
-          throw new Error("Duplicate merges must not read cover history");
-        },
-        getSeriesCoverForHistory: async () => {
-          throw new Error("Duplicate merges must not read cover history");
-        },
-        getVolumeCoverForHistory: async () => {
-          throw new Error("Duplicate merges must not read cover history");
-        },
-        getVolumeForCoverHistory: async () => {
-          throw new Error("Duplicate merges must not read cover history");
-        },
       }),
     },
     covers: {

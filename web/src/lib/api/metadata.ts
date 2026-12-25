@@ -45,7 +45,6 @@ export const restoreMetadata = (
   body: {
     previewId: string;
     idempotencyKey: string;
-    acceptCoverConversion?: boolean;
   }
 ) =>
   request(isIdReply, `/series/${id}/metadata-restore`, {

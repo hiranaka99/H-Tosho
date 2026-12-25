@@ -73,9 +73,8 @@ Existing capabilities and implementation facts are documented in README.md,
 - Users can protect selected metadata fields from provider sync. Metadata history
   records provider updates, unmatch, ComicInfo edits, merges, and restores, and
   supports previewed, selective restores (including archive fields) that users
-  review before queuing; Tasks reports the verified result. Cover history is
-  opt-in, with a configurable storage limit, and supports reviewed cover restores.
-  Restores never silently overwrite: protected fields need an explicit unlock, and
+  review before queuing; Tasks reports the verified result.
+  Covers are not saved or restored. Restores never silently overwrite: protected fields need an explicit unlock, and
   partial or interrupted outcomes require fresh review rather than blind retry.
 - Following (watched searches) supports names, folders, pause/resume, and
   inherited or custom check cadence. Notifications are direct, deduplicated

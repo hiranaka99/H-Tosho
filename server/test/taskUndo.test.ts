@@ -190,23 +190,21 @@ test("no preview for a run without applies or on another server", async () => {
 const first = async (route: string) =>
   (await readJson(await api.request(route + "/undo-preview"))).items[0];
 
-test("only retained covers can come back and a later cover edit skips the series", async () => {
-  delete process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB;
-  const disabled = await match([41]);
-  const unavailable = await first(disabled.route);
-  assert.equal(unavailable.covers.length, 0);
-  assert.equal(unavailable.unavailableCovers, 1);
-  assert.equal(unavailable.skipReason, null);
-  Object.assign(disabled.kavita.state.details[41].series!, {
+test("an undo leaves the Task's cover in place and a later cover edit skips the series", async () => {
+  const { route, image } = await match([41]);
+  const saved = await first(route);
+  assert.equal(saved.skipReason, null);
+  assert.equal(saved.keptCovers, 1);
+  const applied = image.current;
+  const job = await undo(route, [saved]);
+  assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+  assert.equal(job.result.items[0].keptCovers, 1);
+  assert.deepEqual(image.current, applied);
+  const later = await match([42]);
+  Object.assign(later.kavita.state.details[42].series!, {
     coverImage: "changed.png",
   });
-  assert.match((await first(disabled.route)).skipReason, /edited since/i);
-  process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
-  const { route, image } = await match([42]);
-  const saved = await first(route);
-  assert.equal(saved.covers[0].name, "Series cover");
-  image.current = coverImage(11, 22, 33);
-  assert.match((await first(route)).skipReason, /edited since/i);
+  assert.match((await first(later.route)).skipReason, /edited since/i);
 });
 
 test("paired title preview verifies the archives and skips later file edits", async () => {
@@ -251,8 +249,7 @@ test("a later match takes precedence even if its final values look identical", a
 async function undo(
   route: string,
   items: { seriesId: number; review: string | null }[],
-  unlock: Record<number, string[]> = {},
-  acceptCoverConversion = false
+  unlock: Record<number, string[]> = {}
 ) {
   const done = Promise.withResolvers<void>();
   const stop = jobQueue.onSettled(() => {
@@ -268,7 +265,6 @@ async function undo(
         review,
         unlock: unlock[seriesId] ?? [],
       })),
-      acceptCoverConversion,
     }),
   });
   assert.equal(response.status, 202, await response.clone().text());
@@ -353,27 +349,6 @@ test("unlock only the selected series for this undo, preserve the policy, and sk
     summary: "Original 82",
   });
   assert.deepEqual(getFieldPolicy(82).lockedFields, ["summary"]);
-});
-
-test("only an approved retained cover returns, and a later cover edit prevents all writes", async () => {
-  process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
-  const { route, image } = await match([84]);
-  const saved = await first(route);
-  assert.equal(saved.covers.length, 1);
-  assert.notDeepEqual(image.current, coverImage());
-  const result = await undo(route, [saved], {}, true);
-  assert.equal(result.result.restored, 1, JSON.stringify(result.result));
-  assert.deepEqual(image.current, coverImage());
-  const later = await match([85]);
-  const reviewed = await first(later.route);
-  later.image.current = coverImage(4, 5, 6);
-  later.kavita.written.clear();
-  assert.equal(
-    (await undo(later.route, [reviewed], {}, true)).result.skipped,
-    1
-  );
-  assert.deepEqual([...later.kavita.written], []);
-  assert.deepEqual(later.image.current, coverImage(4, 5, 6));
 });
 
 test("a different installation at the same address cannot receive an undo even while server information is cached", async () => {
@@ -504,7 +479,6 @@ test("undo rejects unknown fields in unlock approvals", async () => {
     headers: webAppHeaders,
     body: JSON.stringify({
       reviews: [{ seriesId, review, unlock: ["unknown"] }],
-      acceptCoverConversion: false,
     }),
   });
   assert.equal(response.status, 400);

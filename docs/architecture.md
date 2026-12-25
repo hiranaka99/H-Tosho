@@ -468,11 +468,11 @@ behaviour is documented in the [README](../README.md) and the
   so the preview can explain gaps. Task details expose `canPreviewUndo` only
   after the Task settles. `GET /jobs/:id/undo-preview?after=<seriesId>` checks
   20 series per page, three at a time, against current Kavita values, indexed
-  archives and retained covers. It creates no restore plan or image backup.
+  archives. It creates no restore plan. Covers the Task wrote stay.
 - `POST /jobs/:id/undo` takes the reviewed series from all pages, their
-  one-time unlocks and cover conversion consent. The `undo-task` executor
+  one-time unlocks. The `undo-task` executor
   rechecks each review against fresh installation identity, metadata,
-  identification, protection, archives and covers inside the mutation boundary.
+  identification, protection and archives inside the mutation boundary.
   Each series gets a separate restore plan and linked history entry under the
   same Task. Cancellation takes effect between series. After verification,
   restoring the previous match and plain-title choice, marking the restore
@@ -520,7 +520,7 @@ behaviour is documented in the [README](../README.md) and the
   Archive-only restores do not trigger a Kavita scan; the next ordinary scan
   reads their XML.
 
-## Cover history and restore
+## Cover repair and cover writes
 
 - Cover repair restores a missing Kavita series cover: a forced Kavita
   metadata refresh, then the first page of the series' first readable archive,
@@ -533,7 +533,7 @@ behaviour is documented in the [README](../README.md) and the
   automatic repair after unmatch, a finished download and a Protected Merge: it
   skips protected covers and reports a failure instead of failing the
   operation. The series DTO is read once before the refresh: the history's
-  before snapshot, the presence check and the cover capture share it. Kavita
+  before snapshot and the presence check share it. Kavita
   queues the refresh as a background `GenerateCoversForSeries` task, so repair
   waits for that task (idle, then settled for 1 s, as scan waits do) and reads
   the series once: a refresh that finished without a cover falls back to the
@@ -546,35 +546,12 @@ behaviour is documented in the [README](../README.md) and the
   Retry Family; one completed by late-index recovery queues that check behind
   the caller's lock.
 
-- `services/metadataCovers.ts` and `coverObservations.ts` retain series/volume
-  checkpoints and content-addressed raster BLOBs. Capture is opt-in: a
-  validated `HTOSHO_COVER_HISTORY_LIMIT_MIB` (10–16384 MiB) confirms the
-  operator's payload budget; unset leaves the existing cover workflow available
-  with explicit not-captured history. Each image is capped at 5 MiB, and each
-  active capture reserves 5 MiB for readback before admitting its before asset.
-  Global accounting includes reservations and deduplicates identical assets
-  without evicting any live or pinned history. SQLite/WAL overhead is additional.
-- Provider series-cover capture precedes title/archive/metadata writes; each
-  cover target rechecks image hash, available native lock and indexed identity
-  before upload. Failed preparation skips that cover while eligible scalar work
-  can finish; unmatch prepares required series/volume backups before any
-  cleanup writes. Unavailable readback is recorded as unverified. Startup
-  interruption releases reservations and retains original observations.
-- Retained cover handlers are authenticated and scoped by the active connection,
-  series and operation reference; a content hash alone grants no access. Binary
-  reads are bounded and uncached, served as validated raster types with nosniff
-  and private/no-store headers. Cover filenames, identity paths, credentials and
-  credential-bearing provider URLs are never asset authority.
-- `services/metadataCoverRestore.ts` validates historical volume identity,
-  current chapter/file membership, native-lock choices and authorized assets.
-  Preview and approved-plan references pin current and source images.
-  Supported [cover uploads](https://github.com/Kareadita/Kavita/blob/develop/Kavita.Server/Controllers/UploadController.cs)
-  use retained input bytes and explicit conversion consent because
-  [thumbnail processing](https://github.com/Kareadita/Kavita/blob/develop/Kavita.Services/ImageService.cs)
-  can resize/re-encode them. This is not byte-exact restoration: originals stay
-  retained and the actual output is journaled. Missing native volume-lock
-  readback requires an explicit Locked/Unlocked choice; API acknowledgement and
-  observed flags stay separate.
+- `services/metadataCovers.ts` records which covers an operation wrote, not
+  the images. `kavitaLocks.ts` reads it to tell H-Tosho's cover locks from the
+  user's, and `appliedCover.ts` to find the cover last applied.
+  `metadata_assets` holds images saved by versions that kept cover history.
+  Nothing reads or adds to it, and `db/metadataRetention.ts` removes an image
+  with the last history entry that owns it.
 
 ## Doujin Providers and search
 
