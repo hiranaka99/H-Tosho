@@ -79,7 +79,7 @@ test("an All sources E-Hentai lane offers a watch in the lane's language, and it
   };
   doujinProviders.ehentai = {
     ...lanes.ehentai,
-    searchChunk: async () => ({ items: [], nextCursor: null, exhausted: true }),
+    searchChunk: async () => ({ items: [], next: null }),
   };
   try {
     const watchQuery = async (query: string) =>

@@ -65,7 +65,6 @@ function makeCtx(): RunContext {
     cancelled: false,
     paused: false,
     shuttingDown: false,
-    stopped: false,
     committing: false,
     controller: new AbortController(),
   };
@@ -363,11 +362,8 @@ test("the last failed mirror decides whether a page gets a route refresh", async
       pages: ["https://cdn.test/static.jpg"],
       async resolvePageUrl(_index, opts) {
         return opts?.forceRefresh
-          ? { url: "https://cdn.test/fresh.webp", fallbacks: [] }
-          : {
-              url: "https://cdn.test/a",
-              fallbacks: ["https://cdn.test/b", "https://cdn.test/c"],
-            };
+          ? ["https://cdn.test/fresh.webp"]
+          : ["https://cdn.test/a", "https://cdn.test/b", "https://cdn.test/c"];
       },
     });
     const result = downloadPages(

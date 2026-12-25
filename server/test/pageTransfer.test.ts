@@ -82,7 +82,7 @@ test("mirrors get five rounds per route and only one forced refresh", async (t) 
       ...gallery,
       async resolvePageUrl(index, options) {
         routes.push(!!options?.forceRefresh);
-        return { url: gallery.pages[index], fallbacks: [] };
+        return [gallery.pages[index]];
       },
     },
     new AbortController().signal
@@ -121,10 +121,7 @@ test("workers share the latest successful mirror only within their run and refre
     async resolvePageUrl(index, options) {
       if (index === 1) await resolving.promise;
       const base = `https://cdn.test/${options?.forceRefresh ? "fresh" : index}`;
-      return {
-        url: base + ".jpg",
-        fallbacks: [base + ".jpg", "", base + ".webp", base + ".webp"],
-      };
+      return [base + ".jpg", base + ".jpg", "", base + ".webp", base + ".webp"];
     },
   };
   const transfer = createPageTransfer(fixture, new AbortController().signal);

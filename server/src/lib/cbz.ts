@@ -8,6 +8,14 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { BufferedWriter } from "./bufferedWriter.js";
+import {
+  CENTRAL_SIG,
+  dosDateTime,
+  encodeHeaders,
+  endOfCentralDirectory,
+  EOCD_SIG,
+  LOCAL_SIG,
+} from "./zipRecords.js";
 import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
 import { fitFilename } from "../downloader/util.js";
 import { xmlSafeSeriesTitle, xmlSafeText } from "./xmlChar.js";
@@ -56,9 +64,6 @@ export interface ZipEntryInfo {
   centralRecord: Buffer;
 }
 
-const EOCD_SIG = 0x06054b50;
-const CENTRAL_SIG = 0x02014b50;
-const LOCAL_SIG = 0x04034b50;
 const ZIP64_MARKER = 0xffffffff;
 const NAME_COLLATOR = new Intl.Collator();
 const EMPTY_BUF = Buffer.alloc(0);
@@ -242,74 +247,6 @@ async function payloadStartFromDisk(
   const nameLen = header.readUInt16LE(26);
   const extraLen = header.readUInt16LE(28);
   return e.localOffset + 30 + nameLen + extraLen;
-}
-
-interface EntrySpec {
-  name: string;
-  method: number;
-  crc: number;
-  compressedSize: number;
-  uncompressedSize: number;
-  offset: number;
-  time: number;
-  date: number;
-}
-
-/** Encode one local header + central record for an entry (payload written separately). */
-function encodeHeaders(spec: EntrySpec): { local: Buffer; central: Buffer } {
-  const nameBuf = Buffer.from(spec.name, "utf8");
-  const local = Buffer.alloc(30 + nameBuf.length);
-  local.writeUInt32LE(LOCAL_SIG, 0);
-  local.writeUInt16LE(20, 4); // version needed to extract
-  local.writeUInt16LE(0x0800, 6); // flags: UTF-8 name
-  local.writeUInt16LE(spec.method, 8);
-  local.writeUInt16LE(spec.time, 10);
-  local.writeUInt16LE(spec.date, 12);
-  local.writeUInt32LE(spec.crc, 14);
-  local.writeUInt32LE(spec.compressedSize, 18);
-  local.writeUInt32LE(spec.uncompressedSize, 22);
-  local.writeUInt16LE(nameBuf.length, 26);
-  local.writeUInt16LE(0, 28); // extra field length
-  nameBuf.copy(local, 30);
-
-  const central = Buffer.alloc(46 + nameBuf.length);
-  central.writeUInt32LE(CENTRAL_SIG, 0);
-  central.writeUInt16LE(20, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(0x0800, 8);
-  central.writeUInt16LE(spec.method, 10);
-  central.writeUInt16LE(spec.time, 12);
-  central.writeUInt16LE(spec.date, 14);
-  central.writeUInt32LE(spec.crc, 16);
-  central.writeUInt32LE(spec.compressedSize, 20);
-  central.writeUInt32LE(spec.uncompressedSize, 24);
-  central.writeUInt16LE(nameBuf.length, 28);
-  central.writeUInt16LE(0, 30); // extra field length
-  central.writeUInt16LE(0, 32); // comment length
-  central.writeUInt16LE(0, 34);
-  central.writeUInt16LE(0, 36);
-  central.writeUInt32LE(0, 38);
-  central.writeUInt32LE(spec.offset, 42);
-  nameBuf.copy(central, 46);
-
-  return { local, central };
-}
-
-function endOfCentralDirectory(
-  count: number,
-  centralStart: number,
-  centralSize: number
-): Buffer {
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(EOCD_SIG, 0);
-  eocd.writeUInt16LE(0, 4);
-  eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(count, 8);
-  eocd.writeUInt16LE(count, 10);
-  eocd.writeUInt32LE(centralSize, 12);
-  eocd.writeUInt32LE(centralStart, 16);
-  eocd.writeUInt16LE(0, 20);
-  return eocd;
 }
 
 const CHUNK = 8 * 1024 * 1024;
@@ -564,25 +501,16 @@ async function rewriteZipEntryUnlocked(
     // Replacement entry appended last — consumers (Kavita et al.) order pages
     // by file name, so position is cosmetic.
     if (data !== null) {
-      const now = new Date();
-      const repSpec: EntrySpec = {
+      const { local: repLocal, central: repCentral } = encodeHeaders({
         name: entryName,
         method: repMethod,
         crc: repCrc,
         compressedSize: (useDeflate ? compressed : data).length,
         uncompressedSize: data.length,
         offset: writer.offset,
-        time:
-          ((now.getHours() & 0x1f) << 11) |
-          ((now.getMinutes() & 0x3f) << 5) |
-          (Math.floor(now.getSeconds() / 2) & 0x1f),
-        date:
-          (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
-          ((now.getMonth() + 1) << 5) |
-          now.getDate(),
-      };
+        ...dosDateTime(new Date()),
+      });
       const repPayload = useDeflate ? compressed : data;
-      const { local: repLocal, central: repCentral } = encodeHeaders(repSpec);
       await writer.write(repLocal);
       await writer.write(repPayload);
       centrals.push(repCentral);

@@ -1,8 +1,8 @@
 import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 /**
- * Doujin Provider sorts over HTTP: the providers payload advertises each
- * descriptor's sorts, and a search only passes a provider a sort it offers.
+ * Doujin Provider sorts over HTTP: a search only passes a provider a sort its
+ * descriptor offers.
  */
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -11,35 +11,9 @@ import type { DoujinProvider, DoujinSort } from "../src/downloader/types.js";
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { doujinProviderDescriptors } =
-  await import("../src/contracts/doujinProviders/index.js");
 initDb();
 const originals = { ...doujinProviders };
 after(() => Object.assign(doujinProviders, originals));
-
-test("the providers payload advertises each descriptor's sorts with labels", async () => {
-  const response = await api.request("/doujin/providers");
-  assert.equal(response.status, 200);
-  const providers = (await response.json()) as Array<{
-    id: keyof typeof doujinProviderDescriptors;
-    sorts: Array<{ value: string; label: string }>;
-  }>;
-  assert.deepEqual(
-    providers.map((p) => p.id),
-    ["hitomi", "nhentai", "ehentai"]
-  );
-  for (const provider of providers)
-    assert.deepEqual(
-      provider.sorts,
-      doujinProviderDescriptors[provider.id].sorts,
-      provider.id
-    );
-  const nhentai = providers.find((p) => p.id === "nhentai");
-  assert.deepEqual(
-    nhentai?.sorts.find((s) => s.value === "popular-month"),
-    { value: "popular-month", label: "Popular — this month" }
-  );
-});
 
 /** A stand-in provider that records the sort each search receives. */
 function recordingProvider(id: "hitomi" | "nhentai") {

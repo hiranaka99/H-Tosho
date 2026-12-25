@@ -27,28 +27,15 @@ function pickYear(g: DoujinGallery): string {
   return Number.isFinite(year) && year > 1900 ? String(year) : "";
 }
 
-/** Map a doujinshi gallery to the subset of ComicInfo fields we populate. */
-export interface ComicInfoFields {
-  Title: string;
-  Series: string;
-  Artist: string;
-  Writer: string;
-  Characters: string;
-  Publisher: string;
-  Genre: string;
-  SeriesGroup: string;
-  Summary: string;
-  Tags: string;
-  Language: string;
-  Year: string;
-  Web: string;
-  AgeRating: string;
-}
-
-export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
+/**
+ * Map a doujinshi gallery to the subset of ComicInfo fields we populate, in
+ * document order.
+ */
+export function buildComicInfoFields(
+  g: DoujinGallery,
+  opts: { seriesName?: string; number?: string } = {}
+) {
   const artists = joinNames(g.artists);
-  // Series is the primary series name, or falls back to the gallery title.
-  const series = (g.series ?? "").trim() || g.title.trim();
   // Doujinshi "genres" are the gendered content tags (female:/male: areas);
   // generic tags stay in Tags.
   const genreNames = g.tags.filter(
@@ -57,51 +44,44 @@ export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
   );
   return {
     Title: g.title.trim(),
-    Series: series,
+    // The primary series name, or the gallery title without one.
+    Series: opts.seriesName?.trim() || g.series?.trim() || g.title.trim(),
+    Number: opts.number?.trim() ?? "",
     Artist: artists,
     Writer: artists, // doujinshi typically credit the same circle for writing
     Characters: joinNames(g.characters),
     Publisher: joinNames(g.groups), // circles map to the ComicInfo Publisher role
     Genre: joinNames(genreNames),
-    SeriesGroup: joinNames(g.parodies),
     Summary: joinNames(g.tags).slice(0, 2000),
     Tags: joinNames(g.tags),
     Language: g.language?.trim() ?? "",
     Year: pickYear(g),
+    SeriesGroup: joinNames(g.parodies),
     Web: g.url ?? "",
     AgeRating: g.isAdult === false ? "" : "Adults Only 18+",
   };
 }
+
+/** Fields written without CDATA: they hold no upstream text. */
+const PLAIN_FIELDS = new Set(["Number", "Year", "AgeRating"]);
 
 /** Render a full ComicInfo.xml document from a gallery. */
 export function generateComicInfoXml(
   g: DoujinGallery,
   opts?: { seriesName?: string; number?: string }
 ): string {
-  const f = buildComicInfoFields(g);
-  const series = (opts?.seriesName ?? "").trim() || f.Series;
-  const number = (opts?.number ?? "").trim();
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
-    `  <Title>${cdata(f.Title)}</Title>`,
-    series && `  <Series>${cdata(series)}</Series>`,
-    number && `  <Number>${number}</Number>`,
-    f.Artist && `  <Artist>${cdata(f.Artist)}</Artist>`,
-    f.Writer && `  <Writer>${cdata(f.Writer)}</Writer>`,
-    f.Characters && `  <Characters>${cdata(f.Characters)}</Characters>`,
-    f.Publisher && `  <Publisher>${cdata(f.Publisher)}</Publisher>`,
-    f.Genre && `  <Genre>${cdata(f.Genre)}</Genre>`,
-    f.Summary && `  <Summary>${cdata(f.Summary)}</Summary>`,
-    f.Tags && `  <Tags>${cdata(f.Tags)}</Tags>`,
-    f.Language && `  <Language>${cdata(f.Language)}</Language>`,
-    f.Year && `  <Year>${f.Year}</Year>`,
-    f.SeriesGroup && `  <SeriesGroup>${cdata(f.SeriesGroup)}</SeriesGroup>`,
-    f.Web && `  <Web>${cdata(f.Web)}</Web>`,
-    f.AgeRating && `  <AgeRating>${f.AgeRating}</AgeRating>`,
-    "</ComicInfo>",
   ];
-  return lines.filter((l) => l.length > 0).join("\n") + "\n";
+  for (const [tag, value] of Object.entries(buildComicInfoFields(g, opts))) {
+    if (value || tag === "Title")
+      lines.push(
+        `  <${tag}>${PLAIN_FIELDS.has(tag) ? value : cdata(value)}</${tag}>`
+      );
+  }
+  lines.push("</ComicInfo>");
+  return lines.join("\n") + "\n";
 }
 
 /** Parsed ComicInfo document: decoded values plus raw inner content for round-tripping. */

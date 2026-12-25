@@ -10,6 +10,16 @@ export interface HitomiSearchState {
   direction: string;
 }
 
+/** Every gallery, newest first. */
+export const ALL_GALLERIES: HitomiSearchState = {
+  area: "all",
+  tag: "index",
+  language: "all",
+  orderby: "date",
+  orderbykey: "added",
+  direction: "desc",
+};
+
 export function normalizeHitomiQuery(query: string): string {
   const punctuation: Record<string, string> = {
     "“": '"',
@@ -25,25 +35,29 @@ export function normalizeHitomiQuery(query: string): string {
     .trim();
 }
 
+/**
+ * A query's terms, the way hitomi.la's results.js reads them: whitespace
+ * separates terms, and an underscore is a space inside one, so
+ * `female:schoolgirl_uniform` stays one term.
+ */
+export const hitomiTerms = (query: string): string[] =>
+  normalizeHitomiQuery(query)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((term) => term.replace(/_/g, " "));
+
 /** Official results.js grammar, with H-Tosho's existing default language. */
 export function parseHitomiSearch(
   query: string,
   sort?: DoujinSort,
   defaultLanguage = HITOMI_DEFAULT_LANGUAGE
 ) {
-  const terms = normalizeHitomiQuery(query).split(/\s+/).filter(Boolean);
+  const terms = hitomiTerms(query);
   // Equivalent to adding the user's default language to the website query.
   const lang = defaultLanguage.trim().toLowerCase() || HITOMI_DEFAULT_LANGUAGE;
   if (!terms.some((term) => term.startsWith("language:")))
     terms.push(`language:${lang}`);
-  const state: HitomiSearchState = {
-    area: "all",
-    tag: "index",
-    language: "all",
-    orderby: "date",
-    orderbykey: "",
-    direction: "desc",
-  };
+  const state = { ...ALL_GALLERIES, orderbykey: "" };
   if (sort?.startsWith("popular")) {
     state.orderby = "popular";
     state.orderbykey =
@@ -53,8 +67,7 @@ export function parseHitomiSearch(
   const positive: string[] = [],
     negative: string[] = [];
   const groups: string[][] = [[]];
-  terms.forEach((raw, index) => {
-    const term = raw.replace(/_/g, " ");
+  terms.forEach((term, index) => {
     if (/^(?:sort|order)by(?:key|direction)?:/.test(term)) {
       const [key, value = ""] = term.split(":");
       if (/^(?:sort|order)bykey$/.test(key))
@@ -97,7 +110,9 @@ export function hitomiStateForTerm(
   term: string,
   state: HitomiSearchState
 ): HitomiSearchState {
-  const [namespace, value] = term.split(":");
+  const colon = term.indexOf(":");
+  const namespace = term.slice(0, colon);
+  const value = term.slice(colon + 1);
   if (namespace === "female" || namespace === "male")
     return { ...state, area: "tag", tag: term };
   if (namespace === "language") return { ...state, language: value };

@@ -3,6 +3,15 @@ import type { SeriesMetadata } from "../providers/types.js";
 /** The media a provider search result can be (`MediaType`). */
 export const MEDIA_TYPES = ["MANGA", "NOVEL", "COMIC", "WEBTOON"] as const;
 
+/** The publication states a provider can report for a series. */
+export const PUBLICATION_STATUSES = [
+  "ONGOING",
+  "COMPLETED",
+  "HIATUS",
+  "CANCELLED",
+  "UNKNOWN",
+] as const;
+
 /** The titles a provider match can write to one series (see services/titleChoices). */
 export interface SeriesTitleChoices {
   /** Every title apply accepts, in display order: a labelled title precedes its plain provider title. */

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import dns from "node:dns";
 import https from "node:https";
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { after, test } from "node:test";
 
 // E-Hentai gallery metadata (gdata) is reused briefly per gallery and shared
@@ -43,12 +44,7 @@ const realLookup = dns.lookup;
 
 function fakeRequest(
   options: { servername?: string; path?: string; method?: string },
-  onResponse: (res: {
-    statusCode: number;
-    headers: Record<string, string>;
-    resume(): void;
-    on(event: string, cb: (arg?: unknown) => void): unknown;
-  }) => void
+  onResponse: (res: Readable) => void
 ): unknown {
   const reqEvents = new EventEmitter();
   const req = {
@@ -60,20 +56,15 @@ function fakeRequest(
       const response = route(hostname, requestPath, formBody);
       const delayMs = hostname === API_HOST ? apiDelayMs : 0;
       setTimeout(() => {
-        const resEvents = new EventEmitter();
-        onResponse({
-          statusCode: response.status,
-          headers: {
-            "content-type": response.contentType ?? "application/json",
-            "content-length": String(Buffer.byteLength(response.body, "utf8")),
-          },
-          on: (event, cb) => resEvents.on(event, cb),
-          resume: () => {
-            /* fixture: body delivered in one chunk */
-          },
-        });
-        resEvents.emit("data", Buffer.from(response.body, "utf8"));
-        resEvents.emit("end");
+        onResponse(
+          Object.assign(Readable.from([Buffer.from(response.body)]), {
+            statusCode: response.status,
+            headers: {
+              "content-type": response.contentType ?? "application/json",
+              "content-length": String(Buffer.byteLength(response.body)),
+            },
+          })
+        );
       }, delayMs);
       return req;
     },
@@ -374,7 +365,6 @@ test("a lookup sharing a cancelled one's API call asks again itself", async () =
       `${g.gid}-${g.token}`,
       null,
       25,
-      undefined,
       undefined,
       cancelled.signal
     );

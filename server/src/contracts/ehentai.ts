@@ -33,17 +33,13 @@ const COOKIE_BAD_CHARS = /[\u0000-\u001f\u007f;,]/;
 
 /** Validate one cookie field. Returns a sanitized (trimmed) value or an
  *  actionable error message. */
-export function validateCookieField(
+function validateCookieField(
   name: string,
   raw: unknown,
   required: boolean
 ): { value: string; error?: undefined } | { value?: undefined; error: string } {
-  if (raw === undefined || raw === null || raw === "") {
-    if (required) return { error: `${name} is required` };
-    return { value: "" };
-  }
-  if (typeof raw !== "string") return { error: `${name} must be a string` };
-  const value = raw.trim();
+  const value = typeof raw === "string" ? raw.trim() : (raw ?? "");
+  if (typeof value !== "string") return { error: `${name} must be a string` };
   if (!value)
     return required ? { error: `${name} is required` } : { value: "" };
   if (value.length > (COOKIE_MAX_LENGTHS[name] ?? 8192))

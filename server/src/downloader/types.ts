@@ -5,17 +5,13 @@
  * lives in `../contracts/doujin.js`.
  */
 
-import type {
-  DoujinSource,
-  EhentaiSite,
-  SearchChunk,
-  SearchCursor,
-} from "../contracts/doujin.js";
+import type { DoujinSource, EhentaiSite } from "../contracts/doujin.js";
 import type {
   DoujinProviderDescriptor,
   DoujinSort,
 } from "../contracts/doujinProviders/index.js";
 import type { PageSize } from "../contracts/pageSize.js";
+import type { EhentaiListGallery } from "./ehentai.js";
 
 /**
  * Optional result ordering for a source search. nHentai mirrors nhentai.net's
@@ -160,18 +156,15 @@ export interface DoujinGallery extends DoujinGalleryMetadata {
   requestHeaders?: Record<string, string>;
   /**
    * Optional live URL resolver. When present, the engine calls this to rebuild a
-   * page's primary + fallback URLs against the provider's *current* routing/CDN
+   * page's URLs, best first, against the provider's *current* routing/CDN
    * state immediately before fetching (and again after a failure, with
    * `forceRefresh`), so long downloads survive CDN base-path rotation that would
-   * otherwise 404 stale pre-built URLs. Returns null if the index is unknown.
+   * otherwise 404 stale pre-built URLs. Empty if the index is unknown.
    */
   resolvePageUrl?: (
     index: number,
     opts?: { forceRefresh?: boolean; signal?: AbortSignal }
-  ) => Promise<{
-    url: string;
-    fallbacks: string[];
-  } | null>;
+  ) => Promise<string[]>;
   /**
    * Optional provider-managed page transfer. Used by sources that enforce their
    * own security/pacing/validation transport (e.g. E-Hentai DNS-pinned H@H
@@ -219,9 +212,15 @@ export interface DoujinSearchOptions {
   strictExclusions?: boolean;
 }
 
+/** Where a chunked search goes on: list rows read but not returned yet, then
+ *  the site's next list page. */
+export interface ListContinuation {
+  buffer: EhentaiListGallery[];
+  nextUrl: string | null;
+}
+
 /** Modifiers of a paged search. */
 export interface DoujinSearchPageOptions {
-  exactTotal?: boolean;
   signal?: AbortSignal;
   /**
    * Fail the search when the Doujin Provider could not be asked for a
@@ -285,20 +284,16 @@ export interface DoujinProvider {
     opts?: DoujinSearchOptions
   ): Promise<DoujinSearchResult[]>;
   /**
-   * Bounded cursor search: up to `limit` items plus an opaque continuation
-   * cursor the server issued. The cursor is bound server-side to the query,
-   * options, sort, and (for E-Hentai) account/site revisions; `cursor: null`
-   * starts a new sequence. Implementations must never treat a missing cursor
-   * as "fetch everything".
+   * Up to `limit` results for a source paged by links rather than offsets,
+   * from the start or where an earlier chunk of the same search left off.
    */
   searchChunk?(
     query: string,
-    cursor: SearchCursor | null,
+    from: ListContinuation | null,
     limit: number,
-    sort?: DoujinSort,
     opts?: DoujinSearchOptions,
     signal?: AbortSignal
-  ): Promise<SearchChunk<DoujinSearchResult>>;
+  ): Promise<{ items: DoujinSearchResult[]; next: ListContinuation | null }>;
   /**
    * The address of a small rendition of a cover this Doujin Provider listed,
    * for comparing covers without fetching full-size ones; null when it has

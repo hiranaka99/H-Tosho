@@ -4,7 +4,10 @@
  * layer operate on, decoupled from any provider's raw API schema.
  */
 
-import type { MEDIA_TYPES } from "../contracts/providerResults.js";
+import type {
+  MEDIA_TYPES,
+  PUBLICATION_STATUSES,
+} from "../contracts/providerResults.js";
 import type {
   LanguageTitles,
   TitleLanguage,
@@ -68,8 +71,7 @@ export interface SeriesMetadata {
   writers: string[];
   artists: string[];
   language?: string;
-  /** ONGOING | COMPLETED | HIATUS | CANCELLED | UNKNOWN */
-  status?: "ONGOING" | "COMPLETED" | "HIATUS" | "CANCELLED" | "UNKNOWN";
+  status?: (typeof PUBLICATION_STATUSES)[number];
   url?: string;
   /** Per-volume cover art (MangaDex only), one entry per volume number. */
   volumeCovers?: VolumeCover[];

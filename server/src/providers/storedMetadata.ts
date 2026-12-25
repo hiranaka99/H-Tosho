@@ -10,16 +10,11 @@ import {
   isLanguageTitles,
   TITLE_LANGUAGES,
 } from "../contracts/titleLanguage.js";
-import { MEDIA_TYPES } from "../contracts/providerResults.js";
+import {
+  MEDIA_TYPES,
+  PUBLICATION_STATUSES,
+} from "../contracts/providerResults.js";
 import type { SeriesMetadata, VolumeCover } from "./types.js";
-
-const PUBLICATION_STATUSES = [
-  "ONGOING",
-  "COMPLETED",
-  "HIATUS",
-  "CANCELLED",
-  "UNKNOWN",
-] as const;
 
 const optionalText = (value: unknown, key: string) => {
   const field = readField(value, key);

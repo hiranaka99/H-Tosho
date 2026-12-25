@@ -5,6 +5,7 @@ import { downloadPages } from "./transfer.js";
 import {
   DownloadPausedError,
   DownloadShutdownError,
+  throwIfStopped,
   type RunContext,
   type LiveFields,
 } from "./runtime.js";
@@ -42,12 +43,14 @@ import {
   notInArray,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb, getTmpDir, schema } from "../db/index.js";
 import { createEmitter } from "../lib/emitter.js";
+import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
 import { generateComicInfoXml } from "./comicinfo.js";
 import { buildZipFromFiles } from "./zip.js";
@@ -87,18 +90,6 @@ import { guardDownloadPublication } from "./publishGuard.js";
 /** Progressive task-level auto-retry delays (ms) for transient failures. */
 const AUTO_RETRY_DELAYS_MS = [30_000, 60_000, 180_000];
 
-const SQLITE_ID_CHUNK = 500;
-
-function runIdChunks<T>(ids: number[], fn: (chunk: number[]) => T[]): T[] {
-  if (ids.length <= SQLITE_ID_CHUNK) return fn(ids);
-  return getDb().transaction(() => {
-    const out: T[] = [];
-    for (let i = 0; i < ids.length; i += SQLITE_ID_CHUNK) {
-      out.push(...fn(ids.slice(i, i + SQLITE_ID_CHUNK)));
-    }
-    return out;
-  });
-}
 const MAX_AUTO_RETRY_DELAY_MS = 5 * 60_000;
 /** Age margin before a staging dir is treated as left by a previous process. */
 const STAGING_MTIME_MARGIN_MS = 10_000;
@@ -156,93 +147,56 @@ async function stageFolderPage(source: string, staged: string): Promise<void> {
 /** Live task subscriber; `serialized()` is the shared, memoized JSON of `task`. */
 type TaskListener = (task: DownloadTask, serialized: () => string) => void;
 
-interface DownloadRow {
-  id: number;
-  source: string;
-  galleryId: string;
-  sourceUrl: string | null;
-  title: string | null;
-  status: string;
-  progressCurrent: number;
-  progressTotal: number;
-  speed: number | null;
-  currentFile: string | null;
-  bytesCurrent: number;
-  bytesTotal: number;
-  outputFormat: string;
-  outputPath: string | null;
-  mergeFolder: string | null;
-  chapterNumber: number | null;
-  mergeJobId?: number | null;
-  priority: number;
-  errorMessage: string | null;
-  phase: string | null;
-  errorCode: string | null;
-  retryAt: string | null;
-  retryCount: number;
-  attempt: number;
-  revision: number;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-}
+type DownloadRow = typeof schema.downloadQueue.$inferSelect;
+type DownloadRowUpdate = Partial<typeof schema.downloadQueue.$inferInsert>;
+
+/** What a row shows while no run is working on it. */
+const IDLE = { speed: 0, currentFile: null, phase: null };
+
+/** A row that waits for its turn, without a trace of an earlier run. */
+const REQUEUED = {
+  ...IDLE,
+  status: "queued",
+  speed: null,
+  errorMessage: null,
+  errorCode: null,
+  retryAt: null,
+  startedAt: null,
+  finishedAt: null,
+};
+
+const CANCELLED = {
+  errorMessage: "Cancelled by user",
+  errorCode: "cancelled",
+  retryAt: null,
+};
+
+const NEXT_REVISION = sql`${schema.downloadQueue.revision} + 1`;
 
 function rowToTask(row: DownloadRow): DownloadTask {
   const status = parseDownloadStatus(row.status);
   const errorCode = storedDownloadErrorCode(row.errorCode);
   return {
-    id: row.id,
+    ...row,
     source: parseDoujinSource(row.source),
-    galleryId: row.galleryId,
-    sourceUrl: row.sourceUrl ?? null,
-    title: row.title,
     status,
-    progressCurrent: row.progressCurrent,
-    progressTotal: row.progressTotal,
-    speed: row.speed,
-    currentFile: row.currentFile,
-    bytesCurrent: row.bytesCurrent ?? 0,
-    bytesTotal: row.bytesTotal ?? 0,
     outputFormat: isOneOf(DOWNLOAD_OUTPUT_FORMATS, row.outputFormat)
       ? row.outputFormat
       : "cbz",
-    outputPath: row.outputPath,
-    mergeFolder: row.mergeFolder ?? null,
-    chapterNumber: row.chapterNumber ?? null,
-    mergeJobId: row.mergeJobId ?? null,
-    priority: row.priority ?? 0,
     phase:
       row.phase === "resolving" ||
       row.phase === "downloading" ||
       row.phase === "packing"
         ? row.phase
         : null,
-    errorMessage: row.errorMessage,
     errorCode,
-    retryAt: row.retryAt,
-    retryCount: row.retryCount,
-    attempt: row.attempt,
-    revision: row.revision,
-    state: downloadState({
-      status,
-      errorCode,
-      retryAt: row.retryAt,
-      retryCount: row.retryCount,
-      phase: row.phase,
-      progressTotal: row.progressTotal,
-    }),
-    startedAt: row.startedAt,
-    finishedAt: row.finishedAt,
-    createdAt: row.createdAt,
+    state: downloadState({ ...row, status, errorCode }),
   };
 }
 
-/** A run that must not report progress any more: cancelled, paused, stopped or shutting down. */
-function runHalted(run: RunContext | undefined): boolean {
-  return (
-    !!run && (run.cancelled || run.paused || run.shuttingDown || run.stopped)
-  );
-}
+/** A run that must not report progress any more: cancelled, paused, failed or shutting down. */
+const runHalted = (run: RunContext | undefined): boolean =>
+  run?.controller.signal.aborted === true;
 
 export class DownloadQueue {
   private running = 0;
@@ -289,17 +243,7 @@ export class DownloadQueue {
     // resumes from the first missing page file.
     getDb()
       .update(schema.downloadQueue)
-      .set({
-        status: "queued",
-        speed: null,
-        currentFile: null,
-        phase: null,
-        errorMessage: null,
-        errorCode: null,
-        retryAt: null,
-        startedAt: null,
-        revision: sql`${schema.downloadQueue.revision} + 1`,
-      })
+      .set({ ...REQUEUED, revision: NEXT_REVISION })
       .where(eq(schema.downloadQueue.status, "downloading"))
       .run();
     // Cooldowns are durable; restart does not strand retryable failures.
@@ -336,7 +280,6 @@ export class DownloadQueue {
     for (const run of this.activeRuns.values()) {
       if (run.committing) continue;
       run.shuttingDown = true;
-      run.stopped = true;
       run.controller.abort(new DownloadShutdownError());
     }
     if (this.runPromises.size === 0) return;
@@ -516,8 +459,7 @@ export class DownloadQueue {
    * through {@link completedHistory}.
    */
   listForManager(completedLimit = 100): DownloadTask[] {
-    const db = getDb();
-    const open = db
+    const open = getDb()
       .select()
       .from(schema.downloadQueue)
       .where(
@@ -531,17 +473,7 @@ export class DownloadQueue {
       .orderBy(desc(schema.downloadQueue.id))
       .limit(2000)
       .all();
-    const completed = db
-      .select()
-      .from(schema.downloadQueue)
-      .where(eq(schema.downloadQueue.status, "completed"))
-      .orderBy(
-        desc(schema.downloadQueue.finishedAt),
-        desc(schema.downloadQueue.id)
-      )
-      .limit(completedLimit)
-      .all();
-    return [...open, ...completed]
+    return [...open, ...this.completedRows(completedLimit)]
       .toSorted((a, b) => b.id - a.id)
       .map((row) => this.overlayLive(rowToTask(row)));
   }
@@ -551,8 +483,21 @@ export class DownloadQueue {
     offset: number,
     limit: number
   ): { items: DownloadTask[]; total: number } {
-    const db = getDb();
-    const items = db
+    const items = this.completedRows(limit, offset).map((row) =>
+      this.overlayLive(rowToTask(row))
+    );
+    const total =
+      getDb()
+        .select({ n: count() })
+        .from(schema.downloadQueue)
+        .where(eq(schema.downloadQueue.status, "completed"))
+        .get()?.n ?? 0;
+    return { items, total };
+  }
+
+  /** Completed rows, newest finish first. */
+  private completedRows(limit: number, offset = 0): DownloadRow[] {
+    return getDb()
       .select()
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "completed"))
@@ -562,15 +507,7 @@ export class DownloadQueue {
       )
       .limit(limit)
       .offset(offset)
-      .all()
-      .map((row) => this.overlayLive(rowToTask(row)));
-    const total =
-      db
-        .select({ n: count() })
-        .from(schema.downloadQueue)
-        .where(eq(schema.downloadQueue.status, "completed"))
-        .get()?.n ?? 0;
-    return { items, total };
+      .all();
   }
 
   /** Count of currently in-flight (downloading) tasks. */
@@ -590,16 +527,9 @@ export class DownloadQueue {
   }
 
   /** Capture the freshest page/byte counts (without stale speed/phase) before leaving a live run. */
-  private snapshotProgress(id: number):
-    | {
-        progressCurrent: number;
-        progressTotal: number;
-        bytesCurrent: number;
-        bytesTotal: number;
-      }
-    | undefined {
+  private snapshotProgress(id: number): DownloadRowUpdate {
     const live = this.live.get(id);
-    if (!live) return undefined;
+    if (!live) return {};
     return {
       progressCurrent: live.progressCurrent,
       progressTotal: live.progressTotal,
@@ -608,51 +538,29 @@ export class DownloadQueue {
     };
   }
 
-  private setStatus(
+  /** Update one row, past every revision already shown for it. */
+  private writeRow(id: number, set: DownloadRowUpdate): DownloadTask | null {
+    const updated = getDb()
+      .update(schema.downloadQueue)
+      .set({ ...set, revision: this.revisionExpr(id) })
+      .where(eq(schema.downloadQueue.id, id))
+      .returning()
+      .get();
+    return updated ? rowToTask(updated) : null;
+  }
+
+  /** Mark a task failed with the progress it made. */
+  private writeFailure(
     id: number,
-    status: "queued" | "paused" | "failed",
-    extraSet: Partial<typeof schema.downloadQueue.$inferInsert> = {}
+    set: DownloadRowUpdate
   ): DownloadTask | null {
-    const db = getDb();
-    const rev = this.revisionExpr(id);
-    const progress = this.snapshotProgress(id);
-    let updatedRow: DownloadRow | undefined;
-    if (status === "failed") {
-      updatedRow = db
-        .update(schema.downloadQueue)
-        .set({
-          status,
-          finishedAt: new Date().toISOString(),
-          speed: 0,
-          currentFile: null,
-          phase: null,
-          ...progress,
-          ...extraSet,
-          revision: rev,
-        })
-        .where(eq(schema.downloadQueue.id, id))
-        .returning()
-        .get();
-    } else {
-      updatedRow = db
-        .update(schema.downloadQueue)
-        .set({
-          status,
-          speed: status === "paused" ? 0 : null,
-          currentFile: null,
-          phase: null,
-          ...progress,
-          ...extraSet,
-          revision: rev,
-        })
-        .where(eq(schema.downloadQueue.id, id))
-        .returning()
-        .get();
-    }
-    const task = updatedRow ? rowToTask(updatedRow) : null;
-    // The worker publishes failures after releasing its active-run state.
-    if (status !== "failed") this.settleTask(id, task);
-    return task;
+    return this.writeRow(id, {
+      status: "failed",
+      finishedAt: new Date().toISOString(),
+      ...IDLE,
+      ...this.snapshotProgress(id),
+      ...set,
+    });
   }
 
   /** Drop a task's in-memory snapshot and broadcast the row just written. */
@@ -704,11 +612,7 @@ export class DownloadQueue {
   }
 
   private broadcastProgress(id: number, task: DownloadTask, now: number): void {
-    const held = this.heldProgress.get(id);
-    if (held) {
-      clearTimeout(held);
-      this.heldProgress.delete(id);
-    }
+    this.dropHeldProgress(id);
     this.broadcast(task);
     this.lastBroadcast.set(id, now);
   }
@@ -730,21 +634,34 @@ export class DownloadQueue {
     this.heldProgress.set(id, timer);
   }
 
+  private dropHeldProgress(id: number): void {
+    clearTimeout(this.heldProgress.get(id));
+    this.heldProgress.delete(id);
+  }
+
   /** Drop a task's live snapshot and its broadcast and persist throttle state. */
   private forgetTask(id: number): void {
     this.live.delete(id);
-    this.forgetBroadcast(id);
+    this.lastBroadcast.delete(id);
+    this.dropHeldProgress(id);
     this.lastWrite.delete(id);
   }
 
-  /** Drop a task's throttle state, including any held progress. */
-  private forgetBroadcast(id: number): void {
-    this.lastBroadcast.delete(id);
-    const held = this.heldProgress.get(id);
-    if (held) {
-      clearTimeout(held);
-      this.heldProgress.delete(id);
-    }
+  private clearRetryTimer(id: number): void {
+    clearTimeout(this.retryTimers.get(id));
+    this.retryTimers.delete(id);
+  }
+
+  /** Delete the partial pages kept for a retry. */
+  private removeScratch(id: number): void {
+    void fs.promises
+      .rm(path.join(getTmpDir(), "downloads", String(id)), {
+        recursive: true,
+        force: true,
+      })
+      .catch((err: unknown) =>
+        console.warn("[h-tosho] failed to remove download scratch dir:", err)
+      );
   }
 
   private persistProgress(id: number, p: DownloadTask): void {
@@ -773,10 +690,16 @@ export class DownloadQueue {
     if (task.status === "queued" || task.status === "downloading") {
       if (run) {
         run.paused = true;
-        run.stopped = true;
         run.controller.abort(new DownloadPausedError());
       }
-      this.setStatus(id, "paused");
+      this.settleTask(
+        id,
+        this.writeRow(id, {
+          status: "paused",
+          ...IDLE,
+          ...this.snapshotProgress(id),
+        })
+      );
       return true;
     }
     return false;
@@ -787,7 +710,10 @@ export class DownloadQueue {
     const task = this.get(id);
     if (!task) return false;
     if (task.status === "paused") {
-      this.setStatus(id, "queued");
+      this.settleTask(
+        id,
+        this.writeRow(id, { ...IDLE, status: "queued", speed: null })
+      );
       void this.pump();
       return true;
     }
@@ -801,84 +727,36 @@ export class DownloadQueue {
    */
   pauseAll(): number[] {
     const db = getDb();
-    const queuedRows = db
-      .select({ id: schema.downloadQueue.id })
-      .from(schema.downloadQueue)
+    const paused = db
+      .update(schema.downloadQueue)
+      .set({ status: "paused", ...IDLE, revision: NEXT_REVISION })
       .where(eq(schema.downloadQueue.status, "queued"))
+      .returning()
       .all();
-    const pausedIds: number[] = [];
-    if (queuedRows.length > 0) {
-      const ids = queuedRows.map((row) => row.id);
-      // RETURNING yields exactly the rows this sweep paused — no per-row re-read.
-      const paused = runIdChunks(ids, (chunk) =>
-        db
-          .update(schema.downloadQueue)
-          .set({
-            status: "paused",
-            speed: 0,
-            currentFile: null,
-            phase: null,
-            revision: sql`${schema.downloadQueue.revision} + 1`,
-          })
-          .where(
-            and(
-              inArray(schema.downloadQueue.id, chunk),
-              eq(schema.downloadQueue.status, "queued")
-            )
-          )
-          .returning()
-          .all()
-      );
-      for (const id of ids) {
-        this.forgetTask(id);
-      }
-      for (const row of paused) {
-        this.broadcast(rowToTask(row));
-        pausedIds.push(row.id);
-      }
-    }
-    const downloadingRows = db
+    for (const row of paused) this.settleTask(row.id, rowToTask(row));
+    const downloading = db
       .select({ id: schema.downloadQueue.id })
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "downloading"))
-      .all();
-    for (const { id } of downloadingRows) {
-      if (this.pause(id)) pausedIds.push(id);
-    }
-    return pausedIds;
+      .all()
+      .filter(({ id }) => this.pause(id));
+    return [...paused, ...downloading].map(({ id }) => id);
   }
 
   /** Resume every paused download and pump once. Returns the ids it resumed. */
   resumeAll(): number[] {
-    const db = getDb();
-    const pausedRows = db
-      .select({ id: schema.downloadQueue.id })
-      .from(schema.downloadQueue)
+    const queued = getDb()
+      .update(schema.downloadQueue)
+      .set({
+        ...IDLE,
+        status: "queued",
+        speed: null,
+        revision: NEXT_REVISION,
+      })
       .where(eq(schema.downloadQueue.status, "paused"))
+      .returning()
       .all();
-    if (!pausedRows.length) return [];
-    const ids = pausedRows.map((row) => row.id);
-    const queued = runIdChunks(ids, (chunk) =>
-      db
-        .update(schema.downloadQueue)
-        .set({
-          status: "queued",
-          speed: null,
-          currentFile: null,
-          phase: null,
-          revision: sql`${schema.downloadQueue.revision} + 1`,
-        })
-        .where(
-          and(
-            inArray(schema.downloadQueue.id, chunk),
-            eq(schema.downloadQueue.status, "paused")
-          )
-        )
-        .returning()
-        .all()
-    );
-    for (const id of ids) this.live.delete(id);
-    for (const row of queued) this.broadcast(rowToTask(row));
+    for (const row of queued) this.settleTask(row.id, rowToTask(row));
     if (queued.length > 0) void this.pump();
     return queued.map((row) => row.id);
   }
@@ -931,35 +809,17 @@ export class DownloadQueue {
       })
       .map((row) => row.id);
     if (!ids.length) return [];
-    for (const id of ids) {
-      const pending = this.retryTimers.get(id);
-      if (pending) {
-        clearTimeout(pending);
-        this.retryTimers.delete(id);
-      }
-      this.live.delete(id);
-    }
-    const requeued = runIdChunks(ids, (chunk) =>
-      db
-        .update(schema.downloadQueue)
-        .set({
-          status: "queued",
-          speed: null,
-          currentFile: null,
-          phase: null,
-          errorMessage: null,
-          errorCode: null,
-          retryAt: null,
-          retryCount: 0,
-          startedAt: null,
-          finishedAt: null,
-          revision: sql`${schema.downloadQueue.revision} + 1`,
-        })
-        .where(inArray(schema.downloadQueue.id, chunk))
-        .returning()
-        .all()
+    const requeued = db.transaction(() =>
+      batches(ids).flatMap((batch) =>
+        db
+          .update(schema.downloadQueue)
+          .set({ ...REQUEUED, retryCount: 0, revision: NEXT_REVISION })
+          .where(inArray(schema.downloadQueue.id, batch))
+          .returning()
+          .all()
+      )
     );
-    for (const row of requeued) this.broadcast(rowToTask(row));
+    for (const row of requeued) this.settleTask(row.id, rowToTask(row));
     void this.pump();
     return requeued.map((row) => row.id);
   }
@@ -1004,30 +864,14 @@ export class DownloadQueue {
   cancel(id: number): boolean {
     const task = this.get(id);
     if (!task) return false;
-    const retryTimer = this.retryTimers.get(id);
     // A durable retry deadline counts even before start() re-arms its timer
     // (startup recovery cancels interrupted merge downloads that early).
     if (
       task.status === "failed" &&
-      (retryTimer || task.state.type === "retry-wait")
+      (this.retryTimers.has(id) || task.state.type === "retry-wait")
     ) {
-      if (retryTimer) clearTimeout(retryTimer);
-      this.retryTimers.delete(id);
-      const updated = getDb()
-        .update(schema.downloadQueue)
-        .set({
-          errorMessage: "Cancelled by user",
-          errorCode: "cancelled",
-          retryAt: null,
-          speed: 0,
-          currentFile: null,
-          phase: null,
-          revision: this.revisionExpr(id),
-        })
-        .where(eq(schema.downloadQueue.id, id))
-        .returning()
-        .get();
-      const updatedTask = updated ? rowToTask(updated) : null;
+      this.clearRetryTimer(id);
+      const updatedTask = this.writeRow(id, { ...IDLE, ...CANCELLED });
       this.settleTask(id, updatedTask);
       this.discoverCompletedDownload(id, undefined, updatedTask);
       return true;
@@ -1042,28 +886,9 @@ export class DownloadQueue {
       if (run) {
         run.cancelled = true;
         run.paused = false;
-        run.stopped = true;
         run.controller.abort(new Error("Cancelled by user"));
       }
-      const progress = this.snapshotProgress(id);
-      const updated = getDb()
-        .update(schema.downloadQueue)
-        .set({
-          status: "failed",
-          finishedAt: new Date().toISOString(),
-          errorMessage: "Cancelled by user",
-          errorCode: "cancelled",
-          retryAt: null,
-          speed: 0,
-          currentFile: null,
-          phase: null,
-          ...progress,
-          revision: this.revisionExpr(id),
-        })
-        .where(eq(schema.downloadQueue.id, id))
-        .returning()
-        .get();
-      const updatedTask = updated ? rowToTask(updated) : null;
+      const updatedTask = this.writeFailure(id, CANCELLED);
       if (run) {
         this.forgetTask(id);
       } else {
@@ -1076,82 +901,43 @@ export class DownloadQueue {
   }
 
   /**
-   * Re-queue a task that failed on a transient error (CDN 503/timeout) after a
-   * progressive cooldown, up to MAX_AUTO_RETRIES times. The row stays visible as
+   * Mark a run failed. A transient error (CDN 503/timeout) is retried after a
+   * progressive cooldown, up to MAX_AUTO_RETRIES times: the row stays visible as
    * "failed" with an explicit retry deadline until the timer flips it back to
    * "queued"; a manual retry or delete supersedes the pending timer via status guards.
    */
-  private scheduleAutoRetry(
-    id: number,
-    message: string,
-    retryAfterMs: number | null = null,
-    extraSet: Partial<typeof schema.downloadQueue.$inferInsert> = {}
-  ): DownloadTask | null {
-    const nextRetryCount = (this.get(id)?.retryCount ?? 0) + 1;
-    if (nextRetryCount > MAX_AUTO_RETRIES) {
-      return this.setStatus(id, "failed", {
-        errorMessage: message,
-        retryAt: null,
-        ...extraSet,
-      });
-    }
+  private failRun(id: number, error: unknown): DownloadTask | null {
+    const failure = {
+      errorMessage: error instanceof Error ? error.message : String(error),
+      errorCode: classifyDownloadError(error),
+    };
+    const retryCount = (this.get(id)?.retryCount ?? 0) + 1;
+    if (!isTransientError(error) || retryCount > MAX_AUTO_RETRIES)
+      return this.writeFailure(id, { ...failure, retryAt: null });
     const baseDelay =
-      AUTO_RETRY_DELAYS_MS[nextRetryCount - 1] ??
+      AUTO_RETRY_DELAYS_MS[retryCount - 1] ??
       AUTO_RETRY_DELAYS_MS[AUTO_RETRY_DELAYS_MS.length - 1];
-    const delayMs =
-      retryAfterMs !== null
-        ? Math.min(Math.max(baseDelay, retryAfterMs), MAX_AUTO_RETRY_DELAY_MS)
-        : baseDelay;
-    const progress = this.snapshotProgress(id);
-    const updated = getDb()
-      .update(schema.downloadQueue)
-      .set({
-        status: "failed",
-        finishedAt: new Date().toISOString(),
-        errorMessage: message,
-        retryAt: new Date(Date.now() + delayMs).toISOString(),
-        retryCount: nextRetryCount,
-        speed: 0,
-        currentFile: null,
-        phase: null,
-        ...progress,
-        ...extraSet,
-        revision: this.revisionExpr(id),
-      })
-      .where(eq(schema.downloadQueue.id, id))
-      .returning()
-      .get();
-    const updatedTask = updated ? rowToTask(updated) : null;
+    const delayMs = Math.max(
+      baseDelay,
+      Math.min(errorRetryAfterMs(error) ?? 0, MAX_AUTO_RETRY_DELAY_MS)
+    );
+    const task = this.writeFailure(id, {
+      ...failure,
+      retryAt: new Date(Date.now() + delayMs).toISOString(),
+      retryCount,
+    });
     this.armRetry(id, delayMs);
-    return updatedTask;
+    return task;
   }
 
   private armRetry(id: number, delay: number): void {
-    const existing = this.retryTimers.get(id);
-    if (existing) clearTimeout(existing);
+    this.clearRetryTimer(id);
     const timer = setTimeout(() => {
       this.retryTimers.delete(id);
       if (this.shuttingDown) return;
       const t = this.readRow(id);
       if (!t || t.state.type !== "retry-wait") return; // user retried or deleted meanwhile
-      const updated = getDb()
-        .update(schema.downloadQueue)
-        .set({
-          status: "queued",
-          speed: null,
-          currentFile: null,
-          phase: null,
-          errorMessage: null,
-          errorCode: null,
-          retryAt: null,
-          startedAt: null,
-          finishedAt: null,
-          revision: this.revisionExpr(id),
-        })
-        .where(eq(schema.downloadQueue.id, id))
-        .returning()
-        .get();
-      this.settleTask(id, updated ? rowToTask(updated) : null);
+      this.settleTask(id, this.writeRow(id, REQUEUED));
       void this.pump();
     }, delay);
     timer.unref();
@@ -1182,32 +968,8 @@ export class DownloadQueue {
       )
         return false;
     }
-    const pending = this.retryTimers.get(id);
-    if (pending) {
-      clearTimeout(pending);
-      this.retryTimers.delete(id);
-    }
-    const rev = this.revisionExpr(id);
-    this.live.delete(id);
-    const updated = getDb()
-      .update(schema.downloadQueue)
-      .set({
-        status: "queued",
-        speed: null,
-        currentFile: null,
-        phase: null,
-        errorMessage: null,
-        errorCode: null,
-        retryAt: null,
-        retryCount: 0,
-        startedAt: null,
-        finishedAt: null,
-        revision: rev,
-      })
-      .where(eq(schema.downloadQueue.id, id))
-      .returning()
-      .get();
-    if (updated) this.broadcast(rowToTask(updated));
+    this.clearRetryTimer(id);
+    this.settleTask(id, this.writeRow(id, { ...REQUEUED, retryCount: 0 }));
     void this.pump();
     return true;
   }
@@ -1226,19 +988,8 @@ export class DownloadQueue {
       .where(eq(schema.downloadQueue.id, id))
       .run();
     this.forgetTask(id);
-    const pending = this.retryTimers.get(id);
-    if (pending) {
-      clearTimeout(pending);
-      this.retryTimers.delete(id);
-    }
-    void fs.promises
-      .rm(path.join(getTmpDir(), "downloads", String(id)), {
-        recursive: true,
-        force: true,
-      })
-      .catch((err: unknown) =>
-        console.warn("[h-tosho] failed to remove download scratch dir:", err)
-      );
+    this.clearRetryTimer(id);
+    this.removeScratch(id);
     this.broadcastRemovals([id]);
     return true;
   }
@@ -1251,57 +1002,38 @@ export class DownloadQueue {
       .where(eq(schema.downloadQueue.status, "completed"))
       .returning({ id: schema.downloadQueue.id })
       .all();
-    for (const { id } of removed) {
-      this.forgetTask(id);
-    }
+    for (const { id } of removed) this.forgetTask(id);
     this.broadcastRemovals(removed.map((row) => row.id));
     return removed.length;
   }
 
   /** Delete all settled cancelled tasks and clean their leftover partial scratch dirs. */
   clearCancelled(): number {
-    const db = getDb();
-    const candidates = db
-      .select({ id: schema.downloadQueue.id })
-      .from(schema.downloadQueue)
+    const removed = getDb()
+      .delete(schema.downloadQueue)
       .where(
         and(
           eq(schema.downloadQueue.status, "failed"),
-          eq(schema.downloadQueue.errorCode, "cancelled")
+          eq(schema.downloadQueue.errorCode, "cancelled"),
+          notInArray(schema.downloadQueue.id, [...this.activeRuns.keys()])
         )
       )
-      .all()
-      .filter((row) => !this.activeRuns.has(row.id));
-    if (!candidates.length) return 0;
-    const ids = candidates.map((row) => row.id);
-    const removed = runIdChunks(ids, (chunk) =>
-      db
-        .delete(schema.downloadQueue)
-        .where(inArray(schema.downloadQueue.id, chunk))
-        .returning({ id: schema.downloadQueue.id })
-        .all()
-    );
+      .returning({ id: schema.downloadQueue.id })
+      .all();
     for (const { id } of removed) {
       this.forgetTask(id);
-      const pending = this.retryTimers.get(id);
-      if (pending) {
-        clearTimeout(pending);
-        this.retryTimers.delete(id);
-      }
-      void fs.promises
-        .rm(path.join(getTmpDir(), "downloads", String(id)), {
-          recursive: true,
-          force: true,
-        })
-        .catch((err: unknown) =>
-          console.warn("[h-tosho] failed to remove download scratch dir:", err)
-        );
+      this.removeScratch(id);
     }
     this.broadcastRemovals(removed.map((row) => row.id));
     return removed.length;
   }
-  /** Most recent completed task for a gallery (duplicate-download guard). */
-  findCompleted(source: DoujinSource, galleryId: string): DownloadTask | null {
+
+  /** A gallery's most recent task of those `filter` keeps. */
+  private latestTask(
+    source: DoujinSource,
+    galleryId: string,
+    filter: SQL | undefined
+  ): DownloadTask | null {
     const row = getDb()
       .select()
       .from(schema.downloadQueue)
@@ -1309,13 +1041,22 @@ export class DownloadQueue {
         and(
           eq(schema.downloadQueue.source, source),
           eq(schema.downloadQueue.galleryId, galleryId),
-          eq(schema.downloadQueue.status, "completed")
+          filter
         )
       )
       .orderBy(desc(schema.downloadQueue.id))
       .limit(1)
       .get();
     return row ? this.overlayLive(rowToTask(row)) : null;
+  }
+
+  /** Most recent completed task for a gallery (duplicate-download guard). */
+  findCompleted(source: DoujinSource, galleryId: string): DownloadTask | null {
+    return this.latestTask(
+      source,
+      galleryId,
+      eq(schema.downloadQueue.status, "completed")
+    );
   }
 
   /**
@@ -1323,30 +1064,21 @@ export class DownloadQueue {
    * enqueues of work that is already in flight or waiting.
    */
   findActive(source: DoujinSource, galleryId: string): DownloadTask | null {
-    const row = getDb()
-      .select()
-      .from(schema.downloadQueue)
-      .where(
+    return this.latestTask(
+      source,
+      galleryId,
+      or(
+        inArray(schema.downloadQueue.status, [
+          "queued",
+          "downloading",
+          "paused",
+        ]),
         and(
-          eq(schema.downloadQueue.source, source),
-          eq(schema.downloadQueue.galleryId, galleryId),
-          or(
-            inArray(schema.downloadQueue.status, [
-              "queued",
-              "downloading",
-              "paused",
-            ]),
-            and(
-              eq(schema.downloadQueue.status, "failed"),
-              isNotNull(schema.downloadQueue.retryAt)
-            )
-          )
+          eq(schema.downloadQueue.status, "failed"),
+          isNotNull(schema.downloadQueue.retryAt)
         )
       )
-      .orderBy(desc(schema.downloadQueue.id))
-      .limit(1)
-      .get();
-    return row ? this.overlayLive(rowToTask(row)) : null;
+    );
   }
 
   /** Every completed gallery (newest first) — powers the "already downloaded" badges. */
@@ -1369,18 +1101,14 @@ export class DownloadQueue {
 
   private claimNext(): DownloadRow | null {
     if (this.shuttingDown || this.held()) return null;
-    const db = getDb();
-    const activeIds = [...this.activeRuns.keys()];
-    const row = db
+    const row = getDb()
       .select()
       .from(schema.downloadQueue)
       .where(
-        activeIds.length > 0
-          ? and(
-              eq(schema.downloadQueue.status, "queued"),
-              notInArray(schema.downloadQueue.id, activeIds)
-            )
-          : eq(schema.downloadQueue.status, "queued")
+        and(
+          eq(schema.downloadQueue.status, "queued"),
+          notInArray(schema.downloadQueue.id, [...this.activeRuns.keys()])
+        )
       )
       .orderBy(
         desc(schema.downloadQueue.priority),
@@ -1389,18 +1117,12 @@ export class DownloadQueue {
       .limit(1)
       .get();
     if (!row) return null;
-    const claimed = db
-      .update(schema.downloadQueue)
-      .set({
-        status: "downloading",
-        startedAt: new Date().toISOString(),
-        attempt: row.attempt + 1,
-        revision: this.revisionExpr(row.id),
-      })
-      .where(eq(schema.downloadQueue.id, row.id))
-      .returning()
-      .get();
-    const task = rowToTask(claimed);
+    const task = this.writeRow(row.id, {
+      status: "downloading",
+      startedAt: new Date().toISOString(),
+      attempt: row.attempt + 1,
+    });
+    if (!task) return null;
     const now = Date.now();
     this.live.set(row.id, task);
     this.lastWrite.set(row.id, now);
@@ -1490,7 +1212,6 @@ export class DownloadQueue {
       paused: false,
       shuttingDown: false,
       controller: new AbortController(),
-      stopped: false,
       committing: false,
     };
     this.activeRuns.set(row.id, ctx);
@@ -1499,13 +1220,8 @@ export class DownloadQueue {
     const tmpDir = path.join(getTmpDir(), "downloads", String(row.id));
     let discoverySeriesName: string | undefined;
     let finalTask: DownloadTask | null | undefined;
-    const checkRunStop = (): void => {
-      if (ctx.cancelled) throw new Error("Cancelled by user");
-      if (ctx.paused) throw new DownloadPausedError();
-      if (ctx.shuttingDown) throw new DownloadShutdownError();
-    };
     const perform = async (previous: string | null) => {
-      checkRunStop();
+      throwIfStopped(ctx);
       const settings = this.settingsProvider();
       if (!settings.downloadDirectory) {
         throw new Error(
@@ -1536,12 +1252,11 @@ export class DownloadQueue {
       const gallery = await retryTransient(
         () =>
           resolveDuplicateGallery(parseDoujinSource(row.source), idOrUrl, true),
-        4,
         [2000, 10000, 30000],
         ctx.controller.signal
       );
       discoverySeriesName = gallery.series ?? gallery.title;
-      checkRunStop();
+      throwIfStopped(ctx);
       recordGalleryIdentity(gallery);
       const total = gallery.pages.length;
       if (!total) throw new Error("Gallery has no downloadable pages.");
@@ -1562,7 +1277,7 @@ export class DownloadQueue {
       const base = path.resolve(settings.downloadDirectory);
       const destination = await this.outputDestination(row, gallery, base);
       const publish = async () => {
-        checkRunStop();
+        throwIfStopped(ctx);
         // Download all pages with bounded concurrency + rate limiting (streamed for live progress).
         const images = await downloadPages(
           gallery,
@@ -1572,7 +1287,7 @@ export class DownloadQueue {
           tmpDir,
           (id, patch, options) => this.updateProgress(id, patch, options)
         );
-        checkRunStop();
+        throwIfStopped(ctx);
 
         // Write to disk (cbz or folder) and record the output path.
         this.updateProgress(
@@ -1596,28 +1311,19 @@ export class DownloadQueue {
         await fs.promises.rm(tmpDir, { recursive: true, force: true });
 
         const finalBytes = this.live.get(row.id)?.bytesCurrent ?? 0;
-        const completedRow = getDb()
-          .update(schema.downloadQueue)
-          .set({
-            outputPath,
-            status: "completed",
-            finishedAt: new Date().toISOString(),
-            progressCurrent: total,
-            progressTotal: total,
-            bytesCurrent: finalBytes,
-            bytesTotal: finalBytes,
-            speed: 0,
-            currentFile: null,
-            phase: null,
-            errorMessage: null,
-            errorCode: null,
-            retryAt: null,
-            revision: this.revisionExpr(row.id),
-          })
-          .where(eq(schema.downloadQueue.id, row.id))
-          .returning()
-          .get();
-        finalTask = completedRow ? rowToTask(completedRow) : null;
+        finalTask = this.writeRow(row.id, {
+          ...IDLE,
+          outputPath,
+          status: "completed",
+          finishedAt: new Date().toISOString(),
+          progressCurrent: total,
+          progressTotal: total,
+          bytesCurrent: finalBytes,
+          bytesTotal: finalBytes,
+          errorMessage: null,
+          errorCode: null,
+          retryAt: null,
+        });
         // A downloaded gallery is no longer a Better Edition find to review.
         invalidateBetterEditionFinds();
         // Only completed downloads are taste signals. Failed or cancelled work
@@ -1625,7 +1331,7 @@ export class DownloadQueue {
         recordGalleryTags(parseDoujinSource(row.source), gallery);
         // Fetched after completion and never awaited: a thumbnail must not
         // delay or fail its download.
-        if (completedRow) void saveDownloadThumbnail(row.id, gallery.coverUrl);
+        if (finalTask) void saveDownloadThumbnail(row.id, gallery.coverUrl);
       };
       // Legacy merges take the library and archive locks in the publication guard.
       if (row.mergeFolder || (previous && row.outputPath === destination)) {
@@ -1665,49 +1371,16 @@ export class DownloadQueue {
       }
       await perform(null);
     } catch (e) {
-      ctx.stopped = true;
       if (ctx.paused || e instanceof DownloadPausedError) {
         // Pausing already wrote the row; the saved pages stay for a resume.
       } else if (ctx.shuttingDown || e instanceof DownloadShutdownError) {
         // Server shutdown: return to 'queued' so the next startup resumes from saved pages.
-        const progress = this.snapshotProgress(row.id);
-        const shutdownRow = getDb()
-          .update(schema.downloadQueue)
-          .set({
-            status: "queued",
-            speed: null,
-            currentFile: null,
-            phase: null,
-            startedAt: null,
-            ...progress,
-            revision: this.revisionExpr(row.id),
-          })
-          .where(eq(schema.downloadQueue.id, row.id))
-          .returning()
-          .get();
-        finalTask = shutdownRow ? rowToTask(shutdownRow) : null;
+        finalTask = this.writeRow(row.id, {
+          ...REQUEUED,
+          ...this.snapshotProgress(row.id),
+        });
       } else if (!ctx.cancelled) {
-        const message = e instanceof Error ? e.message : String(e);
-        const errorCode = classifyDownloadError(e);
-        const progress = this.snapshotProgress(row.id);
-        if (isTransientError(e)) {
-          finalTask = this.scheduleAutoRetry(
-            row.id,
-            message,
-            errorRetryAfterMs(e),
-            {
-              errorCode,
-              ...progress,
-            }
-          );
-        } else {
-          finalTask = this.setStatus(row.id, "failed", {
-            errorMessage: message,
-            errorCode,
-            retryAt: null,
-            ...progress,
-          });
-        }
+        finalTask = this.failRun(row.id, e);
       }
     } finally {
       // NOTE: the tmpDir intentionally survives a failed/paused run (resume-from-partial);
@@ -1765,9 +1438,7 @@ export class DownloadQueue {
   ): Promise<string> {
     const dir =
       row.outputFormat === "folder" ? destination : path.dirname(destination);
-    if (ctx.cancelled) throw new Error("Cancelled by user");
-    if (ctx.paused) throw new DownloadPausedError();
-    if (ctx.shuttingDown) throw new DownloadShutdownError();
+    throwIfStopped(ctx);
     await fs.promises.mkdir(base, { recursive: true });
     // Stage on the destination volume; cancellation never touches published files.
     const stagingDir = await fs.promises.mkdtemp(
@@ -1785,9 +1456,7 @@ export class DownloadQueue {
           legacyMergeFolder: row.mergeFolder,
         },
         async () => {
-          if (ctx.cancelled) throw new Error("Cancelled by user");
-          if (ctx.paused) throw new DownloadPausedError();
-          if (ctx.shuttingDown) throw new DownloadShutdownError();
+          throwIfStopped(ctx);
           ctx.committing = true;
           return commit();
         },
@@ -1800,18 +1469,14 @@ export class DownloadQueue {
         const stagedFolder = path.join(stagingDir, "folder");
         await fs.promises.mkdir(stagedFolder);
         await mapLimit(images, 4, (img) => {
-          if (ctx.cancelled) throw new Error("Cancelled by user");
-          if (ctx.paused) throw new DownloadPausedError();
-          if (ctx.shuttingDown) throw new DownloadShutdownError();
+          throwIfStopped(ctx);
           return stageFolderPage(img.path, path.join(stagedFolder, img.name));
         });
         await fs.promises.writeFile(
           path.join(stagedFolder, "ComicInfo.xml"),
           comicInfo
         );
-        if (ctx.cancelled) throw new Error("Cancelled by user");
-        if (ctx.paused) throw new DownloadPausedError();
-        if (ctx.shuttingDown) throw new DownloadShutdownError();
+        throwIfStopped(ctx);
         return await publish(async () => {
           try {
             await fs.promises.lstat(dir);
@@ -1844,9 +1509,7 @@ export class DownloadQueue {
         [{ name: "ComicInfo.xml", data: Buffer.from(comicInfo, "utf8") }],
         ctx.controller.signal
       );
-      if (ctx.cancelled) throw new Error("Cancelled by user");
-      if (ctx.paused) throw new DownloadPausedError();
-      if (ctx.shuttingDown) throw new DownloadShutdownError();
+      throwIfStopped(ctx);
       return await publish(async () => {
         await fs.promises.mkdir(dir, { recursive: true });
         await replacePublishedFile(stagedFile, file);

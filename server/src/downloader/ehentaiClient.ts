@@ -23,6 +23,9 @@ import dns from "node:dns";
 import type http from "node:http";
 import https from "node:https";
 import fs from "node:fs/promises";
+import net from "node:net";
+import { addAbortSignal } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
 
 const ehentaiHttpsAgent = new https.Agent({
@@ -31,21 +34,19 @@ const ehentaiHttpsAgent = new https.Agent({
   maxSockets: 16,
   maxFreeSockets: 8,
 });
-import { getEhentaiGate, RequestAbortedError } from "./ehentaiGate.js";
-import { parseRetryAfterMs } from "../lib/http.js";
-import { ehentaiHost, type EhentaiSite } from "../contracts/doujin.js";
 import {
-  onEhentaiAccountChange,
-  getAccountRevision,
-} from "../services/ehentaiAccount.js";
+  getEhentaiGate,
+  RequestAbortedError,
+  type GateLane,
+} from "./ehentaiGate.js";
+import { BufferedWriter } from "../lib/bufferedWriter.js";
+import { BROWSER_USER_AGENT, parseRetryAfterMs } from "../lib/http.js";
+import { ehentaiHost, type EhentaiSite } from "../contracts/doujin.js";
+import { ProviderLookupCache } from "../providers/lookupCache.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
-import { boundedSet } from "../lib/collections.js";
 
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
-
-/** Static (non-viewer) image hosts owned by the E-Hentai family. Viewer
- *  (H@H) hosts are approved per gallery from the authorized viewer page. */
+/** Static (non-viewer) image hosts owned by the E-Hentai family. Any other
+ *  image host is only the one a viewer page named. */
 const STATIC_IMAGE_HOSTS = new Set([
   "ehgt.org",
   "t1.e-hentai.org",
@@ -65,6 +66,7 @@ const API_HOST = "api.e-hentai.org";
 const MAX_REDIRECTS = 5;
 const HTML_BODY_CAP = 2 * 1024 * 1024;
 const API_BODY_CAP = 4 * 1024 * 1024;
+const IMAGE_BODY_CAP = 64 * 1024 * 1024;
 
 export type EhentaiFailureKind =
   | "quota" // image/gallery quota exhausted (HTTP 509 class)
@@ -102,10 +104,9 @@ export class EhentaiUpstreamError extends Error {
 /** The exact Cookie header for one family host. The metadata API and image
  *  hosts never receive forum cookies. */
 export function buildEhentaiCookies(
-  session: EhentaiSessionInput | null | undefined,
+  session: EhentaiSessionInput,
   site: EhentaiSite
-): string | null {
-  if (!session) return null;
+): string {
   const pairs = [
     `ipb_member_id=${session.ipb_member_id}`,
     `ipb_pass_hash=${session.ipb_pass_hash}`,
@@ -117,94 +118,67 @@ export function buildEhentaiCookies(
 
 // ---------------- SSRF / address validation ----------------
 
-function ipv4Parts(ip: string): number[] | null {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
-  if (!m) return null;
-  const parts = m.slice(1).map((p) => Number(p));
-  return parts.every((p) => Number.isInteger(p) && p >= 0 && p <= 255)
-    ? parts
-    : null;
-}
-
-function ipv4ToNumber(parts: number[]): number {
-  return (
-    ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0
+/** Addresses no E-Hentai host may resolve to. IPv4 ranges also match their
+ *  IPv6-mapped form. */
+const reservedAddresses = new net.BlockList();
+for (const range of [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.0.0.0/24",
+  "192.0.2.0/24",
+  "192.88.99.0/24",
+  "192.168.0.0/16",
+  "198.18.0.0/15",
+  "198.51.100.0/24",
+  "203.0.113.0/24",
+  "224.0.0.0/4",
+  "240.0.0.0/4",
+  "::/127",
+  "fc00::/7",
+  "fe80::/10",
+  "ff00::/8",
+]) {
+  const [address, bits] = range.split("/");
+  reservedAddresses.addSubnet(
+    address,
+    Number(bits),
+    net.isIPv6(address) ? "ipv6" : "ipv4"
   );
-}
-
-/** Unwrap an IPv6-mapped IPv4 address (::ffff:1.2.3.4) to its v4 form. */
-function unwrapMappedV6(ip: string): string | null {
-  const m = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
-  return m ? m[1] : null;
 }
 
 /** True when an address is public internet space. Private, loopback,
  *  link-local (incl. cloud metadata), CGNAT, and unspecified are rejected. */
 export function isPublicAddress(ip: string): boolean {
-  const v6 = ip.includes(":");
-  if (!v6) {
-    const parts = ipv4Parts(ip);
-    if (!parts) return false;
-    const n = ipv4ToNumber(parts);
-    const inRange = (base: string, bits: number): boolean => {
-      const baseParts = ipv4Parts(base);
-      if (!baseParts) throw new Error(`Invalid IPv4 range base: ${base}`);
-      const b = ipv4ToNumber(baseParts);
-      const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-      return (n & mask) === (b & mask);
-    };
-    if (parts[0] === 0) return false; // 0.0.0.0/8
-    if (inRange("10.0.0.0", 8)) return false;
-    if (inRange("100.64.0.0", 10)) return false;
-    if (inRange("127.0.0.0", 8)) return false;
-    if (inRange("169.254.0.0", 16)) return false;
-    if (inRange("172.16.0.0", 12)) return false;
-    if (inRange("192.0.0.0", 24)) return false;
-    if (inRange("192.0.2.0", 24)) return false;
-    if (inRange("192.88.99.0", 24)) return false;
-    if (inRange("192.168.0.0", 16)) return false;
-    if (inRange("198.18.0.0", 15)) return false;
-    if (inRange("198.51.100.0", 24)) return false;
-    if (inRange("203.0.113.0", 24)) return false;
-    if (inRange("224.0.0.0", 4)) return false;
-    if (inRange("240.0.0.0", 4)) return false;
-    return true;
-  }
-  const mapped = unwrapMappedV6(ip.toLowerCase());
-  if (mapped) return isPublicAddress(mapped);
-  const lower = ip.toLowerCase();
-  if (lower === "::" || lower === "::1") return false;
-  if (
-    lower.startsWith("fe80:") ||
-    lower.startsWith("fc") ||
-    lower.startsWith("fd")
-  )
-    return false;
-  if (lower.startsWith("::ffff:")) return false; // non-mapped v4-in-v6 is handled above; be strict
-  return true;
+  const family = net.isIP(ip);
+  return (
+    family !== 0 && !reservedAddresses.check(ip, family === 6 ? "ipv6" : "ipv4")
+  );
 }
+
+/** Pinned addresses, reused briefly across requests. Only a fully validated
+ *  answer is cached, and the cached value is the exact address the connection
+ *  is pinned to, so reuse never skips the public-address check, and rebinding
+ *  within the window cannot redirect a pinned connection. */
+const pinnedAddresses = new ProviderLookupCache<string>({
+  ttlMs: 30_000,
+  maxEntries: 64,
+});
 
 /** Resolve + validate a hostname once, returning a pinned public address.
  *  Every returned address must be public; the first is pinned for the
  *  connection. Concurrent callers for one hostname share the resolution in
  *  flight, and its outcome. */
 function resolvePinnedAddress(hostname: string): Promise<string> {
-  const key = hostname.toLowerCase();
-  const cached = pinnedAddressCache.get(key);
-  if (cached && cached.expiresAt > Date.now())
-    return Promise.resolve(cached.address);
-  if (cached) pinnedAddressCache.delete(key);
-  const inFlight = pinnedAddressLookups.get(key);
-  if (inFlight) return inFlight;
-  const lookup = lookupPinnedAddress(hostname, key).finally(() => {
-    if (pinnedAddressLookups.get(key) === lookup)
-      pinnedAddressLookups.delete(key);
-  });
-  pinnedAddressLookups.set(key, lookup);
-  return lookup;
+  return pinnedAddresses.getOrLoad(hostname.toLowerCase(), () =>
+    lookupPinnedAddress(hostname)
+  );
 }
 
-function lookupPinnedAddress(hostname: string, key: string): Promise<string> {
+function lookupPinnedAddress(hostname: string): Promise<string> {
   return new Promise((resolve, reject) => {
     dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
       if (error)
@@ -221,36 +195,17 @@ function lookupPinnedAddress(hostname: string, key: string): Promise<string> {
             "unavailable"
           )
         );
-      const invalid = addresses.find((a) => !isPublicAddress(a.address));
-      if (invalid)
+      if (addresses.some((a) => !isPublicAddress(a.address)))
         return reject(
           new EhentaiUpstreamError(
             "Blocked: E-Hentai image host resolved to a private or reserved address.",
             "blocked"
           )
         );
-      // Only a fully validated answer is cached, and the cached value is the
-      // exact address the connection is pinned to — so reuse never skips the
-      // public-address check, and rebinding within the window cannot redirect
-      // a pinned connection (it never re-resolves).
-      boundedSet(pinnedAddressCache, PINNED_ADDRESS_CACHE_MAX, key, {
-        address: addresses[0].address,
-        expiresAt: Date.now() + PINNED_ADDRESS_TTL_MS,
-      });
       resolve(addresses[0].address);
     });
   });
 }
-
-/** Validated pinned addresses (public-only), reused briefly across requests. */
-const PINNED_ADDRESS_TTL_MS = 30_000;
-const PINNED_ADDRESS_CACHE_MAX = 64;
-const pinnedAddressCache = new Map<
-  string,
-  { address: string; expiresAt: number }
->();
-/** Resolutions in flight, by lowercased hostname. */
-const pinnedAddressLookups = new Map<string, Promise<string>>();
 
 /** Coalesce streamed body chunks into writes of about this size. */
 const WRITE_COALESCE_BYTES = 256 * 1024;
@@ -259,488 +214,190 @@ const SNIFF_BYTES = 16;
 
 // ---------------- pinned HTTPS request ----------------
 
-interface PinnedRequestOptions {
-  headers?: Record<string, string>;
+interface PinnedRequest<T> {
+  url: string;
+  /** The host policy. Runs before every hop. */
+  isAllowed: (target: URL) => boolean;
+  headers: Record<string, string>;
+  /** Makes the request a POST, whose redirects are refused, not followed. */
+  body?: string;
   signal?: AbortSignal;
   timeoutMs: number;
-  maxBytes: number;
-  /** H@H images can use a port explicitly exposed by the viewer page.
-   * The complete target origin must still pass validation on every hop. */
-  allowNonStandardPort?: boolean;
-  /** When set, the body streams straight to this file (.part + rename). */
-  destPath?: string;
-  onAttemptStart?: () => void;
-  onBytes?: (receivedBytes: number, totalBytes: number | null) => void;
-  /** Optional validator invoked before the `.part` file is atomically renamed
-   *  to `destPath`, with the body's leading bytes (sniffed inline while
-   *  streaming, so the file is never re-opened) and its total size. */
-  validatePart?: (
-    head: Buffer,
-    size: number,
-    contentType: string | null
-  ) => void | Promise<void>;
+  /** Read a 2xx answer. `extend` restarts the time limit. */
+  read: (
+    res: http.IncomingMessage,
+    context: { url: string; signal: AbortSignal; extend: () => void }
+  ) => Promise<T>;
 }
 
-interface PinnedResponse {
-  status: number;
-  finalUrl: string;
-  contentType: string | null;
-  /** Present when destPath is not set (capped in-memory body). */
-  body?: Buffer;
-  /** In-memory bodies: the declared length when unencoded and known. */
-  expectedBytes?: number | null;
-  bytesWritten?: number;
+/** The failure an answer outside 2xx stands for. */
+function statusError(
+  res: http.IncomingMessage,
+  isPost: boolean
+): EhentaiUpstreamError {
+  const status = res.statusCode ?? 0;
+  let kind: EhentaiFailureKind = "unavailable";
+  if (status === 429) kind = "rate-limited";
+  // The metadata API is anonymous: a refusal there says nothing about the
+  // session or its quota.
+  else if (!isPost && status === 509) kind = "quota";
+  else if (!isPost && (status === 401 || status === 403)) kind = "denied";
+  return new EhentaiUpstreamError(
+    `E-Hentai returned HTTP ${status}.`,
+    kind,
+    status,
+    parseRetryAfterMs(res.headers, 60_000)
+  );
 }
 
-/** Manual-redirect HTTPS GET over a pinned, DNS-validated address. Host
- *  policy checks happen per hop via `validateHost`. */
-function pinnedGet(
-  startUrl: string,
-  validateHost: (hostname: string, target: URL) => boolean,
-  options: PinnedRequestOptions
-): Promise<PinnedResponse> {
-  const doRequest = async (
-    url: string,
-    redirectCount: number
-  ): Promise<PinnedResponse> => {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:") {
-      throw new EhentaiUpstreamError(
-        "Blocked: non-HTTPS redirect target.",
-        "blocked"
-      );
-    }
-    if (parsed.port && parsed.port !== "443" && !options.allowNonStandardPort) {
-      throw new EhentaiUpstreamError(
-        "Blocked: redirect target uses a non-standard port.",
-        "blocked"
-      );
-    }
-    if (parsed.username || parsed.password) {
-      throw new EhentaiUpstreamError(
-        "Blocked: redirect target carries userinfo.",
-        "blocked"
-      );
-    }
-    if (!validateHost(parsed.hostname, parsed)) {
-      throw new EhentaiUpstreamError(
-        "Blocked: redirect target is not an authorized E-Hentai host.",
-        "blocked"
-      );
-    }
-    const pinnedIp = await resolvePinnedAddress(parsed.hostname);
-    let streamDone: Promise<void> | undefined;
-    const request = new Promise<PinnedResponse>((resolve, reject) => {
-      options.signal?.throwIfAborted();
-      let settled = false;
-      let activeRes: Pick<http.IncomingMessage, "destroy"> | null = null;
-      const fail = (error: Error): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        activeRes?.destroy();
-        req.destroy();
-        cleanup();
-        reject(error);
-      };
-      const onAbort = (): void => {
-        fail(new RequestAbortedError());
-      };
-      // Re-arm the idle window in place (no new timer per chunk). A no-op once
-      // the request settled, so a late chunk can never revive a cleared timer.
-      const armTimeout = (): void => {
-        if (!settled) timeout.refresh();
-      };
-      const cleanup = (): void => {
-        options.signal?.removeEventListener("abort", onAbort);
-      };
-
+/** One HTTPS request over a pinned, DNS-validated address: what `read` made
+ *  of the answer, or the address it redirects to. */
+async function requestHop<T>(
+  target: URL,
+  { headers, body, signal: cancel, timeoutMs, read }: PinnedRequest<T>
+): Promise<{ value: T } | { redirect: string }> {
+  const host = await resolvePinnedAddress(target.hostname);
+  if (cancel?.aborted) throw new RequestAbortedError();
+  const stop = new AbortController();
+  const timeout = setTimeout(
+    () =>
+      stop.abort(
+        new EhentaiUpstreamError("E-Hentai request timed out.", "timeout")
+      ),
+    timeoutMs
+  );
+  const signal = AbortSignal.any([stop.signal, ...(cancel ? [cancel] : [])]);
+  try {
+    const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
       const req = https.request(
         {
-          host: pinnedIp,
-          servername: parsed.hostname,
-          port: Number(parsed.port || 443),
+          host,
+          servername: target.hostname,
+          port: Number(target.port || 443),
           agent: ehentaiHttpsAgent,
-          method: "GET",
-          path: `${parsed.pathname}${parsed.search}`,
-          headers: { ...options.headers, Host: parsed.host },
+          method: body === undefined ? "GET" : "POST",
+          path: `${target.pathname}${target.search}`,
+          headers: { ...headers, Host: target.host },
+          signal,
         },
-        (res) => {
-          const status = res.statusCode ?? 0;
-          const location = res.headers.location;
-          // Drain and discard any body we do not consume.
-          if (status >= 300 && status < 400 && location) {
-            res.resume();
-            if (redirectCount >= MAX_REDIRECTS) {
-              fail(
-                new EhentaiUpstreamError(
-                  "Too many redirects from the E-Hentai host.",
-                  "blocked"
-                )
-              );
-              return;
-            }
-            // The header is the host's to write, and an image host is anyone's
-            // to run: an error thrown here, inside the response callback,
-            // would be an uncaught exception and end the process.
-            let next: string;
-            try {
-              next = new URL(location, url).toString();
-            } catch {
-              fail(
-                new EhentaiUpstreamError(
-                  "Blocked: the E-Hentai host sent a redirect that is not an address.",
-                  "blocked"
-                )
-              );
-              return;
-            }
-            settled = true;
-            clearTimeout(timeout);
-            cleanup();
-            resolve(doRequest(next, redirectCount + 1));
-            return;
-          }
-          const contentType = res.headers["content-type"] ?? null;
-          if (status < 200 || status >= 300) {
-            res.resume();
-            const retryAfter = parseRetryAfterMs(res.headers, 60_000);
-            fail(
-              new EhentaiUpstreamError(
-                `E-Hentai returned HTTP ${status}.`,
-                status >= 500 && status <= 509
-                  ? status === 509
-                    ? "quota"
-                    : "unavailable"
-                  : status === 429
-                    ? "rate-limited"
-                    : status === 401 || status === 403
-                      ? "denied"
-                      : "unavailable",
-                status,
-                retryAfter
-              )
-            );
-            return;
-          }
-          if (options.destPath) {
-            activeRes = res;
-            const destPath = options.destPath;
-            const partPath = `${destPath}.part`;
-            armTimeout(); // headers received — start the idle window for the body
-            options.onAttemptStart?.();
-            const streamTask = (async () => {
-              let fh: fs.FileHandle | null = null;
-              let published = false;
-              let writeError: Error | null = null;
-              let written = 0;
-              try {
-                const file = await fs.open(partPath, "w");
-                fh = file;
-                let received = 0;
-                const totalHeader = res.headers["content-length"];
-                const parsedTotal = totalHeader ? Number(totalHeader) : NaN;
-                const totalBytes =
-                  Number.isFinite(parsedTotal) && parsedTotal > 0
-                    ? parsedTotal
-                    : null;
-                const hasEncoding = Boolean(res.headers["content-encoding"]);
-                // Small socket chunks are coalesced into ~256 KiB writes; the
-                // pending buffer is always flushed before close (and discarded
-                // with the .part file on any failure).
-                const head = Buffer.alloc(SNIFF_BYTES);
-                let headBytes = 0;
-                let pending: Buffer[] = [];
-                let pendingBytes = 0;
-                const flush = async (): Promise<void> => {
-                  if (!pendingBytes) return;
-                  const batch =
-                    pending.length === 1
-                      ? pending[0]
-                      : Buffer.concat(pending, pendingBytes);
-                  pending = [];
-                  pendingBytes = 0;
-                  await file.write(batch);
-                };
-                for await (const chunk of res) {
-                  if (settled || options.signal?.aborted)
-                    throw new RequestAbortedError();
-                  armTimeout(); // bytes arrived — reset idle timeout for slow large images
-                  const buf: unknown = chunk;
-                  if (!Buffer.isBuffer(buf))
-                    throw new EhentaiUpstreamError(
-                      "E-Hentai sent an unreadable response body.",
-                      "unavailable"
-                    );
-                  received += buf.byteLength;
-                  if (received > options.maxBytes) {
-                    throw new EhentaiUpstreamError(
-                      "E-Hentai response exceeded the size limit.",
-                      "unavailable"
-                    );
-                  }
-                  if (headBytes < SNIFF_BYTES)
-                    headBytes += buf.copy(
-                      head,
-                      headBytes,
-                      0,
-                      SNIFF_BYTES - headBytes
-                    );
-                  pending.push(buf);
-                  pendingBytes += buf.byteLength;
-                  if (pendingBytes >= WRITE_COALESCE_BYTES) await flush();
-                  options.onBytes?.(received, totalBytes);
-                }
-                await flush();
-                await fh.close();
-                fh = null;
-                if (settled || options.signal?.aborted)
-                  throw new RequestAbortedError();
-                if (received === 0) {
-                  throw new EhentaiUpstreamError(
-                    "E-Hentai returned an empty image body.",
-                    "unavailable"
-                  );
-                }
-                if (
-                  totalBytes !== null &&
-                  !hasEncoding &&
-                  received < totalBytes
-                ) {
-                  throw new EhentaiUpstreamError(
-                    `Incomplete download: received ${received} of ${totalBytes} bytes from E-Hentai.`,
-                    "unavailable"
-                  );
-                }
-                if (options.validatePart) {
-                  await options.validatePart(
-                    head.subarray(0, headBytes),
-                    received,
-                    contentType
-                  );
-                }
-                await fs.rename(partPath, destPath);
-                published = true;
-                written = received;
-              } catch (error) {
-                writeError =
-                  error instanceof Error
-                    ? error
-                    : new EhentaiUpstreamError(
-                        "E-Hentai image write failed.",
-                        "unavailable"
-                      );
-              } finally {
-                if (fh) await fh.close().catch(() => undefined);
-                if (!published)
-                  await fs.rm(partPath, { force: true }).catch(() => undefined);
-              }
-              return { writeError, written };
-            })();
-            streamDone = streamTask.then(({ writeError, written }) => {
-              if (writeError) {
-                fail(writeError);
-              } else if (!settled) {
-                settled = true;
-                clearTimeout(timeout);
-                cleanup();
-                resolve({
-                  status,
-                  finalUrl: url,
-                  contentType,
-                  bytesWritten: written,
-                });
-              }
-              return undefined;
-            });
-            return;
-          }
-          const lengthHeader = res.headers["content-length"];
-          const declaredLength = lengthHeader ? Number(lengthHeader) : NaN;
-          const expectedBytes =
-            Number.isFinite(declaredLength) &&
-            declaredLength > 0 &&
-            !res.headers["content-encoding"]
-              ? declaredLength
-              : null;
-          collectResponseBody(
-            res,
-            options.maxBytes,
-            () => settled,
-            (body) => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(timeout);
-              cleanup();
-              resolve({
-                status,
-                finalUrl: url,
-                contentType,
-                body,
-                expectedBytes,
-              });
-            },
-            fail,
-            "E-Hentai response exceeded the size limit.",
-            "E-Hentai connection error."
-          );
-        }
+        resolve
       );
-      const timeout = setTimeout(
-        () =>
-          req.destroy(
-            new EhentaiUpstreamError("E-Hentai request timed out.", "timeout")
-          ),
-        options.timeoutMs
+      req.on("error", () =>
+        reject(
+          new EhentaiUpstreamError("E-Hentai connection failed.", "unavailable")
+        )
       );
-      options.signal?.addEventListener("abort", onAbort, { once: true });
-      req.on("error", (error: Error) => {
-        if (options.signal?.aborted) {
-          fail(new RequestAbortedError());
-          return;
-        }
-        // Timeouts arrive as the EhentaiUpstreamError passed to destroy().
-        fail(
-          error instanceof EhentaiUpstreamError
-            ? error
-            : new EhentaiUpstreamError(
-                "E-Hentai connection failed.",
-                "unavailable"
-              )
-        );
-      });
-      req.end();
+      req.end(body);
     });
-    try {
-      return await request;
-    } catch (error) {
-      // An abort can settle the request while the .part writer is still active.
-      // Wait for close and cleanup before a retry can reuse the same path.
-      await streamDone;
-      throw error;
+    addAbortSignal(signal, res);
+    const status = res.statusCode ?? 0;
+    const { location } = res.headers;
+    if (status >= 300 && status < 400 && location && body === undefined) {
+      res.resume();
+      return { redirect: location };
     }
-  };
-  return doRequest(startUrl, 0);
+    if (status < 200 || status >= 300)
+      throw statusError(res, body !== undefined);
+    const value = await read(res, {
+      url: target.toString(),
+      signal,
+      extend: () => timeout.refresh(),
+    });
+    return { value };
+  } catch (error) {
+    if (cancel?.aborted) throw new RequestAbortedError();
+    if (stop.signal.aborted) throw stop.signal.reason;
+    stop.abort();
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
-function collectResponseBody(
-  res: Pick<http.IncomingMessage, "headers" | "on" | "destroy">,
-  maxBytes: number,
-  isSettled: () => boolean,
-  onDone: (body: Buffer) => void,
-  onFail: (error: Error) => void,
-  limitMessage: string,
-  connErrorMessage: string
-): void {
+/** Pinned HTTPS request with manual redirects. */
+async function pinnedRequest<T>(request: PinnedRequest<T>): Promise<T> {
+  let target = new URL(request.url);
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    if (
+      target.protocol !== "https:" ||
+      target.username ||
+      target.password ||
+      !request.isAllowed(target)
+    )
+      throw new EhentaiUpstreamError(
+        "Blocked: the target is not an authorized E-Hentai address.",
+        "blocked"
+      );
+    const answer = await requestHop(target, request);
+    if ("value" in answer) return answer.value;
+    // The header is the host's to write, so it may not be an address.
+    const next = URL.parse(answer.redirect, target);
+    if (!next)
+      throw new EhentaiUpstreamError(
+        "Blocked: the E-Hentai host sent a redirect that is not an address.",
+        "blocked"
+      );
+    target = next;
+  }
+  throw new EhentaiUpstreamError(
+    "Too many redirects from the E-Hentai host.",
+    "blocked"
+  );
+}
+
+/** Pass a body through until more than `maxBytes` of it have arrived. */
+async function* capped(
+  source: AsyncIterable<Buffer>,
+  maxBytes: number
+): AsyncGenerator<Buffer> {
+  let received = 0;
+  for await (const chunk of source) {
+    received += chunk.byteLength;
+    if (received > maxBytes)
+      throw new EhentaiUpstreamError(
+        "E-Hentai response exceeded the size limit.",
+        "unavailable"
+      );
+    yield chunk;
+  }
+}
+
+/** Read a whole decoded body into memory. */
+async function readCapped(
+  res: http.IncomingMessage,
+  maxBytes: number
+): Promise<Buffer> {
   const encoding = (res.headers["content-encoding"] ?? "").toLowerCase().trim();
   const chunks: Buffer[] = [];
-  let received = 0;
-  let compressed = 0;
-  let ended = false;
-  let finished = false;
-  let decoder: zlib.Gunzip | zlib.Inflate | null = null;
-
-  if (encoding === "gzip" || encoding === "x-gzip" || encoding === "deflate") {
-    decoder =
-      encoding === "deflate" ? zlib.createInflate() : zlib.createGunzip();
-    decoder.on("data", (chunk: Buffer) => {
-      if (finished || isSettled()) {
-        if (!finished) {
-          finished = true;
-          decoder?.destroy();
-        }
-        return;
-      }
-      received += chunk.byteLength;
-      if (received > maxBytes) {
-        finished = true;
-        decoder?.destroy();
-        res.destroy?.();
-        onFail(new EhentaiUpstreamError(limitMessage, "unavailable"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    decoder.on("end", () => {
-      if (finished || isSettled()) return;
-      finished = true;
-      onDone(Buffer.concat(chunks, received));
-    });
-    decoder.on("error", () => {
-      if (finished || isSettled()) return;
-      finished = true;
-      res.destroy?.();
-      onFail(new EhentaiUpstreamError(connErrorMessage, "unavailable"));
-    });
+  const collect = async (source: AsyncIterable<Buffer>): Promise<void> => {
+    for await (const chunk of capped(source, maxBytes)) chunks.push(chunk);
+  };
+  try {
+    if (/^(?:x-)?gzip$|^deflate$/.test(encoding))
+      await pipeline(
+        res,
+        encoding === "deflate" ? zlib.createInflate() : zlib.createGunzip(),
+        collect
+      );
+    else await pipeline(res, collect);
+  } catch (error) {
+    if (error instanceof EhentaiUpstreamError) throw error;
+    throw new EhentaiUpstreamError("E-Hentai connection error.", "unavailable");
   }
-
-  res.on("data", (chunk: Buffer) => {
-    if (finished || isSettled()) {
-      if (!finished) {
-        finished = true;
-        decoder?.destroy();
-      }
-      return;
-    }
-    if (decoder) {
-      compressed += chunk.byteLength;
-      if (compressed > Math.max(maxBytes * 4, maxBytes + 1024 * 1024)) {
-        finished = true;
-        decoder.destroy();
-        res.destroy?.();
-        onFail(new EhentaiUpstreamError(limitMessage, "unavailable"));
-        return;
-      }
-      decoder.write(chunk);
-      return;
-    }
-    received += chunk.byteLength;
-    if (received > maxBytes) {
-      finished = true;
-      res.destroy?.();
-      onFail(new EhentaiUpstreamError(limitMessage, "unavailable"));
-      return;
-    }
-    chunks.push(chunk);
-  });
-  res.on("end", () => {
-    ended = true;
-    if (finished || isSettled()) return;
-    if (decoder) {
-      decoder.end();
-      return;
-    }
-    finished = true;
-    onDone(Buffer.concat(chunks, received));
-  });
-  res.on("error", () => {
-    if (finished || isSettled()) return;
-    finished = true;
-    decoder?.destroy();
-    onFail(new EhentaiUpstreamError(connErrorMessage, "unavailable"));
-  });
-  res.on("close", () => {
-    if (!ended && !finished) {
-      finished = true;
-      decoder?.destroy();
-    }
-  });
+  return Buffer.concat(chunks);
 }
 
 // ---------------- lane-scoped fetch with gate + cookies ----------------
 
-export interface EhentaiTextResponse {
-  status: number;
+interface EhentaiTextResponse {
   finalUrl: string;
-  contentType: string | null;
   body: string;
 }
 
 export interface EhentaiFetchOptions {
   /** Which family host is authorized (cookies go only here). */
   site: EhentaiSite;
-  /** The session to use. null = anonymous/public. */
-  session?: EhentaiSessionInput | null;
+  session: EhentaiSessionInput;
   signal?: AbortSignal;
   /** Extra per-hop headers (e.g. Referer) — never use this to send cookies. */
   headers?: Record<string, string>;
@@ -748,60 +405,23 @@ export interface EhentaiFetchOptions {
   preview?: boolean;
 }
 
-/** Fetch a family-host page through the pacing gate. The target, and every
- *  redirect, must stay on the authorized family host. Cookies are rebuilt for
- *  the final target host only. */
-export async function ehentaiFetchText(
-  url: string,
-  options: EhentaiFetchOptions
-): Promise<EhentaiTextResponse> {
-  const gate = getEhentaiGate().html;
-  const release = await gate.acquire(options.signal, {
-    preview: options.preview,
-  });
+/** Run one request on a lane of the pacing gate, which waits out the cooldown
+ *  a rate-limited answer asks for. */
+async function withLane<T>(
+  lane: GateLane,
+  options: { signal?: AbortSignal; preview?: boolean },
+  run: () => Promise<T>
+): Promise<T> {
+  const release = await lane.acquire(options.signal, options);
   try {
-    const parsed = new URL(url);
-    const authorizedHost = ehentaiHost(options.site);
-    if (parsed.hostname.toLowerCase() !== authorizedHost) {
-      throw new EhentaiUpstreamError(
-        "Blocked: target host is not an authorized E-Hentai endpoint.",
-        "blocked"
-      );
-    }
-    const cookieHeader = buildEhentaiCookies(options.session, options.site);
-    const headers: Record<string, string> = {
-      "User-Agent": UA,
-      Accept:
-        "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-      "Accept-Encoding": "gzip, deflate",
-      "Accept-Language": "en-US,en;q=0.8",
-      ...options.headers,
-    };
-    if (cookieHeader) headers.Cookie = cookieHeader;
-    const res = await pinnedGet(
-      url,
-      (hostname) => hostname.toLowerCase() === authorizedHost,
-      {
-        headers,
-        signal: options.signal,
-        timeoutMs: 30_000,
-        maxBytes: HTML_BODY_CAP,
-      }
-    );
-    const body = res.body?.toString("utf8") ?? "";
-    return {
-      status: res.status,
-      finalUrl: res.finalUrl,
-      contentType: res.contentType,
-      body,
-    };
+    return await run();
   } catch (error) {
     if (
       error instanceof EhentaiUpstreamError &&
       error.kind === "rate-limited"
     ) {
-      const cooldownMs = error.retryAfterMs ?? gate.minGapMs * 5;
-      if (cooldownMs > 0) gate.setCooldown(Date.now() + cooldownMs);
+      const cooldownMs = error.retryAfterMs ?? lane.minGapMs * 5;
+      if (cooldownMs > 0) lane.setCooldown(Date.now() + cooldownMs);
     }
     throw error;
   } finally {
@@ -809,255 +429,120 @@ export async function ehentaiFetchText(
   }
 }
 
+const readText =
+  (maxBytes: number): PinnedRequest<EhentaiTextResponse>["read"] =>
+  async (res, { url }) => ({
+    finalUrl: url,
+    body: (await readCapped(res, maxBytes)).toString("utf8"),
+  });
+
+/** Fetch a family-host page through the pacing gate. The target, and every
+ *  redirect, must stay on the authorized family host: cookies go nowhere
+ *  else. */
+export function ehentaiFetchText(
+  url: string,
+  options: EhentaiFetchOptions
+): Promise<EhentaiTextResponse> {
+  const origin = `https://${ehentaiHost(options.site)}`;
+  return withLane(getEhentaiGate().html, options, () =>
+    pinnedRequest({
+      url,
+      isAllowed: (target) => target.origin === origin,
+      headers: {
+        "User-Agent": BROWSER_USER_AGENT,
+        Accept:
+          "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
+        "Accept-Language": "en-US,en;q=0.8",
+        ...options.headers,
+        Cookie: buildEhentaiCookies(options.session, options.site),
+      },
+      signal: options.signal,
+      timeoutMs: 30_000,
+      read: readText(HTML_BODY_CAP),
+    })
+  );
+}
+
+/** POST JSON to one host's `api.php`. */
+function postApi(
+  origin: string,
+  payload: object,
+  options: Pick<
+    PinnedRequest<EhentaiTextResponse>,
+    "headers" | "signal" | "timeoutMs"
+  >
+): Promise<EhentaiTextResponse> {
+  const body = JSON.stringify(payload);
+  return pinnedRequest({
+    ...options,
+    url: `${origin}/api.php`,
+    isAllowed: (target) => target.origin === origin,
+    headers: {
+      "Accept-Encoding": "gzip, deflate",
+      "User-Agent": BROWSER_USER_AGENT,
+      "Content-Type": "application/json",
+      "Content-Length": String(Buffer.byteLength(body)),
+      ...options.headers,
+    },
+    body,
+    read: readText(API_BODY_CAP),
+  });
+}
+
 /** POST JSON to the E-Hentai metadata API (no session cookies). */
-export async function ehentaiApiPost(
+export function ehentaiApiPost(
   payload: { method: "gdata"; gidlist: Array<[number, string]>; namespace: 1 },
   options: { signal?: AbortSignal } = {}
 ): Promise<EhentaiTextResponse> {
-  const gate = getEhentaiGate();
-  const release = await gate.api.acquire(options.signal);
-  try {
-    const url = `https://${API_HOST}/api.php`;
-    const res = await pinnedGetPost(url, JSON.stringify(payload), {
+  return withLane(getEhentaiGate().api, options, () =>
+    postApi(`https://${API_HOST}`, payload, {
+      headers: {},
       signal: options.signal,
       timeoutMs: 30_000,
-      maxBytes: API_BODY_CAP,
-    });
-    return {
-      status: res.status,
-      finalUrl: res.finalUrl,
-      contentType: res.contentType,
-      body: res.body?.toString("utf8") ?? "",
-    };
-  } catch (error) {
-    if (
-      error instanceof EhentaiUpstreamError &&
-      error.kind === "rate-limited"
-    ) {
-      const cooldownMs = error.retryAfterMs ?? gate.api.minGapMs * 5;
-      if (cooldownMs > 0) gate.api.setCooldown(Date.now() + cooldownMs);
-    }
-    throw error;
-  } finally {
-    release();
-  }
+    })
+  );
 }
 
 /** Native tag completion stays on the selected family host, with scoped cookies. */
 export async function ehentaiTagSuggestions(
   text: string,
-  options: EhentaiFetchOptions & { maxWaitMs?: number }
+  options: EhentaiFetchOptions & { maxWaitMs: number }
 ): Promise<EhentaiTextResponse> {
-  const gate = getEhentaiGate();
-  if (
-    options.maxWaitMs !== undefined &&
-    gate.api.estimatedWaitMs() > options.maxWaitMs
-  ) {
+  const { api } = getEhentaiGate();
+  if (api.estimatedWaitMs() > options.maxWaitMs) {
     throw new EhentaiUpstreamError(
       "E-Hentai tag suggestions skipped while lane is busy.",
       "rate-limited"
     );
   }
-  const release = await gate.api.acquire(options.signal);
-  try {
-    const cookie = buildEhentaiCookies(options.session, options.site);
-    const res = await pinnedGetPost(
-      `https://${ehentaiHost(options.site)}/api.php`,
-      JSON.stringify({ method: "tagsuggest", text }),
+  const origin = `https://${ehentaiHost(options.site)}`;
+  return withLane(api, options, () =>
+    postApi(
+      origin,
+      { method: "tagsuggest", text },
       {
         headers: {
-          ...(cookie ? { Cookie: cookie } : {}),
-          Referer: `https://${ehentaiHost(options.site)}/`,
+          Cookie: buildEhentaiCookies(options.session, options.site),
+          Referer: `${origin}/`,
         },
         signal: options.signal,
         timeoutMs: 15_000,
-        maxBytes: API_BODY_CAP,
       }
-    );
-    return {
-      status: res.status,
-      finalUrl: res.finalUrl,
-      contentType: res.contentType,
-      body: res.body?.toString("utf8") ?? "",
-    };
-  } catch (error) {
-    if (
-      error instanceof EhentaiUpstreamError &&
-      error.kind === "rate-limited"
-    ) {
-      const cooldownMs = error.retryAfterMs ?? gate.api.minGapMs * 5;
-      if (cooldownMs > 0) gate.api.setCooldown(Date.now() + cooldownMs);
-    }
-    throw error;
-  } finally {
-    release();
-  }
-}
-
-/** POST variant of the pinned request (JSON, no redirects expected). */
-function pinnedGetPost(
-  url: string,
-  jsonBody: string,
-  options: PinnedRequestOptions
-): Promise<PinnedResponse> {
-  const parsed = new URL(url);
-  return resolvePinnedAddress(parsed.hostname).then(
-    (pinnedIp) =>
-      new Promise<PinnedResponse>((resolve, reject) => {
-        options.signal?.throwIfAborted();
-        let settled = false;
-        const fail = (error: Error): void => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          options.signal?.removeEventListener("abort", onAbort);
-          req.destroy();
-          reject(error);
-        };
-        const onAbort = (): void => fail(new RequestAbortedError());
-        const req = https.request(
-          {
-            host: pinnedIp,
-            servername: parsed.hostname,
-            port: 443,
-            agent: ehentaiHttpsAgent,
-            method: "POST",
-            path: parsed.pathname,
-            headers: {
-              "Accept-Encoding": "gzip, deflate",
-              ...options.headers,
-              Host: parsed.hostname,
-              "User-Agent": UA,
-              "Content-Type": "application/json",
-              "Content-Length": Buffer.byteLength(jsonBody),
-            },
-          },
-          (res) => {
-            const status = res.statusCode ?? 0;
-            collectResponseBody(
-              res,
-              options.maxBytes,
-              () => settled,
-              (body) => {
-                if (settled) return;
-                if (status < 200 || status >= 300) {
-                  const retryAfterMs =
-                    status === 429
-                      ? parseRetryAfterMs(res.headers, 60_000)
-                      : null;
-                  fail(
-                    new EhentaiUpstreamError(
-                      `E-Hentai API returned HTTP ${status}.`,
-                      status === 429 ? "rate-limited" : "unavailable",
-                      status,
-                      retryAfterMs
-                    )
-                  );
-                  return;
-                }
-                settled = true;
-                clearTimeout(timeout);
-                options.signal?.removeEventListener("abort", onAbort);
-                resolve({
-                  status,
-                  finalUrl: url,
-                  contentType: res.headers["content-type"] ?? null,
-                  body,
-                });
-              },
-              fail,
-              "E-Hentai API response exceeded the size limit.",
-              "E-Hentai API connection error."
-            );
-          }
-        );
-        const timeout = setTimeout(
-          () =>
-            req.destroy(
-              new EhentaiUpstreamError(
-                "E-Hentai API request timed out.",
-                "timeout"
-              )
-            ),
-          options.timeoutMs
-        );
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-        req.on("error", () => {
-          if (options.signal?.aborted) {
-            fail(new RequestAbortedError());
-            return;
-          }
-          fail(
-            new EhentaiUpstreamError(
-              "E-Hentai API connection failed.",
-              "unavailable"
-            )
-          );
-        });
-        req.end(jsonBody);
-      })
+    )
   );
 }
-
-// ---------------- image approvals (per gallery, from authorized pages) ----------------
-
-interface ImageApproval {
-  origins: Set<string>;
-  at: number;
-  accountRevision: number;
-}
-const APPROVAL_TTL_MS = 10 * 60_000;
-const approvals = new Map<string, ImageApproval>();
-
-/** Register the image origins seen on an authorized viewer page for one
- *  gallery. Only these targets (plus static family image hosts) may be
- *  fetched for image bytes. */
-export function approveGalleryImageRefs(
-  galleryKey: string,
-  refs: string[]
-): void {
-  const approval: ImageApproval = {
-    origins: new Set(),
-    at: Date.now(),
-    accountRevision: getAccountRevision(),
-  };
-  for (const ref of refs) {
-    const parsed = URL.parse(ref);
-    if (parsed?.protocol === "https:" && !parsed.username && !parsed.password)
-      approval.origins.add(parsed.origin);
-  }
-  boundedSet(approvals, 256, galleryKey, approval);
-}
-
-/** True when an image URL is approved for this gallery (an approved origin
- *  or a static host) and the approval matches the current account
- *  revision window. */
-export function isApprovedImageUrl(galleryKey: string, url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:") return false;
-    if (parsed.username || parsed.password) return false;
-    const host = parsed.hostname.toLowerCase();
-    if (!parsed.port && STATIC_IMAGE_HOSTS.has(host)) return true;
-    const approval = approvals.get(galleryKey);
-    if (!approval) return false;
-    if (Date.now() - approval.at > APPROVAL_TTL_MS) return false;
-    if (approval.accountRevision !== getAccountRevision()) return false;
-    return approval.origins.has(parsed.origin);
-  } catch {
-    return false;
-  }
-}
-
-// Account cutover invalidates every approval: old pages must not keep
-// authorizing restricted image targets under a different/no session.
-onEhentaiAccountChange(() => {
-  approvals.clear();
-});
 
 // ---------------- image response validation ----------------
 
 export type ImageFormat = "jpg" | "png" | "gif" | "webp";
+
+export const IMAGE_CONTENT_TYPES: Record<ImageFormat, string> = {
+  jpg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+};
 
 /** Detect the real image format from magic bytes. */
 export function detectImageFormat(head: Buffer): ImageFormat | null {
@@ -1132,136 +617,124 @@ export function validateImageHead(
   return format;
 }
 
-/** Stream one approved viewer image to a file through the image pacing gate.
- *  Validates magic bytes and size on `.part` BEFORE atomic rename to `destPath`,
- *  returning the detected image format and written byte count. */
-export async function fetchEhentaiImage(
+/** The length the host declared for an unencoded body, when it says one. */
+function declaredLength(res: http.IncomingMessage): number | null {
+  const length = Number(res.headers["content-length"]);
+  return length > 0 && !res.headers["content-encoding"] ? length : null;
+}
+
+/** Refuse an image body that is empty, cut short or not an image. */
+function checkImageBody(
+  res: http.IncomingMessage,
+  head: Buffer,
+  received: number
+): ImageFormat {
+  if (received === 0)
+    throw new EhentaiUpstreamError(
+      "E-Hentai returned an empty image body.",
+      "unavailable"
+    );
+  const expected = declaredLength(res);
+  if (expected !== null && received < expected)
+    throw new EhentaiUpstreamError(
+      `Incomplete download: received ${received} of ${expected} bytes from E-Hentai.`,
+      "unavailable"
+    );
+  return validateImageHead(head, received, res.headers["content-type"] ?? null);
+}
+
+/** Fetch an image named by an authorized viewer page. Every hop must stay on
+ *  that image's own origin, port included, or go to a static family host. */
+function fetchImage<T>(
+  url: string,
+  options: { referer: string; signal?: AbortSignal },
+  read: PinnedRequest<T>["read"]
+): Promise<T> {
+  const { origin } = new URL(url);
+  return pinnedRequest({
+    url,
+    isAllowed: (target) =>
+      target.origin === origin ||
+      (!target.port && STATIC_IMAGE_HOSTS.has(target.hostname)),
+    // No cookies for image hosts; the Referer identifies the gallery page.
+    headers: {
+      "User-Agent": BROWSER_USER_AGENT,
+      Referer: options.referer,
+      Accept: "image/avif,image/webp,image/*;q=0.8",
+    },
+    signal: options.signal,
+    timeoutMs: 60_000,
+    read,
+  });
+}
+
+/** Stream one viewer image to a file through the image pacing gate. The body
+ *  goes to `<destPath>.part`, is checked there, and only then renamed; a
+ *  failure leaves no `.part` file behind. */
+export function fetchEhentaiImage(
   url: string,
   options: {
-    site: EhentaiSite;
-    galleryKey: string;
-    destPath: string;
     referer: string;
+    destPath: string;
     signal?: AbortSignal;
     onAttemptStart?: () => void;
     onBytes?: (receivedBytes: number, totalBytes: number | null) => void;
   }
 ): Promise<{ format: ImageFormat; bytes: number }> {
-  if (!isApprovedImageUrl(options.galleryKey, url)) {
-    throw new EhentaiUpstreamError(
-      "Blocked: image target was not obtained from the authorized gallery page.",
-      "blocked"
-    );
-  }
-  const gate = getEhentaiGate();
-  const release = await gate.image.acquire(options.signal);
-  try {
-    // Set by validatePart, which always runs before the file is published.
-    let format!: ImageFormat;
-    // No cookies for image hosts; the Referer identifies the gallery page.
-    const res = await pinnedGet(
-      url,
-      (_hostname, target) =>
-        isApprovedImageUrl(options.galleryKey, target.toString()),
-      {
-        headers: {
-          "User-Agent": UA,
-          Referer: options.referer,
-          Accept: "image/avif,image/webp,image/*;q=0.8",
-        },
-        signal: options.signal,
-        timeoutMs: 60_000,
-        maxBytes: 64 * 1024 * 1024,
-        allowNonStandardPort: true,
-        destPath: options.destPath,
-        onAttemptStart: options.onAttemptStart,
-        onBytes: options.onBytes,
-        validatePart: (head, size, contentType) => {
-          format = validateImageHead(head, size, contentType);
-        },
+  const { destPath } = options;
+  const partPath = `${destPath}.part`;
+  return withLane(getEhentaiGate().image, { signal: options.signal }, () =>
+    fetchImage(url, options, async (res, { signal, extend }) => {
+      // A slow large image is fine while its bytes keep arriving.
+      extend();
+      options.onAttemptStart?.();
+      const totalBytes = declaredLength(res);
+      let head = Buffer.alloc(0);
+      try {
+        const file = await fs.open(partPath, "w");
+        const writer = new BufferedWriter(file, partPath, WRITE_COALESCE_BYTES);
+        try {
+          for await (const chunk of capped(res, IMAGE_BODY_CAP)) {
+            extend();
+            if (head.length < SNIFF_BYTES)
+              head = Buffer.concat([head, chunk]).subarray(0, SNIFF_BYTES);
+            await writer.write(chunk);
+            options.onBytes?.(writer.offset, totalBytes);
+          }
+          await writer.flush();
+        } finally {
+          await file.close();
+        }
+        signal.throwIfAborted();
+        const format = checkImageBody(res, head, writer.offset);
+        await fs.rename(partPath, destPath);
+        return { format, bytes: writer.offset };
+      } catch (error) {
+        await fs.rm(partPath, { force: true }).catch(() => undefined);
+        throw error;
       }
-    );
-    return { format, bytes: res.bytesWritten ?? 0 };
-  } catch (error) {
-    if (
-      error instanceof EhentaiUpstreamError &&
-      error.kind === "rate-limited"
-    ) {
-      const cooldownMs = error.retryAfterMs ?? gate.image.minGapMs * 5;
-      if (cooldownMs > 0) gate.image.setCooldown(Date.now() + cooldownMs);
-    }
-    throw error;
-  } finally {
-    release();
-  }
+    })
+  );
 }
 
 /**
- * In-memory variant of {@link fetchEhentaiImage} for small previews: the same
- * approval check, image pacing gate, pinned transport and magic-byte
- * validation, but the capped body is returned as a Buffer instead of being
- * staged through a temp file and read back.
+ * In-memory variant of {@link fetchEhentaiImage} for small previews: the
+ * capped body is returned as a Buffer instead of being staged through a temp
+ * file and read back.
  */
-export async function fetchEhentaiImageBuffer(
+export function fetchEhentaiImageBuffer(
   url: string,
-  options: {
-    site: EhentaiSite;
-    galleryKey: string;
-    referer: string;
-    maxBytes: number;
-    signal?: AbortSignal;
-  }
+  options: { referer: string; maxBytes: number; signal?: AbortSignal }
 ): Promise<{ format: ImageFormat; buf: Buffer }> {
-  if (!isApprovedImageUrl(options.galleryKey, url)) {
-    throw new EhentaiUpstreamError(
-      "Blocked: image target was not obtained from the authorized gallery page.",
-      "blocked"
-    );
-  }
-  const gate = getEhentaiGate();
-  const release = await gate.image.acquire(options.signal, { preview: true });
-  try {
-    const res = await pinnedGet(
-      url,
-      (_hostname, target) =>
-        isApprovedImageUrl(options.galleryKey, target.toString()),
-      {
-        headers: {
-          "User-Agent": UA,
-          Referer: options.referer,
-          Accept: "image/avif,image/webp,image/*;q=0.8",
-        },
-        signal: options.signal,
-        timeoutMs: 60_000,
-        maxBytes: options.maxBytes,
-        allowNonStandardPort: true,
-      }
-    );
-    const buf = res.body ?? Buffer.alloc(0);
-    if (buf.length === 0)
-      throw new EhentaiUpstreamError(
-        "E-Hentai returned an empty image body.",
-        "unavailable"
-      );
-    if (res.expectedBytes != null && buf.length < res.expectedBytes) {
-      throw new EhentaiUpstreamError(
-        `Incomplete download: received ${buf.length} of ${res.expectedBytes} bytes from E-Hentai.`,
-        "unavailable"
-      );
-    }
-    return { format: validateImageHead(buf, buf.length, res.contentType), buf };
-  } catch (error) {
-    if (
-      error instanceof EhentaiUpstreamError &&
-      error.kind === "rate-limited"
-    ) {
-      const cooldownMs = error.retryAfterMs ?? gate.image.minGapMs * 5;
-      if (cooldownMs > 0) gate.image.setCooldown(Date.now() + cooldownMs);
-    }
-    throw error;
-  } finally {
-    release();
-  }
+  return withLane(
+    getEhentaiGate().image,
+    { signal: options.signal, preview: true },
+    () =>
+      fetchImage(url, options, async (res) => {
+        const buf = await readCapped(res, options.maxBytes);
+        return { format: checkImageBody(res, buf, buf.length), buf };
+      })
+  );
 }
 
 // ---------------- access classification ----------------
@@ -1298,8 +771,6 @@ export interface EhentaiAccessEvidence {
     | "rate-limited"
     | "untested";
   message?: string;
-  /** Raw classification detail for server logs (sanitized). */
-  detail?: string;
 }
 
 /** Classify a successfully fetched family page as access evidence. A positive marker is
@@ -1308,22 +779,15 @@ export function classifyAccessEvidence(
   site: EhentaiSite,
   response: { finalUrl: string; body: string }
 ): EhentaiAccessEvidence {
-  const final = URL.parse(response.finalUrl);
-  const finalHost = final?.hostname.toLowerCase() ?? null;
   const bodyLower = response.body.toLowerCase();
   const memberPage = bodyLower.includes(FAVORITES_PAGE_MARKER);
 
-  if (
-    (finalHost !== null && finalHost !== ehentaiHost(site)) ||
-    final?.pathname === "/login.php"
-  ) {
-    // Guests hitting a member page land on the login form; a different host
-    // means the session did not stick.
+  // Guests hitting a member page land on the login form.
+  if (new URL(response.finalUrl).pathname === "/login.php") {
     return {
       state: "denied",
       message:
         "The session did not authenticate. Re-copy the cookies from a logged-in browser.",
-      detail: `redirected-to-${final ? final.pathname : finalHost}`,
     };
   }
   if (
@@ -1334,13 +798,12 @@ export function classifyAccessEvidence(
       state: "content-warning",
       message:
         "The site returned a content/age gate. Confirm the gate in your browser with this account, then test again.",
-      detail: "content-warning",
     };
   }
   // A real member page means the site authenticated this session; nothing
   // weaker counts (the public front page is indistinguishable for guests).
   if (memberPage) {
-    return { state: "verified", detail: "member-page" };
+    return { state: "verified" };
   }
   if (EXHENTAI_DENIED_MARKERS.some((m) => bodyLower.includes(m))) {
     return {
@@ -1349,7 +812,6 @@ export function classifyAccessEvidence(
         site === "exhentai"
           ? "The account is authenticated but does not have ExHentai access."
           : "Access was denied by the site.",
-      detail: "denial-marker",
     };
   }
   // ExHentai answers 200 with an empty body when the session lacks ExHentai
@@ -1359,14 +821,12 @@ export function classifyAccessEvidence(
       state: "denied",
       message:
         "ExHentai did not serve a member page for this session. Accounts without ExHentai access are expected to see this; if your account has access, re-copy the cookies.",
-      detail: "empty-body",
     };
   }
   return {
     state: "unavailable",
     message:
       "The site returned an unexpected response. Try again later or verify the account manually in a browser.",
-    detail: "unexpected-body",
   };
 }
 
@@ -1414,16 +874,11 @@ export async function testEhentaiAccess(
           parse: "unavailable",
           timeout: "unavailable",
         };
-        return {
-          state: mapped[error.kind],
-          message: error.message,
-          detail: `error:${error.kind}`,
-        };
+        return { state: mapped[error.kind], message: error.message };
       }
       return {
         state: "unavailable",
         message: "The E-Hentai host could not be reached.",
-        detail: "error:other",
       };
     }
   };

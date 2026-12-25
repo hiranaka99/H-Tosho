@@ -22,7 +22,6 @@ import {
 } from "react-router";
 import { Compass } from "lucide-react";
 import {
-  doujinProviders,
   doujinSearchDetails,
   doujinSearchPage,
   type DoujinSearchResult,
@@ -145,6 +144,10 @@ import {
   offeredSort,
 } from "../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../server/src/contracts/doujin";
+const SCOPE_ITEMS: { id: SearchScope; label: string }[] = [
+  { id: "all", label: "All sources" },
+  ...SOURCE_OPTIONS,
+];
 const NativeSearchSection = React.memo(NativeSearchSectionView);
 const UnifiedSearchTab = React.memo(UnifiedSearchTabView);
 const FollowingTab = React.memo(FollowingTabView);
@@ -306,20 +309,6 @@ export function Downloader() {
       : "all";
   });
 
-  // The server reports the registered doujin providers; the radio list follows
-  // it so new sources appear without UI changes (static fallback while loading).
-  const { data: providerList } = useQuery({
-    queryKey: ["doujin-providers"],
-    queryFn: doujinProviders,
-    staleTime: QUERY_STALE_TIME.CONFIG,
-  });
-  const sources = React.useMemo(
-    () =>
-      providerList && providerList.length > 0
-        ? providerList.map((p) => ({ id: p.id, label: p.name }))
-        : SOURCE_OPTIONS,
-    [providerList]
-  );
   const [searchState, dispatchSearch] = React.useReducer(
     gallerySearchReducer,
     undefined,
@@ -1054,13 +1043,6 @@ export function Downloader() {
     if (carried) onNativeDraft(carried);
     setScope(next);
   });
-  const scopeItems = React.useMemo<{ id: SearchScope; label: string }[]>(
-    () => [
-      { id: "all", label: "All sources" },
-      ...sources.map((item) => ({ id: item.id, label: item.label })),
-    ],
-    [sources]
-  );
 
   const resultCount = searchResponse?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(resultCount / RESULTS_PAGE_SIZE));
@@ -1263,7 +1245,7 @@ export function Downloader() {
           Search in
         </span>
         <SegmentedControl
-          items={scopeItems}
+          items={SCOPE_ITEMS}
           value={scope}
           onChange={changeScope}
           label="Search in"
@@ -1272,7 +1254,7 @@ export function Downloader() {
         />
       </div>
     ),
-    [scopeItems, scope, changeScope]
+    [scope, changeScope]
   );
   const openWatchedSearch = useStableCallback((src: DoujinSource, q: string) =>
     searchTagFragment(q, src)

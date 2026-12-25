@@ -13,19 +13,18 @@ import {
   ehentaiFetchText,
   ehentaiApiPost,
   ehentaiTagSuggestions,
-  approveGalleryImageRefs,
   fetchEhentaiImage,
   fetchEhentaiImageBuffer,
   EhentaiUpstreamError,
-  type EhentaiTextResponse,
-  type ImageFormat,
+  type EhentaiFetchOptions,
+  IMAGE_CONTENT_TYPES,
 } from "./ehentaiClient.js";
 import { getEhentaiGate } from "./ehentaiGate.js";
 import { parseEhentaiGdata, gdataNumber } from "./ehentaiGdata.js";
 import {
   ehentaiHost,
+  ehentaiSiteForHost,
   type EhentaiSite,
-  type SearchCursor,
 } from "../contracts/doujin.js";
 import {
   ehentaiDescriptor,
@@ -47,8 +46,6 @@ import type {
   DoujinProvider,
   DoujinSearchResult,
   DoujinGallery,
-  DoujinSort,
-  DoujinSearchOptions,
   DoujinSuggestion,
 } from "./types.js";
 import { descriptorIdentity, ensureStartsWithinBudget } from "./types.js";
@@ -57,7 +54,7 @@ import { awaitWithSignal } from "../lib/abort.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
-import { hasFields, isRecord, readField } from "../contracts/guards.js";
+import { isRecord } from "../contracts/guards.js";
 
 /** E-Hentai reads this much of a query and drops the terms after it without saying so. */
 const QUERY_MAX_LENGTH = 200;
@@ -70,7 +67,7 @@ const SEARCH_CATEGORY_MASK = "1009"; // 1023 & ~(2 | 4 | 8)
 interface ResolvedSession {
   site: EhentaiSite;
   revision: number;
-  session: EhentaiSessionInput | null;
+  session: EhentaiSessionInput;
 }
 
 /** Resolve the family site + session for a request. A stored-but-undecryptable
@@ -90,7 +87,7 @@ function currentSession(): ResolvedSession {
     );
   }
   const { site, revision } = account;
-  let session: ResolvedSession["session"];
+  let session: EhentaiSessionInput | null;
   try {
     session = account.readSession();
   } catch (error) {
@@ -214,9 +211,6 @@ interface CompiledSearch {
   queryText: string;
   /** Requested language, including the English default; null means unrestricted. */
   language: string | null;
-  sort: DoujinSort;
-  /** Stable identity of the search inputs; cursors are bound to this. */
-  fingerprint: string;
 }
 
 // E-Hentai's long artist namespace needs a quoted value (artist:mana
@@ -230,15 +224,11 @@ const quoteArtists = (text: string): string =>
 
 function compileSearch(
   query: string,
-  sort: DoujinSort | undefined,
-  opts: DoujinSearchOptions | undefined
+  requestedLanguage?: string
 ): CompiledSearch {
   const base = quoteArtists((query ?? "").trim());
   const terms = ehentaiBannedTerms();
-  const languageName =
-    typeof opts?.language === "string"
-      ? opts.language.trim().toLowerCase()
-      : "";
+  const languageName = requestedLanguage?.trim().toLowerCase();
   // Preserve explicit native language searches; normal searches default to
   // English. E-Hentai has no f_lang parameter.
   const languageTerms = ehentaiLanguageTerms(base);
@@ -271,19 +261,7 @@ function compileSearch(
   ]
     .filter(Boolean)
     .join(" ");
-  const fingerprint = JSON.stringify({
-    q: queryText,
-    language: preferredLanguage,
-    categories: SEARCH_CATEGORY_MASK,
-    sort: sort ?? "default",
-    skip: opts?.skip ?? null,
-  });
-  return {
-    queryText,
-    language: preferredLanguage,
-    sort: sort ?? "default",
-    fingerprint,
-  };
+  return { queryText, language: preferredLanguage };
 }
 
 function buildListUrl(site: EhentaiSite, compiled: CompiledSearch): URL {
@@ -462,17 +440,45 @@ export function parseEhentaiListPage(
 
 // ---------------- gdata hydration ----------------
 
-interface GdataHydration {
-  titleAlt?: string;
-  language: string | null;
-  pageCount: number | null;
-  uploadedAt: string | null;
+/** A gallery's tags, each beside its namespace, with the named kinds apart. */
+interface TagFields {
   tags: string[];
   tagNamespaces: (string | undefined)[];
   artists: string[];
   groups: string[];
   parodies: string[];
   characters: string[];
+}
+
+function tagFields(
+  entries: Iterable<{ namespace?: string; value: string }>
+): TagFields {
+  const fields: TagFields = {
+    tags: [],
+    tagNamespaces: [],
+    artists: [],
+    groups: [],
+    parodies: [],
+    characters: [],
+  };
+  for (const { namespace, value } of entries) {
+    const name = value.trim();
+    if (!name) continue;
+    fields.tags.push(name);
+    fields.tagNamespaces.push(namespace);
+    if (namespace === "artist") fields.artists.push(name);
+    else if (namespace === "group") fields.groups.push(name);
+    else if (namespace === "parody") fields.parodies.push(name);
+    else if (namespace === "character") fields.characters.push(name);
+  }
+  return fields;
+}
+
+interface GdataHydration extends TagFields {
+  titleAlt?: string;
+  language: string | null;
+  pageCount: number | null;
+  uploadedAt: string | null;
 }
 
 function hydrateFromGdata(
@@ -486,22 +492,6 @@ function hydrateFromGdata(
     (e) => e.gid === gid && e.token === token.toLowerCase()
   );
   if (!entry || entry.error) return null;
-  const tags: string[] = [];
-  const tagNamespaces: (string | undefined)[] = [];
-  const artists: string[] = [];
-  const groups: string[] = [];
-  const parodies: string[] = [];
-  const characters: string[] = [];
-  for (const { namespace, value } of entry.tags) {
-    const name = value.trim();
-    if (!name) continue;
-    tags.push(name);
-    tagNamespaces.push(namespace);
-    if (namespace === "artist") artists.push(name);
-    else if (namespace === "group") groups.push(name);
-    else if (namespace === "parody") parodies.push(name);
-    else if (namespace === "character") characters.push(name);
-  }
   const uploadedTs = gdataNumber(entry, "posted");
   const uploadedDate = uploadedTs === null ? null : new Date(uploadedTs * 1000);
   const uploadedAt =
@@ -524,12 +514,7 @@ function hydrateFromGdata(
       null,
     pageCount: gdataNumber(entry, "filecount"),
     uploadedAt,
-    tags,
-    tagNamespaces,
-    artists,
-    groups,
-    parodies,
-    characters,
+    ...tagFields(entry.tags),
   };
 }
 
@@ -576,15 +561,13 @@ function requestGdata(
       },
       { signal }
     );
-    const batch =
-      response.status === 200 ? parseEhentaiGdata(response.body) : null;
+    const batch = parseEhentaiGdata(response.body);
     if (!batch)
       return (
         temporaryBan(response.body) ??
         new EhentaiUpstreamError(
           "The E-Hentai gallery metadata host returned an unexpected response.",
-          "unavailable",
-          response.status
+          "unavailable"
         )
       );
     for (const entry of batch)
@@ -802,85 +785,7 @@ async function directGalleryLookup(
   ];
 }
 
-// ---------------- cursor state ----------------
-
-interface CursorState {
-  v: 1;
-  fp: string; // compiled-search fingerprint
-  site: EhentaiSite;
-  acctRev: number;
-  nextUrl: string | null;
-  /** Items parsed from the current list page that later chunks must serve
-   *  before fetching the next one (no numeric offsets are invented). */
-  buffer: EhentaiListGallery[];
-}
-
-function isListGallery(value: unknown): value is EhentaiListGallery {
-  return hasFields(value, {
-    gid: "string",
-    token: "string",
-    title: "string",
-    coverUrl: "string | null",
-    language: "string | null",
-    pageCount: "number | null",
-    uploadedAt: "string | null",
-  });
-}
-
-function encodeCursor(state: CursorState): SearchCursor {
-  return Buffer.from(JSON.stringify(state), "utf8").toString("base64url");
-}
-
-function decodeCursor(
-  cursor: SearchCursor | null,
-  expected: CompiledSearch,
-  site: EhentaiSite,
-  acctRev: number
-): CursorState | null {
-  if (cursor === null)
-    return {
-      v: 1,
-      fp: expected.fingerprint,
-      site,
-      acctRev,
-      nextUrl: null,
-      buffer: [],
-    };
-  if (typeof cursor !== "string" || cursor.length > 16384) return null;
-  try {
-    // The cursor comes back from the client, so every field is checked.
-    const state: unknown = JSON.parse(
-      Buffer.from(cursor, "base64url").toString("utf8")
-    );
-    if (
-      !hasFields(state, {
-        v: "number",
-        fp: "string",
-        acctRev: "number",
-        nextUrl: "string | null",
-      }) ||
-      state.v !== 1 ||
-      state.fp !== expected.fingerprint
-    )
-      return null;
-    const stateSite = readField(state, "site");
-    if (stateSite !== site || state.acctRev !== acctRev) return null; // account/site cutover invalidates the sequence
-    if (state.nextUrl !== null && !state.nextUrl.startsWith("https://"))
-      return null;
-    const buffer = readField(state, "buffer");
-    if (!Array.isArray(buffer) || !buffer.every(isListGallery)) return null;
-    return {
-      v: 1,
-      fp: state.fp,
-      site,
-      acctRev: state.acctRev,
-      nextUrl: state.nextUrl,
-      buffer,
-    };
-  } catch {
-    return null;
-  }
-}
+// ---------------- list pages ----------------
 
 /** Validate that a continued list URL is still the same search on the same
  *  family host — never follow a foreign continuation. */
@@ -910,10 +815,48 @@ function validateContinuationUrl(
   }
 }
 
+const SESSION_REJECTED =
+  "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Sources.";
+
+/** Fetch a family page's HTML. A login form and a ban notice count as the
+ *  failures they stand for; `texts` words a refused or missing page. */
+async function fetchFamilyPage(
+  url: string,
+  options: EhentaiFetchOptions,
+  texts: { denied?: string; gone?: string } = {}
+): Promise<string> {
+  const denied = texts.denied ?? SESSION_REJECTED;
+  let page: Awaited<ReturnType<typeof ehentaiFetchText>>;
+  try {
+    page = await ehentaiFetchText(url, options);
+  } catch (error) {
+    if (!(error instanceof EhentaiUpstreamError)) throw error;
+    const text =
+      error.kind === "denied"
+        ? denied
+        : error.status === 404
+          ? texts.gone
+          : undefined;
+    throw text
+      ? new EhentaiUpstreamError(
+          text,
+          error.kind,
+          error.status,
+          error.retryAfterMs
+        )
+      : error;
+  }
+  if (/login\.php/.test(page.finalUrl))
+    throw new EhentaiUpstreamError(denied, "denied");
+  const ban = temporaryBan(page.body);
+  if (ban) throw ban;
+  return page.body;
+}
+
 async function fetchListPage(
   site: EhentaiSite,
   url: string,
-  session: ResolvedSession["session"],
+  session: EhentaiSessionInput,
   compiled: CompiledSearch,
   signal?: AbortSignal
 ): Promise<EhentaiListPage> {
@@ -923,63 +866,50 @@ async function fetchListPage(
       "parse"
     );
   }
-  let response: EhentaiTextResponse;
+  const requestUrl = new URL(url);
+  // Keep the restriction even if an upstream continuation omits the mask.
+  requestUrl.searchParams.set("f_cats", SEARCH_CATEGORY_MASK);
+  requestUrl.searchParams.set("inline_set", "dm_l");
+  let html: string;
   try {
-    const requestUrl = new URL(url);
-    // Keep the restriction even if an upstream continuation omits the mask.
-    requestUrl.searchParams.set("f_cats", SEARCH_CATEGORY_MASK);
-    requestUrl.searchParams.set("inline_set", "dm_l");
-    response = await ehentaiFetchText(requestUrl.toString(), {
+    html = await fetchFamilyPage(requestUrl.toString(), {
       site,
       session,
       signal,
       headers: { Referer: `https://${ehentaiHost(site)}/` },
     });
   } catch (error) {
-    if (error instanceof EhentaiUpstreamError) {
-      if (error.kind === "denied") throw error;
-      // A limit E-Hentai reported stays what it is: a caller that sends many
-      // searches stops on it, where it would retry an outage.
-      if (error.kind === "rate-limited")
-        throw new EhentaiUpstreamError(
-          "E-Hentai is rate-limiting searches. Try again in a few minutes.",
-          "rate-limited",
-          error.status,
-          error.retryAfterMs
-        );
-      if (error.kind === "quota")
-        throw new EhentaiUpstreamError(
-          "The E-Hentai quota is exhausted for this account.",
-          "quota",
-          error.status
-        );
+    if (
+      !(error instanceof EhentaiUpstreamError) ||
+      error.kind === "denied" ||
+      error.kind === "banned"
+    )
+      throw error;
+    const { status, retryAfterMs } = error;
+    // A limit E-Hentai reported stays what it is: a caller that sends many
+    // searches stops on it, where it would retry an outage.
+    if (error.kind === "rate-limited")
       throw new EhentaiUpstreamError(
-        "The E-Hentai search host is unavailable right now.",
-        error.kind === "timeout" ? "timeout" : "unavailable"
+        "E-Hentai is rate-limiting searches. Try again in a few minutes.",
+        "rate-limited",
+        status,
+        retryAfterMs
       );
-    }
-    throw error;
-  }
-  if (
-    response.status === 401 ||
-    response.status === 403 ||
-    /login\.php/.test(response.finalUrl)
-  ) {
+    if (error.kind === "quota")
+      throw new EhentaiUpstreamError(
+        "The E-Hentai quota is exhausted for this account.",
+        "quota",
+        status,
+        retryAfterMs
+      );
     throw new EhentaiUpstreamError(
-      "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Sources.",
-      "denied",
-      response.status
+      "The E-Hentai search host is unavailable right now.",
+      error.kind === "timeout" ? "timeout" : "unavailable",
+      status,
+      retryAfterMs
     );
   }
-  if (response.status !== 200)
-    throw new EhentaiUpstreamError(
-      "The E-Hentai search host returned an unexpected response.",
-      "unavailable",
-      response.status
-    );
-  const ban = temporaryBan(response.body);
-  if (ban) throw ban;
-  return parseEhentaiListPage(response.body, url, compiled.language);
+  return parseEhentaiListPage(html, url, compiled.language);
 }
 
 /**
@@ -1036,27 +966,19 @@ const pagedWalks = new BoundedTtlCache<PagedWalk>({
   maxWeight: 20_000,
   weight: (walk) => walk.rows.length,
 });
-/** The site and account revision the cached walks were read with. */
-let pagedWalksSiteRevision: string | null = null;
 
-/** The cached walk for this search, or a fresh one from the first list page.
- *  An account or site change drops every cached walk. */
+/** The cached walk for this search, or a fresh one from the first list page. */
 function pagedWalk(
   account: ResolvedSession,
   compiled: CompiledSearch,
   requireMetadata: boolean
 ): PagedWalk {
   const { site, revision } = account;
-  const siteRevision = JSON.stringify([site, revision]);
-  if (pagedWalksSiteRevision !== siteRevision) {
-    pagedWalks.clear();
-    pagedWalksSiteRevision = siteRevision;
-  }
-  // The fingerprint covers the query text (bans included), language and sort.
+  // The query text includes the bans.
   const key = JSON.stringify([
     site,
     revision,
-    compiled.fingerprint,
+    compiled.queryText,
     requireMetadata,
   ]);
   const cached = pagedWalks.get(key);
@@ -1146,19 +1068,13 @@ async function readNextListPage(
 
 // ---------------- getGallery: info page + lazy page refs ----------------
 
-interface ParsedGalleryInfo {
+interface ParsedGalleryInfo extends TagFields {
   title: string;
   titleAlt: string | null;
   series: string | null;
   language: string | null;
   category: string | null;
   uploadedAt: string | null;
-  tags: string[];
-  tagNamespaces: (string | undefined)[];
-  artists: string[];
-  groups: string[];
-  parodies: string[];
-  characters: string[];
   /** Total image count reported by the gallery, across thumbnail pages. */
   pageCount: number;
   /** Ordered viewer-page references (/s/<page-token>/<gid>-<page-number>). */
@@ -1237,12 +1153,7 @@ export function parseEhentaiGalleryPage(
     language: null,
     category: null,
     uploadedAt: null,
-    tags: [],
-    tagNamespaces: [],
-    artists: [],
-    groups: [],
-    parodies: [],
-    characters: [],
+    ...tagFields([]),
     pageCount: 0,
     pageRefs: [],
     nextUrl: null,
@@ -1285,6 +1196,7 @@ export function parseEhentaiGalleryPage(
 
     const tagBlock = htmlElementById(html, "taglist");
     if (tagBlock) {
+      const tags: { namespace: string; value: string }[] = [];
       for (const anchor of tagBlock.inner.matchAll(
         /<a\b([^>]*)>[\s\S]*?<\/a>/gi
       )) {
@@ -1304,16 +1216,12 @@ export function parseEhentaiGalleryPage(
         }
         const colon = value.indexOf(":");
         if (colon < 1) continue;
-        const namespace = value.slice(0, colon);
-        const name = value.slice(colon + 1).trim();
-        if (!name) continue;
-        info.tags.push(name);
-        info.tagNamespaces.push(namespace);
-        if (namespace === "artist") info.artists.push(name);
-        else if (namespace === "group") info.groups.push(name);
-        else if (namespace === "parody") info.parodies.push(name);
-        else if (namespace === "character") info.characters.push(name);
+        tags.push({
+          namespace: value.slice(0, colon),
+          value: value.slice(colon + 1),
+        });
       }
+      Object.assign(info, tagFields(tags));
     }
     info.series = info.parodies[0] ?? null;
     const cover = htmlElementById(html, "gd1");
@@ -1403,7 +1311,7 @@ async function readTagSuggestions(
   text: string,
   namespace: string | null,
   site: EhentaiSite,
-  session: EhentaiSessionInput | null,
+  session: EhentaiSessionInput,
   signal?: AbortSignal
 ): Promise<DoujinSuggestion[]> {
   const response = await ehentaiTagSuggestions(text, {
@@ -1487,11 +1395,11 @@ export const ehentaiProvider: DoujinProvider = {
     return suggestions.slice(0, Math.min(SUGGEST_MAX, Math.max(1, limit)));
   },
 
-  async search(query, limit = 25, sort, opts) {
+  async search(query, limit = 25, _sort, opts) {
     const { site, session } = currentSession();
     const direct = await directGalleryLookup(query, site);
     if (direct) return direct;
-    const compiled = compileSearch(query, sort, opts);
+    const compiled = compileSearch(query, opts?.language);
     const url = buildListUrl(site, compiled).toString();
     const page = await fetchListPage(site, url, session, compiled);
     return buildSearchResults(
@@ -1502,28 +1410,18 @@ export const ehentaiProvider: DoujinProvider = {
     );
   },
 
-  async searchChunk(query, cursor, limit, sort, opts, signal) {
-    const { site, revision: acctRev, session } = currentSession();
+  async searchChunk(query, from, limit, opts, signal) {
+    const { site, session } = currentSession();
     const direct = await directGalleryLookup(query, site, signal);
-    if (direct) return { items: direct, nextCursor: null, exhausted: true };
-    const compiled = compileSearch(query, sort, opts);
+    if (direct) return { items: direct, next: null };
+    const compiled = compileSearch(query, opts?.language);
     const wanted = Math.min(Math.max(1, limit), LIST_PAGE_LIMIT);
-    const state = decodeCursor(cursor, compiled, site, acctRev);
-    if (state === null) {
-      throw new EhentaiUpstreamError(
-        "This E-Hentai search continuation is no longer valid. Start a new search.",
-        "parse"
-      );
-    }
-    let galleries = state.buffer;
-    let nextUrl = state.nextUrl;
+    let galleries = from?.buffer ?? [];
+    let nextUrl = from?.nextUrl ?? null;
     if (!galleries.length) {
-      // Fresh sequence: start from the site's search page. (A stored cursor
-      // with an empty buffer always carries a valid continuation URL.)
-      if (nextUrl === null) nextUrl = buildListUrl(site, compiled).toString();
       const page = await fetchListPage(
         site,
-        nextUrl,
+        nextUrl ?? buildListUrl(site, compiled).toString(),
         session,
         compiled,
         signal
@@ -1532,30 +1430,19 @@ export const ehentaiProvider: DoujinProvider = {
       nextUrl = page.nextUrl;
     }
     const chunk = galleries.slice(0, wanted);
-    const remaining = galleries.slice(wanted);
+    const buffer = galleries.slice(wanted);
     const exhausted =
-      remaining.length === 0 &&
+      !buffer.length &&
       (nextUrl === null || !validateContinuationUrl(nextUrl, site, compiled));
-    const items = await buildSearchResults(
-      { galleries: chunk, nextUrl },
-      site,
-      chunk.length,
-      compiled.language,
-      signal
-    );
     return {
-      items, // buildSearchResults already applied the configured bans
-      nextCursor: exhausted
-        ? null
-        : encodeCursor({
-            v: 1,
-            fp: compiled.fingerprint,
-            site,
-            acctRev,
-            nextUrl,
-            buffer: remaining,
-          }),
-      exhausted,
+      items: await buildSearchResults(
+        { galleries: chunk, nextUrl },
+        site,
+        chunk.length,
+        compiled.language,
+        signal
+      ),
+      next: exhausted ? null : { nextUrl, buffer },
     };
   },
 
@@ -1564,16 +1451,15 @@ export const ehentaiProvider: DoujinProvider = {
    * follows continuation links in order. The total is exact once the walk
    * reaches the last site page; until then it is a lower bound one past the
    * loaded rows (as on nHentai artist listings), so a next page is offered.
-   * The site reports no usable count, so `exactTotal` is not honoured.
    */
-  async searchPage(query, offset, limit, sort, opts) {
+  async searchPage(query, offset, limit, _sort, opts) {
     const account = currentSession();
     const signal = opts?.signal;
     const direct = await directGalleryLookup(query, account.site, signal);
     if (direct) return { items: offset ? [] : direct, total: direct.length };
     const walk = pagedWalk(
       account,
-      compileSearch(query, sort, undefined),
+      compileSearch(query),
       opts?.requireMetadata === true
     );
     const end = offset + limit;
@@ -1601,9 +1487,7 @@ export const ehentaiProvider: DoujinProvider = {
     // Banned tags are added to the query, so they take their share.
     return queries.every(
       (query) =>
-        Buffer.byteLength(
-          compileSearch(query, undefined, undefined).queryText
-        ) <= QUERY_MAX_LENGTH
+        Buffer.byteLength(compileSearch(query).queryText) <= QUERY_MAX_LENGTH
     )
       ? queries
       : null;
@@ -1650,70 +1534,33 @@ export const ehentaiProvider: DoujinProvider = {
 
   async getGallery(idOrUrl) {
     const { site: accountSite, session } = currentSession();
-    const fromUrl =
-      typeof idOrUrl === "string" ? parseEhentaiGalleryUrl(idOrUrl) : null;
-    const fromId =
-      typeof idOrUrl === "string" ? parseEhentaiGalleryId(idOrUrl) : null;
-    const identity = fromUrl ?? fromId;
+    const fromUrl = parseEhentaiGalleryUrl(idOrUrl);
+    const identity = fromUrl ?? parseEhentaiGalleryId(idOrUrl);
     if (!identity)
       throw new EhentaiUpstreamError(
         "Not a valid E-Hentai gallery URL or id.",
         "parse"
       );
     const site: EhentaiSite = fromUrl?.site ?? accountSite;
-    const url = `https://${ehentaiHost(site)}/g/${identity.gid}/${identity.token}/`;
+    const url = ehentaiGalleryUrl(site, identity.gid, identity.token);
 
     const fetchPage = async (
       pageUrl: string,
       thumbsOnly = false
-    ): Promise<ParsedGalleryInfo> => {
-      let response: EhentaiTextResponse;
-      try {
-        response = await ehentaiFetchText(pageUrl, {
-          site,
-          session,
-          headers: { Referer: url },
-        });
-      } catch (error) {
-        if (error instanceof EhentaiUpstreamError) {
-          if (error.status === 404) {
-            throw new EhentaiUpstreamError(
-              "The E-Hentai gallery is unavailable or was removed.",
-              "unavailable",
-              404
-            );
-          }
-          if (error.kind === "denied") {
-            throw new EhentaiUpstreamError(
+    ): Promise<ParsedGalleryInfo> =>
+      parseEhentaiGalleryPage(
+        await fetchFamilyPage(
+          pageUrl,
+          { site, session, headers: { Referer: url } },
+          {
+            denied:
               "The E-Hentai session could not open this gallery. Re-test the account in Settings → Sources.",
-              "denied",
-              error.status
-            );
+            gone: "The E-Hentai gallery is unavailable or was removed.",
           }
-        }
-        throw error;
-      }
-      if (
-        response.status === 401 ||
-        response.status === 403 ||
-        /login\.php/.test(response.finalUrl)
-      ) {
-        throw new EhentaiUpstreamError(
-          "The E-Hentai session could not open this gallery. Re-test the account in Settings → Sources.",
-          "denied",
-          response.status
-        );
-      }
-      if (response.status !== 200)
-        throw new EhentaiUpstreamError(
-          "The E-Hentai gallery host returned an unexpected response.",
-          "unavailable",
-          response.status
-        );
-      const ban = temporaryBan(response.body);
-      if (ban) throw ban;
-      return parseEhentaiGalleryPage(response.body, pageUrl, thumbsOnly);
-    };
+        ),
+        pageUrl,
+        thumbsOnly
+      );
 
     const info = await fetchPage(url);
     let page = info;
@@ -1779,59 +1626,19 @@ export const ehentaiProvider: DoujinProvider = {
         const nl = reloadTokens.get(index);
         if (nl) viewerUrl = `${ref}?nl=${encodeURIComponent(nl)}`;
       }
-      let viewer: EhentaiTextResponse;
-      try {
-        viewer = await ehentaiFetchText(viewerUrl, {
-          site,
-          session,
-          signal: opts?.signal,
-          headers: {
-            Referer: `https://${ehentaiHost(site)}/g/${identity.gid}/${identity.token}/`,
-          },
-        });
-      } catch (error) {
-        if (error instanceof EhentaiUpstreamError && error.status === 404) {
-          throw new EhentaiUpstreamError(
-            "The E-Hentai image page is unavailable (the gallery page no longer exists).",
-            "unavailable",
-            404
-          );
+      const html = await fetchFamilyPage(
+        viewerUrl,
+        { site, session, signal: opts?.signal, headers: { Referer: url } },
+        {
+          gone: "The E-Hentai image page is unavailable (the gallery page no longer exists).",
         }
-        throw error;
-      }
-      if (
-        viewer.status === 401 ||
-        viewer.status === 403 ||
-        /login\.php/.test(viewer.finalUrl)
-      ) {
-        throw new EhentaiUpstreamError(
-          "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Sources.",
-          "denied",
-          viewer.status
-        );
-      }
-      if (viewer.status === 509) {
-        throw new EhentaiUpstreamError(
-          "The E-Hentai image quota is exhausted for this account.",
-          "quota",
-          509
-        );
-      }
-      if (viewer.status !== 200)
-        throw new EhentaiUpstreamError(
-          "The E-Hentai image page is unavailable.",
-          "unavailable",
-          viewer.status
-        );
-      const ban = temporaryBan(viewer.body);
-      if (ban) throw ban;
-      const imageUrl = parseEhentaiViewerImage(viewer.body, viewerUrl);
-      const nextNl = parseEhentaiReloadToken(viewer.body);
+      );
+      const imageUrl = parseEhentaiViewerImage(html, viewerUrl);
+      const nextNl = parseEhentaiReloadToken(html);
       if (nextNl) reloadTokens.set(index, nextNl);
       return { viewerUrl, imageUrl };
     };
 
-    const galleryKey = `${site}/${identity.canonicalId}`;
     const gallery: DoujinGallery = {
       source: "ehentai",
       site,
@@ -1847,15 +1654,13 @@ export const ehentaiProvider: DoujinProvider = {
       tagNamespaces: info.tagNamespaces,
       artists: info.artists,
       groups: info.groups,
-      parodies: info.parodies ?? undefined,
-      characters: info.characters ?? undefined,
+      parodies: info.parodies,
+      characters: info.characters,
       pageCount: info.pageRefs.length,
-      url: ehentaiGalleryUrl(site, identity.gid, identity.token),
+      url,
       uploadedAt: info.uploadedAt ?? undefined,
       pages: info.pageRefs,
-      requestHeaders: {
-        Referer: `https://${ehentaiHost(site)}/g/${identity.gid}/${identity.token}/`,
-      },
+      requestHeaders: { Referer: url },
       downloadPage: async (index, destPath, opts) => {
         const resolved = await resolveViewerPage(index, {
           forceRefresh: opts.forceRefresh,
@@ -1866,11 +1671,7 @@ export const ehentaiProvider: DoujinProvider = {
             `Page ${index + 1} could not be resolved to a downloadable URL.`,
             "parse"
           );
-        const pageKey = `${galleryKey}/p${index}`;
-        approveGalleryImageRefs(pageKey, [resolved.imageUrl]);
         const { format, bytes } = await fetchEhentaiImage(resolved.imageUrl, {
-          site,
-          galleryKey: pageKey,
           destPath,
           referer: resolved.viewerUrl,
           signal: opts.signal,
@@ -1889,15 +1690,8 @@ export const ehentaiProvider: DoujinProvider = {
 // The /media route never fetches E-Hentai hosts generically: viewer refs are
 // resolved server-side through the same gated, session-aware client the
 // downloader uses, and the image bytes come only from the URL the viewer page
-// itself exposed (per-request approval + magic-byte validation, no cookies on
+// itself exposed (magic-byte validation, no cookies on
 // image hosts). Quota/denial HTML can therefore never be published as an image.
-
-const IMAGE_CONTENT_TYPES: Record<ImageFormat, string> = {
-  jpg: "image/jpeg",
-  png: "image/png",
-  gif: "image/gif",
-  webp: "image/webp",
-};
 
 /** True for an exact family-host viewer reference (`/s/<page-token>/<gid>-N`). */
 export function isEhentaiViewerUrl(url: URL): boolean {
@@ -1966,44 +1760,24 @@ export async function ehentaiPreviewBytes(
   signal?: AbortSignal
 ): Promise<{ buf: Buffer; type: string }> {
   const url = new URL(viewerUrl);
-  const parts =
-    url.protocol === "https:" && isEhentaiViewerUrl(url)
-      ? VIEWER_PATH_RE.exec(url.pathname)
-      : null;
-  if (!parts) {
+  const site = ehentaiSiteForHost(url.hostname);
+  if (!site || !isEhentaiViewerUrl(url))
     throw new EhentaiUpstreamError(
       "Not a valid E-Hentai viewer reference.",
       "parse"
     );
-  }
-  const [, token, gid] = parts;
   const { session } = currentSession();
-  const site: EhentaiSite =
-    url.hostname === "exhentai.org" ? "exhentai" : "e-hentai";
-  const referer = `https://${ehentaiHost(site)}/`;
-  const viewer = await ehentaiFetchText(viewerUrl, {
+  const html = await fetchFamilyPage(viewerUrl, {
     site,
     session,
     signal,
     preview: true,
-    headers: { Referer: referer },
+    headers: { Referer: `https://${ehentaiHost(site)}/` },
   });
-  if (viewer.status !== 200)
-    throw new EhentaiUpstreamError(
-      "The E-Hentai image page is unavailable.",
-      "unavailable",
-      viewer.status
-    );
-  const ban = temporaryBan(viewer.body);
-  if (ban) throw ban;
-  const imageUrl = parseEhentaiViewerImage(viewer.body, viewerUrl);
-  const galleryKey = `${site}/${gid}-${token}`;
-  approveGalleryImageRefs(galleryKey, [imageUrl]);
+  const imageUrl = parseEhentaiViewerImage(html, viewerUrl);
   // Previews are small: validate and return them straight from memory (the
   // media route owns the only on-disk copy, its L2 cache).
   const { format, buf } = await fetchEhentaiImageBuffer(imageUrl, {
-    site,
-    galleryKey,
     referer: viewerUrl,
     maxBytes: PREVIEW_MAX_BYTES,
     signal,

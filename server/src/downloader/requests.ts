@@ -10,14 +10,20 @@ import {
   type DownloadErrorCode,
 } from "../contracts/downloads.js";
 import { EhentaiUpstreamError } from "./ehentaiClient.js";
-import { RequestAbortedError } from "./ehentaiGate.js";
-import { DownloadPausedError, DownloadShutdownError } from "./runtime.js";
 
-/** Apply ±20% jitter so concurrent workers do not stampede an upstream CDN in lockstep. */
-export function jitterDelay(baseMs: number): number {
-  if (baseMs <= 0) return 0;
-  return Math.max(0, Math.round(baseMs * (0.8 + Math.random() * 0.4)));
+/**
+ * The wait before a retry: what the upstream asked for, else the base delay
+ * with ±20% jitter, so concurrent workers do not stampede a CDN in lockstep.
+ */
+export function retryDelay(advisedMs: number | null, baseMs: number): number {
+  return advisedMs === null
+    ? Math.round(baseMs * (0.8 + Math.random() * 0.4))
+    : Math.max(advisedMs, 250);
 }
+
+/** Statuses worth retrying: a timeout, a rate limit or a server-side error. */
+const isTransientStatus = (status: number): boolean =>
+  status === 408 || status === 429 || (status >= 500 && status <= 504);
 
 /** Extract any upstream-advised Retry-After delay (ms) carried by an error. */
 export function errorRetryAfterMs(err: unknown): number | null {
@@ -30,12 +36,6 @@ export function errorRetryAfterMs(err: unknown): number | null {
  *  that is worth refreshing immediately via `resolvePageUrl(..., { forceRefresh: true })`. */
 export function isRouteRefreshableError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  if (
-    err instanceof DownloadPausedError ||
-    err instanceof DownloadShutdownError ||
-    err instanceof RequestAbortedError
-  )
-    return false;
   if (err instanceof EhentaiUpstreamError) {
     if (err.kind === "quota" || err.kind === "denied" || err.kind === "blocked")
       return false;
@@ -49,13 +49,6 @@ export function isRouteRefreshableError(err: unknown): boolean {
 /** True when a fetch error is transient (worth retrying with backoff). */
 export function isTransientError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  if (
-    err instanceof DownloadPausedError ||
-    err instanceof DownloadShutdownError ||
-    err instanceof RequestAbortedError
-  )
-    return false;
-  if (/Cancelled by user/i.test(err.message)) return false;
   if (err instanceof EhentaiUpstreamError) {
     // A ban outlasts every wait a retry here would make.
     if (
@@ -68,26 +61,11 @@ export function isTransientError(err: unknown): boolean {
       return false;
     if (err.kind === "timeout" || err.kind === "rate-limited") return true;
     // `unavailable` with a 4xx status (e.g. 404 removed gallery) is permanent; 5xx/connection blips are transient.
-    return (
-      err.status === null ||
-      err.status === 408 ||
-      err.status === 429 ||
-      (err.status >= 500 && err.status <= 504)
-    );
+    return err.status === null || isTransientStatus(err.status);
   }
-  if (err instanceof HttpStatusError) {
-    return (
-      err.status === 408 ||
-      err.status === 429 ||
-      (err.status >= 500 && err.status <= 504)
-    );
-  }
+  if (err instanceof HttpStatusError) return isTransientStatus(err.status);
   const m = /HTTP (\d{3})/.exec(err.message);
-  if (m) {
-    const code = parseInt(m[1], 10);
-    // Rate-limit, request-timeout, and server-side errors are transient.
-    return code === 408 || code === 429 || (code >= 500 && code <= 504);
-  }
+  if (m) return isTransientStatus(Number(m[1]));
   return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|socket hang up|network|aborted|timed?\s*out|ENOTFOUND|Incomplete download|Empty response|other side closed|terminated/i.test(
     err.message
   );
@@ -107,20 +85,15 @@ export async function fetchCandidatesToFileWithRetry(
   signal?: AbortSignal,
   startIndex = 0
 ): Promise<{ bytes: number; url: string; index: number }> {
-  if (!candidates.length)
-    throw new Error("No candidate URLs available for page download");
-  const attempts = 5;
   const delays = [2000, 6000, 15000, 40000];
-  const offset =
-    ((startIndex % candidates.length) + candidates.length) % candidates.length;
   const ordered = candidates.map((_, idx) => {
-    const index = (offset + idx) % candidates.length;
+    const index = (startIndex + idx) % candidates.length;
     return { index, url: candidates[index] };
   });
   const permanentFailures = new Set<number>();
   let lastErr: unknown;
 
-  for (let round = 0; round < attempts; round++) {
+  for (let round = 0; ; round++) {
     let minRetryAfter: number | null = null;
     for (const candidate of ordered) {
       if (permanentFailures.has(candidate.index)) continue;
@@ -149,15 +122,10 @@ export async function fetchCandidatesToFileWithRetry(
         }
       }
     }
-    if (permanentFailures.size >= ordered.length || round >= attempts - 1)
-      break;
-    const waitMs =
-      minRetryAfter !== null
-        ? Math.max(minRetryAfter, 250)
-        : jitterDelay(delays[round] ?? delays[delays.length - 1]);
-    await sleep(waitMs, signal);
+    if (permanentFailures.size >= ordered.length || round >= delays.length)
+      throw lastErr;
+    await sleep(retryDelay(minRetryAfter, delays[round]), signal);
   }
-  throw lastErr;
 }
 
 /**
@@ -167,28 +135,19 @@ export async function fetchCandidatesToFileWithRetry(
  */
 export async function retryTransient<T>(
   fn: () => Promise<T>,
-  attempts: number,
   delays: number[],
   signal?: AbortSignal
 ): Promise<T> {
-  let lastErr: unknown;
-  for (let i = 0; i < Math.max(1, attempts); i++) {
+  for (let i = 0; ; i++) {
     signal?.throwIfAborted();
     try {
       return await fn();
     } catch (err) {
-      lastErr = err;
       signal?.throwIfAborted();
-      if (!isTransientError(err) || i >= attempts - 1) throw err;
-      const advised = errorRetryAfterMs(err);
-      const waitMs =
-        advised !== null
-          ? Math.max(advised, 250)
-          : (delays[i] ?? delays[delays.length - 1]);
-      await sleep(waitMs, signal);
+      if (!isTransientError(err) || i >= delays.length) throw err;
+      await sleep(retryDelay(errorRetryAfterMs(err), delays[i]), signal);
     }
   }
-  throw lastErr;
 }
 
 function hasUrl(value: unknown): value is string {
@@ -211,10 +170,10 @@ export async function resolvePageCandidates(
   signal?.throwIfAborted();
   if (gallery.resolvePageUrl) {
     try {
-      const r = await gallery.resolvePageUrl(i, { forceRefresh, signal });
-      if (r && hasUrl(r.url)) {
-        return [...new Set([r.url, ...r.fallbacks.filter(hasUrl)])];
-      }
+      const urls = (
+        await gallery.resolvePageUrl(i, { forceRefresh, signal })
+      ).filter(hasUrl);
+      if (urls.length) return [...new Set(urls)];
     } catch (error) {
       if (signal?.aborted) throw error;
       /* fall through to the static URLs */

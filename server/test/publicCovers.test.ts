@@ -96,8 +96,7 @@ function standIn(source: DoujinSource): DoujinProvider {
     async searchChunk() {
       return {
         items: structuredClone(items),
-        nextCursor: null,
-        exhausted: true,
+        next: null,
       };
     },
     async getGallery() {

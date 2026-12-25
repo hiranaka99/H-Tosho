@@ -5,6 +5,8 @@ import { DATA_DIR } from "../db/index.js";
 import { errnoCode } from "../contracts/guards.js";
 import { toUint8Array } from "../lib/httpCompress.js";
 import {
+  BROWSER_USER_AGENT,
+  discardBody,
   isGone,
   mapLimit,
   readBodyWithCap,
@@ -18,7 +20,7 @@ import {
   refreshHitomiImageUrl,
   routeHitomiImageUrl,
 } from "./hitomi.js";
-import { detectImageFormat } from "./ehentaiClient.js";
+import { detectImageFormat, IMAGE_CONTENT_TYPES } from "./ehentaiClient.js";
 import { EHENTAI_COVER_HOSTS } from "../contracts/doujinProviders/ehentai.js";
 import { ehentaiPreviewBytes, isEhentaiViewerUrl } from "./ehentai.js";
 
@@ -93,7 +95,6 @@ const DISK_TTL_MS = 7 * 24 * 60 * 60_000;
 const DEFAULT_DISK_MAX_BYTES = 256 * 1024 * 1024;
 /** Sweep at least this often, so expired entries are removed even under budget. */
 const DISK_SWEEP_INTERVAL_MS = 10 * 60_000;
-let mediaCacheDirReady = false;
 let lastDiskEvictAt = 0;
 let diskEvictRunning: Promise<void> | null = null;
 /** Background disk-cache work (writes, access bumps, eviction) still running. */
@@ -161,14 +162,7 @@ const SAFE_IMAGE_TYPES = new Set([
 /** Identify a raster image from its leading bytes (null when unrecognized). */
 function sniffImageType(buf: Buffer): string | null {
   const format = detectImageFormat(buf);
-  if (format)
-    return format === "jpg"
-      ? "image/jpeg"
-      : format === "png"
-        ? "image/png"
-        : format === "gif"
-          ? "image/gif"
-          : "image/webp";
+  if (format) return IMAGE_CONTENT_TYPES[format];
   if (buf.length >= 12 && buf.toString("latin1", 4, 8) === "ftyp") {
     const brand = buf.toString("latin1", 8, 12);
     if (brand === "avif" || brand === "avis") return "image/avif";
@@ -497,22 +491,14 @@ export function scheduleCoverCacheSweep(
   };
 }
 
-/** L2 store (best-effort): write bytes + content-type atomically, sweep once over budget. */
+/** L2 store: write bytes + content-type atomically, sweep once over budget. */
 async function setDisk(file: string, media: Media): Promise<void> {
   if (media.buf.length > CACHE_MAX_BYTES) return;
-  try {
-    if (!mediaCacheDirReady) {
-      await fs.mkdir(MEDIA_CACHE_DIR, { recursive: true });
-      mediaCacheDirReady = true;
-    }
-    // Stamp write and access with the clock the TTL and eviction compare
-    // against, so every entry is aged on one clock. A legacy `.type` sidecar
-    // left for this key is not removed here: eviction removes it with the entry.
-    await writePacked(file, media, new Date());
-  } catch {
-    mediaCacheDirReady = false;
-    /* disk cache is best-effort; never fail a proxied request over it */
-  }
+  await fs.mkdir(MEDIA_CACHE_DIR, { recursive: true });
+  // Stamp write and access with the clock the TTL and eviction compare
+  // against, so every entry is aged on one clock. A legacy `.type` sidecar
+  // left for this key is not removed here: eviction removes it with the entry.
+  await writePacked(file, media, new Date());
 }
 
 /**
@@ -538,9 +524,7 @@ function hopHeaders(hostname: string): Record<string, string> {
     // MangaDex challenges browser identities with HTTP 403. Identify our
     // server as an application so public cover downloads remain accessible.
     "User-Agent":
-      hostname === "uploads.mangadex.org"
-        ? "H-Tosho/1.0"
-        : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0",
+      hostname === "uploads.mangadex.org" ? "H-Tosho/1.0" : BROWSER_USER_AGENT,
     ...(referer ? { Referer: referer } : {}),
     Accept: "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
   };
@@ -588,11 +572,6 @@ async function fetchWithValidatedRedirects(
     }
     return res;
   }
-}
-
-/** Release an unread response body so undici can reuse the connection. */
-function discardBody(res: Response): void {
-  void res.body?.cancel().catch(() => undefined);
 }
 
 export interface FetchCoverOptions {
@@ -747,7 +726,6 @@ async function loadMediaUncached(
         error instanceof Error ? error.message : "E-Hentai preview unavailable"
       );
     }
-    if (out.buf.length > MAX_DOWNLOAD_BYTES) return TOO_LARGE;
     return storeMedia(key, file, out.type, out.buf, keep);
   }
 
@@ -760,26 +738,10 @@ async function loadMediaUncached(
   try {
     res = await fetchWithValidatedRedirects(source, signal);
     if (!res.ok && source.hostname.endsWith(`.${HITOMI_CDN}`)) {
-      let refreshed: string | null = null;
-      try {
-        refreshed = await refreshHitomiImageUrl(source.href);
-      } catch (error) {
-        discardBody(res);
-        throw error;
-      }
-      if (refreshed && refreshed !== source.href) {
-        let next: URL;
-        try {
-          next = new URL(refreshed);
-        } catch (error) {
-          discardBody(res);
-          throw error;
-        }
-        if (isAllowedHost(next.hostname)) {
-          discardBody(res);
-          res = await fetchWithValidatedRedirects(next, signal);
-        }
-      }
+      discardBody(res);
+      const refreshed = await refreshHitomiImageUrl(source.href);
+      if (refreshed && refreshed !== source.href)
+        res = await fetchWithValidatedRedirects(new URL(refreshed), signal);
     }
   } catch {
     return unavailable("Upstream fetch failed");

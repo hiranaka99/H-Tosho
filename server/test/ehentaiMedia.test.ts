@@ -6,6 +6,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { after, test } from "node:test";
 
 const { initDb } = await import("../src/db/index.js");
@@ -67,17 +68,7 @@ function fakeRequest(
     port?: number;
     headers?: Record<string, unknown>;
   },
-  onResponse: (res: {
-    statusCode: number;
-    headers: Record<string, string>;
-    resume(): void;
-    destroy(): void;
-    on(
-      event: "data" | "end" | "error",
-      cb: (chunk?: Buffer, error?: Error) => void
-    ): unknown;
-    [Symbol.asyncIterator](): AsyncIterator<Buffer>;
-  }) => void
+  onResponse: (res: Readable) => void
 ): unknown {
   const reqEvents = new EventEmitter();
   const req = {
@@ -104,30 +95,18 @@ function fakeRequest(
         return req;
       }
       process.nextTick(() => {
-        const resEvents = new EventEmitter();
-        const buf = Buffer.isBuffer(response.body)
-          ? response.body
-          : Buffer.from(response.body, "utf8");
-        onResponse({
-          statusCode: response.status,
-          headers: {
-            "content-type": response.contentType ?? "text/html; charset=utf-8",
-            "content-length": String(buf.length),
-            ...(response.location ? { location: response.location } : {}),
-          },
-          on: (event, cb) => resEvents.on(event, cb),
-          resume: () => {
-            /* fixture: body delivered in one chunk */
-          },
-          destroy: () => {
-            /* fixture: nothing in flight */
-          },
-          [Symbol.asyncIterator]: async function* () {
-            yield buf;
-          },
-        });
-        resEvents.emit("data", buf);
-        resEvents.emit("end");
+        const buf = Buffer.from(response.body);
+        onResponse(
+          Object.assign(Readable.from([buf]), {
+            statusCode: response.status,
+            headers: {
+              "content-type":
+                response.contentType ?? "text/html; charset=utf-8",
+              "content-length": String(buf.length),
+              ...(response.location ? { location: response.location } : {}),
+            },
+          })
+        );
       });
       return req;
     },
@@ -456,7 +435,7 @@ test("non-allowlisted and non-viewer family targets are rejected", async () => {
 test("a page falls back to its listed address when the resolver has none", async () => {
   const loose = {
     pages: ["https://cdn.test/x.jpg"],
-    resolvePageUrl: async () => null,
+    resolvePageUrl: async () => [],
   } as unknown as DoujinGallery;
   assert.deepEqual(await resolvePageCandidates(loose, 0), [
     "https://cdn.test/x.jpg",
@@ -499,7 +478,6 @@ test("resumed runs reuse the persisted real names instead of the static URL exte
 
   const ctx = {
     cancelled: false,
-    stopped: false,
     committing: false,
     controller: new AbortController(),
   };
@@ -652,7 +630,6 @@ test("E-Hentai downloads use pinned H@H transport with per-page approval isolati
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-dl-"));
   const ctx = {
     cancelled: false,
-    stopped: false,
     committing: false,
     controller: new AbortController(),
   };
@@ -704,8 +681,6 @@ test("aborting an image write cleans up the part file before a retry", async () 
   const url = "https://ehgt.org/g/retry.jpg";
   const destPath = path.join(dataDir, "retry.jpg");
   const options = {
-    site: "exhentai" as const,
-    galleryKey: "retry",
     referer: "https://exhentai.org/s/3333333333/5500002-1",
     destPath,
   };
@@ -787,7 +762,6 @@ test("E-Hentai download rejects corrupt/HTML H@H body before atomic rename and f
   };
   const ctx = {
     cancelled: false,
-    stopped: false,
     committing: false,
     controller: new AbortController(),
   };
@@ -849,7 +823,6 @@ test("a ban notice in place of a gallery or image page is reported as the ban, o
   const gallery = await ehentaiProvider.getGallery(galleryUrl);
   const ctx = {
     cancelled: false,
-    stopped: false,
     committing: false,
     controller: new AbortController(),
   };

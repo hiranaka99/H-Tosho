@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { RequestSignalOption } from "./api/core";
-import { doujinProviders } from "./api/doujin";
 import { downloadsCompleted } from "./api/downloads";
 import { watchedGalleryFeed, watchedSearchSummaries } from "./api/following";
 import { homeMatches, homeUpdates } from "./api/home";
@@ -67,11 +66,6 @@ const JOBS_PREFETCH: readonly RoutePrefetchEntry[] = [
 ];
 
 const DOWNLOADER_PREFETCH: readonly RoutePrefetchEntry[] = [
-  {
-    queryKey: ["doujin-providers"],
-    load: doujinProviders,
-    staleTime: QUERY_STALE_TIME.CONFIG,
-  },
   {
     queryKey: queryKeys.downloadsCompleted(),
     load: downloadsCompleted,

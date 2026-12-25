@@ -114,42 +114,37 @@ test("AniList artist search and works use real pagination and keep all title can
 test("MangaDex artist works include both roles and all ratings, and reuse cover mapping", async () => {
   globalThis.fetch = async (input) => {
     const url = new URL(String(input));
-    if (url.pathname === "/manga") {
-      assert.equal(url.searchParams.get("authorOrArtist"), artistId);
-      assert.equal(url.searchParams.has("authors[]"), false);
-      assert.equal(url.searchParams.has("artists[]"), false);
-      assert.equal(url.searchParams.get("offset"), "25");
-      assert.deepEqual(url.searchParams.getAll("contentRating[]"), [
-        "safe",
-        "suggestive",
-        "erotica",
-        "pornographic",
-      ]);
-      return Response.json({
-        data: [
-          {
-            id: "work-id",
-            attributes: {
-              title: { en: "Artist work" },
-              altTitles: [{ "ja-ro": "Alternate title" }],
-            },
-            relationships: [{ type: "cover_art", id: "cover-id" }],
-          },
-        ],
-        offset: 25,
-        limit: 25,
-        total: 51,
-      });
-    }
-    assert.equal(url.pathname, "/cover");
+    assert.equal(url.pathname, "/manga");
+    assert.equal(url.searchParams.get("authorOrArtist"), artistId);
+    assert.equal(url.searchParams.has("authors[]"), false);
+    assert.equal(url.searchParams.has("artists[]"), false);
+    assert.equal(url.searchParams.get("offset"), "25");
+    assert.deepEqual(url.searchParams.getAll("contentRating[]"), [
+      "safe",
+      "suggestive",
+      "erotica",
+      "pornographic",
+    ]);
     return Response.json({
       data: [
         {
-          id: "cover-id",
-          attributes: { fileName: "cover.jpg" },
-          relationships: [{ type: "manga", id: "work-id" }],
+          id: "work-id",
+          attributes: {
+            title: { en: "Artist work" },
+            altTitles: [{ "ja-ro": "Alternate title" }],
+          },
+          relationships: [
+            {
+              type: "cover_art",
+              id: "cover-id",
+              attributes: { fileName: "cover.jpg" },
+            },
+          ],
         },
       ],
+      offset: 25,
+      limit: 25,
+      total: 51,
     });
   };
   const works = await mangaDexProvider.getArtistWorks(artistId, 2);

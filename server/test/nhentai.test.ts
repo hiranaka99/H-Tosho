@@ -8,6 +8,8 @@ const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
 const { ImagesGoneError, ImagesRefusedError, SuggestionsSkipped } =
   await import("../src/downloader/types.js");
+const { addWatchedSearch, checkWatchedSearches, listWatchedSearches } =
+  await import("../src/services/watchedSearches.js");
 
 type FetchHandler = (
   url: string,
@@ -560,11 +562,11 @@ test("page URLs use the first image server with same-quality alternates as fallb
     return jsonResponse({}, 404);
   };
   const rebuilt = await gallery.resolvePageUrl!(0, { forceRefresh: true });
-  assert.deepEqual(rebuilt, {
-    url: "https://i9.nhentai.net/galleries/m123/1.jpg",
-    fallbacks: ["https://t9.nhentai.net/galleries/m123/1t.jpg"],
-  });
-  assert.equal(await gallery.resolvePageUrl!(5), null);
+  assert.deepEqual(rebuilt, [
+    "https://i9.nhentai.net/galleries/m123/1.jpg",
+    "https://t9.nhentai.net/galleries/m123/1t.jpg",
+  ]);
+  assert.deepEqual(await gallery.resolvePageUrl!(5), []);
 });
 
 test("the CDN server list is reused for an hour and refreshed by a page 404 or after six hours", async () => {
@@ -1165,7 +1167,7 @@ test("unaligned search windows slice adjacent API pages without duplicates", asy
   );
 });
 
-test("nullable totals use the last native page for an exact count", async () => {
+test("without a reported total the page count bounds it until the last page", async () => {
   handler = (url) =>
     url.includes("/api/v2/search")
       ? jsonResponse({
@@ -1173,14 +1175,28 @@ test("nullable totals use the last native page for an exact count", async () => 
           total: null,
         })
       : jsonResponse(CDN);
-  const result = await nhentaiProvider.searchPage("sample", 0, 25);
-  assert.equal(result.total, 52);
-  assert.equal(result.items.length, 25);
-  assert.deepEqual(
-    requests
-      .filter((request) => request.url.includes("/api/v2/search"))
-      .map((request) => new URL(request.url).searchParams.get("page")),
-    ["1", "3"]
+  for (const [offset, items, total] of [
+    [0, 25, 75],
+    [50, 2, 52],
+    [75, 0, 75],
+  ]) {
+    const result = await nhentaiProvider.searchPage("sample", offset, 25);
+    assert.deepEqual([result.items.length, result.total], [items, total]);
+  }
+  assert.equal(sentQueries().length, 3, "one search request per page");
+});
+
+test("a watched search records an empty results page as a failed check", async () => {
+  handler = (url) =>
+    url.includes("/api/v2/search")
+      ? jsonResponse({ ...pagePayload(1, 60), result: [] })
+      : jsonResponse(CDN);
+  const watch = addWatchedSearch("nhentai", "sample");
+  const { failed } = await checkWatchedSearches(() => undefined);
+  assert.equal(failed, 1);
+  assert.match(
+    listWatchedSearches().find(({ id }) => id === watch.id)?.lastError ?? "",
+    /Could not load this nHentai results page/
   );
 });
 
@@ -1284,13 +1300,9 @@ test("a capped artist search reads only the listing pages it needs", async () =>
     ["1"],
     "two results need only the first listing page"
   );
-  const paged = await nhentaiProvider.searchPage('artist:"lazy artist"', 0, 2);
-  assert.equal(paged.total, 12, "exact totals still read the whole listing");
-  assert.deepEqual(
-    pages,
-    ["1", "2", "3", "4"],
-    "the cached first page is reused"
-  );
+  const paged = await nhentaiProvider.searchPage('artist:"lazy artist"', 3, 2);
+  assert.equal(paged.items.length, 2);
+  assert.deepEqual(pages, ["1", "2"], "the cached first page is reused");
 });
 
 test("autocomplete results are cached briefly and honor cancellation", async () => {
@@ -1507,7 +1519,7 @@ const uncensoredBy = (name: string) =>
     0,
     100,
     undefined,
-    { requireMetadata: true, exactTotal: false }
+    { requireMetadata: true }
   );
 const idsIn = ({ items }: { items: { galleryId: string }[] }) =>
   items.map(({ galleryId }) => galleryId);

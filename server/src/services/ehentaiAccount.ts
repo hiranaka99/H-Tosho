@@ -301,12 +301,13 @@ function viewFrom(record: StoredRecord): EhentaiAccountView {
   };
 }
 
+/** Request fields as they arrived; saving validates them. */
 export interface EhentaiSaveInput {
-  site?: EhentaiSite;
+  site?: unknown;
   /** Full session replacement. `undefined` preserves the stored session;
    *  empty/invalid values are an error, never a deletion. */
-  session?: EhentaiSessionInput;
-  /** Checked here: anything but the record's current revision is rejected. */
+  session?: unknown;
+  /** Anything but the record's current revision is rejected. */
   expectedRevision: unknown;
 }
 
@@ -315,27 +316,16 @@ export interface EhentaiSaveInput {
 export function saveEhentaiAccount(
   input: EhentaiSaveInput
 ): EhentaiAccountView {
+  const { session, error } = parseEhentaiSession(input.session);
+  if (error) throw new EhentaiAccountError(error);
   const record = loadRecord();
-  requireRevision(record, input.expectedRevision);
   const site = parseEhentaiSite(input.site, record.site);
   if (site.error !== undefined) throw new EhentaiAccountError(site.error);
-  let envelope = record.envelope;
-  if (input.session !== undefined) {
-    // Re-validate through the contract even though the route already did:
-    // this is the persistence boundary.
-    const parsed = parseEhentaiSession({
-      ipb_member_id: input.session.ipb_member_id,
-      ipb_pass_hash: input.session.ipb_pass_hash,
-      igneous: input.session.igneous,
-    });
-    if (parsed.error || !parsed.session)
-      throw new EhentaiAccountError(parsed.error ?? "Invalid session");
-    envelope = encrypt(loadKey(), parsed.session);
-  }
+  requireRevision(record, input.expectedRevision);
   const next: StoredRecord = {
     revision: record.revision + 1,
     site: site.site,
-    envelope,
+    envelope: session ? encrypt(loadKey(), session) : record.envelope,
     access: record.access,
   };
   saveRecord(next);

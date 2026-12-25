@@ -30,8 +30,7 @@ export class BufferedWriter {
         data.length - written,
         this.flushed + written
       );
-      if (bytesWritten <= 0)
-        throw new Error(`Could not write ZIP archive ${this.label}`);
+      if (bytesWritten <= 0) throw new Error(`Could not write ${this.label}`);
       written += bytesWritten;
     }
     this.flushed += data.length;

@@ -26,7 +26,10 @@
 
 import { randomBytes } from "node:crypto";
 import { doujinProviders } from "../downloader/providers.js";
-import type { DoujinSearchResult } from "../downloader/types.js";
+import type {
+  DoujinSearchResult,
+  ListContinuation,
+} from "../downloader/types.js";
 import { EhentaiUpstreamError } from "../downloader/ehentaiClient.js";
 import { EHENTAI_LANGUAGES } from "../downloader/ehentai.js";
 import {
@@ -37,9 +40,7 @@ import {
   type ProviderLaneStatus,
   type ProviderSearchStatus,
   type PublicDoujinSearchResult,
-  type SearchChunk,
   type SearchCursor,
-  toPublicSearchResult,
   type UnifiedSearchDetails,
   type UnifiedSearchEntry,
   type UnifiedSearchPage,
@@ -100,6 +101,25 @@ const MAX_SESSIONS = 50;
 const MAX_ENTRIES_PER_SESSION = 2000;
 const LANE_RETRY_LIMIT = 1;
 
+/** The public fields of a provider's result; internal ones stay on the server. */
+function toPublicSearchResult(r: DoujinSearchResult): PublicDoujinSearchResult {
+  return {
+    source: r.source,
+    galleryId: r.galleryId,
+    title: r.title,
+    ...(r.titleAlt ? { titleAlt: r.titleAlt } : {}),
+    ...(r.groups?.length ? { groups: r.groups } : {}),
+    coverUrl: r.coverUrl || null,
+    language: r.language || null,
+    tags: r.tags,
+    artists: r.artists,
+    pageCount:
+      r.pageCount !== undefined && r.pageCount >= 0 ? r.pageCount : null,
+    url: r.url || null,
+    uploadedAt: r.uploadedAt || null,
+    ...(r.source === "ehentai" && r.site ? { site: r.site } : {}),
+  };
+}
 // ---------------- typed errors ----------------
 
 export class UnifiedQueryError extends Error {}
@@ -145,13 +165,20 @@ interface Candidate {
   date: number | null;
 }
 
+/** One bounded chunk of a lane's results. */
+interface LaneChunk {
+  items: DoujinSearchResult[];
+  next: LaneState["continuation"];
+}
+
 interface LaneState {
   source: DoujinSource;
   phase: LanePhase;
   message?: string;
   retryable: boolean;
-  /** hitomi/nhentai: numeric offset; ehentai: opaque provider cursor. */
-  continuation: { offset?: number; cursor?: SearchCursor };
+  /** Where the next chunk starts (hitomi/nhentai: an offset; ehentai: its
+   *  list position); null before the first chunk and after the last. */
+  continuation: number | ListContinuation | null;
   buffer: Candidate[];
   rank: number;
   /** The session's `mergedCards` count when the Newest merge last took from
@@ -308,7 +335,7 @@ function makeLane(source: DoujinSource): LaneState {
     source,
     phase: "idle",
     retryable: false,
-    continuation: {},
+    continuation: null,
     buffer: [],
     rank: 0,
     lastMergedAt: 0,
@@ -495,9 +522,8 @@ async function runWithDeadline<T>(
   }
 }
 
-const hasContinuation = (lane: LaneState): boolean =>
-  lane.continuation.offset !== undefined ||
-  lane.continuation.cursor !== undefined;
+const offsetOf = ({ continuation }: LaneState): number =>
+  typeof continuation === "number" ? continuation : 0;
 
 /** The lane's Doujin Provider answered, so its buffered cards can be placed. */
 const hasAnswered = (lane: LaneState): boolean =>
@@ -550,10 +576,10 @@ async function fetchPhraseChunk(
   phrases: PhraseCheck,
   limit: number,
   signal: AbortSignal
-): Promise<SearchChunk<DoujinSearchResult>> {
+): Promise<LaneChunk> {
   const provider = doujinProviders[lane.source];
   const matches = phraseMatcher(phrases);
-  const start = lane.continuation.offset ?? 0;
+  const start = offsetOf(lane);
   const end = start + PHRASE_CHUNK_CANDIDATES;
   const items: DoujinSearchResult[] = [];
   let next = start;
@@ -566,7 +592,7 @@ async function fetchPhraseChunk(
           next,
           PHRASE_BATCH,
           session.context.sort,
-          { exactTotal: false, signal: laneSignal, searchText: true }
+          { signal: laneSignal, searchText: true }
         );
         laneSignal.throwIfAborted();
         items.push(...page.items.filter(matches));
@@ -578,7 +604,7 @@ async function fetchPhraseChunk(
     if (signal.aborted || next === start) throw error;
     lane.cutShort = true;
   }
-  return { items, nextCursor: exhausted ? null : String(next), exhausted };
+  return { items, next: exhausted ? null : next };
 }
 
 /** Fetch one bounded chunk into a lane, after the applicability checks. */
@@ -600,29 +626,25 @@ async function fetchLane(
   const { details } = session;
   const limit = Math.min(Math.max(1, pageLimit), MAX_LIMIT);
   const opts = compiled.language ? { language: compiled.language } : undefined;
-  const fetchChunk = async (
-    laneSignal: AbortSignal
-  ): Promise<SearchChunk<DoujinSearchResult>> => {
+  const fetchChunk = async (laneSignal: AbortSignal): Promise<LaneChunk> => {
     if (provider.searchChunk) {
       return provider.searchChunk(
         compiled.query,
-        lane.continuation.cursor ?? null,
+        typeof lane.continuation === "number" ? null : lane.continuation,
         limit,
-        session.context.sort,
         opts,
         laneSignal
       );
     }
     // Offset-based sources (hitomi/nhentai): a bounded slice of the exact
     // page they already expose; the continuation is a server-held offset.
-    const offset = lane.continuation.offset ?? 0;
+    const offset = offsetOf(lane);
     const page = await provider.searchPage(
       compiled.query,
       offset,
       limit,
       session.context.sort,
       {
-        exactTotal: false,
         signal: laneSignal,
         deferMetadata: details !== null,
       }
@@ -630,9 +652,7 @@ async function fetchLane(
     const exhausted = offset + limit >= page.total || page.items.length === 0;
     return {
       items: page.items,
-      nextCursor: exhausted ? null : String(offset + page.items.length),
-      exhausted,
-      total: page.total,
+      next: exhausted ? null : offset + page.items.length,
     };
   };
   try {
@@ -644,7 +664,6 @@ async function fetchLane(
     const awaiting = new Map<string, Candidate>();
     for (const item of chunk.items) {
       const pub = toPublicSearchResult(item);
-      if (!pub) continue;
       const cand: Candidate = { pub, rank: ++lane.rank, date: null };
       cands.push(cand);
       if (details && item.detailsPending && !awaiting.has(pub.galleryId)) {
@@ -670,13 +689,8 @@ async function fetchLane(
       signal
     );
     lane.buffer.push(...cands);
-    lane.continuation =
-      chunk.nextCursor === null
-        ? {}
-        : lane.source === "ehentai"
-          ? { cursor: chunk.nextCursor }
-          : { offset: Number(chunk.nextCursor) };
-    lane.phase = chunk.exhausted ? "exhausted" : "success";
+    lane.continuation = chunk.next;
+    lane.phase = chunk.next === null ? "exhausted" : "success";
     lane.message = compiled.note;
     lane.retryable = false;
   } catch (error) {
@@ -1076,8 +1090,7 @@ async function mergeByDate(
   while (items.length < limit) {
     const merging = session.lanes.filter(hasAnswered);
     const dry = merging.filter(
-      (l) =>
-        l.phase === "success" && l.buffer.length === 0 && hasContinuation(l)
+      (l) => l.phase === "success" && l.buffer.length === 0
     );
     const fetchable = dry.filter((l) => !l.cutShort);
     if (fetchable.length && extraChunks < MAX_EXTRA_CHUNKS_PER_REQUEST) {
@@ -1157,11 +1170,7 @@ async function producePage(
     );
     if (buffered) continue;
     const needing = session.lanes.filter(
-      (l) =>
-        l.phase === "success" &&
-        l.buffer.length === 0 &&
-        hasContinuation(l) &&
-        !l.cutShort
+      (l) => l.phase === "success" && l.buffer.length === 0 && !l.cutShort
     );
     if (!needing.length || extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
     extraChunks += 1;
@@ -1251,9 +1260,7 @@ function finishPage(
   // hasMore = another page can deliver new entries without an explicit retry.
   // Retryable failed lanes are surfaced through their status chips instead.
   const canYieldMore = session.lanes.some(
-    (l) =>
-      (hasAnswered(l) && l.buffer.length > 0) ||
-      (l.phase === "success" && hasContinuation(l))
+    (l) => (hasAnswered(l) && l.buffer.length > 0) || l.phase === "success"
   );
   const hasMore =
     canYieldMore && session.entries.size < MAX_ENTRIES_PER_SESSION;
@@ -1300,7 +1307,6 @@ async function produceUrlPage(
     throw new UnifiedQueryError(laneErrorInfo(error).message);
   }
   const pub = toPublicSearchResult(gallery);
-  if (!pub) throw new UnifiedQueryError("The gallery could not be resolved.");
   const entry: UnifiedSearchEntry = {
     entryId: `e1-${source}`,
     primary: pub,
