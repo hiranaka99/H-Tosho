@@ -1,5 +1,50 @@
 # Changelog
 
+## v6.0.0
+
+**Better Edition Search** is faster on nHentai and E-Hentai, and actions on one series no longer touch other series' files when several share a folder. This release also makes H-Tosho simpler: updating from inside the app, cover history and folders for followed searches are gone. Please read the upgrade notes first.
+
+- **Faster Better Edition Search.** E-Hentai/ExHentai now asks for several artists in one search, and nHentai runs up to three searches at once. nHentai no longer fails with "artist listing was incomplete", and E-Hentai galleries that say "decensored" only in their title are found too.
+- **Series that share a folder stay separate.** When several series have their files in one folder, H-Tosho now changes only the files Kavita lists for the series you picked. Before, deleting or matching one series could delete or rename another's files.
+  - This covers **Delete files**, title and ComicInfo writing, cover repair, merging, page previews, Better Edition Search for a series, and undo.
+  - The **Delete files** dialog says how many files will be deleted and how many stay. Files Kavita hasn't scanned yet are kept, and nothing is deleted when Kavita lists no files for the series.
+- **Updating is now one command.** H-Tosho no longer updates itself. **Settings → Account → App updates** still tells you about new releases and shows the command for your setup, ready to copy. If a tab was open during an update, it says **H-Tosho was updated** and offers **Reload**.
+- **Followed searches are one list.** Folders are gone, and **Manage watches** shows every followed search together. Your followed searches, their finds and their settings are kept, and **Following** can still be filtered by watch or source.
+- **Merges start without the extra tick.** You no longer have to confirm that you reviewed the current protection before a merge. Locked titles still block it, and the protection summary appears only when it matters.
+- **Cover history and cover restore are removed.** H-Tosho no longer keeps original covers, and undoing a Task leaves its covers as they are.
+- **Simpler controls.**
+  - A suggested artist has one **Search** link, which searches all sources.
+  - Switching a search from Hitomi to another source leaves out Hitomi's sort commands and says so.
+  - Libraries no longer have their own provider order. The one in **Settings** applies to all of them.
+  - Many labels and error messages are shorter, and protected fields are shown by name.
+- **Fixes.**
+  - If a series' current tags can't be read from Kavita, H-Tosho reports it instead of overwriting them.
+  - A download cancelled just before H-Tosho shuts down stays cancelled.
+  - A search stops with an error when your banned tags can't be read, instead of ignoring them.
+  - Changing an unrelated downloader setting no longer ends a running **All sources** search.
+  - Credits with accented Latin, Greek or Thai letters now match in **All sources**, and quoted terms in followed searches count under their full name.
+  - Hitomi names and banned tags that contain a second colon now work.
+  - E-Hentai requests time out properly, and a refused page gets a clearer message.
+  - AniList one-shots are marked as such, and stray spaces around AniList and MyAnimeList titles are removed.
+  - Merging into a folder outside every Kavita library ends with a warning, and archives over 4 GiB get a clear message.
+  - Repeated tags can be edited in the ComicInfo editor.
+  - Closing an open Task with Escape keeps the current filter, and clicking a tag only one source supports closes the gallery details.
+  - When a library setting can't be saved, the page shows the saved value again. When a restore fails, it explains why and links to the history.
+  - A library that is a whole drive can be excluded.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`. This is also how you will update from now on.
+- The database is updated automatically on the first start (1 migration, 52: removes old Tasks of types that no longer exist) after a copy of the database is saved.
+- **Saved original covers can no longer be restored.** If you kept cover history, restore the covers you want back before you update. `HTOSHO_COVER_HISTORY_LIMIT_MIB` no longer does anything and can be removed.
+- Reload tabs that were open during this update.
+- To find the additional E-Hentai galleries for artists already searched, run **Search everything again** once in Better Edition Search.
+- `GITHUB_TOKEN` and `HTOSHO_UPDATE_REPO` are no longer read. If you need a token for update checks, set `HTOSHO_GITHUB_TOKEN`.
+- **For scripts that use H-Tosho's API:**
+  - Removed: `GET /version`, `/logs`, `/history`, `/series/:id/history`, `/watched-searches/new`, `/downloads/:id`, `/doujin/providers`, `/doujin/better-editions/search` and `/recommendations/libraries`; `POST /app-update/apply` and `/app-update/dismiss-rollback`; everything under `/watched-search-folders`; and the cover routes of the metadata history.
+  - Changed: `/doujin/search` always returns pages, `POST /downloads` takes only plain downloads (merged ones go to `/downloads/merged`), `sync-series` Tasks need `seriesIds`, the `match-library` and `clear-overrides` Tasks are gone, and `POST /watched-searches/check` needs a JSON object.
+  - Links to old Settings pages and `?tab=unified` no longer redirect.
+
 ## v5.3.0
 
 **Better Edition Search** now finds uncensored editions it used to miss and compares covers and pages with your copy, so each find says how sure the match is. **All sources** search reads titles, phrases and tags the same way on every source and merges their results properly, previews and nHentai searches are faster, and you can delete a single file from a series.
