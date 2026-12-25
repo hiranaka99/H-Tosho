@@ -178,7 +178,6 @@ export function createApp(
     "/api/downloads/*",
     "/api/recommendations/*",
     "/api/watched-searches/*",
-    "/api/watched-search-folders/*",
     "/api/settings/watched-search-interval",
     "/api/settings/downloader",
     "/api/settings/ehentai/*",

@@ -24,10 +24,6 @@ import {
   listGalleryPage,
   setGalleriesReviewed,
   FollowingError,
-  listWatchedSearchFolders,
-  addWatchedSearchFolder,
-  patchWatchedSearchFolder,
-  removeWatchedSearchFolder,
 } from "../../services/watchedSearches.js";
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
 import { canWatchDoujinSource } from "../../contracts/doujinProviders/index.js";
@@ -124,8 +120,7 @@ api.get("/watched-searches/feed", (c) => {
   const view = c.req.query("view") ?? "inbox";
   const includeWatches = c.req.query("includeWatches") ?? "true";
   const source = c.req.query("source"),
-    watch = c.req.query("searchId"),
-    folder = c.req.query("folderId");
+    watch = c.req.query("searchId");
   const offset = Number(c.req.query("offset") ?? 0),
     limit = Number(c.req.query("limit") ?? 25);
   if (
@@ -134,9 +129,6 @@ api.get("/watched-searches/feed", (c) => {
     (source && !canWatchDoujinSource(source)) ||
     (watch !== undefined &&
       (!Number.isSafeInteger(Number(watch)) || Number(watch) < 1)) ||
-    (folder !== undefined &&
-      folder !== "unfiled" &&
-      (!Number.isSafeInteger(Number(folder)) || Number(folder) < 1)) ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
     !Number.isSafeInteger(limit) ||
@@ -150,12 +142,6 @@ api.get("/watched-searches/feed", (c) => {
       view,
       source,
       searchId: watch ? Number(watch) : undefined,
-      folderId:
-        folder === "unfiled"
-          ? "unfiled"
-          : folder !== undefined
-            ? Number(folder)
-            : undefined,
       offset,
       limit,
     });
@@ -319,36 +305,4 @@ api.patch("/watched-searches/:id", async (c) => {
   if (id === null) return c.json({ error: "Invalid watched search id" }, 400);
   const patch: unknown = await c.req.json().catch(() => null);
   return c.json(publicWatchCovers(updateWatchedSearch(id, patch)));
-});
-
-api.get("/watched-search-folders", (c) =>
-  followingResponse(c, listWatchedSearchFolders)
-);
-api.post("/watched-search-folders", async (c) => {
-  const body = await readJsonObject(c);
-  if (
-    !body ||
-    Object.keys(body).some((key) => key !== "name") ||
-    typeof body.name !== "string"
-  )
-    return c.json({ error: "Provide a folder name." }, 400);
-  return c.json(addWatchedSearchFolder(body.name), 201);
-});
-
-api.patch("/watched-search-folders/:id", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null) return c.json({ error: "Invalid folder id." }, 400);
-  const patch: unknown = await c.req.json().catch(() => null);
-  return c.json(patchWatchedSearchFolder(id, patch));
-});
-
-api.delete("/watched-search-folders/:id", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null) return c.json({ error: "Invalid folder id." }, 400);
-  const expectedRevision = expectedRevisionOnly(await readJsonObject(c));
-  if (expectedRevision === null)
-    return c.json({ error: "Provide expectedRevision." }, 400);
-  if (!removeWatchedSearchFolder(id, expectedRevision))
-    return c.json({ error: "Folder not found." }, 404);
-  return c.json({ ok: true });
 });

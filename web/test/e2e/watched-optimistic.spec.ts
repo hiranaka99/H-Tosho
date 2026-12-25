@@ -1,18 +1,14 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
-import type {
-  WatchedSearch,
-  WatchedSearchFolder,
-} from "../../../server/src/contracts/following";
+import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
 
 test.describe.configure({ mode: "serial" });
 
-// Watch and folder edits show at once, before their request settles, and
+// Watch edits show at once, before their request settles, and
 // write the server's answer into the cache instead of refetching the lists.
 
 let watchIds: number[] = [];
-let folderIds: number[] = [];
 
 /** Holds matching requests until released, so the UI can be read mid-flight. */
 async function holdRequests(
@@ -48,24 +44,15 @@ async function holdRequests(
   };
 }
 
-/** Counts the watch and folder listing GETs, which an edit should not need. */
+/** Counts the watch listing GETs, which an edit should not need. */
 function countListingReads(page: Page) {
   const reads: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    if (
-      request.method() === "GET" &&
-      (pathname === "/api/watched-searches" ||
-        pathname === "/api/watched-search-folders")
-    )
+    if (request.method() === "GET" && pathname === "/api/watched-searches")
       reads.push(pathname);
   });
   return reads;
-}
-
-/** Folder saves: create, rename, reorder and delete. */
-function folderWrites(method: string, pathname: string) {
-  return method !== "GET" && pathname.startsWith("/api/watched-search-folders");
 }
 
 async function watchById(page: Page, id: number): Promise<WatchedSearch> {
@@ -74,24 +61,10 @@ async function watchById(page: Page, id: number): Promise<WatchedSearch> {
   return response.json();
 }
 
-async function folderList(page: Page): Promise<WatchedSearchFolder[]> {
-  const response = await page.request.get("/api/watched-search-folders");
-  expect(response.ok()).toBeTruthy();
-  return response.json();
-}
-
 test.beforeEach(async ({ page }, testInfo) => {
   watchIds = [];
-  folderIds = [];
   const project = testInfo.project.name;
   await authenticate(page);
-  for (const name of ["Optimistic A", "Optimistic B"]) {
-    const response = await page.request.post("/api/watched-search-folders", {
-      data: { name: `${name} ${project}` },
-    });
-    expect(response.ok()).toBeTruthy();
-    folderIds.push(((await response.json()) as WatchedSearchFolder).id);
-  }
   for (const query of ["first", "second"]) {
     const response = await page.request.post("/api/watched-searches", {
       data: {
@@ -120,11 +93,6 @@ test.afterEach(async ({ page }) => {
       data: { expectedRevision: watch.revision },
     });
   }
-  for (const folder of await folderList(page))
-    if (folderIds.includes(folder.id) || folder.name.includes("Optimistic"))
-      await page.request.delete(`/api/watched-search-folders/${folder.id}`, {
-        data: { expectedRevision: folder.revision },
-      });
 });
 
 test("pausing and resuming a watch shows at once and leaves other watches usable", async ({
@@ -173,156 +141,12 @@ test("pausing and resuming a watch shows at once and leaves other watches usable
   expect(reads).toEqual([]);
 });
 
-test("creating, renaming, reordering and deleting folders shows at once", async ({
-  page,
-}, testInfo) => {
-  const project = testInfo.project.name;
-  const [nameA, nameB] = [`Optimistic A ${project}`, `Optimistic B ${project}`];
-  const list = page.getByRole("list", { name: "Watch folders", exact: true });
-  const ours = () =>
-    list
-      .locator("h4")
-      .filter({ hasText: /Optimistic|Fresh/ })
-      .allTextContents();
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true });
-  const reads = countListingReads(page);
-
-  // Create: the folder shows while its request is held.
-  let held = await holdRequests(page, folderWrites);
-  await button("New folder").click();
-  const form = page.getByRole("form", { name: "Add a watch folder" });
-  await form
-    .getByLabel("New folder name", { exact: true })
-    .fill(`Fresh ${project}`);
-  await form.getByRole("button", { name: "Create", exact: true }).click();
-  await held.started();
-  await expect(form).toHaveCount(0);
-  await expect.poll(ours).toEqual([nameA, nameB, `Fresh ${project}`]);
-  // Other folders stay usable meanwhile.
-  await expect(button(`Rename folder ${nameA}`)).toBeEnabled();
-  await held.release();
-  await page.unrouteAll({ behavior: "wait" });
-  await expect
-    .poll(async () => (await folderList(page)).map((folder) => folder.name))
-    .toContain(`Fresh ${project}`);
-  const fresh = (await folderList(page)).find(
-    (folder) => folder.name === `Fresh ${project}`
-  )!;
-  folderIds.push(fresh.id);
-  await expect(button(`Rename folder Fresh ${project}`)).toBeEnabled();
-
-  // Rename.
-  held = await holdRequests(page, folderWrites);
-  await button(`Rename folder ${nameB}`).click();
-  const rename = page.getByRole("form", { name: `Rename folder ${nameB}` });
-  await rename
-    .getByLabel("Folder name", { exact: true })
-    .fill(`Optimistic Renamed ${project}`);
-  await rename
-    .getByRole("button", { name: "Save folder", exact: true })
-    .click();
-  await held.started();
-  await expect(rename).toHaveCount(0);
-  await expect
-    .poll(ours)
-    .toEqual([nameA, `Optimistic Renamed ${project}`, `Fresh ${project}`]);
-
-  // Folders the rename does not touch stay usable while it saves.
-  await expect(button(`Rename folder ${nameA}`)).toBeEnabled();
-  await held.release();
-  await page.unrouteAll({ behavior: "wait" });
-
-  // Reorder.
-  held = await holdRequests(page, folderWrites);
-  await button(`Move folder Fresh ${project} up`).click();
-  await held.started();
-  await expect
-    .poll(ours)
-    .toEqual([nameA, `Fresh ${project}`, `Optimistic Renamed ${project}`]);
-  await held.release();
-  await page.unrouteAll({ behavior: "wait" });
-  await expect
-    .poll(async () =>
-      (await folderList(page))
-        .filter((folder) => folderIds.includes(folder.id))
-        .map((folder) => folder.name)
-    )
-    .toEqual([nameA, `Fresh ${project}`, `Optimistic Renamed ${project}`]);
-
-  // Saved revisions are cached: the reordered folders can be edited again.
-  await button(`Move folder Optimistic Renamed ${project} up`).click();
-  await expect
-    .poll(ours)
-    .toEqual([nameA, `Optimistic Renamed ${project}`, `Fresh ${project}`]);
-  await expect
-    .poll(async () =>
-      (await folderList(page))
-        .filter((folder) => folderIds.includes(folder.id))
-        .map((folder) => folder.name)
-    )
-    .toEqual([nameA, `Optimistic Renamed ${project}`, `Fresh ${project}`]);
-
-  // Delete: the folder goes and its watch moves to Unfiled at once.
-  const moved = await watchById(page, watchIds[0]);
-  expect(
-    (
-      await page.request.patch(`/api/watched-searches/${watchIds[0]}`, {
-        data: { expectedRevision: moved.revision, folderId: folderIds[0] },
-      })
-    ).ok()
-  ).toBeTruthy();
-  await page.reload();
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  const folderA = page.locator(`[data-watch-folder-id="${folderIds[0]}"]`);
-  await expect(
-    folderA.locator(`[data-watched-search-id="${watchIds[0]}"]`)
-  ).toBeVisible();
-  reads.length = 0;
-  held = await holdRequests(page, folderWrites);
-  await button(`Delete folder ${nameA}`).click();
-  const dialog = page
-    .getByRole("dialog")
-    .filter({ hasText: "Delete watch folder?" });
-  await dialog
-    .getByRole("button", { name: "Delete folder", exact: true })
-    .click();
-  await held.started();
-  await expect(dialog).toHaveCount(0);
-  await expect(folderA).toHaveCount(0);
-  await expect(
-    page
-      .locator('[data-watch-folder-id="unfiled"]')
-      .locator(`[data-watched-search-id="${watchIds[0]}"]`)
-  ).toBeVisible();
-  await held.release();
-  await expect
-    .poll(async () => (await watchById(page, watchIds[0])).folderId)
-    .toBeNull();
-  // The watch's bumped revision is cached: it can be paused straight away.
-  await page
-    .locator(`[data-watched-search-id="${watchIds[0]}"]`)
-    .getByRole("button", { name: /^Pause watch/ })
-    .click();
-  await expect
-    .poll(async () => (await watchById(page, watchIds[0])).pausedAt)
-    .not.toBeNull();
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(reads).toEqual([]);
-});
-
 test("a failed edit rolls back to the saved state and says why", async ({
   page,
-}, testInfo) => {
-  const project = testInfo.project.name;
-  const nameA = `Optimistic A ${project}`;
+}) => {
   const row = page.locator(`[data-watched-search-id="${watchIds[0]}"]`);
-  const folderA = page.locator(`[data-watch-folder-id="${folderIds[0]}"]`);
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true });
 
-  // Pause.
-  let held = await holdRequests(
+  const held = await holdRequests(
     page,
     (method, pathname) => method !== "GET" && pathname.includes("/api/")
   );
@@ -335,69 +159,4 @@ test("a failed edit rolls back to the saved state and says why", async ({
     row.getByRole("button", { name: /^Pause watch/ })
   ).toHaveAttribute("aria-pressed", "false");
   await expect(row).not.toContainText("Paused");
-  await page.unrouteAll({ behavior: "wait" });
-
-  // Rename: the draft comes back for another try.
-  held = await holdRequests(
-    page,
-    (method, pathname) => method !== "GET" && pathname.includes("/api/")
-  );
-  await button(`Rename folder ${nameA}`).click();
-  const rename = page.getByRole("form", { name: `Rename folder ${nameA}` });
-  await rename
-    .getByLabel("Folder name", { exact: true })
-    .fill(`Optimistic Lost ${project}`);
-  await rename
-    .getByRole("button", { name: "Save folder", exact: true })
-    .click();
-  await held.started();
-  await expect(rename).toHaveCount(0);
-  await expect(folderA.locator("h4")).toHaveText(`Optimistic Lost ${project}`);
-  await held.fail(500, "Rename unavailable");
-  await expect(
-    page.getByRole("alert").filter({ hasText: "Rename unavailable" })
-  ).toBeVisible();
-  await expect(rename.getByLabel("Folder name", { exact: true })).toHaveValue(
-    `Optimistic Lost ${project}`
-  );
-  await rename
-    .getByRole("button", { name: "Cancel rename", exact: true })
-    .click();
-  await expect(folderA.locator("h4")).toHaveText(nameA);
-  await page.unrouteAll({ behavior: "wait" });
-
-  // Delete: the folder and its watch come back.
-  const watch = await watchById(page, watchIds[1]);
-  expect(
-    (
-      await page.request.patch(`/api/watched-searches/${watchIds[1]}`, {
-        data: { expectedRevision: watch.revision, folderId: folderIds[0] },
-      })
-    ).ok()
-  ).toBeTruthy();
-  await page.reload();
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  await expect(
-    folderA.locator(`[data-watched-search-id="${watchIds[1]}"]`)
-  ).toBeVisible();
-  held = await holdRequests(
-    page,
-    (method, pathname) => method !== "GET" && pathname.includes("/api/")
-  );
-  await button(`Delete folder ${nameA}`).click();
-  await page
-    .getByRole("dialog")
-    .filter({ hasText: "Delete watch folder?" })
-    .getByRole("button", { name: "Delete folder", exact: true })
-    .click();
-  await held.started();
-  await expect(folderA).toHaveCount(0);
-  await held.fail(500, "Delete unavailable");
-  await expect(
-    page.getByRole("alert").filter({ hasText: "Delete unavailable" })
-  ).toBeVisible();
-  await expect(
-    folderA.locator(`[data-watched-search-id="${watchIds[1]}"]`)
-  ).toBeVisible();
-  expect((await watchById(page, watchIds[1])).folderId).toBe(folderIds[0]);
 });

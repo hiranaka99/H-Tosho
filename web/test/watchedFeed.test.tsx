@@ -49,7 +49,6 @@ function feedPage(options: FollowingFeedOptions, total: number) {
         query: "artist:fixture",
         source: "hitomi",
         watchLabel: "artist:fixture",
-        folderId: null,
         removed: false,
       },
     ],
@@ -59,7 +58,6 @@ function feedPage(options: FollowingFeedOptions, total: number) {
 /** A feed endpoint whose responses the test releases by hand. */
 function controlledFeed(total: number) {
   const requests: { options: FollowingFeedOptions; release: () => void }[] = [];
-  serve("GET /api/watched-search-folders", () => []);
   serve("GET /api/watched-searches/feed", ({ url }) => {
     const view = url.searchParams.get("view");
     assert.ok(view === "history" || view === "inbox");

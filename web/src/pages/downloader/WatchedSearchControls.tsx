@@ -5,7 +5,6 @@ import { WatchedReveal } from "../../components/WatchedMotion";
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  FolderInput,
   Loader2,
   Pause,
   Pencil,
@@ -21,7 +20,6 @@ import {
   addWatchedSearch,
   removeWatchedSearch,
   updateWatchedSearch,
-  watchedSearchFolders,
   watchedSearches,
 } from "../../lib/api/following";
 import { saveWatchedSearchInterval, settings } from "../../lib/api/settings";
@@ -47,10 +45,7 @@ import {
   type TranslationNotice,
 } from "../../lib/searchTranslation";
 
-import type {
-  WatchedSearch,
-  WatchedSearchFolder,
-} from "../../../../server/src/contracts/following";
+import type { WatchedSearch } from "../../../../server/src/contracts/following";
 import {
   effectiveFollowingInterval,
   FOLLOWING_INTERVAL_MINUTES,
@@ -60,11 +55,7 @@ import {
   watchWaitingForAccountNote,
 } from "../../../../server/src/contracts/watchRules";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
-import {
-  WatchEditor,
-  FollowingFolders,
-  cadenceLabel,
-} from "./FollowingOrganization";
+import { WatchEditor, cadenceLabel } from "./WatchEditor";
 import { DATE_TIME_FMT, TIME_SHORT_FMT } from "./FollowingCheckStatus";
 import { SOURCE_LABELS } from "./state";
 import { WatchableSourceOptions } from "./WatchableSourceOptions";
@@ -233,23 +224,17 @@ interface WatchRowActions {
   refreshWatches: () => Promise<unknown>;
 }
 
-const NO_FOLDERS: WatchedSearchFolder[] = [];
-// Only an open editor needs to follow changes to the folder options.
-const FolderOptions = React.createContext(NO_FOLDERS);
-
 /**
  * One saved watch in Manage watches. Memoized with row-scoped props, so a
  * change to another watch leaves it alone.
  */
 const WatchRow = React.memo(function WatchRow({
   watch: w,
-  foldersReady,
   watchesError,
   globalInterval,
   actions,
 }: {
   watch: WatchedSearch;
-  foldersReady: boolean;
   watchesError: boolean;
   globalInterval: number;
   actions: WatchRowActions;
@@ -257,12 +242,9 @@ const WatchRow = React.memo(function WatchRow({
   const { rows } = actions;
   const { expanded, editor, pending, error } = useWatchRow(rows, w.id);
   const editButton = React.useRef<HTMLButtonElement>(null);
-  React.useLayoutEffect(() => {
-    // Saving a folder change can remount this row under a new folder.
-    if (!editor && rows.takeFocus(w.id, w.folderId))
-      editButton.current?.focus();
-  }, [editor, rows, w.id, w.folderId]);
-  const canMove = !pending && !editor && foldersReady && !watchesError;
+  const closeEditor = () => {
+    if (editor && rows.closeEditor(editor)) editButton.current?.focus();
+  };
   return (
     <div
       data-watched-search-id={w.id}
@@ -270,18 +252,6 @@ const WatchRow = React.memo(function WatchRow({
       className="cv-row border-b border-border py-3 text-xs last:border-b-0"
     >
       <div className="flex items-start gap-2">
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          className="h-11 w-11 shrink-0 pointer-coarse:hidden"
-          aria-label={`Move watch ${w.displayName ?? w.query}`}
-          title="Move to a folder"
-          disabled={!canMove}
-          onClick={() => rows.openEditor(w.id, "folder")}
-        >
-          <FolderInput aria-hidden="true" className="h-4 w-4" />
-        </Button>
         <button
           type="button"
           onClick={() => actions.openSearch(w.source, w.query)}
@@ -309,11 +279,7 @@ const WatchRow = React.memo(function WatchRow({
             aria-expanded={!!editor}
             aria-controls={`watch-edit-${w.id}`}
             disabled={pending}
-            onClick={() =>
-              editor
-                ? rows.closeEditor(editor, w.folderId)
-                : rows.openEditor(w.id)
-            }
+            onClick={() => (editor ? closeEditor() : rows.openEditor(w.id))}
           >
             <Pencil aria-hidden="true" className="h-4 w-4" />
           </Button>
@@ -347,7 +313,7 @@ const WatchRow = React.memo(function WatchRow({
           </Button>
         </div>
       </div>
-      <div className="ml-[3.25rem] flex min-w-0 flex-col gap-1 pointer-coarse:ml-0">
+      <div className="flex min-w-0 flex-col gap-1">
         {w.displayName && <p className="break-words text-muted">{w.query}</p>}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Badge tone="muted">{SOURCE_LABELS[w.source] ?? w.source}</Badge>
@@ -437,12 +403,8 @@ const WatchRow = React.memo(function WatchRow({
         <div id={`watch-edit-${w.id}`}>
           <WatchEditor
             watch={w}
-            initialFocus={editor.focus}
-            folders={React.use(FolderOptions)}
-            foldersReady={foldersReady}
             globalInterval={globalInterval}
-            onClose={() => rows.closeEditor(editor, w.folderId)}
-            onSaved={(folderId) => rows.closeEditor(editor, folderId)}
+            onClose={closeEditor}
             onRefresh={actions.refreshWatches}
           />
         </div>
@@ -520,12 +482,6 @@ export function WatchedTab({
     staleTime: 30_000,
   });
   const watches = watchesQuery.data;
-  const foldersQuery = useQuery({
-    queryKey: queryKeys.watchedSearchFolders(),
-    queryFn: watchedSearchFolders,
-    staleTime: 30_000,
-  });
-  const folders = foldersQuery.data ?? NO_FOLDERS;
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: settings,
@@ -669,46 +625,9 @@ export function WatchedTab({
     }),
     [openSearch, stableTogglePause, rows, refreshWatches]
   );
-  const foldersReady = foldersQuery.isSuccess;
-  const watchesError = watchesQuery.isError;
-  // Stable across changes to other watches, so memoized
-  // folders and rows only re-render for what changed.
-  const renderWatch = React.useCallback(
-    (w: WatchedSearch) => (
-      <WatchRow
-        key={w.id}
-        watch={w}
-        foldersReady={foldersReady}
-        watchesError={watchesError}
-        globalInterval={intervalMinutes}
-        actions={rowActions}
-      />
-    ),
-    [foldersReady, watchesError, intervalMinutes, rowActions]
-  );
   const manageBody = () => (
     <div className="flex flex-col gap-4 pt-3">
       <AddWatchForm onAdded={onWatchAdded} />
-      {foldersQuery.isError && (
-        <ErrorState
-          title="Could not load watch folders"
-          description={foldersQuery.error.message}
-          onRetry={() => void foldersQuery.refetch()}
-        />
-      )}
-      {foldersQuery.isPending ? (
-        <Skeleton className="h-20 w-full" />
-      ) : (
-        foldersQuery.data && (
-          <FollowingFolders
-            folders={folders}
-            watches={watches ?? []}
-            watchesReady={watches !== undefined}
-            renderWatch={renderWatch}
-            onRefresh={() => foldersQuery.refetch()}
-          />
-        )
-      )}
       {watchesQuery.isPending ? (
         <div
           role="status"
@@ -719,9 +638,17 @@ export function WatchedTab({
           <Skeleton className="h-20 w-full" />
           <span className="sr-only">Loading watched searches…</span>
         </div>
-      ) : !foldersQuery.data && watches && watches.length > 0 ? (
+      ) : watches && watches.length > 0 ? (
         <div className="flex flex-col border-t border-border">
-          {watches.map(renderWatch)}
+          {watches.map((watch) => (
+            <WatchRow
+              key={watch.id}
+              watch={watch}
+              watchesError={watchesQuery.isError}
+              globalInterval={intervalMinutes}
+              actions={rowActions}
+            />
+          ))}
         </div>
       ) : (
         watches?.length === 0 && (
@@ -735,7 +662,7 @@ export function WatchedTab({
   );
 
   const watchMotionRef = useDownloaderTransitions(
-    (watches ?? []).map((watch) => `${watch.id}:${watch.folderId}`).join(","),
+    (watches ?? []).map((watch) => watch.id).join(","),
     "[data-watched-search-id]"
   );
   // A saved value outside the shared list (from an older version) stays selectable.
@@ -760,7 +687,7 @@ export function WatchedTab({
           onRetry={() => void watchesQuery.refetch()}
         />
       )}
-      <FolderOptions value={folders}>{manageBody()}</FolderOptions>
+      {manageBody()}
       {/* The global default sits last: it is changed rarely and saves the moment it changes. */}
       <section
         aria-labelledby={`${intervalId}-heading`}
@@ -844,7 +771,7 @@ export function WatchedManagerDrawer({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="sheet-content left-auto right-0 top-0 h-dvh max-h-dvh w-full max-w-xl translate-x-0 translate-y-0 overflow-y-auto rounded-none rounded-l-2xl border-y-0 border-r-0 p-4 sm:max-h-dvh sm:w-full"
-        // Escape first closes an open suggestion list or a draft that owns it; only then the sheet.
+        // Escape first closes an open suggestion list; only then the sheet.
         // Land on the title, not the first field: nothing changes until the user picks a control.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -859,7 +786,7 @@ export function WatchedManagerDrawer({
         onEscapeKeyDown={(event) => {
           if (
             eventElement(event.target)?.closest(
-              '[role="combobox"][aria-expanded="true"], [data-owns-escape]'
+              '[role="combobox"][aria-expanded="true"]'
             )
           )
             event.preventDefault();
@@ -870,8 +797,7 @@ export function WatchedManagerDrawer({
             Manage watches
           </DialogTitle>
           <DialogDescription className="text-pretty">
-            Add searches to follow, organize them into folders, and choose how
-            often they are checked.
+            Add searches to follow and choose how often they are checked.
           </DialogDescription>
         </div>
         <WatchedTab

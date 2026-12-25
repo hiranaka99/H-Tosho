@@ -244,7 +244,6 @@ test("HTTP gallery requests are refused with a clear reason while off, while met
     ["POST", "/watched-searches", { source: "hitomi", query: "artist:test" }],
     ["GET", "/watched-searches/feed"],
     ["POST", "/watched-searches/check", {}],
-    ["GET", "/watched-search-folders"],
     ["GET", "/downloads"],
     ["GET", "/downloads/history"],
     ["GET", "/downloads/completed"],

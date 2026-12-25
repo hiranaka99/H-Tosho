@@ -2,7 +2,6 @@
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type * as React from "react";
 import {
   act,
   fireEvent,
@@ -12,32 +11,16 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type {
-  WatchedSearch,
-  WatchedSearchFolder,
-} from "../../server/src/contracts/following.ts";
-import { FollowingFolders } from "../src/pages/downloader/FollowingOrganization.tsx";
+import type { WatchedSearch } from "../../server/src/contracts/following.ts";
 import { WatchedTab } from "../src/pages/downloader/WatchedSearchControls.tsx";
 import { queryKeys } from "../src/lib/queryKeys.ts";
 
-function folder(id: number, name: string): WatchedSearchFolder {
-  return {
-    id,
-    name,
-    position: id,
-    revision: 0,
-    createdAt: "2026-11-01T00:00:00Z",
-    updatedAt: "2026-11-01T00:00:00Z",
-  };
-}
-
-function watch(id: number, folderId: number | null): WatchedSearch {
+function watch(id: number): WatchedSearch {
   return {
     id,
     source: "hitomi",
     query: `artist:watch-${id}`,
     displayName: null,
-    folderId,
     pausedAt: null,
     intervalMinutes: null,
     notificationMode: "in-app",
@@ -58,37 +41,25 @@ function watch(id: number, folderId: number | null): WatchedSearch {
   };
 }
 
-const folders = [folder(1, "Artists"), folder(2, "Favorites")];
-
 function manageWatches() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  // Only rendering a sibling needs its label. Regrouping by id is fine.
+  // Only rendering a sibling needs its label.
   const reads: string[] = [];
-  const sibling = (id: number, folderId: number) => ({
-    ...watch(id, folderId),
+  const sibling = (id: number) => ({
+    ...watch(id),
     get displayName() {
       reads.push(`watch ${id}`);
       return `Sibling ${id}`;
     },
   });
-  const first = watch(10, 1);
+  const first = watch(10);
   first.lastResults = [{ galleryId: "123", title: "Latest find" }];
   client.setQueryData(queryKeys.watchedSearchesWithResults(), [
     first,
-    sibling(11, 1),
-    sibling(20, 2),
-  ]);
-  client.setQueryData(queryKeys.watchedSearchFolders(), [
-    folders[0],
-    {
-      ...folders[1],
-      get name() {
-        reads.push("folder 2");
-        return "Favorites";
-      },
-    },
+    sibling(11),
+    sibling(20),
   ]);
   client.setQueryData(["settings"], { watchedSearchIntervalMinutes: 15 });
   render(
@@ -98,22 +69,19 @@ function manageWatches() {
       </MemoryRouter>
     </QueryClientProvider>
   );
-  assert.deepEqual(
-    new Set(reads),
-    new Set(["folder 2", "watch 11", "watch 20"])
-  );
+  assert.deepEqual(new Set(reads), new Set(["watch 11", "watch 20"]));
   reads.length = 0;
-  return { reads, first, client };
+  return { reads, first };
 }
 
-void test("expanding finds leaves sibling watches and folders alone", () => {
+void test("expanding finds leaves sibling watches alone", () => {
   const { reads } = manageWatches();
   fireEvent.click(screen.getByRole("button", { name: /Show 1 latest finds/ }));
   assert.ok(screen.getByText("Latest find").closest(".cv-row"));
   assert.deepEqual(reads, []);
 });
 
-void test("an idle watch manager does not poll either listing", (t) => {
+void test("an idle watch manager does not poll the listing", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const fetch = t.mock.method(globalThis, "fetch", async () =>
     Response.json([])
@@ -151,101 +119,43 @@ void test("pause, resume and rollback only update the affected watch", async (t)
   );
 });
 
-void test("opening and closing a watch editor leaves other watches and folders alone", () => {
+void test("opening and closing a watch editor leaves other watches alone", () => {
   const { reads } = manageWatches();
   const edit = screen.getByRole("button", {
     name: "Edit watch artist:watch-10",
   });
   fireEvent.click(edit);
   assert.ok(screen.getByLabelText("Watch name"));
-  // The new folder selector needs one label per option.
-  assert.ok(screen.getByRole("option", { name: "Favorites" }));
-  assert.deepEqual(reads, ["folder 2"]);
-  reads.length = 0;
+  assert.deepEqual(reads, []);
   fireEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
   assert.ok(document.activeElement === edit);
   assert.deepEqual(reads, []);
 });
 
-void test("a new folder updates the open selector without rendering sibling watches", async () => {
-  const { client, reads } = manageWatches();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Edit watch artist:watch-10" })
-  );
-  reads.length = 0;
-  client.setQueryData(queryKeys.watchedSearchFolders(), [
-    ...folders,
-    folder(3, "New folder"),
-  ]);
-  await screen.findByRole("option", { name: "New folder" });
-  assert.deepEqual(
-    reads.filter((label) => label.startsWith("watch")),
-    []
-  );
-});
-
-void test("saving into another folder restores focus and keeps the watch expanded", async (t) => {
+void test("saving a watch restores focus and keeps the watch expanded", async (t) => {
   const { first } = manageWatches();
   // Happy DOM's request deadline otherwise keeps the test process alive for 30s.
   t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
-  const moved = { ...first, folderId: 2, revision: 1 };
+  const renamed = { ...first, displayName: "Renamed", revision: 1 };
   t.mock.method(
     globalThis,
     "fetch",
     async (_input: unknown, init?: RequestInit) =>
       Response.json(
-        init?.method === "PATCH" ? moved : [moved, watch(11, 1), watch(20, 2)]
+        init?.method === "PATCH" ? renamed : [renamed, watch(11), watch(20)]
       )
   );
   fireEvent.click(screen.getByRole("button", { name: /Show 1 latest finds/ }));
   fireEvent.click(
-    screen.getByRole("button", { name: "Move watch artist:watch-10" })
+    screen.getByRole("button", { name: "Edit watch artist:watch-10" })
   );
-  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Watch name"), {
+    target: { value: "Renamed" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Save watch" }));
   await waitFor(() => {
-    const edit = screen.getByRole("button", {
-      name: "Edit watch artist:watch-10",
-    });
-    assert.ok(edit.closest('[data-watch-folder-id="2"]'));
+    const edit = screen.getByRole("button", { name: "Edit watch Renamed" });
     assert.ok(document.activeElement === edit);
   });
   assert.ok(screen.getByText("Latest find"));
-});
-
-function setup(watches: WatchedSearch[]) {
-  const rendered: number[] = [];
-  const renderWatch = (item: WatchedSearch) => {
-    rendered.push(item.id);
-    return (
-      <div key={item.id} data-watched-search-id={item.id}>
-        {item.displayName ?? item.query}
-      </div>
-    );
-  };
-  const client = new QueryClient();
-  const tree = (nextWatches: WatchedSearch[]): React.ReactElement => (
-    <QueryClientProvider client={client}>
-      <FollowingFolders
-        folders={folders}
-        watches={nextWatches}
-        watchesReady
-        renderWatch={renderWatch}
-        onRefresh={async () => undefined}
-      />
-    </QueryClientProvider>
-  );
-  const view = render(tree(watches));
-  return { rendered, view, tree };
-}
-
-void test("a watch change re-renders only the folder holding that watch", () => {
-  const watches = [watch(10, 1), watch(20, 2), watch(30, null)];
-  const { rendered, view, tree } = setup(watches);
-  assert.deepEqual(rendered, [10, 20, 30]);
-  rendered.length = 0;
-  const renamed = { ...watches[0], displayName: "Renamed", revision: 1 };
-  view.rerender(tree([renamed, watches[1], watches[2]]));
-  assert.deepEqual(rendered, [10]);
-  assert.ok(screen.getByText("Renamed"));
 });

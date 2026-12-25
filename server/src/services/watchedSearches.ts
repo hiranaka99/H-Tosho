@@ -21,7 +21,6 @@ import {
 import {
   isNonNegativeInteger,
   isOneOf,
-  isPositiveId,
   isRecord,
 } from "../contracts/guards.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
@@ -66,8 +65,6 @@ import {
   type WatchedNewGallery,
   type WatchedSearch,
   type WatchedSearchSummary,
-  type WatchedSearchFolder,
-  type WatchedSearchFolderPatch,
   type WatchedSearchPatch,
   type WatchedSearchResultItem,
   NOTIFICATION_MODES,
@@ -178,7 +175,6 @@ function rowToSummary(
     source: parseDoujinSource(row.source),
     query: row.query,
     displayName: row.displayName,
-    folderId: row.folderId,
     pausedAt: row.pausedAt,
     intervalMinutes,
     effectiveIntervalMinutes,
@@ -352,7 +348,6 @@ function parseWatchedSearchPatch(value: unknown): WatchedSearchPatch {
         ![
           "expectedRevision",
           "displayName",
-          "folderId",
           "paused",
           "intervalMinutes",
           "notificationMode",
@@ -364,8 +359,7 @@ function parseWatchedSearchPatch(value: unknown): WatchedSearchPatch {
       "Provide a valid watch patch and expectedRevision.",
       400
     );
-  const { displayName, folderId, paused, intervalMinutes, notificationMode } =
-    value;
+  const { displayName, paused, intervalMinutes, notificationMode } = value;
   const patch: WatchedSearchPatch = {
     expectedRevision: value.expectedRevision,
   };
@@ -379,11 +373,6 @@ function parseWatchedSearchPatch(value: unknown): WatchedSearchPatch {
         400
       );
     patch.displayName = displayName;
-  }
-  if (folderId !== undefined) {
-    if (folderId !== null && !isPositiveId(folderId))
-      throw new FollowingError("Invalid folder id.", 400);
-    patch.folderId = folderId;
   }
   if (paused !== undefined) {
     if (typeof paused !== "boolean")
@@ -420,15 +409,6 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
     if (!row) throw new FollowingError("Watched search not found.", 404);
     if (row.revision !== patch.expectedRevision)
       throw new FollowingError("Watch changed. Refresh and try again.", 409);
-    if (
-      patch.folderId != null &&
-      !tx
-        .select({ id: schema.watchedSearchFolders.id })
-        .from(schema.watchedSearchFolders)
-        .where(eq(schema.watchedSearchFolders.id, patch.folderId))
-        .get()
-    )
-      throw new FollowingError("Folder not found.", 404);
     const pausedAt =
       patch.paused === undefined
         ? row.pausedAt
@@ -458,7 +438,6 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
         ...(patch.displayName !== undefined
           ? { displayName: patch.displayName?.trim() || null }
           : {}),
-        ...(patch.folderId !== undefined ? { folderId: patch.folderId } : {}),
         ...(reschedule
           ? {
               nextCheckAt:
@@ -510,153 +489,6 @@ export function removeWatchedSearch(
   });
   if (removed) notifyWatchedScheduleChanged();
   return removed;
-}
-
-export function listWatchedSearchFolders(): WatchedSearchFolder[] {
-  return getDb()
-    .select()
-    .from(schema.watchedSearchFolders)
-    .orderBy(
-      asc(schema.watchedSearchFolders.position),
-      asc(schema.watchedSearchFolders.id)
-    )
-    .all();
-}
-
-export function addWatchedSearchFolder(name: string): WatchedSearchFolder {
-  if (typeof name !== "string" || !name.trim() || name.trim().length > 120)
-    throw new FollowingError("Folder names require 1–120 characters.", 400);
-  return getDb().transaction((tx) => {
-    const max = tx
-      .select({
-        position: sql<number>`coalesce(max(${schema.watchedSearchFolders.position}), -1)`,
-      })
-      .from(schema.watchedSearchFolders)
-      .get();
-    return tx
-      .insert(schema.watchedSearchFolders)
-      .values({ name: name.trim(), position: (max?.position ?? -1) + 1 })
-      .returning()
-      .get();
-  });
-}
-
-/** Check a client's folder patch field by field; anything malformed is a 400. */
-function parseWatchedSearchFolderPatch(
-  value: unknown
-): WatchedSearchFolderPatch {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).some(
-      (key) => !["expectedRevision", "name", "position"].includes(key)
-    ) ||
-    !isNonNegativeInteger(value.expectedRevision)
-  )
-    throw new FollowingError(
-      "Provide a valid folder patch and expectedRevision.",
-      400
-    );
-  const { name, position } = value;
-  const patch: WatchedSearchFolderPatch = {
-    expectedRevision: value.expectedRevision,
-  };
-  if (name !== undefined) {
-    if (typeof name !== "string" || !name.trim() || name.trim().length > 120)
-      throw new FollowingError("Folder names require 1–120 characters.", 400);
-    patch.name = name;
-  }
-  if (position !== undefined) {
-    if (!isNonNegativeInteger(position))
-      throw new FollowingError("Invalid folder position.", 400);
-    patch.position = position;
-  }
-  return patch;
-}
-
-/** Apply a client's folder patch; `input` is checked before anything changes. */
-export function patchWatchedSearchFolder(
-  id: number,
-  input: unknown
-): WatchedSearchFolder {
-  const patch = parseWatchedSearchFolderPatch(input);
-  return getDb().transaction((tx) => {
-    const folders = tx
-      .select()
-      .from(schema.watchedSearchFolders)
-      .orderBy(
-        asc(schema.watchedSearchFolders.position),
-        asc(schema.watchedSearchFolders.id)
-      )
-      .all();
-    const currentIndex = folders.findIndex((folder) => folder.id === id);
-    if (currentIndex < 0) throw new FollowingError("Folder not found.", 404);
-    const row = folders[currentIndex];
-    if (row.revision !== patch.expectedRevision)
-      throw new FollowingError("Folder changed. Refresh and try again.", 409);
-    if (patch.position !== undefined && patch.position >= folders.length)
-      throw new FollowingError("Invalid folder position.", 400);
-    if (patch.position !== undefined) {
-      folders.splice(currentIndex, 1);
-      folders.splice(patch.position, 0, row);
-    }
-    const updatedAt = new Date().toISOString();
-    for (let position = 0; position < folders.length; position++) {
-      const folder = folders[position];
-      if (folder.id !== id && folder.position === position) continue;
-      tx.update(schema.watchedSearchFolders)
-        .set({
-          position,
-          revision: folder.revision + 1,
-          updatedAt,
-          ...(folder.id === id && patch.name !== undefined
-            ? { name: patch.name.trim() }
-            : {}),
-        })
-        .where(
-          and(
-            eq(schema.watchedSearchFolders.id, folder.id),
-            eq(schema.watchedSearchFolders.revision, folder.revision)
-          )
-        )
-        .run();
-    }
-    const updated = tx
-      .select()
-      .from(schema.watchedSearchFolders)
-      .where(eq(schema.watchedSearchFolders.id, id))
-      .get();
-    if (!updated) throw new Error(`Folder ${id} no longer exists`);
-    return updated;
-  });
-}
-
-export function removeWatchedSearchFolder(
-  id: number,
-  expectedRevision: number
-): boolean {
-  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
-    throw new FollowingError("Provide expectedRevision.", 400);
-  return getDb().transaction((tx) => {
-    const row = tx
-      .select()
-      .from(schema.watchedSearchFolders)
-      .where(eq(schema.watchedSearchFolders.id, id))
-      .get();
-    if (!row) return false;
-    if (row.revision !== expectedRevision)
-      throw new FollowingError("Folder changed. Refresh and try again.", 409);
-    tx.update(schema.watchedSearches)
-      .set({
-        folderId: null,
-        revision: sql`${schema.watchedSearches.revision} + 1`,
-      })
-      .where(eq(schema.watchedSearches.folderId, id))
-      .run();
-    tx.delete(schema.watchedSearchFolders)
-      .where(eq(schema.watchedSearchFolders.id, id))
-      .run();
-    return true;
-  });
 }
 
 /** Preserve future work on restart; spread overdue work across bounded sweeps. */
@@ -1553,16 +1385,13 @@ function feedItem(
   };
 }
 
-type RetainedWatch = Omit<
-  WatchedGalleryFeed["watches"][number],
-  "folderId" | "removed"
->;
+type RetainedWatch = Omit<WatchedGalleryFeed["watches"][number], "removed">;
 
 /**
  * History counts per feed filter and removed watches that still have retained
- * finds, read from the finds a watch recorded and from which watches exist and
- * how they are filed. Triggers report every write to those columns, whichever
- * module or statement makes it; a review or enrichment changes neither.
+ * finds, read from the finds a watch recorded and from which watches exist.
+ * Triggers report every write to those columns, whichever module or statement
+ * makes it; a review or enrichment changes neither.
  */
 const FOLLOWING_FEED = "module:following_feed";
 trackTopic(FOLLOWING_FEED, [
@@ -1575,7 +1404,7 @@ trackTopic(FOLLOWING_FEED, [
     event: "UPDATE",
     columns: ["search_id", "source", "gallery_id", "query", "watch_label"],
   },
-  { table: "watched_searches", event: "UPDATE", columns: ["id", "folder_id"] },
+  { table: "watched_searches", event: "UPDATE", columns: ["id"] },
 ]);
 
 let feedCache: {
@@ -1619,29 +1448,19 @@ function retainedWatches(db: Db): RetainedWatch[] {
   return cache.retained;
 }
 
-/** Source, watch and folder filters; they apply before winner selection. */
+/** Source and watch filters; they apply before winner selection. */
 function feedFilters(options: FollowingFeedOptions): SQL | undefined {
-  const table = schema.watchedSearchNew,
-    watch = schema.watchedSearches;
+  const table = schema.watchedSearchNew;
   return and(
     options.source ? eq(table.source, options.source) : undefined,
     options.searchId !== undefined
       ? eq(table.searchId, options.searchId)
-      : undefined,
-    options.folderId === "unfiled"
-      ? sql`NOT EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId} AND ${watch.folderId} IS NOT NULL)`
-      : options.folderId !== undefined
-        ? sql`EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId} AND ${watch.folderId} = ${options.folderId})`
-        : undefined
+      : undefined
   );
 }
 
 function historyFilterKey(options: FollowingFeedOptions): string {
-  return JSON.stringify([
-    options.source ?? null,
-    options.searchId ?? null,
-    options.folderId ?? null,
-  ]);
+  return JSON.stringify([options.source ?? null, options.searchId ?? null]);
 }
 
 /** History count for these filters: distinct galleries ever found, read from the cache when it is current. */
@@ -1662,15 +1481,10 @@ function cachedHistoryCount(db: Db, options: FollowingFeedOptions): number {
 
 const DISCOVERIES = "module:watched_search_new";
 const WATCHES = "module:watched_searches";
-const FOLDERS = "module:watched_search_folders";
 const writes = ["INSERT", "UPDATE", "DELETE"] as const;
 trackTopic(
   DISCOVERIES,
   writes.map((event) => ({ table: "watched_search_new", event }))
-);
-trackTopic(
-  FOLDERS,
-  writes.map((event) => ({ table: "watched_search_folders", event }))
 );
 trackTopic(WATCHES, [
   ...writes.map((event) => ({ table: "watched_searches", event })),
@@ -1684,7 +1498,7 @@ trackTopic(WATCHES, [
 
 /** HTTP polling tracks full rows, including latest results, reviews and enrichment. */
 export function followingRevision(): number {
-  return topicRevision(WATCHES, FOLDERS, DISCOVERIES);
+  return topicRevision(WATCHES, DISCOVERIES);
 }
 
 function inboxWinners(options: FollowingFeedOptions): SQL {
@@ -1788,7 +1602,6 @@ function feedWatches(db: Db): WatchedGalleryFeed["watches"] {
       query: watch.query,
       source: watch.source,
       displayName: watch.displayName,
-      folderId: watch.folderId,
     })
     .from(watch)
     .all();
@@ -1797,11 +1610,10 @@ function feedWatches(db: Db): WatchedGalleryFeed["watches"] {
     query: row.query,
     source: parseDoujinSource(row.source),
     watchLabel: row.displayName ?? row.query,
-    folderId: row.folderId,
     removed: false,
   }));
   for (const row of retainedWatches(db))
-    watches.push({ ...row, folderId: null, removed: true });
+    watches.push({ ...row, removed: true });
   return watches.toSorted((a, b) => a.id - b.id);
 }
 

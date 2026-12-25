@@ -255,12 +255,11 @@ test("fresh bootstrap creates additive Following storage and unique identities w
     assert.deepEqual(
       sqlite
         .prepare(
-          "SELECT display_name, folder_id, paused_at, interval_minutes, revision, next_check_at, last_failed_at FROM watched_searches WHERE id = ?"
+          "SELECT display_name, paused_at, interval_minutes, revision, next_check_at, last_failed_at FROM watched_searches WHERE id = ?"
         )
         .get(id),
       {
         display_name: null,
-        folder_id: null,
         paused_at: null,
         interval_minutes: null,
         revision: 0,
@@ -271,7 +270,6 @@ test("fresh bootstrap creates additive Following storage and unique identities w
     const tables = sqlite
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all() as { name: string }[];
-    assert.ok(tables.some((table) => table.name === "watched_search_folders"));
     for (const name of [
       "following_events",
       "following_contributions",
@@ -362,14 +360,9 @@ test("legacy upgrade and persisted schedule/history remain intact after database
     migrateSchema(sqlite);
     sqlite
       .prepare(
-        "INSERT INTO watched_search_folders(name, position) VALUES (?, ?)"
+        "UPDATE watched_searches SET display_name = ?, interval_minutes = ?, next_check_at = ?, revision = ? WHERE id = 10"
       )
-      .run("Retained folder", 0);
-    sqlite
-      .prepare(
-        "UPDATE watched_searches SET display_name = ?, folder_id = ?, interval_minutes = ?, next_check_at = ?, revision = ? WHERE id = 10"
-      )
-      .run("Retained label", 1, 60, "2026-11-16T13:00:00.000Z", 7);
+      .run("Retained label", 60, "2026-11-16T13:00:00.000Z", 7);
     const history = sqlite
       .prepare("SELECT * FROM watched_search_new ORDER BY id")
       .all();
@@ -379,12 +372,11 @@ test("legacy upgrade and persisted schedule/history remain intact after database
     assert.deepEqual(
       sqlite
         .prepare(
-          "SELECT display_name, folder_id, interval_minutes, next_check_at, revision FROM watched_searches WHERE id = 10"
+          "SELECT display_name, interval_minutes, next_check_at, revision FROM watched_searches WHERE id = 10"
         )
         .get(),
       {
         display_name: "Retained label",
-        folder_id: 1,
         interval_minutes: 60,
         next_check_at: "2026-11-16T13:00:00.000Z",
         revision: 7,

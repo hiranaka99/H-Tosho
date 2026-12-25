@@ -1738,7 +1738,7 @@ behaviour is documented in the [README](../README.md) and the
   when that feedback exists, since liked galleries outlive history and the
   feedback manager unmutes with placeholder gallery IDs. Anything else is a
   `RecommendationTargetError`, which the routes answer with 400.
-- `services/watchedSearches.ts` owns watches, folders, pause/cadence and the
+- `services/watchedSearches.ts` owns watches, pause/cadence and the
   bounded due-work sweep (at most 20 due watches every 15 seconds, with
   per-watch ownership so checks never overlap). A check atomically commits
   seen/find/check bookkeeping; the first check seeds silently. Discord delivery

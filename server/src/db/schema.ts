@@ -619,19 +619,6 @@ export const downloadThumbnails = sqliteTable("download_thumbnails", {
   data: blob("data", { mode: "buffer" }).notNull(),
 });
 
-export const watchedSearchFolders = sqliteTable("watched_search_folders", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  name: text("name").notNull(),
-  position: integer("position").notNull(),
-  revision: integer("revision").notNull().default(0),
-  createdAt: text("created_at")
-    .notNull()
-    .default(sql`(current_timestamp)`),
-  updatedAt: text("updated_at")
-    .notNull()
-    .default(sql`(current_timestamp)`),
-});
-
 /**
  * Saved doujin searches that are re-run periodically; new results trigger a
  * Discord notification. `source` + `query` mirror the Downloader's search box
@@ -645,7 +632,6 @@ export const watchedSearches = sqliteTable(
     source: text("source").notNull(),
     query: text("query").notNull(),
     displayName: text("display_name"),
-    folderId: integer("folder_id"),
     pausedAt: text("paused_at"),
     intervalMinutes: integer("interval_minutes"),
     notificationMode: text("notification_mode").notNull().default("immediate"),

@@ -3,10 +3,8 @@ import type {
   FollowingFeedOptions,
   WatchedGalleryFeed,
   WatchedSearchPatch,
-  WatchedSearchFolderPatch,
   WatchedNewGallery,
   WatchedSearch,
-  WatchedSearchFolder,
   WatchedSearchSummary,
 } from "../../../../server/src/contracts/following";
 import type {
@@ -61,33 +59,6 @@ export const removeWatchedSearch = (id: number, expectedRevision: number) =>
     body: JSON.stringify({ expectedRevision }),
   });
 
-export const watchedSearchFolders = (options?: RequestSignalOption) =>
-  requestGet<WatchedSearchFolder[]>("/watched-search-folders", options);
-
-export const addWatchedSearchFolder = (name: string) =>
-  request<WatchedSearchFolder>("/watched-search-folders", {
-    method: "POST",
-    body: JSON.stringify({ name }),
-  });
-
-export const updateWatchedSearchFolder = (
-  id: number,
-  patch: WatchedSearchFolderPatch
-) =>
-  request<WatchedSearchFolder>(`/watched-search-folders/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  });
-
-export const removeWatchedSearchFolder = (
-  id: number,
-  expectedRevision: number
-) =>
-  request<OkReply>(`/watched-search-folders/${id}`, {
-    method: "DELETE",
-    body: JSON.stringify({ expectedRevision }),
-  });
-
 export const checkWatchedSearches = () =>
   request<WatchedCheckStartReply>("/watched-searches/check", {
     method: "POST",
@@ -107,12 +78,10 @@ export const watchedGalleryFeed = (
   if (feedOptions.source) params.set("source", feedOptions.source);
   if (feedOptions.searchId !== undefined)
     params.set("searchId", String(feedOptions.searchId));
-  if (feedOptions.folderId !== undefined)
-    params.set("folderId", String(feedOptions.folderId));
   if (feedOptions.includeWatches === false)
     params.set("includeWatches", "false");
   const path = `/watched-searches/feed?${params}`;
-  // Optimistic reviews and folder moves share one cache shape across feeds.
+  // Optimistic reviews share one cache shape across feeds.
   if (feedOptions.includeWatches === false)
     return requestGet<Omit<WatchedGalleryFeed, "watches">>(path, options).then(
       (page): WatchedGalleryFeed => ({ ...page, watches: [] })

@@ -1,39 +1,16 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
-import type {
-  WatchedSearch,
-  WatchedSearchFolder,
-} from "../../../server/src/contracts/following";
+import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
 
 test.describe.configure({ mode: "serial" });
 
 let originalInterval: number | undefined;
-let historyFolderRestore: { id: number; folderId: number | null } | undefined;
 test.afterEach(async ({ page }, testInfo) => {
   testInfo.setTimeout(30_000);
   if (originalInterval === undefined) return;
   const minutes = originalInterval;
   originalInterval = undefined;
-  if (historyFolderRestore) {
-    const original = historyFolderRestore;
-    historyFolderRestore = undefined;
-    const watches = (await (
-      await page.request.get("/api/watched-searches")
-    ).json()) as WatchedSearch[];
-    const current = watches.find((watch) => watch.id === original.id);
-    if (current)
-      expect(
-        (
-          await page.request.patch(`/api/watched-searches/${current.id}`, {
-            data: {
-              expectedRevision: current.revision,
-              folderId: original.folderId,
-            },
-          })
-        ).ok()
-      ).toBeTruthy();
-  }
   await page.request.put("/api/settings/watched-search-interval", {
     data: { minutes },
   });
@@ -52,50 +29,6 @@ async function watchByQuery(page: Page, query: string): Promise<WatchedSearch> {
   expect(watch).toBeDefined();
   return watch!;
 }
-
-async function folders(page: Page): Promise<WatchedSearchFolder[]> {
-  const response = await page.request.get("/api/watched-search-folders");
-  expect(response.ok()).toBeTruthy();
-  return response.json();
-}
-
-test("Following restores focus after saving a folder while animation frames are paused", async ({
-  page,
-}) => {
-  await authenticate(page);
-  const startTime = Date.now();
-  await page.clock.install({ time: startTime });
-  await page.goto("/downloader?tab=watched");
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  const trigger = page.getByRole("button", { name: "New folder", exact: true });
-  await trigger.press("Enter");
-  const form = page.getByRole("form", { name: "Add a watch folder" });
-  const nameField = form.getByLabel("New folder name", { exact: true });
-  await nameField.fill("Folder focus fixture");
-
-  // The save and its focus handoff should work even when rendering frames wait.
-  await page.clock.pauseAt(startTime + 60_000);
-  const [saveResponse] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/api/watched-search-folders") &&
-        response.request().method() === "POST"
-    ),
-    nameField.press("Enter"),
-  ]);
-  expect(saveResponse.status()).toBe(201);
-  const folder: WatchedSearchFolder = await saveResponse.json();
-  try {
-    await expect(form).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-  } finally {
-    await expect(
-      await page.request.delete(`/api/watched-search-folders/${folder.id}`, {
-        data: { expectedRevision: folder.revision },
-      })
-    ).toBeOK();
-  }
-});
 
 // Seed check results through the API; individual manual checks are absent from Following.
 async function runFixtureCheck(page: Page, query: string) {
@@ -119,15 +52,12 @@ async function runFixtureCheck(page: Page, query: string) {
   ).toBeVisible();
 }
 
-test("Following organizes watches, recovers revisions, checks paused watches and retains readable provenance", async ({
+test("Following renames watches, recovers revisions, checks paused watches and retains readable provenance", async ({
   page,
 }, testInfo) => {
   test.setTimeout(90_000);
   const project = testInfo.project.name;
   const query = `artist:e2e-following-${project}`;
-  const folderA = `F1 ${project} Artists`,
-    folderB = `F1 ${project} Reading`,
-    renamedFolder = `F1 ${project} Favorites`;
   const label = `Following artist ${project}`;
   const acquisitions: string[] = [],
     errors: string[] = [];
@@ -193,97 +123,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
   };
   await manage.focus();
   await manage.press("Enter");
-  const newFolder = page.getByRole("form", { name: "Add a watch folder" });
-  const newFolderTrigger = page.getByRole("button", {
-    name: "New folder",
-    exact: true,
-  });
-  await expect(newFolder).toHaveCount(0);
-  await newFolderTrigger.focus();
-  await newFolderTrigger.press("Enter");
-  await expect(
-    newFolder.getByLabel("New folder name", { exact: true })
-  ).toBeFocused();
-  await expect(
-    newFolder.getByRole("button", { name: "Create", exact: true })
-  ).toBeDisabled();
-  await newFolder
-    .getByLabel("New folder name", { exact: true })
-    .fill("Discard this draft");
-  await newFolder
-    .getByLabel("New folder name", { exact: true })
-    .press("Escape");
-  await expect(newFolder).toHaveCount(0);
-  await expect(newFolderTrigger).toBeFocused();
-  let rejectFirstCreate = true;
-  await page.route("**/api/watched-search-folders", (route) => {
-    if (route.request().method() === "POST" && rejectFirstCreate) {
-      rejectFirstCreate = false;
-      return route.fulfill({
-        status: 503,
-        json: { error: "Fixture folder save failed" },
-      });
-    }
-    return route.continue();
-  });
-  for (const name of [folderA, folderB]) {
-    await newFolderTrigger.click();
-    await expect(
-      newFolder.getByLabel("New folder name", { exact: true })
-    ).toHaveValue("");
-    await newFolder.getByLabel("New folder name", { exact: true }).fill(name);
-    if (name === folderA) {
-      await newFolder
-        .getByRole("button", { name: "Create", exact: true })
-        .click();
-      await expect(page.getByRole("alert")).toContainText(
-        "Fixture folder save failed"
-      );
-      await expect(
-        newFolder.getByLabel("New folder name", { exact: true })
-      ).toHaveValue(name);
-    }
-    await newFolder
-      .getByLabel("New folder name", { exact: true })
-      .press("Enter");
-    await expect(newFolder).toHaveCount(0);
-    await expect(newFolderTrigger).toBeFocused();
-  }
-  await page.unroute("**/api/watched-search-folders");
-  await newFolderTrigger.click();
-  await newFolder
-    .getByRole("button", { name: "Cancel new folder", exact: true })
-    .click();
-  await expect(newFolder).toHaveCount(0);
-  await expect(newFolderTrigger).toBeFocused();
-  await page
-    .getByRole("button", { name: `Move folder ${folderB} up`, exact: true })
-    .click();
-  await expect
-    .poll(async () =>
-      (await folders(page))
-        .filter((folder) => folder.name.startsWith(`F1 ${project} `))
-        .map((folder) => folder.name)
-    )
-    .toEqual([folderB, folderA]);
-  await page
-    .getByRole("button", { name: `Rename folder ${folderB}`, exact: true })
-    .click();
-  const rename = page.getByRole("form", {
-    name: `Rename folder ${folderB}`,
-    exact: true,
-  });
-  await rename.getByLabel("Folder name", { exact: true }).fill(renamedFolder);
-  await rename
-    .getByRole("button", { name: "Save folder", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", {
-      name: `Rename folder ${renamedFolder}`,
-      exact: true,
-    })
-  ).toBeVisible();
-
   const add = page.getByRole("form", { name: "Add a watched search" });
   await add
     .getByRole("combobox", { name: "Watched search query", exact: true })
@@ -301,9 +140,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     .click();
   let editor = row.getByRole("form");
   await editor.getByLabel("Watch name", { exact: true }).fill(label);
-  await editor
-    .getByLabel("Folder", { exact: true })
-    .selectOption({ label: renamedFolder });
   await editor.getByLabel("Check interval", { exact: true }).selectOption("60");
   // Simulate another browser editing the same revision using the genuine API.
   const changed = await page.request.patch(
@@ -422,71 +258,13 @@ test("Following organizes watches, recovers revisions, checks paused watches and
   });
 
   await closeManage();
-  const folderFilter = page.getByLabel("Filter discoveries by folder", {
-    exact: true,
-  });
-  await folderFilter.selectOption({ label: renamedFolder });
-  await expect(
-    page.getByRole("button", { name: new RegExp(`via ${label}`) })
-  ).toBeVisible();
-  const favorite = (await folders(page)).find(
-    (folder) => folder.name === renamedFolder
-  )!;
-  const historyWatch = await watchByQuery(page, "artist:history-test");
-  historyFolderRestore = {
-    id: historyWatch.id,
-    folderId: historyWatch.folderId,
-  };
-  expect(
-    (
-      await page.request.patch(`/api/watched-searches/${historyWatch.id}`, {
-        data: {
-          expectedRevision: historyWatch.revision,
-          folderId: favorite.id,
-        },
-      })
-    ).ok()
-  ).toBeTruthy();
   const watchFilter = page.getByLabel("Filter discoveries by watch", {
     exact: true,
   });
   await watchFilter.selectOption(String(initial.id));
-  await openManage();
-  await row
-    .getByRole("button", { name: `Edit watch ${label}`, exact: true })
-    .click();
-  await row
-    .getByLabel("Folder", { exact: true })
-    .selectOption({ label: folderA });
-  await row.getByRole("button", { name: "Save watch", exact: true }).click();
-  await closeManage();
   await expect(
-    page.getByRole("button", {
-      name: "View details for History gallery 12",
-      exact: true,
-    })
+    page.getByRole("button", { name: new RegExp(`via ${label}`) })
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", {
-      name: "View details for Following fixture gallery 1",
-      exact: true,
-    })
-  ).toHaveCount(0);
-  await expect(watchFilter).toHaveValue("");
-  await openManage();
-  await row
-    .getByRole("button", { name: `Edit watch ${label}`, exact: true })
-    .click();
-  await row
-    .getByLabel("Folder", { exact: true })
-    .selectOption({ label: renamedFolder });
-  await row.getByRole("button", { name: "Save watch", exact: true }).click();
-  await closeManage();
-  await folderFilter.selectOption({ label: folderA });
-  await expect(
-    page.getByText("No matching finds", { exact: true })
-  ).toBeVisible();
-  await folderFilter.selectOption({ label: renamedFolder });
   await openManage();
   await row
     .getByRole("button", { name: `Pause watch ${label}`, exact: true })
@@ -556,34 +334,18 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     for (const control of [
       row.getByRole("button", { name: `Edit watch ${label}`, exact: true }),
       row.getByRole("button", { name: `Pause watch ${label}`, exact: true }),
-      folderFilter,
+      watchFilter,
     ]) {
       // Chromium's transformed bounds can contain float noise below one thousandth of a CSS pixel.
       const height = (await control.boundingBox())!.height;
       expect(Math.round(height * 1000) / 1000).toBeGreaterThanOrEqual(44);
     }
   }
-  await page
-    .getByRole("button", {
-      name: `Delete folder ${renamedFolder}`,
-      exact: true,
-    })
-    .click();
   const dialog = page
     .getByRole("dialog")
-    .filter({ hasText: /Delete folder|Remove watched search/ })
+    .filter({ hasText: "Remove watched search" })
     .last();
-  await expect(dialog).toContainText("Its watches move to Unfiled");
-  await dialog
-    .getByRole("button", { name: "Delete folder", exact: true })
-    .click();
-  await expect(dialog).toHaveCount(0);
-  // The folder goes at once; its delete saves behind it.
-  await expect
-    .poll(async () => (await watchByQuery(page, query)).folderId)
-    .toBeNull();
   await closeManage();
-  await folderFilter.selectOption("unfiled");
   await page
     .getByLabel("Filter discoveries by watch", { exact: true })
     .selectOption(String(initial.id));
@@ -627,7 +389,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     })
   ).toHaveCount(2);
   await page.reload();
-  await folderFilter.selectOption("unfiled");
   await page
     .getByLabel("Filter discoveries by watch", { exact: true })
     .selectOption(String(initial.id));

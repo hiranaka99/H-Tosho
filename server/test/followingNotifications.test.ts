@@ -54,7 +54,6 @@ beforeEach((context) => {
     schema.watchedSearchNew,
     schema.watchedSearchSeen,
     schema.watchedSearches,
-    schema.watchedSearchFolders,
   ])
     db.delete(table).run();
   galleries = [];

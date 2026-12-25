@@ -94,23 +94,11 @@ function groupsOf(entries: readonly FeedEntry[]): Group[] {
 /** Whether the filters would list this find, as far as its own watch tells. */
 function listedUnder(
   find: WatchedNewGallery,
-  filters: FollowingFeedFilters,
-  watches: WatchedGalleryFeed["watches"]
+  filters: FollowingFeedFilters
 ): boolean {
   if (filters.source && find.source !== filters.source) return false;
   if (filters.searchId !== undefined && find.searchId !== filters.searchId)
     return false;
-  if (filters.folderId !== undefined) {
-    const watch = watches.find((entry) => entry.id === find.searchId);
-    const folder =
-      !watch || watch.removed || find.watchRemoved ? null : watch.folderId;
-    if (
-      filters.folderId === "unfiled"
-        ? folder !== null
-        : folder !== filters.folderId
-    )
-      return false;
-  }
   return true;
 }
 
@@ -201,13 +189,12 @@ function changedGroup(
   const { filters, size, pages } = group;
   const inbox = filters.view === "inbox";
   const listed = new Set(pages.flatMap((page) => page.feed.items.map(findKey)));
-  const watches = pages[0].feed.watches;
   // A dismissed find leaves Inbox, and a restored one joins it, wherever these
   // filters list it.
   const changing = change.finds.filter((find) =>
     inbox && !change.reviewed
-      ? !listed.has(findKey(find)) && listedUnder(find, filters, watches)
-      : listed.has(findKey(find)) || listedUnder(find, filters, watches)
+      ? !listed.has(findKey(find)) && listedUnder(find, filters)
+      : listed.has(findKey(find)) || listedUnder(find, filters)
   );
   if (!changing.length) return;
   const sign = change.reviewed ? -1 : 1;
