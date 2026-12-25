@@ -107,9 +107,7 @@ node scripts/check-image.mjs --platform linux/amd64 \
   --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
 ```
 
-For ARM64, use `--platform linux/arm64` throughout. If the last stable release
-only supports amd64, keep `docker pull --platform linux/amd64` and add
-`--previous-platform linux/amd64` to the check command.
+For ARM64, use `--platform linux/arm64` throughout.
 
 The script uses local images and disposable volumes. It starts the candidate
 on an empty volume and on one where the previous release created an account.

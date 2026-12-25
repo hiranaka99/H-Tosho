@@ -1,0 +1,50 @@
+name: Set up Node
+description: Install Node and the dependencies, unless a pull request changes only the docs.
+
+inputs:
+  always:
+    description: Set to "true" to install for a docs-only change too.
+    default: "false"
+
+outputs:
+  code:
+    description: '"true" when anything beyond the docs changed.'
+    value: ${{ steps.diff.outputs.code }}
+
+runs:
+  using: composite
+  steps:
+    # Needs a checkout with fetch-depth 2.
+    - name: Check for changes beyond the docs
+      id: diff
+      shell: bash
+      run: |
+        changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+        echo "$changed"
+        if grep -qvE '(\.md$|^docs/|^LICENSE$|^$)' <<< "$changed"; then
+          echo "code=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "Only docs changed, so only the format check runs."
+          echo "code=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      if: inputs.always == 'true' || steps.diff.outputs.code == 'true'
+      with:
+        node-version: "26"
+
+    - name: Cache node_modules
+      id: node-modules
+      if: inputs.always == 'true' || steps.diff.outputs.code == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          node_modules
+          server/node_modules
+          web/node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
+
+    - name: Install dependencies
+      if: (inputs.always == 'true' || steps.diff.outputs.code == 'true') && steps.node-modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm install -g npm@12 && npm ci

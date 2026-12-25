@@ -1,7 +1,7 @@
 name: Docker build
 
-# CI calls this for non-docs pull requests. Pushes to main refresh the
-# layer cache that pull requests and releases read.
+# CI calls this for every pull request; docs-only ones skip the steps. Pushes
+# to main refresh the layer cache that pull requests and releases read.
 on:
   workflow_call:
   push:
@@ -78,15 +78,6 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          previous_platform="$PLATFORM"
-          # Until the last stable release also ships ARM64, seed the upgrade volume with its amd64 image.
-          if ! docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest; then
-            if [ "$previous_platform" = "linux/amd64" ]; then
-              exit 1
-            fi
-            previous_platform="linux/amd64"
-            docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest
-          fi
+          docker pull --platform "$PLATFORM" ghcr.io/hiranaka99/h-tosho:latest
           node scripts/check-image.mjs --platform "$PLATFORM" \
-            --previous-platform "$previous_platform" \
             --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest

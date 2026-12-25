@@ -8,15 +8,6 @@
     "es2022": true,
     "node": true
   },
-  "ignorePatterns": [
-    "dist",
-    "server/dist",
-    "web/dist",
-    "coverage",
-    "playwright-report",
-    "test-results",
-    "node_modules"
-  ],
   "plugins": [
     "eslint",
     "typescript",
@@ -123,17 +114,7 @@
     {
       "files": ["server/**", "scripts/**"],
       "rules": {
-        "react/rules-of-hooks": "off",
-        "react/exhaustive-deps": "off",
-        "react/jsx-key": "off",
-        "react/no-array-index-key": "off",
-        "react/only-export-components": "off",
-        "react/refs": "off",
-        "react/set-state-in-effect": "off",
-        "react/immutability": "off",
-        "react/preserve-manual-memoization": "off",
-        "react/purity": "off",
-        "react/use-memo": "off"
+        "react/rules-of-hooks": "off"
       }
     },
     {
@@ -158,12 +139,7 @@
       }
     },
     {
-      "files": [
-        "server/test/**/*.ts",
-        "web/test/**/*.ts",
-        "**/*.test.ts",
-        "**/*.spec.ts"
-      ],
+      "files": ["server/test/**/*.ts", "web/test/**/*.ts"],
       "rules": {
         "typescript/no-non-null-assertion": "off",
         "typescript/no-unsafe-assignment": "off",

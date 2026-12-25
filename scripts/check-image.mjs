@@ -3,7 +3,7 @@
  * Starts a built Docker image and checks that it works, before users get it:
  *
  *   node scripts/check-image.mjs --image <image> --previous <image>
- *     [--platform linux/amd64] [--previous-platform linux/amd64]
+ *     [--platform linux/amd64]
  *
  * The image runs once on an empty data volume and once on one that the
  * previous release's image created and added an account to. Each run must answer
@@ -181,12 +181,12 @@ const checkNewInstall = ({ image, platform }) =>
     })
   );
 
-const checkUpgrade = ({ image, platform, previous, previousPlatform }) =>
+const checkUpgrade = ({ image, platform, previous }) =>
   withVolume("upgrade", async (volume) => {
     await runImage({
       name: "previous-release",
       image: previous,
-      platform: previousPlatform,
+      platform,
       volume,
       use: async (container) => {
         await checkSignInStatus(container, false);
@@ -222,26 +222,18 @@ const { values } = parseArgs({
     image: { type: "string" },
     previous: { type: "string" },
     platform: { type: "string", default: "linux/amd64" },
-    // The previous release may not have been published for `platform`.
-    "previous-platform": { type: "string" },
   },
 });
 if (!values.image || !values.previous) {
   console.error(
-    "Usage: node scripts/check-image.mjs --image <image> --previous <image> [--platform linux/amd64] [--previous-platform linux/amd64]"
+    "Usage: node scripts/check-image.mjs --image <image> --previous <image> [--platform linux/amd64]"
   );
   process.exit(1);
 }
-const options = {
-  image: values.image,
-  previous: values.previous,
-  platform: values.platform,
-  previousPlatform: values["previous-platform"] ?? values.platform,
-};
 // Both run to the end, so one failure doesn't hide the other.
 const results = await Promise.allSettled([
-  checkNewInstall(options),
-  checkUpgrade(options),
+  checkNewInstall(values),
+  checkUpgrade(values),
 ]);
 for (const result of results) {
   if (result.status === "fulfilled") continue;

@@ -72,13 +72,8 @@ jobs:
 
       - name: Check linux/arm64 image
         run: |
-          previous_platform="linux/arm64"
-          # Until the last stable release also ships ARM64, seed the upgrade volume with its amd64 image.
-          if ! docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest; then
-            previous_platform="linux/amd64"
-          fi
+          docker pull --platform linux/arm64 ghcr.io/hiranaka99/h-tosho:latest
           node scripts/check-image.mjs --platform linux/arm64 \
-            --previous-platform "$previous_platform" \
             --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
 
       - name: Log in to GitHub Container Registry
