@@ -4,6 +4,7 @@ import {
   type DownloadTask,
 } from "../../../server/src/contracts/downloads";
 import type { DownloadEvent } from "../../src/lib/api/downloads";
+import { authenticate } from "./auth";
 
 function download(
   id: number,
@@ -94,12 +95,8 @@ async function openManager(page: Page, tasks: DownloadTask[], history = tasks) {
   await page.route("**/api/downloads/library?*", (route) =>
     route.fulfill({ json: {} })
   );
+  await authenticate(page);
   await page.goto("/downloader?tab=downloads");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("radiogroup", { name: "Show downloads" })
   ).toBeVisible();

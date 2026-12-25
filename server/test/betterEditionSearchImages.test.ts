@@ -502,22 +502,37 @@ test("an Owned Copy whose cover cannot be read keeps its title match", async () 
   assert.deepEqual(await evidence(), { "hitomi:501": ["title"] });
 });
 
-const enlarged = async (width: number, height: number) =>
-  sharp(await picture(1)).resize({ width, height, fit: "fill" });
+let hugeJpegCache: Promise<Buffer> | null = null;
+const hugeJpeg = () =>
+  (hugeJpegCache ??= sharp({
+    create: {
+      width: 8_000,
+      height: 8_000,
+      channels: 3,
+      background: { r: 128, g: 128, b: 128 },
+    },
+  })
+    .jpeg({ quality: 20 })
+    .toBuffer());
+
+let hugeAvifCache: Promise<Buffer> | null = null;
+const hugeAvifBuffer = () =>
+  (hugeAvifCache ??= sharp({
+    create: {
+      width: 5_100,
+      height: 5_100,
+      channels: 3,
+      background: { r: 128, g: 128, b: 128 },
+    },
+  })
+    .avif({ effort: 0, quality: 10 })
+    .toBuffer());
 
 test("an image too large to decode safely is not compared", async () => {
-  const huge = await (
-    await enlarged(8_000, 8_000)
-  )
-    .jpeg({ quality: 50 })
-    .toBuffer();
+  const huge = await hugeJpeg();
   // AVIF needs far more memory per pixel than the other formats.
-  const hugeAvif = await (
-    await enlarged(5_100, 5_100)
-  )
-    .avif({ effort: 0, quality: 30 })
-    .toBuffer();
-  const plain = await sharp(huge).resize({ width: 100 }).webp().toBuffer();
+  const hugeAvif = await hugeAvifBuffer();
+  const plain = await picture(1, { format: "webp", width: 100 });
   archive("a-huge.cbz", huge);
   archive("b-huge-avif.cbz", hugeAvif);
   archive("c-plain.cbz", plain);
@@ -1408,10 +1423,7 @@ test("images too large to compare are counted, but don't make a query repeat", a
   archive("lantern.cbz", await picture(1));
   const tooManyPixels = nhentaiCover();
   const tooManyBytes = nhentaiCover();
-  images.set(
-    tooManyPixels,
-    await (await enlarged(8_000, 8_000)).jpeg({ quality: 50 }).toBuffer()
-  );
+  images.set(tooManyPixels, await hugeJpeg());
   images.set(
     tooManyBytes,
     () =>

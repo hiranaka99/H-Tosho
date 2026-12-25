@@ -1,6 +1,9 @@
 import { expect } from "@playwright/test";
 import { test } from "./webApp";
 import { downloaderSettings } from "./fixtures";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 type Find = { source: string; galleryId: string; url: string; title: string };
 
@@ -14,12 +17,8 @@ test.afterEach(async ({ page }, testInfo) => {
 test("downloading a find from the Following tab sends the find's own gallery link, for every provider", async ({
   page,
 }, testInfo) => {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

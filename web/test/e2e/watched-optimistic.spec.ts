@@ -4,6 +4,9 @@ import type {
   WatchedSearch,
   WatchedSearchFolder,
 } from "../../../server/src/contracts/following";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 // Watch and folder edits show at once, before their request settles, and
 // write the server's answer into the cache instead of refetching the lists.
@@ -108,11 +111,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   watchIds = [];
   folderIds = [];
   const project = testInfo.project.name;
-  await expect(
-    await page.request.post("/api/auth/login", {
-      data: { username: "upgrade-test", password: "upgrade-test-password" },
-    })
-  ).toBeOK();
+  await authenticate(page);
   for (const name of ["Optimistic A", "Optimistic B"]) {
     const response = await page.request.post("/api/watched-search-folders", {
       data: { name: `${name} ${project}` },

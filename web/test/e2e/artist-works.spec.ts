@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loadedChunksMatching, saveData } from "./chunks";
 import { recommendationSet, seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 const mangaDexArtist = "9abe212d-e010-413d-b0de-8c14b96c19e8";
 const mangaDexWork = "12345678-1234-4234-8234-123456789abc";
@@ -191,12 +192,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openArtistWorks(page: Page) {
+  await authenticate(page);
   await page.goto("/libraries?series=11&action=identify");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("dialog").getByRole("heading", {
       name: "Identify “A difficult local gallery name”",

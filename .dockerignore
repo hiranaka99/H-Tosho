@@ -1,7 +1,15 @@
 .git
+.github
+.husky
 .agents
 .codex
 .aws
+docs
+*.md
+server/test
+web/test
+web/playwright.config.ts
+web/playwright.screenshots.config.ts
 **/node_modules
 **/dist
 **/data

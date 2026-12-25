@@ -950,13 +950,18 @@ test("an E-Hentai account save invalidates the session", async () => {
     session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
     expectedRevision: getAccountRevision(),
   });
-  await assert.rejects(
-    runUnifiedSearch(
-      { cursor: first.nextCursor!, principal: PRINCIPAL },
-      new AbortController().signal
-    ),
-    (e: unknown) => e instanceof UnifiedSessionError && e.kind === "invalidated"
-  );
+  try {
+    await assert.rejects(
+      runUnifiedSearch(
+        { cursor: first.nextCursor!, principal: PRINCIPAL },
+        new AbortController().signal
+      ),
+      (e: unknown) =>
+        e instanceof UnifiedSessionError && e.kind === "invalidated"
+    );
+  } finally {
+    removeEhentaiAccount(getAccountRevision());
+  }
 });
 
 // ---------------- query classification ----------------
@@ -1071,12 +1076,20 @@ test("the All sources route resolves a pasted Hitomi title-slug link to that gal
 });
 
 test("a language EH does not know leaves the EH lane unsupported without failing the search", async () => {
-  hitomiItems = [item("hitomi", "950")];
-  nhentaiItems = [];
-  const page = await fresh("language:mongolian");
-  const eh = page.providers.find((p) => p.source === "ehentai");
-  assert.equal(eh?.status, "unsupported-query");
-  assert.ok(page.items.length >= 1, "other lanes still deliver results");
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  try {
+    hitomiItems = [item("hitomi", "950")];
+    nhentaiItems = [];
+    const page = await fresh("language:mongolian");
+    const eh = page.providers.find((p) => p.source === "ehentai");
+    assert.equal(eh?.status, "unsupported-query");
+    assert.ok(page.items.length >= 1, "other lanes still deliver results");
+  } finally {
+    removeEhentaiAccount(getAccountRevision());
+  }
 });
 
 // ---------------- nHentai lane translation ----------------

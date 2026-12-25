@@ -33,8 +33,18 @@ export function createGalleryPhaseStore(): GalleryPhaseStore {
   let phases = new Map<string, GalleryDownloadPhase>();
   let lastTasks: DownloadTask[] = [];
   /** Accepted downloads no list has reported yet, by gallery key. */
-  const acceptedEnqueues = new Map<string, number>();
+  const acceptedEnqueues = new Map<
+    string,
+    { id: number; timer: ReturnType<typeof setTimeout> }
+  >();
   const listeners = new Map<string, Set<() => void>>();
+
+  const clearAccepted = (key: string) => {
+    const pending = acceptedEnqueues.get(key);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    acceptedEnqueues.delete(key);
+  };
 
   const sync = (tasks: DownloadTask[]) => {
     lastTasks = tasks;
@@ -43,15 +53,15 @@ export function createGalleryPhaseStore(): GalleryPhaseStore {
     for (const task of tasks) {
       newestId = Math.max(newestId, task.id);
       const key = `${task.source}:${task.galleryId}`;
-      if (acceptedEnqueues.get(key) === task.id) acceptedEnqueues.delete(key);
+      if (acceptedEnqueues.get(key)?.id === task.id) clearAccepted(key);
       if (next.has(key)) continue;
       const phase = task.state.type;
       if (!isSettled(phase)) next.set(key, phase);
     }
-    for (const [key, id] of acceptedEnqueues) {
+    for (const [key, { id }] of acceptedEnqueues) {
       // Downloads are listed in the order they were created: a list holding a
       // newer one would hold this one too, had it not been removed already.
-      if (newestId > id) acceptedEnqueues.delete(key);
+      if (newestId > id) clearAccepted(key);
       else if (!next.has(key)) next.set(key, "queued");
     }
     const changed = new Set<string>();
@@ -80,14 +90,15 @@ export function createGalleryPhaseStore(): GalleryPhaseStore {
     get: (key) => phases.get(key),
     markQueued: (key, id) => {
       if (phases.has(key)) return;
-      acceptedEnqueues.set(key, id);
-      phases.set(key, "queued");
-      listeners.get(key)?.forEach((listener) => listener());
-      setTimeout(() => {
-        if (acceptedEnqueues.get(key) !== id) return;
+      clearAccepted(key);
+      const timer = setTimeout(() => {
+        if (acceptedEnqueues.get(key)?.id !== id) return;
         acceptedEnqueues.delete(key);
         sync(lastTasks);
       }, ACCEPTED_ENQUEUE_TTL_MS);
+      acceptedEnqueues.set(key, { id, timer });
+      phases.set(key, "queued");
+      listeners.get(key)?.forEach((listener) => listener());
     },
     sync,
   };

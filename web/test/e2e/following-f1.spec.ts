@@ -4,6 +4,9 @@ import type {
   WatchedSearch,
   WatchedSearchFolder,
 } from "../../../server/src/contracts/following";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 let originalInterval: number | undefined;
 let historyFolderRestore: { id: number; folderId: number | null } | undefined;
@@ -59,11 +62,7 @@ async function folders(page: Page): Promise<WatchedSearchFolder[]> {
 test("Following restores focus after saving a folder while animation frames are paused", async ({
   page,
 }) => {
-  await expect(
-    await page.request.post("/api/auth/login", {
-      data: { username: "upgrade-test", password: "upgrade-test-password" },
-    })
-  ).toBeOK();
+  await authenticate(page);
   const startTime = Date.now();
   await page.clock.install({ time: startTime });
   await page.goto("/downloader?tab=watched");
@@ -164,12 +163,8 @@ test("Following organizes watches, recovers revisions, checks paused watches and
   await page.route("**/api/doujin/suggestions", (route) =>
     route.fulfill({ json: [] })
   );
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

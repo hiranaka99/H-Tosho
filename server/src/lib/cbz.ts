@@ -412,16 +412,22 @@ const MIN_WINDOW = 64 * 1024;
  * are inspected. Call finishHash() to hash the remainder.
  */
 class WindowedReader {
+  private readonly fh: fs.promises.FileHandle;
+  private readonly size: number;
+  private readonly hash?: ReturnType<typeof createHash>;
   private readonly window: Buffer;
   private start = 0;
   private end = 0;
   private hashedTo = 0;
 
   constructor(
-    private readonly fh: fs.promises.FileHandle,
-    private readonly size: number,
-    private readonly hash?: ReturnType<typeof createHash>
+    fh: fs.promises.FileHandle,
+    size: number,
+    hash?: ReturnType<typeof createHash>
   ) {
+    this.fh = fh;
+    this.size = size;
+    this.hash = hash;
     this.window = Buffer.allocUnsafe(
       Math.max(1, Math.min(CHUNK, Math.max(MIN_WINDOW, size)))
     );

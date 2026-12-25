@@ -3,6 +3,8 @@ import { test } from "./webApp";
 import path from "node:path";
 import { startApp } from "../../../server/test/helpers/startApp";
 
+test.describe.configure({ mode: "serial" });
+
 // The isolated server runs no schedulers. Exercise the default setup even
 // when the developer's environment disables usage reports.
 delete process.env.DO_NOT_TRACK;

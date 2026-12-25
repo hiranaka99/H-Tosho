@@ -26,47 +26,55 @@ concurrency:
 jobs:
   build:
     name: Build and check image (${{ matrix.platform }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: linux/amd64
+            runner: ubuntu-latest
             cache_scope: linux-amd64
           - platform: linux/arm64
+            runner: ubuntu-24.04-arm
             cache_scope: linux-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
-      - name: Set up QEMU
-        if: matrix.platform != 'linux/amd64'
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
+      - name: Check for changes beyond the docs
+        id: diff
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] || git diff --name-only --no-renames HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs changed, so the Docker image check is skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Docker Buildx
+        if: steps.diff.outputs.code == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-
       - name: Build image
+        if: steps.diff.outputs.code == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           load: true
+          provenance: false
+          sbom: false
           tags: h-tosho:check
           cache-from: type=gha,scope=${{ matrix.cache_scope }}
           # Only main writes the cache; PR caches are scoped to their own ref.
           cache-to: ${{ github.event_name == 'push' && format('type=gha,scope={0},mode=max', matrix.cache_scope) || '' }}
 
       - name: Check a new install and an upgrade from the last stable release
+        if: steps.diff.outputs.code == 'true'
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |

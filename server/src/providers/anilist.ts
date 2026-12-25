@@ -97,8 +97,11 @@ const GQL_CACHE_MAX = 256;
  * summary, tags, release date.
  */
 export class AniListProvider extends BaseProvider {
-  constructor(private readonly client = anilistClient) {
+  private readonly client: typeof anilistClient;
+
+  constructor(client = anilistClient) {
     super();
+    this.client = client;
   }
   id = "anilist";
   name = "AniList";

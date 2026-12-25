@@ -267,10 +267,13 @@ class ReuseStore<T> {
     number,
     { at: number; connection: string; value: Promise<T> }
   >();
-  constructor(
-    private readonly ttlMs: number,
-    private readonly now: () => number
-  ) {}
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(ttlMs: number, now: () => number) {
+    this.ttlMs = ttlMs;
+    this.now = now;
+  }
 
   clear(): void {
     this.entries.clear();

@@ -1,6 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
+import { authenticate } from "./auth";
 
 /** A route the test answers later, so the UI can be checked mid-request. */
 function held() {
@@ -64,11 +65,7 @@ function watchFor(artist: string, id: number): WatchedSearch {
 }
 
 async function openFollowing(page: Page) {
-  await expect(
-    await page.request.post("/api/auth/login", {
-      data: { username: "upgrade-test", password: "upgrade-test-password" },
-    })
-  ).toBeOK();
+  await authenticate(page);
   await page.goto("/downloader?tab=watched");
 }
 

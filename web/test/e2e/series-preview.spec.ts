@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { recommendationSet } from "./fixtures";
 import { requestsSettled } from "./libraryPage";
+import { authenticate } from "./auth";
 
 const name = "Preview Fixture";
 const folder = `/library/${name}`;
@@ -69,12 +70,8 @@ async function previewFixture(
     })
   );
 
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   return { listings, imageLists, listing };
 }
 

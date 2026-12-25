@@ -4,16 +4,13 @@ import type {
   DownloadLibraryState,
 } from "../../src/lib/api/downloads";
 import { downloadTask } from "./fixtures";
+import { authenticate } from "./auth";
 
 const manager = "/downloader?tab=downloads";
 
 async function signIn(page: Page, path = "/") {
+  await authenticate(page);
   await page.goto(path);
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("link", { name: "Skip to content" })
   ).toBeAttached();

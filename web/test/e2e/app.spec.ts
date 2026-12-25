@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
 import { navigate } from "./navigation";
+import { authenticate } from "./auth";
 
 // The longest files: their tests share nothing, so any worker may take each one.
 test.describe.configure({ mode: "parallel" });
@@ -23,16 +24,11 @@ test.beforeEach(async ({ page }) => {
       },
     })
   );
-  await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await authenticate(page);
+  await page.goto("/libraries");
   await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
+    page.getByRole("heading", { name: "Libraries", exact: true })
   ).toBeVisible();
-  await navigate(page, "Libraries");
 });
 
 test("a new Home tab starts primary requests during auth and defers secondary reads", async ({
@@ -544,6 +540,18 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
   ).toBeNull();
+  // Exercise the real Sign-in form + scrypt password verification end-to-end.
+  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("upgrade-test-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Discover galleries", exact: true })
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
+  ).toBe("1");
   expect(errors).toEqual([]);
 });
 
@@ -2275,6 +2283,9 @@ test("daily recommendations stay fixed and returning from Libraries restores For
 test("a failed initial recommendation load retries only on an explicit Retry", async ({
   page,
 }) => {
+  // Unload the beforeEach page first so its deferred recommendation prefetch
+  // cannot fire after the 503 route below is installed.
+  await page.goto("about:blank");
   let reads = 0;
   let recover = false;
   await page.route("**/api/recommendations", async (route) => {
@@ -2297,7 +2308,7 @@ test("a failed initial recommendation load retries only on an explicit Retry", a
         : { status: 503, json: { error: "Temporarily unavailable" } }
     );
   });
-  await page.reload();
+  await page.goto("/libraries");
   await expect.poll(() => reads).toBe(1);
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: "For you", exact: true }).click();

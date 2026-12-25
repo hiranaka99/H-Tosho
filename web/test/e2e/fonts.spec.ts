@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { recommendationSet } from "./fixtures";
+import { authenticate } from "./auth";
 
 function firstFamily(fontFamily: string) {
   return fontFamily.split(",")[0].trim().replaceAll('"', "");
@@ -18,12 +19,8 @@ test("headings render in self-hosted Rubik and interface text in Figtree", async
     route.fulfill({ json: recommendationSet() })
   );
 
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const heading = page.getByRole("heading", { name: "Home", exact: true });
   await expect(heading).toBeVisible();
   await page.evaluate(() => document.fonts.ready);

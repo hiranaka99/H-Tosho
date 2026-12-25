@@ -3,6 +3,7 @@ import type { SeriesRow } from "../../src/lib/api/libraries";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
 import { pickLibrary, requestsSettled } from "./libraryPage";
 import { loadedChunksMatching, saveData } from "./chunks";
+import { authenticate } from "./auth";
 
 /** Shelf actions update their cards at once instead of waiting for a refetch or a Settle. */
 
@@ -84,12 +85,8 @@ async function mockTasks(page: Page) {
 }
 
 async function signIn(page: Page) {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

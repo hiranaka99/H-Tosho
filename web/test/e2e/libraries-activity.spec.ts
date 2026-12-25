@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Job } from "../../src/lib/api/jobs";
 import type { SeriesRow } from "../../src/lib/api/libraries";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 /**
  * The Libraries activity banner follows background Tasks on the 2.5-second
@@ -63,12 +64,8 @@ async function open(page: Page, server: Server) {
     server.polls++;
     return route.fulfill({ json: server.jobs(server.polls) });
   });
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Identify Autumn Letters", exact: true })
   ).toBeVisible();

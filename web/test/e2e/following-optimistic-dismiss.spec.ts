@@ -4,6 +4,7 @@ import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
 } from "../../../server/src/contracts/following";
+import { authenticate } from "./auth";
 
 /** Thirty unreviewed finds, all found together, so only their order places them. */
 const FINDS = Array.from({ length: 30 }, (_, i): WatchedNewGallery => ({
@@ -102,11 +103,7 @@ const dismissButton = (page: Page, n: number) =>
 test("Following Inbox dismisses, undoes and rolls back before the server answers", async ({
   page,
 }) => {
-  await expect(
-    await page.request.post("/api/auth/login", {
-      data: { username: "upgrade-test", password: "upgrade-test-password" },
-    })
-  ).toBeOK();
+  await authenticate(page);
   const server = feedServer();
   await page.route(
     (url) => url.pathname === "/api/watched-searches/feed",

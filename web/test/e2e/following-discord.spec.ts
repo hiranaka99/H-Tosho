@@ -3,6 +3,9 @@ import { test } from "./webApp";
 import type { NotificationSettings } from "../../../server/src/contracts/notifications";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { E2E_ORIGIN } from "../e2ePort.ts";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 let originalSettings: NotificationSettings | undefined;
 test.afterEach(async ({ page }, testInfo) => {
@@ -78,12 +81,8 @@ test("Following has no delivery log or digest settings while Discord and Task hi
   await page.route("**/api/downloads/library-matches", (route) =>
     route.fulfill({ json: { reports: [], warnings: [] } })
   );
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

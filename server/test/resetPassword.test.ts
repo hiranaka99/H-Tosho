@@ -25,7 +25,7 @@ async function runCommand(
     process.execPath,
     [
       "--import",
-      import.meta.resolve("tsx"),
+      import.meta.resolve("../../scripts/ts-resolve-hook.mjs"),
       ...(terminal
         ? ["--import", import.meta.resolve("./helpers/fakeTerminal.ts")]
         : []),

@@ -19,12 +19,12 @@ export type ProtectedMergeErrorStatus = 400 | 409 | 502 | 503;
 
 /** Domain error with HTTP status semantics for route callers. */
 export class ProtectedMergeError extends Error {
-  constructor(
-    message: string,
-    readonly status: ProtectedMergeErrorStatus = 409
-  ) {
+  readonly status: ProtectedMergeErrorStatus;
+
+  constructor(message: string, status: ProtectedMergeErrorStatus = 409) {
     super(message);
     this.name = "ProtectedMergeError";
+    this.status = status;
   }
 }
 

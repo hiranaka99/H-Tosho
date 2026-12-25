@@ -4,6 +4,9 @@ import { holdChunk, saveData } from "./chunks";
 import { acceptEnqueuesAfterReview } from "./enqueue";
 import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";
 import { navigate } from "./navigation";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 /** What the server's Better Edition Search fixture set up for this browser project. */
 interface Fixture {
@@ -14,12 +17,8 @@ interface Fixture {
 }
 
 async function signIn(page: Page) {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

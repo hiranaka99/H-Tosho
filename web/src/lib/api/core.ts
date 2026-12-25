@@ -10,12 +10,17 @@ import {
 import { writeAuthSessionHint } from "../authSessionHint";
 
 export class ApiError extends Error {
+  public readonly details: Record<string, unknown>;
+  public readonly status: number;
+
   constructor(
     message: string,
-    public readonly details: Record<string, unknown>,
-    public readonly status: number
+    details: Record<string, unknown>,
+    status: number
   ) {
     super(message);
+    this.details = details;
+    this.status = status;
   }
 }
 

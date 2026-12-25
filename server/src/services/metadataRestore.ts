@@ -82,12 +82,12 @@ const now = () => new Date().toISOString();
 const activeStatuses = ["approved", "running"];
 
 export class MetadataRestoreError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 404 | 409 | 502
-  ) {
+  readonly status: 400 | 404 | 409 | 502;
+
+  constructor(message: string, status: 400 | 404 | 409 | 502) {
     super(message);
     this.name = "MetadataRestoreError";
+    this.status = status;
   }
 }
 function conflict(message: string): never {

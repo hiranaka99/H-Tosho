@@ -1,6 +1,9 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
 import { downloaderSettings, recommendationSet } from "./fixtures";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 /** Kavita's libraries as the picker lists them; the fixture's own comes first. */
 const LIBRARIES = [
@@ -12,12 +15,8 @@ const LIBRARIES = [
 const DELETED_LIBRARY = 404;
 
 async function signIn(page: Page) {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

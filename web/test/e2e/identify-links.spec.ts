@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 test("Identify proposes the new match's link beside the series' other links", async ({
   page,
@@ -67,12 +68,8 @@ test("Identify proposes the new match's link beside the series' other links", as
     )
   );
 
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page
     .getByRole("button", {
       name: "Review metadata for Moonlit Courier",

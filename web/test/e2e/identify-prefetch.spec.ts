@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 function candidatePreview(
   providerId: string,
@@ -187,12 +188,8 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
     });
   });
 
+  await authenticate(page);
   await page.goto("/libraries/review");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page
     .getByRole("button", { name: "Review metadata for First Review Series" })
@@ -324,12 +321,8 @@ test("hovering a shelf card and candidate row prefetches metadata without duplic
     });
   });
 
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   const cardButton = page.getByRole("button", {
     name: "Identify Unmatched Shelf Series",
@@ -461,12 +454,8 @@ test("manual provider URL opens comparison in one round-trip and restores Load b
     })
   );
 
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page
     .getByRole("button", { name: "Identify Manual URL Series", exact: true })

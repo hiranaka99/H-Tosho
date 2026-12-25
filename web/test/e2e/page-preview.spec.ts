@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { recommendationSet } from "./fixtures";
 import { animationsSettled, requestsSettled } from "./libraryPage";
+import { authenticate } from "./auth";
 
 const title = "Garden Stories";
 const archive = "/library/Garden Stories/Chapter 01.cbz";
@@ -87,12 +88,8 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({ json: recommendationSet() })
   );
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
