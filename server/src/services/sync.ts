@@ -31,6 +31,7 @@ import type {
 } from "../kavita/types.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
+import { errMsg } from "../lib/errors.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import { xmlSafeSeriesTitle } from "../lib/xmlChar.js";
 import { isPathUnreachable } from "../lib/paths.js";
@@ -153,9 +154,7 @@ export async function applyToKavita(
       });
       pushed.push(...fields);
     } catch (err) {
-      errors.push(
-        `metadata: ${err instanceof Error ? err.message : String(err)}`
-      );
+      errors.push(`metadata: ${errMsg(err)}`);
     }
   }
 
@@ -176,7 +175,7 @@ export async function applyToKavita(
       const i = pushed.indexOf("name");
       if (i !== -1) pushed.splice(i, 1);
       warnings.push(
-        `Could not verify the title in Kavita: ${err instanceof Error ? err.message : String(err)}. Check the series title before retrying.`
+        `Could not verify the title in Kavita: ${errMsg(err)}. Check the series title before retrying.`
       );
     }
   }
@@ -199,7 +198,7 @@ export async function applyToKavita(
       opts.journal?.acknowledgeCoverWrite({ kind: "series" });
       return null;
     } catch (err) {
-      return `cover: ${err instanceof Error ? err.message : String(err)}`;
+      return `cover: ${errMsg(err)}`;
     }
   };
   const [seriesCover, volResult] = await Promise.all([
@@ -275,7 +274,7 @@ async function applyCover(
   try {
     await applyFromUrl(beforeWrite);
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = errMsg(err);
     const image = await fetchCover(client, url);
     if (!image) {
       throw new Error(
@@ -311,7 +310,7 @@ export async function applyVolumeCovers(
     return {
       updated: 0,
       kept: 0,
-      errors: [`volumes: ${err instanceof Error ? err.message : String(err)}`],
+      errors: [`volumes: ${errMsg(err)}`],
       volumeIds: [],
     };
   }
@@ -347,7 +346,7 @@ export async function applyVolumeCovers(
         journal?.acknowledgeCoverWrite(target);
         return assignment.volumeId;
       } catch (err) {
-        return `vol ${assignment.number}: ${err instanceof Error ? err.message : String(err)}`;
+        return `vol ${assignment.number}: ${errMsg(err)}`;
       }
     }
   );

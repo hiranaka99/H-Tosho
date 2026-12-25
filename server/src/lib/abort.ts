@@ -1,3 +1,5 @@
+import { toError } from "./errors.js";
+
 /** The reason a signal aborted with, as an Error (request signals abort with a string). */
 export function abortError(reason: unknown): Error {
   if (reason instanceof Error) return reason;
@@ -21,8 +23,6 @@ export function awaitWithSignal<V>(
     else signal.addEventListener("abort", handleAbort, { once: true });
     promise
       .finally(() => signal.removeEventListener("abort", handleAbort))
-      .then(resolve, (error: unknown) =>
-        reject(error instanceof Error ? error : new Error(String(error)))
-      );
+      .then(resolve, (error: unknown) => reject(toError(error)));
   });
 }

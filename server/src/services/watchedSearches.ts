@@ -15,6 +15,7 @@ import {
   trackTopic,
   type ModuleTopic,
 } from "../db/revisions.js";
+import { errMsg } from "../lib/errors.js";
 import { batches } from "../lib/collections.js";
 import { createEmitter } from "../lib/emitter.js";
 import { getDoujinProvider } from "../downloader/providers.js";
@@ -701,7 +702,7 @@ export async function checkWatchedSearches(
         const latest = currentWatch();
         if (!latest) return;
         const now = Date.now();
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errMsg(error);
         db.update(table)
           .set({
             lastError: message,
@@ -1122,7 +1123,7 @@ async function recordBetterEditions(
   } catch (error) {
     log(
       "warn",
-      `Could not compare new finds with your library for better editions: ${error instanceof Error ? error.message : String(error)}`
+      `Could not compare new finds with your library for better editions: ${errMsg(error)}`
     );
     return new Map();
   }

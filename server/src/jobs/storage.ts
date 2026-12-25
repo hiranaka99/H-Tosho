@@ -9,6 +9,7 @@ import {
   isRecord,
   parseJsonRecord,
 } from "../contracts/guards.js";
+import { errMsg } from "../lib/errors.js";
 
 export function readStateObject(json: string): Record<string, unknown> {
   return parseJsonRecord(json) ?? {};
@@ -60,7 +61,7 @@ export function readJobPayload(
     if (!objectPayload) throw new Error("Job payload must be an object");
     payload = parseJobCommand(type, raw).payload;
   } catch (error) {
-    validationError = error instanceof Error ? error.message : String(error);
+    validationError = errMsg(error);
     payload = {
       seriesId: isPositiveId(raw.seriesId) ? raw.seriesId : undefined,
       libraryId: isPositiveId(raw.libraryId) ? raw.libraryId : undefined,

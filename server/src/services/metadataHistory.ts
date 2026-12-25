@@ -7,6 +7,7 @@ import type {
   KavitaSeriesDto,
   KavitaSeriesMetadataDto,
 } from "../kavita/types.js";
+import { errMsg } from "../lib/errors.js";
 import { captureArchiveSnapshot, type ArchiveSnapshot } from "../lib/cbz.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
@@ -491,15 +492,7 @@ export async function withMetadataHistory<T>(
       changedFieldsJson: JSON.stringify(changes),
       status,
       message:
-        [
-          failed
-            ? failure instanceof Error
-              ? failure.message
-              : String(failure)
-            : "",
-          ...problems,
-          ...resultWarnings,
-        ]
+        [failed ? errMsg(failure) : "", ...problems, ...resultWarnings]
           .filter(Boolean)
           .join("; ") || null,
       finishedAt: new Date().toISOString(),

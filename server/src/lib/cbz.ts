@@ -20,6 +20,7 @@ import { fitFilename } from "../downloader/util.js";
 import { encodeEntryAsync } from "../downloader/zip.js";
 import { xmlSafeSeriesTitle } from "./xmlChar.js";
 import { boundedSet } from "./collections.js";
+import { errMsg } from "./errors.js";
 
 const inflateRawAsync = promisify(inflateRaw);
 
@@ -1192,7 +1193,7 @@ export async function mergeCbzFiles(
       if (signal?.aborted) throw signal.reason;
       out.failed.push({
         file: src,
-        error: e instanceof Error ? e.message : String(e),
+        error: errMsg(e),
       });
     }
   }

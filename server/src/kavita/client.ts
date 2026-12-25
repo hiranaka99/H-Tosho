@@ -1,3 +1,4 @@
+import { toError } from "../lib/errors.js";
 import {
   fetchBuffer,
   fetchJson,
@@ -890,8 +891,7 @@ export class KavitaClient {
           `Restore series ${seriesId} title`,
           { retry: false }
         );
-      let writeFailure: unknown,
-        writeFailed = false;
+      let writeFailure: Error | undefined;
       try {
         await post({
           ...current,
@@ -900,8 +900,7 @@ export class KavitaClient {
           ...(stageSortLock ? { sortNameLocked: true } : {}),
         });
       } catch (error) {
-        writeFailed = true;
-        writeFailure = error;
+        writeFailure = toError(error);
       }
       let observed = await this.getSeriesDto(seriesId);
       const untouched = [
@@ -943,13 +942,11 @@ export class KavitaClient {
       );
       if (stageSortLock) {
         const final = { ...observed, sortNameLocked: current.sortNameLocked };
-        let flagFailure: unknown,
-          flagFailed = false;
+        let flagFailure: Error | undefined;
         try {
           await post(final);
         } catch (error) {
-          flagFailure = error;
-          flagFailed = true;
+          flagFailure = toError(error);
         }
         observed = await this.getSeriesDto(seriesId);
         if (
@@ -961,7 +958,7 @@ export class KavitaClient {
             "Title restore native-lock outcome is unverified; review current series settings"
           );
         }
-        if (flagFailed)
+        if (flagFailure !== undefined)
           throw new Error(
             `Title restore native-lock request failed despite readback: ${String(flagFailure)}`,
             { cause: flagFailure }
@@ -976,7 +973,7 @@ export class KavitaClient {
           "Title restore outcome is unverified; unrelated series settings or installation identity changed"
         );
       }
-      if (writeFailed)
+      if (writeFailure !== undefined)
         throw new Error(
           `Title restore request failed despite readback: ${String(writeFailure)}`,
           { cause: writeFailure }
@@ -1203,13 +1200,11 @@ export class KavitaClient {
       }
     }
     options.checkCancelled?.();
-    let writeFailure: unknown;
-    let writeFailed = false;
+    let writeFailure: Error | undefined;
     try {
       await postMetadata(unlocked, `Restore series ${seriesId} metadata`);
     } catch (error) {
-      writeFailure = error;
-      writeFailed = true;
+      writeFailure = toError(error);
     }
 
     // Even a failed request may have applied remotely. Observe it once, and only
@@ -1224,7 +1219,7 @@ export class KavitaClient {
         "Metadata restore review required: exact values and unlocked state were not confirmed after the write"
       );
     } catch (error) {
-      if (writeFailed)
+      if (writeFailure !== undefined)
         // oxlint-disable-next-line eslint/preserve-caught-error -- the failed write is the root cause; the read error is in the message
         throw new Error(
           `Metadata restore outcome is unverified: ${String(writeFailure)}; ${String(error)}`,
@@ -1238,8 +1233,7 @@ export class KavitaClient {
       // DTO repeats the current rating. Do not pretend that collateral is safe.
       assertCollateral(observed, unlocked, true);
     } catch (error) {
-      collateralFailure =
-        error instanceof Error ? error : new Error(String(error));
+      collateralFailure = toError(error);
     }
     if (needsRelock) {
       // This is a fresh full DTO, not the first POST body: preserve inter-post
@@ -1250,16 +1244,14 @@ export class KavitaClient {
         if ("lock" in mapping)
           relocked[mapping.lock] = final[field].nativeLocked;
       }
-      let lockFailure: unknown;
-      let lockFailed = false;
+      let lockFailure: Error | undefined;
       try {
         await postMetadata(
           relocked,
           `Restore series ${seriesId} native metadata locks`
         );
       } catch (error) {
-        lockFailure = error;
-        lockFailed = true;
+        lockFailure = toError(error);
       }
       try {
         observed = await readCurrent();
@@ -1270,7 +1262,7 @@ export class KavitaClient {
         );
         assertCollateral(observed, relocked, false);
       } catch (error) {
-        if (lockFailed)
+        if (lockFailure !== undefined)
           // oxlint-disable-next-line eslint/preserve-caught-error -- the failed relock is the root cause; the read error is in the message
           throw new Error(
             `Metadata restore native-lock outcome is unverified: ${String(lockFailure)}; ${String(error)}`,
@@ -1278,7 +1270,7 @@ export class KavitaClient {
           );
         throw error;
       }
-      if (lockFailed)
+      if (lockFailure !== undefined)
         throw new Error(
           `Metadata restore native-lock request failed despite observed readback: ${String(lockFailure)}`,
           { cause: lockFailure }
@@ -1293,7 +1285,7 @@ export class KavitaClient {
     // Proven selected values still permit native-flag cleanup above. Never try
     // a compensating write to the unexpectedly changed unselected metadata.
     if (collateralFailure) throw collateralFailure;
-    if (writeFailed)
+    if (writeFailure !== undefined)
       throw new Error(
         `Metadata restore request failed despite observed readback: ${String(writeFailure)}`,
         { cause: writeFailure }

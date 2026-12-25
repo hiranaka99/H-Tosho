@@ -5,6 +5,7 @@ import type { MergeProtectionPreview } from "../contracts/mergeProtection.js";
 import type { DownloadPublicationTarget } from "../downloader/publishGuard.js";
 import type { JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
+import type { AutomaticCoverRepairOptions } from "../services/coverRepairWithinLock.js";
 import type { MetadataSnapshotClient } from "../services/metadataHistory.js";
 import type {
   KavitaChapterDto,
@@ -134,14 +135,6 @@ export interface MergeLibraryIndexPort {
   queueMatchDiscovery(targetDir: string, seriesName?: string): void;
 }
 
-export interface MergeCoverRepairOptions {
-  /** Receives the repair's outcome: `info` when repaired, `warn` when it failed. */
-  log: (level: "info" | "warn", message: string) => void;
-  signal?: AbortSignal;
-  /** The merge job the repair's Metadata history entry belongs to. */
-  jobId?: number;
-}
-
 /** Restores a merged series' missing Kavita cover (the shared automatic cover repair). */
 export interface MergeCoverPort {
   /**
@@ -151,7 +144,7 @@ export interface MergeCoverPort {
    */
   repairMissingCoverWithinLock(
     series: { id: number; name: string },
-    options: MergeCoverRepairOptions
+    options: AutomaticCoverRepairOptions
   ): Promise<AutomaticCoverRepair>;
 }
 

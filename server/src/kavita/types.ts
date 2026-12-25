@@ -7,7 +7,7 @@ import {
   nullable,
   objectOf,
   optional,
-  type Guard,
+  type Guarded,
 } from "../contracts/guards.js";
 import { KavitaPublicationStatus } from "../contracts/metadata.js";
 
@@ -37,137 +37,158 @@ export const KavitaLibraryType = {
 export type KavitaLibraryType =
   (typeof KavitaLibraryType)[keyof typeof KavitaLibraryType];
 
-export interface KavitaServerInfoDto {
+// Guards for the Kavita replies H-Tosho reads. They check the fields listed and
+// keep everything else, since some DTOs are written back whole. Fields the
+// client copes without accept null or absence, which older builds send.
+
+export const isKavitaServerInfoDto = objectOf({
   /** Checked by the caller, which names the missing version in its error. */
-  kavitaVersion?: string | null;
-  installId?: string | null;
-}
+  kavitaVersion: maybe(isString),
+  installId: maybe(isString),
+});
 
-export interface KavitaUserDto {
-  id?: number | null;
-  username?: string | null;
-  roles?: string[] | null;
-}
+export const isKavitaUserDto = objectOf({
+  id: maybe(isNumber),
+  username: maybe(isString),
+  roles: maybe(arrayOf(isString)),
+});
+export type KavitaUserDto = Guarded<typeof isKavitaUserDto>;
 
-export interface KavitaLibraryDto {
-  id: number;
-  name?: string | null;
+export const isKavitaLibraryDto = objectOf({
+  id: isNumber,
+  name: maybe(isString),
   /** Absent on some replies; such a library reads as media format "other". */
-  type?: number;
-  folders?: string[] | null;
-  lastScanned?: string;
-}
+  type: optional(isNumber),
+  folders: maybe(arrayOf(isString)),
+  lastScanned: optional(isString),
+});
 
-export interface KavitaSeriesDto {
-  id: number;
-  libraryId: number;
-  libraryName?: string | null;
-  name?: string | null;
-  originalName?: string | null;
-  localizedName?: string | null;
-  sortName?: string | null;
-  pages?: number;
-  pagesRead?: number;
-  coverImage?: string | null;
-  coverImageLocked?: boolean;
-  lastChapterAdded?: string;
-  lastChapterAddedUtc?: string;
+export const isKavitaSeriesDto = objectOf({
+  id: isNumber,
+  libraryId: isNumber,
+  libraryName: maybe(isString),
+  name: maybe(isString),
+  originalName: maybe(isString),
+  localizedName: maybe(isString),
+  sortName: maybe(isString),
+  pages: optional(isNumber),
+  pagesRead: optional(isNumber),
+  coverImage: maybe(isString),
+  coverImageLocked: optional(isBoolean),
+  lastChapterAdded: optional(isString),
+  lastChapterAddedUtc: optional(isString),
   /** When the series was added to Kavita (series creation date). */
-  created?: string;
-  totalReads?: number;
-  userRating?: number;
-  hasUserRated?: boolean;
-  nameLocked?: boolean;
-  sortNameLocked?: boolean;
-  localizedNameLocked?: boolean;
-  metadataProviderOverride?: number | null;
-  aniListId?: number | null;
-  malId?: number | null;
-  hardcoverId?: number | null;
-  metronId?: number | null;
-  comicVineId?: string | null;
-  mangaBakaId?: number | null;
-  cbrId?: number | null;
+  created: optional(isString),
+  totalReads: optional(isNumber),
+  userRating: optional(isNumber),
+  hasUserRated: optional(isBoolean),
+  nameLocked: optional(isBoolean),
+  sortNameLocked: optional(isBoolean),
+  localizedNameLocked: optional(isBoolean),
+  metadataProviderOverride: maybe(isNumber),
+  aniListId: maybe(isNumber),
+  malId: maybe(isNumber),
+  hardcoverId: maybe(isNumber),
+  metronId: maybe(isNumber),
+  comicVineId: maybe(isString),
+  mangaBakaId: maybe(isNumber),
+  cbrId: maybe(isNumber),
   /** Series folder as seen by Kavita (container path under Docker). */
-  folderPath?: string | null;
-}
+  folderPath: maybe(isString),
+});
+export type KavitaSeriesDto = Guarded<typeof isKavitaSeriesDto>;
 
-export interface KavitaTagDto {
-  id: number;
-  title: string | null;
-}
+const isKavitaTagDto = objectOf({
+  id: isNumber,
+  title: nullable(isString),
+});
+export type KavitaTagDto = Guarded<typeof isKavitaTagDto>;
 
-export interface KavitaPersonDto {
-  id: number;
-  name: string | null;
-  coverImageLocked?: boolean;
-}
-
-/** A single file inside a Kavita chapter (book). */
-export interface KavitaChapterFileDto {
-  id?: number | null;
-  filePath?: string | null;
-}
+export const isKavitaPersonDto = objectOf({
+  id: isNumber,
+  name: nullable(isString),
+  coverImageLocked: optional(isBoolean),
+});
+export type KavitaPersonDto = Guarded<typeof isKavitaPersonDto>;
 
 /** One book of a series as returned by /api/Search/chapters-by-series. */
-export interface KavitaChapterDto {
-  id?: number;
+export const isKavitaChapterDto = objectOf({
+  id: optional(isNumber),
   /** Chapter number Kavita parsed for this book (e.g. "3", "4.5"). */
-  number?: string | null;
-  files?: KavitaChapterFileDto[] | null;
-}
+  number: maybe(isString),
+  files: maybe(
+    arrayOf(objectOf({ id: maybe(isNumber), filePath: maybe(isString) }))
+  ),
+});
+export type KavitaChapterDto = Guarded<typeof isKavitaChapterDto>;
 
+const tags = nullable(arrayOf(isKavitaTagDto));
+const people = nullable(arrayOf(isKavitaPersonDto));
 /**
  * Kavita sends every field, but the client merges its patch into whatever it
  * reads back, so a reply missing some still works and each is optional.
  */
-export interface KavitaSeriesMetadataDto {
-  id?: number;
-  seriesId?: number;
-  summary?: string | null;
-  genres?: KavitaTagDto[] | null;
-  tags?: KavitaTagDto[] | null;
-  writers?: KavitaPersonDto[] | null;
-  coverArtists?: KavitaPersonDto[] | null;
-  publishers?: KavitaPersonDto[] | null;
-  characters?: KavitaPersonDto[] | null;
-  pencillers?: KavitaPersonDto[] | null;
-  inkers?: KavitaPersonDto[] | null;
-  imprints?: KavitaPersonDto[] | null;
-  colorists?: KavitaPersonDto[] | null;
-  letterers?: KavitaPersonDto[] | null;
-  editors?: KavitaPersonDto[] | null;
-  translators?: KavitaPersonDto[] | null;
-  teams?: KavitaPersonDto[] | null;
-  locations?: KavitaPersonDto[] | null;
-  ageRating?: number;
-  releaseYear?: number;
-  language?: string | null;
-  maxCount?: number;
-  totalCount?: number;
-  publicationStatus?: number;
-  webLinks?: string | null;
-  languageLocked?: boolean;
-  summaryLocked?: boolean;
-  ageRatingLocked?: boolean;
-  publicationStatusLocked?: boolean;
-  genresLocked?: boolean;
-  tagsLocked?: boolean;
-  writerLocked?: boolean;
-  characterLocked?: boolean;
-  coloristLocked?: boolean;
-  editorLocked?: boolean;
-  inkerLocked?: boolean;
-  imprintLocked?: boolean;
-  lettererLocked?: boolean;
-  pencillerLocked?: boolean;
-  publisherLocked?: boolean;
-  translatorLocked?: boolean;
-  teamLocked?: boolean;
-  locationLocked?: boolean;
-  coverArtistLocked?: boolean;
-  releaseYearLocked?: boolean;
-}
+export const isKavitaSeriesMetadataDto = objectOf({
+  id: optional(isNumber),
+  seriesId: optional(isNumber),
+  summary: optional(nullable(isString)),
+  genres: optional(tags),
+  tags: optional(tags),
+  writers: optional(people),
+  coverArtists: optional(people),
+  publishers: optional(people),
+  characters: optional(people),
+  pencillers: optional(people),
+  inkers: optional(people),
+  imprints: optional(people),
+  colorists: optional(people),
+  letterers: optional(people),
+  editors: optional(people),
+  translators: optional(people),
+  teams: optional(people),
+  locations: optional(people),
+  ageRating: optional(isNumber),
+  releaseYear: optional(isNumber),
+  language: optional(nullable(isString)),
+  maxCount: optional(isNumber),
+  totalCount: optional(isNumber),
+  publicationStatus: optional(isNumber),
+  webLinks: optional(nullable(isString)),
+  languageLocked: optional(isBoolean),
+  summaryLocked: optional(isBoolean),
+  ageRatingLocked: optional(isBoolean),
+  publicationStatusLocked: optional(isBoolean),
+  genresLocked: optional(isBoolean),
+  tagsLocked: optional(isBoolean),
+  writerLocked: optional(isBoolean),
+  characterLocked: optional(isBoolean),
+  coloristLocked: optional(isBoolean),
+  editorLocked: optional(isBoolean),
+  inkerLocked: optional(isBoolean),
+  imprintLocked: optional(isBoolean),
+  lettererLocked: optional(isBoolean),
+  pencillerLocked: optional(isBoolean),
+  publisherLocked: optional(isBoolean),
+  translatorLocked: optional(isBoolean),
+  teamLocked: optional(isBoolean),
+  locationLocked: optional(isBoolean),
+  coverArtistLocked: optional(isBoolean),
+  releaseYearLocked: optional(isBoolean),
+});
+export type KavitaSeriesMetadataDto = Guarded<typeof isKavitaSeriesMetadataDto>;
+
+/** Volume as returned by GET /api/Series/volumes (only consumed fields). */
+export const isKavitaVolumeDto = objectOf({
+  id: isNumber,
+  /** Volume number (or range start); e.g. 3 for "Vol. 3". */
+  minNumber: optional(isNumber),
+  maxNumber: optional(isNumber),
+  name: maybe(isString),
+  /** @deprecated int volume number, kept as fallback for older servers. */
+  number: optional(isNumber),
+  /** Absent when this Kavita does not say whether the cover is locked. */
+  coverImageLocked: optional(isBoolean),
+});
 
 export interface KavitaUpdateSeriesDto {
   id: number;
@@ -240,18 +261,6 @@ export interface KavitaSeries {
   /** The series' Metadata Provider entries Kavita stores ids for: provider id to series id. */
   providerEntries?: Record<string, string>;
 }
-/** Volume as returned by GET /api/Series/volumes (only consumed fields). */
-export interface KavitaVolumeDto {
-  id: number;
-  /** Volume number (or range start); e.g. 3 for "Vol. 3". */
-  minNumber?: number;
-  maxNumber?: number;
-  name?: string | null;
-  /** @deprecated int volume number, kept as fallback for older servers. */
-  number?: number;
-  /** Absent when this Kavita does not say whether the cover is locked. */
-  coverImageLocked?: boolean;
-}
 
 /** H-Tosho's mapped volume model. */
 export interface KavitaVolume {
@@ -268,140 +277,6 @@ export interface KavitaCoverImage {
   data: Buffer;
   contentType: string;
 }
-
-// Guards for the Kavita replies H-Tosho reads. They check the fields above and
-// keep everything else, since some DTOs are written back whole. Fields the
-// client copes without accept null or absence, which older builds send.
-
-export const isKavitaServerInfoDto: Guard<KavitaServerInfoDto> = objectOf({
-  kavitaVersion: maybe(isString),
-  installId: maybe(isString),
-});
-
-export const isKavitaUserDto: Guard<KavitaUserDto> = objectOf({
-  id: maybe(isNumber),
-  username: maybe(isString),
-  roles: maybe(arrayOf(isString)),
-});
-
-export const isKavitaLibraryDto: Guard<KavitaLibraryDto> = objectOf({
-  id: isNumber,
-  name: maybe(isString),
-  type: optional(isNumber),
-  folders: maybe(arrayOf(isString)),
-  lastScanned: optional(isString),
-});
-
-export const isKavitaSeriesDto: Guard<KavitaSeriesDto> = objectOf({
-  id: isNumber,
-  libraryId: isNumber,
-  libraryName: maybe(isString),
-  name: maybe(isString),
-  originalName: maybe(isString),
-  localizedName: maybe(isString),
-  sortName: maybe(isString),
-  pages: optional(isNumber),
-  pagesRead: optional(isNumber),
-  coverImage: maybe(isString),
-  coverImageLocked: optional(isBoolean),
-  lastChapterAdded: optional(isString),
-  lastChapterAddedUtc: optional(isString),
-  created: optional(isString),
-  totalReads: optional(isNumber),
-  userRating: optional(isNumber),
-  hasUserRated: optional(isBoolean),
-  nameLocked: optional(isBoolean),
-  sortNameLocked: optional(isBoolean),
-  localizedNameLocked: optional(isBoolean),
-  metadataProviderOverride: maybe(isNumber),
-  aniListId: maybe(isNumber),
-  malId: maybe(isNumber),
-  hardcoverId: maybe(isNumber),
-  metronId: maybe(isNumber),
-  comicVineId: maybe(isString),
-  mangaBakaId: maybe(isNumber),
-  cbrId: maybe(isNumber),
-  folderPath: maybe(isString),
-});
-
-const isKavitaTagDto: Guard<KavitaTagDto> = objectOf({
-  id: isNumber,
-  title: nullable(isString),
-});
-
-export const isKavitaPersonDto: Guard<KavitaPersonDto> = objectOf({
-  id: isNumber,
-  name: nullable(isString),
-  coverImageLocked: optional(isBoolean),
-});
-
-export const isKavitaChapterDto: Guard<KavitaChapterDto> = objectOf({
-  id: optional(isNumber),
-  number: maybe(isString),
-  files: maybe(
-    arrayOf(objectOf({ id: maybe(isNumber), filePath: maybe(isString) }))
-  ),
-});
-
-const tags = nullable(arrayOf(isKavitaTagDto));
-const people = nullable(arrayOf(isKavitaPersonDto));
-export const isKavitaSeriesMetadataDto: Guard<KavitaSeriesMetadataDto> =
-  objectOf({
-    id: optional(isNumber),
-    seriesId: optional(isNumber),
-    summary: optional(nullable(isString)),
-    genres: optional(tags),
-    tags: optional(tags),
-    writers: optional(people),
-    coverArtists: optional(people),
-    publishers: optional(people),
-    characters: optional(people),
-    pencillers: optional(people),
-    inkers: optional(people),
-    imprints: optional(people),
-    colorists: optional(people),
-    letterers: optional(people),
-    editors: optional(people),
-    translators: optional(people),
-    teams: optional(people),
-    locations: optional(people),
-    ageRating: optional(isNumber),
-    releaseYear: optional(isNumber),
-    language: optional(nullable(isString)),
-    maxCount: optional(isNumber),
-    totalCount: optional(isNumber),
-    publicationStatus: optional(isNumber),
-    webLinks: optional(nullable(isString)),
-    languageLocked: optional(isBoolean),
-    summaryLocked: optional(isBoolean),
-    ageRatingLocked: optional(isBoolean),
-    publicationStatusLocked: optional(isBoolean),
-    genresLocked: optional(isBoolean),
-    tagsLocked: optional(isBoolean),
-    writerLocked: optional(isBoolean),
-    characterLocked: optional(isBoolean),
-    coloristLocked: optional(isBoolean),
-    editorLocked: optional(isBoolean),
-    inkerLocked: optional(isBoolean),
-    imprintLocked: optional(isBoolean),
-    lettererLocked: optional(isBoolean),
-    pencillerLocked: optional(isBoolean),
-    publisherLocked: optional(isBoolean),
-    translatorLocked: optional(isBoolean),
-    teamLocked: optional(isBoolean),
-    locationLocked: optional(isBoolean),
-    coverArtistLocked: optional(isBoolean),
-    releaseYearLocked: optional(isBoolean),
-  });
-
-export const isKavitaVolumeDto: Guard<KavitaVolumeDto> = objectOf({
-  id: isNumber,
-  minNumber: optional(isNumber),
-  maxNumber: optional(isNumber),
-  name: maybe(isString),
-  number: optional(isNumber),
-  coverImageLocked: optional(isBoolean),
-});
 
 /** H-Tosho's patch model; the client merges it into Kavita's current DTOs. */
 export interface SeriesMetadataPayload {

@@ -114,8 +114,6 @@ export interface DoujinSearchResult {
   detailsPending?: boolean;
 }
 
-export type DoujinGalleryMetadata = DoujinSearchResult;
-
 /** A Doujin Provider is refusing requests for a gallery's images or details because it had too many. */
 export class ImagesRefusedError extends Error {}
 
@@ -138,7 +136,7 @@ export interface SmallPage {
 }
 
 /** Full gallery metadata + image list resolved by a provider fetcher. */
-export interface DoujinGallery extends DoujinGalleryMetadata {
+export interface DoujinGallery extends DoujinSearchResult {
   /** Ordered list of full-resolution (or best available) image URLs. */
   pages: string[];
   /**
@@ -275,7 +273,7 @@ export interface DoujinProvider {
   /** Lookup by gallery id or URL string. */
   getGallery(idOrUrl: string): Promise<DoujinGallery>;
   /** Optional lookup for duplicate checks without resolving the image list. */
-  getGalleryMetadata?(idOrUrl: string): Promise<DoujinGalleryMetadata>;
+  getGalleryMetadata?(idOrUrl: string): Promise<DoujinSearchResult>;
   /** Keyword/tag/artist search. `sort` is only honored by providers that support it. */
   search(
     query: string,

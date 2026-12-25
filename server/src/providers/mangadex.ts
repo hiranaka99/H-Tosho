@@ -3,7 +3,7 @@ import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { PUBLICATION_STATUSES } from "../contracts/providerResults.js";
 import { ProviderLookupCache } from "./lookupCache.js";
 import {
-  type CoverListItem,
+  isCoverListItem,
   SeriesCoverSelection,
   VolumeCoverSelection,
 } from "./mangadexCovers.js";
@@ -37,6 +37,7 @@ import {
   readField,
   recordOf,
   type Guard,
+  type Guarded,
 } from "../contracts/guards.js";
 
 /**
@@ -80,26 +81,6 @@ function fallbackTitleQuery(query: string): string | null {
     : null;
 }
 
-/** Raw manga list item as returned by GET /manga (only the fields search() consumes). */
-interface MangaListItem {
-  id: string;
-  attributes?: {
-    year?: number | string | null;
-    title?: MangaDexLocalizedMap;
-    altTitles?: MangaDexLocalizedMap[];
-    description?: { en?: string };
-    originalLanguage?: string;
-    tags?: MangaDexTag[];
-    /** Site key ("al", "mal", …) to that site's id or URL; `[]` or null when there are none. */
-    links?: unknown;
-  };
-  /** With `includes[]=cover_art`, cover_art relationships carry their fileName. */
-  relationships?: Array<{
-    id?: string;
-    type?: string;
-    attributes?: { fileName?: string };
-  }>;
-}
 /** MangaDex's keys for the other Metadata Providers in an entry's links. */
 const LINKED_PROVIDERS = [
   ["al", "anilist"],
@@ -177,40 +158,8 @@ export function parseDescriptionTags(
   return distinctNames(names).slice(0, MAX_DESCRIPTION_TAGS);
 }
 
-/**
- * Remove the tag-list block(s) a description embeds, so the summary pushed
- * to Kavita is clean prose (the tags themselves land in the Tags field via
- * parseDescriptionTags). Drops whole contiguous table runs and bold-label
- * runs that contain at least one known-namespace line — including their
- * `| Namespace | Tags |` headers, separator rows, and bare `**TAGS**`
- * headers — plus standalone `Tags:` lines. Returns the cleaned text ('' when
- * the description consisted solely of tag blocks), or undefined when no tag
- * block was present (description stays untouched).
- */
 interface MangaDexLocalizedMap {
   [lang: string]: string | undefined;
-}
-interface MangaDexTag {
-  attributes?: { name?: MangaDexLocalizedMap; group?: string };
-}
-interface MangaDexRelationship {
-  id?: string;
-  type?: string;
-  attributes?: { fileName?: string; name?: string };
-}
-interface MangaDexAttributes {
-  title?: MangaDexLocalizedMap;
-  altTitles?: MangaDexLocalizedMap[];
-  description?: MangaDexLocalizedMap;
-  tags?: MangaDexTag[];
-  status?: string;
-  year?: number | string | null;
-  originalLanguage?: string;
-}
-interface MangaDexManga {
-  id?: string | number;
-  attributes?: MangaDexAttributes;
-  relationships?: MangaDexRelationship[];
 }
 
 /**
@@ -224,30 +173,16 @@ const isLocalizedMap: Guard<MangaDexLocalizedMap> = (
   (Array.isArray(value) && value.length === 0) ||
   recordOf(isString)(value, trail);
 
-const isCoverListItem: Guard<CoverListItem> = objectOf({
-  id: isString,
-  attributes: optional(
-    objectOf({
-      volume: maybe(anyOf(isString, isNumber)),
-      fileName: optional(isString),
-      locale: maybe(isString),
-      updatedAt: optional(isString),
-    })
-  ),
-  relationships: optional(
-    arrayOf(objectOf({ id: optional(isString), type: optional(isString) }))
-  ),
-});
-
-const isRelationship: Guard<MangaDexRelationship> = objectOf({
+const isRelationship = objectOf({
   id: optional(isString),
   type: optional(isString),
+  /** With `includes[]=cover_art`, cover_art relationships carry their fileName. */
   attributes: optional(
     objectOf({ fileName: optional(isString), name: optional(isString) })
   ),
 });
 
-const isMangaDexTag: Guard<MangaDexTag> = objectOf({
+const isMangaDexTag = objectOf({
   attributes: optional(
     objectOf({
       name: optional(isLocalizedMap),
@@ -255,8 +190,10 @@ const isMangaDexTag: Guard<MangaDexTag> = objectOf({
     })
   ),
 });
+type MangaDexTag = Guarded<typeof isMangaDexTag>;
 
-const isMangaListItem: Guard<MangaListItem> = objectOf({
+/** Raw manga list item as returned by GET /manga (only the fields search() consumes). */
+const isMangaListItem = objectOf({
   id: isString,
   attributes: optional(
     objectOf({
@@ -266,13 +203,15 @@ const isMangaListItem: Guard<MangaListItem> = objectOf({
       description: optional(isLocalizedMap),
       originalLanguage: optional(isString),
       tags: optional(arrayOf(isMangaDexTag)),
+      /** Site key ("al", "mal", …) to that site's id or URL; `[]` or null when there are none. */
       links: isUnknown,
     })
   ),
   relationships: optional(arrayOf(isRelationship)),
 });
+type MangaListItem = Guarded<typeof isMangaListItem>;
 
-const isMangaDexManga: Guard<MangaDexManga> = objectOf({
+const isMangaDexManga = objectOf({
   id: optional(anyOf(isString, isNumber)),
   attributes: optional(
     objectOf({
@@ -287,6 +226,8 @@ const isMangaDexManga: Guard<MangaDexManga> = objectOf({
   ),
   relationships: optional(arrayOf(isRelationship)),
 });
+type MangaDexManga = Guarded<typeof isMangaDexManga>;
+type MangaDexAttributes = NonNullable<MangaDexManga["attributes"]>;
 
 const isAuthor = objectOf({
   id: isString,
@@ -308,6 +249,16 @@ const isCoverList = objectOf({
   data: optional(arrayOf(isCoverListItem)),
 });
 
+/**
+ * Remove the tag-list block(s) a description embeds, so the summary pushed
+ * to Kavita is clean prose (the tags themselves land in the Tags field via
+ * parseDescriptionTags). Drops whole contiguous table runs and bold-label
+ * runs that contain at least one known-namespace line — including their
+ * `| Namespace | Tags |` headers, separator rows, and bare `**TAGS**`
+ * headers — plus standalone `Tags:` lines. Returns the cleaned text ('' when
+ * the description consisted solely of tag blocks), or undefined when no tag
+ * block was present (description stays untouched).
+ */
 export function stripDescriptionTagLines(
   description: string | null | undefined
 ): string | undefined {
@@ -609,7 +560,7 @@ class MangaDexProvider extends BaseProvider {
 
   private mapSearchResults(found: MangaListItem[]): SearchResult[] {
     return found.map((m) => {
-      const attrs = m.attributes ?? {};
+      const attrs: MangaDexAttributes = m.attributes ?? {};
       const title = this.pickTitle(attrs);
       const altTitles = this.titleVariants(attrs).filter((v) => v !== title);
       const coverFileName = (m.relationships ?? []).find(
@@ -627,7 +578,7 @@ class MangaDexProvider extends BaseProvider {
           ? this.coverFileUrl(m.id, coverFileName)
           : undefined,
         summary: attrs.description?.en,
-        sameWork: linkedEntries(attrs.links),
+        sameWork: linkedEntries(m.attributes?.links),
         oneShot: tags.has("Oneshot"),
         // "Full Color" also marks works that were never black and white.
         colored: tags.has("Official Colored") || tags.has("Fan Colored"),

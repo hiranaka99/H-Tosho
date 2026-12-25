@@ -12,6 +12,7 @@ import {
   parseCredentialsInput,
   storeCredentials,
 } from "./services/auth.js";
+import { errMsg } from "./lib/errors.js";
 
 /** Why the command stopped; the password is then unchanged. */
 class ResetError extends Error {}
@@ -91,7 +92,7 @@ async function resetPassword(): Promise<void> {
 try {
   await resetPassword();
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(errMsg(error));
   console.error("The password was not changed.");
   process.exitCode = 1;
 } finally {

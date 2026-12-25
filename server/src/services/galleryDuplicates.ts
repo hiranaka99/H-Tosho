@@ -13,7 +13,6 @@ import { getDoujinProvider } from "../downloader/providers.js";
 import { duplicateTasksByGallery } from "../downloader/duplicateTasks.js";
 import type {
   DoujinGallery,
-  DoujinGalleryMetadata,
   DoujinProvider,
   DoujinSearchResult,
 } from "../downloader/types.js";
@@ -87,7 +86,7 @@ type PreparedGalleries<T> = Map<
 // Some providers supply only metadata at preflight. Keep that separate from
 // the full galleries that preview and the worker need.
 const prepared: PreparedGalleries<DoujinGallery> = new Map();
-const preparedMetadata: PreparedGalleries<DoujinGalleryMetadata> = new Map();
+const preparedMetadata: PreparedGalleries<DoujinSearchResult> = new Map();
 
 // An account/site cutover changes which galleries are even visible (ExHentai
 // vs public E-Hentai): stale preflights must not survive the change.
@@ -767,7 +766,7 @@ export function scannedArchivePaths(): Set<string> {
 }
 
 export function recordGalleryIdentity(
-  gallery: DoujinGalleryMetadata & { pages?: string[] }
+  gallery: DoujinSearchResult & { pages?: string[] }
 ): GalleryIdentity {
   const edition = tagEdition(gallery.tags);
   const identity: GalleryIdentity = {

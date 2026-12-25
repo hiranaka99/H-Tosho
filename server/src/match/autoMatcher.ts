@@ -16,6 +16,7 @@ import {
 } from "./normalize.js";
 import type { KavitaSeries } from "../kavita/types.js";
 import { hasFields, parseJson, readField } from "../contracts/guards.js";
+import { errMsg } from "../lib/errors.js";
 
 export interface CandidateMatch {
   providerId: string;
@@ -348,7 +349,7 @@ export async function autoMatch(
       return out;
     } catch (err) {
       options.signal?.throwIfAborted();
-      errors[providerId] = err instanceof Error ? err.message : String(err);
+      errors[providerId] = errMsg(err);
       return [];
     }
   };
@@ -399,7 +400,7 @@ export async function autoMatch(
       );
     } catch (err) {
       options.signal?.throwIfAborted();
-      errors[provider.id] ??= err instanceof Error ? err.message : String(err);
+      errors[provider.id] ??= errMsg(err);
     }
   };
 
