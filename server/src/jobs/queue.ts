@@ -211,7 +211,6 @@ class JobQueue {
   }
 
   clearContextCache(): void {
-    this.legacyContexts.clear();
     this.historyNames.clear();
     this.historyId = 0;
     this.settled.clear();
@@ -295,7 +294,6 @@ class JobQueue {
   }
   private historyId = 0;
   private historyNames = new Map<number, string>();
-  private legacyContexts = new Map<number, JobPayload>();
 
   /** Read only newly appended history, never the full history table on every poll. */
   private refreshHistoryNames(): void {
@@ -375,10 +373,7 @@ class JobQueue {
       row.stateJson,
       hook?.hydrateState
     );
-    const legacy = this.legacyContexts.get(row.id);
-    // decoded.payload is freshly parsed for this call; only the shared cached
-    // projection needs a private copy before it is handed out and modified.
-    const payload = legacy ? structuredClone(legacy) : decoded.payload;
+    const payload = decoded.payload;
     const context = this.contextForPayload(payload);
     const previousIds = new Set(
       (payload.context?.series ?? [])
@@ -391,12 +386,8 @@ class JobQueue {
         .map((target) => target.id);
     }
     if (context) {
-      payload.context = context;
       // Projection only: GET/list never write persistent job state.
-      if (!decoded.state.context) {
-        this.legacyContexts.set(row.id, payload);
-        if (this.legacyContexts.size > 300) deleteOldest(this.legacyContexts);
-      }
+      payload.context = context;
     }
     const progressDetail = decoded.state.progressDetail;
     return {
@@ -456,7 +447,6 @@ class JobQueue {
     const sampled = merged && sampleContext(merged, [...pendingIds]);
     payload.context = sampled?.context;
     payload.contextPendingSeriesIds = sampled?.pendingIds ?? [];
-    this.legacyContexts.delete(jobId);
     const state = {
       ...parsedState,
       context: payload.context,
@@ -467,15 +457,6 @@ class JobQueue {
       .where(eq(schema.jobs.id, jobId))
       .run();
     return payload.context;
-  }
-
-  /** Drop cached legacy projections after a job-type module updates `state_json` directly. */
-  invalidateContextCache(jobIds: number | readonly number[]): void {
-    if (typeof jobIds === "number") {
-      this.legacyContexts.delete(jobIds);
-      return;
-    }
-    for (const jobId of jobIds) this.legacyContexts.delete(jobId);
   }
 
   /** Register the function that actually performs each job. */

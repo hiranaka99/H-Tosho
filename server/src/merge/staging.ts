@@ -55,11 +55,9 @@ export async function stageMergeDownloads(
       ...job.payload.mergeDownloadIds,
       [key]: id,
     };
-    persistMergeState(
-      job.id,
-      { mergeDownloadIds: job.payload.mergeDownloadIds },
-      (ids) => deps.jobs.invalidateContextCache(ids)
-    );
+    persistMergeState(job.id, {
+      mergeDownloadIds: job.payload.mergeDownloadIds,
+    });
   };
 
   try {

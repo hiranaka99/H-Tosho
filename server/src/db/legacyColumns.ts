@@ -1,104 +1,53 @@
 import type Database from "better-sqlite3";
 import { isRecord, parseJson, rowOf, rowsOf } from "../contracts/guards.js";
-import { tableColumns } from "./tableInfo.js";
+import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
 
-/**
- * Add columns introduced after initial release to databases that already exist.
- * `CREATE TABLE IF NOT EXISTS` only affects brand-new tables, so any DB created
- * by an older build must be upgraded in place. Each ALTER is guarded by a
- * column-existence check and runs inside the versioned migration transaction.
- */
-export function migrateDownloadQueueColumns(sqlite: Database.Database): void {
-  const existing = tableColumns(sqlite, "download_queue");
-  if (existing.size === 0) return; // table created by the DDL above already has every column
-  const additions: [string, string][] = [
-    ["bytes_current", "INTEGER NOT NULL DEFAULT 0"],
-    ["bytes_total", "INTEGER NOT NULL DEFAULT 0"],
-    ["merge_folder", "TEXT"],
-    ["chapter_number", "INTEGER"],
-    ["merge_job_id", "INTEGER"],
-    ["priority", "INTEGER NOT NULL DEFAULT 0"],
-  ];
-  for (const [col, def] of additions) {
-    if (existing.has(col)) continue;
-    sqlite.exec(`ALTER TABLE download_queue ADD COLUMN ${col} ${def}`);
-  }
-}
+/** Columns added since the first release, before migrations were numbered. */
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ["download_queue", "bytes_current", "INTEGER NOT NULL DEFAULT 0"],
+  ["download_queue", "bytes_total", "INTEGER NOT NULL DEFAULT 0"],
+  ["download_queue", "merge_folder", "TEXT"],
+  ["download_queue", "chapter_number", "INTEGER"],
+  ["download_queue", "merge_job_id", "INTEGER"],
+  ["download_queue", "priority", "INTEGER NOT NULL DEFAULT 0"],
+  ["watched_searches", "last_results_json", "TEXT"],
+  ["watched_searches", "last_new_count", "INTEGER"],
+  ["watched_searches", "last_finds_at", "TEXT"],
+  ["watched_searches", "last_attempted_at", "TEXT"],
+  ["watched_searches", "last_error", "TEXT"],
+  ["watched_search_new", "page_count", "INTEGER"],
+  ["watched_search_new", "artists_json", "TEXT NOT NULL DEFAULT '[]'"],
+  ["watched_search_new", "language", "TEXT"],
+  ["watched_search_new", "reviewed_at", "TEXT"],
+];
 
-/** Add the watched-search last-results column to databases created before it existed. */
-export function migrateWatchedSearchColumns(sqlite: Database.Database): void {
-  const existing = tableColumns(sqlite, "watched_searches");
-  if (existing.size === 0) return; // table created by the DDL above already has every column
-  for (const [column, type] of [
-    ["last_results_json", "TEXT"],
-    ["last_new_count", "INTEGER"],
-    ["last_finds_at", "TEXT"],
-    ["last_attempted_at", "TEXT"],
-    ["last_error", "TEXT"],
-  ]) {
-    if (!existing.has(column))
-      sqlite.exec(`ALTER TABLE watched_searches ADD COLUMN ${column} ${type}`);
-  }
-}
-
-/** Preserve page counts in feeds created before this column existed. */
-export function migrateWatchedSearchNewColumns(
-  sqlite: Database.Database
-): void {
-  const existing = tableColumns(sqlite, "watched_search_new");
-  if (existing.size === 0) return;
-  for (const [column, type] of [
-    ["page_count", "INTEGER"],
-    ["artists_json", "TEXT NOT NULL DEFAULT '[]'"],
-    ["language", "TEXT"],
-    ["reviewed_at", "TEXT"],
-  ]) {
-    if (!existing.has(column))
-      sqlite.exec(
-        `ALTER TABLE watched_search_new ADD COLUMN ${column} ${type}`
-      );
-  }
-}
-
-/** Preserve explicit approvals and remove the retired alignment flag. */
-export function migrateSeriesMatchColumns(sqlite: Database.Database): void {
-  const existing = tableColumns(sqlite, "series_matches");
-  if (existing.size === 0) return;
-  if (existing.has("aligned"))
+/** Bring the tables of a database from before migrations were numbered up to version 1. */
+export function migrateLegacyColumns(sqlite: Database.Database): void {
+  for (const column of ADDED_COLUMNS) addColumnIfMissing(sqlite, ...column);
+  const matches = tableColumns(sqlite, "series_matches");
+  if (matches.has("aligned"))
     sqlite.exec("ALTER TABLE series_matches DROP COLUMN aligned");
-  if (!existing.has("confirmed"))
+  if (!matches.has("confirmed")) {
     sqlite.exec(
       "ALTER TABLE series_matches ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0"
     );
-  if (!existing.has("confirmed")) {
     recoverLegacyConfirmations(sqlite);
   }
-}
-
-/** Add precise serve times so same-day fallback can choose least-recent picks. */
-export function migrateRecommendationHistoryColumns(
-  sqlite: Database.Database
-): void {
-  const existing = tableColumns(sqlite, "recommendation_history");
-  if (existing.size === 0 || existing.has("served_at")) return;
-  sqlite.exec(
-    "ALTER TABLE recommendation_history ADD COLUMN served_at TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'"
-  );
-  sqlite.exec(
-    "UPDATE recommendation_history SET served_at = served_date || 'T00:00:00.000Z'"
-  );
+  // Precise serve times, so a same-day fallback can choose the least recent picks.
+  if (!tableColumns(sqlite, "recommendation_history").has("served_at")) {
+    sqlite.exec(
+      "ALTER TABLE recommendation_history ADD COLUMN served_at TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'"
+    );
+    sqlite.exec(
+      "UPDATE recommendation_history SET served_at = served_date || 'T00:00:00.000Z'"
+    );
+  }
 }
 
 function recoverLegacyConfirmations(sqlite: Database.Database): void {
   // Recover explicit approvals from retained apply jobs. History alone is
   // ambiguous: automatic re-syncs also use the "updated" action. Require the
   // exact candidate and the current row's sync timestamp within that job.
-  const hasJobs = sqlite
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
-    )
-    .get();
-  if (!hasJobs) return;
   const jobs = rowsOf(
     sqlite
       .prepare(

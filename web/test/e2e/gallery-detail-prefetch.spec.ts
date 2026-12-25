@@ -87,7 +87,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function searchUnifiedFixtures(page: Page) {
-  await page.goto("/downloader?tab=unified");
+  await page.goto("/downloader?tab=search");
   await page
     .getByLabel("Search galleries", { exact: true })
     .fill("artist:e2e-unified");

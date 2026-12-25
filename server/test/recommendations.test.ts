@@ -135,33 +135,6 @@ const uniquePerQuery = (q: string) =>
   Array.from({ length: 30 }, (_, i) => `${slug(q)}#${i}`);
 
 test("fresh picks do not repeat across refreshes and days while candidates remain", async () => {
-  // Legacy per-day seen row from the pre-history format: must migrate into the rolling history.
-  const today = localDate(new Date());
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({
-      key: `recommendations-seen:${today}`,
-      valueJson: JSON.stringify([
-        {
-          source: "hitomi",
-          galleryId: "legacy-1",
-          title: "Legacy 1",
-          tags: [],
-          artists: [],
-          reasons: [],
-        },
-        {
-          source: "nhentai",
-          galleryId: "legacy-2",
-          title: "Legacy 2",
-          tags: [],
-          artists: [],
-          reasons: [],
-        },
-      ]),
-    })
-    .run();
-
   doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
   // The recommender must not touch nHentai — picks come from Hitomi only.
   let nhentaiSearches = 0;
@@ -188,21 +161,7 @@ test("fresh picks do not repeat across refreshes and days while candidates remai
     "same-day refresh re-served picks"
   );
 
-  // The legacy seen row was migrated into the rolling history and deleted.
-  const rows = getDb().select().from(schema.keyValueStore).all();
-  assert.ok(
-    !rows.some((r) => r.key.startsWith("recommendations-seen:")),
-    "legacy seen row survived"
-  );
   const history = historyRows();
-  assert.ok(
-    history.some((h) => h.key === "hitomi:legacy-1"),
-    "legacy pick missing from history"
-  );
-  assert.ok(
-    history.some((h) => h.key === "nhentai:legacy-2"),
-    "legacy pick missing from history"
-  );
 
   // Simulate the next day: history entries dated yesterday must still be
   // excluded — that exclusion is what stops day-over-day repeats.

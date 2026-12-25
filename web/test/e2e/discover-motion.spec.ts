@@ -315,7 +315,7 @@ test("streaming All sources cards neither animates nor re-measures existing card
       },
     });
   });
-  await page.goto("/downloader?tab=unified");
+  await page.goto("/downloader?tab=search");
   await expect(
     page.getByRole("radio", { name: "All sources", exact: true })
   ).toBeChecked();

@@ -85,7 +85,6 @@ import {
 import {
   type DownloaderStateCache,
   type DownloaderTab,
-  isDownloaderTab,
   readDownloaderState,
   readFollowingScrollTop,
   type SearchScope,
@@ -301,7 +300,6 @@ export function Downloader() {
   // that source (with its own sort and Watch). Deep links pin their source.
   const [scope, setScope] = React.useState<SearchScope>(() => {
     if (linkedQuery !== null) return linkedScope ?? initialSource;
-    if (searchParams.get("tab") === "unified") return "all";
     return initialState.scope === "all" ||
       (initialState.scope && SOURCE_COLORS[initialState.scope])
       ? initialState.scope
@@ -421,10 +419,8 @@ export function Downloader() {
   } = useGalleryDownload();
   const downloadStatus = setup.status;
   // Top-of-page view tabs: search results vs. the download manager queue.
-  const [rememberedTab, setRememberedTab] = React.useState<DownloaderTab>(() =>
-    initialState.tab !== "search" && isDownloaderTab(initialState.tab)
-      ? initialState.tab
-      : "search"
+  const [rememberedTab, setRememberedTab] = React.useState<DownloaderTab>(
+    () => initialState.tab ?? "search"
   );
   const requestedTab = searchParams.get("tab");
   const tab: DownloaderTab =
@@ -441,14 +437,6 @@ export function Downloader() {
             : rememberedTab;
   // A tab picked by the URL becomes the remembered one.
   if (rememberedTab !== tab) setRememberedTab(tab);
-  // The retired ?tab=unified link opens Search scoped to every source, once
-  // per arrival, so the scope can still be changed afterwards.
-  const wantsUnified = requestedTab === "unified";
-  const [unifiedLinkSeen, setUnifiedLinkSeen] = React.useState(false);
-  if (wantsUnified !== unifiedLinkSeen) {
-    setUnifiedLinkSeen(wantsUnified);
-    if (wantsUnified) setScope("all");
-  }
   const searchAll = tab === "search" && scope === "all";
   const searchNative = tab === "search" && scope !== "all";
   const unified = useUnifiedSearch(

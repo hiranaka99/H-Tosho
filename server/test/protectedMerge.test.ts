@@ -680,7 +680,6 @@ function makeFixture(
         updateContext: (jobId, context) => {
           jobQueue.updateContext(jobId, context);
         },
-        invalidateContextCache: (ids) => jobQueue.invalidateContextCache(ids),
         log: (id, level, message) => jobQueue.log(id, level, message),
       },
       libraryIndex: {

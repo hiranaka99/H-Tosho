@@ -185,7 +185,7 @@ test("queue updates retain original names, fill unresolved IDs and preserve retr
   assert.deepEqual(storedPayload(retryId).context, expected);
 });
 
-test("legacy history recovers local names once, then snapshots them through later history changes", () => {
+test("a task without a stored context takes its series names from the latest history", () => {
   getDb()
     .insert(schema.syncHistory)
     .values({
@@ -231,7 +231,7 @@ test("legacy history recovers local names once, then snapshots them through late
     })
     .run();
   assert.deepEqual(jobQueue.get(id)?.context?.series, [
-    { id: 100, name: "Locally known" },
+    { id: 100, name: "Later rename" },
     { id: 101, name: "New history" },
   ]);
   assert.equal(fetches, 0);

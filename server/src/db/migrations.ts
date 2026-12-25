@@ -3,13 +3,7 @@ import { getTableName, SQL } from "drizzle-orm";
 import { getTableConfig, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
 import { registerWarningCheck } from "./jobAttention.js";
-import {
-  migrateDownloadQueueColumns,
-  migrateWatchedSearchColumns,
-  migrateWatchedSearchNewColumns,
-  migrateSeriesMatchColumns,
-  migrateRecommendationHistoryColumns,
-} from "./legacyColumns.js";
+import { migrateLegacyColumns } from "./legacyColumns.js";
 import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
 import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
@@ -83,36 +77,10 @@ export function createSchemaTables(sqlite: Database.Database): void {
   }
 }
 
-function createIndexes(sqlite: Database.Database, following = false): void {
-  // Earlier migrations can run before a later migration creates a newer table
-  // or column in `schema.ts`. Skip indexes whose target table/column does not
-  // exist yet; the migration that introduces them calls `createIndexes` again.
-  const existingTables = new Set(
-    rowsOf(
-      sqlite
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all(),
-      { name: "string" }
-    ).map((row) => row.name)
-  );
+function createIndexes(sqlite: Database.Database, only?: string): void {
   for (const table of tables) {
-    if (!existingTables.has(table.name)) continue;
-    const existingColumns = tableColumns(sqlite, table.name);
+    if (only && table.name !== only) continue;
     for (const index of table.indexes) {
-      // Legacy watch rows must be reconciled and extended before F1 indexes exist.
-      if (
-        !following &&
-        (index.config.name === "idx_watched_searches_source_query" ||
-          index.config.name === "idx_watched_searches_due")
-      )
-        continue;
-      if (
-        index.config.columns.some(
-          (column) =>
-            !(column instanceof SQL) && !existingColumns.has(column.name)
-        )
-      )
-        continue;
       // SQL terms are plain column terms with a sort order (`"priority" DESC`);
       // a WHERE clause makes a partial index. Both are written as raw SQL in the schema.
       const columns = index.config.columns.map((column) =>
@@ -161,26 +129,24 @@ function backfillHistoryChanges(sqlite: Database.Database): void {
   }
 }
 
+/** A version whose tables and indexes `migrateSchema` creates itself. */
+const noop = (): void => {};
+
 /** Every migration, numbered by its position. Building the list runs none of them. */
 function schemaMigrations(sqlite: Database.Database): (() => void)[] {
   // Capture this before migration 1 creates the store on a fresh install.
   const existingInstall = tableColumns(sqlite, "key_value_store").size > 0;
+  const add = (table: string, column: string, definition: string) =>
+    addColumnIfMissing(sqlite, table, column, definition);
   return [
     () => {
-      createSchemaTables(sqlite);
-      migrateDownloadQueueColumns(sqlite);
-      migrateWatchedSearchColumns(sqlite);
-      migrateWatchedSearchNewColumns(sqlite);
-      migrateSeriesMatchColumns(sqlite);
-      migrateRecommendationHistoryColumns(sqlite);
-      createIndexes(sqlite);
+      migrateLegacyColumns(sqlite);
+      createIndexes(sqlite, "owned_galleries");
       sqlite.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
         SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
       sqlite.exec("DROP TABLE IF EXISTS mangadex_catalog");
     },
     () => {
-      const add = (table: string, column: string, definition: string) =>
-        addColumnIfMissing(sqlite, table, column, definition);
       add("jobs", "state_json", "TEXT NOT NULL DEFAULT '{}'");
       add("jobs", "error_code", "TEXT");
       for (const [column, definition] of [
@@ -197,18 +163,9 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       );
       splitLegacyJobState(sqlite);
     },
-    () => {
-      createSchemaTables(sqlite);
-      createIndexes(sqlite);
-    },
-    () => {
-      createSchemaTables(sqlite);
-      createIndexes(sqlite);
-    },
-    () => {
-      createSchemaTables(sqlite);
-      createIndexes(sqlite);
-    },
+    noop,
+    noop,
+    noop,
     () => {
       if (
         !tableColumns(sqlite, "metadata_operations").has(
@@ -218,8 +175,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         sqlite.exec(
           "ALTER TABLE metadata_operations ADD COLUMN restored_from_operation_id TEXT"
         );
-      createSchemaTables(sqlite);
-      createIndexes(sqlite);
     },
     () => {
       for (const table of [
@@ -232,18 +187,12 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
           );
       }
     },
+    noop,
+    noop,
     () => {
-      createSchemaTables(sqlite);
-      createIndexes(sqlite);
-    },
-    () => {
-      createSchemaTables(sqlite);
-      createIndexes(sqlite);
-    },
-    () => {
-      createSchemaTables(sqlite);
+      createIndexes(sqlite, "watched_search_new");
+      createIndexes(sqlite, "watched_search_seen");
       migrateFollowing(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // Removed the storage of a retired feature. The step keeps its number.
@@ -253,13 +202,9 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         sqlite.exec(
           "ALTER TABLE watched_searches ADD COLUMN notification_mode TEXT NOT NULL DEFAULT 'immediate'"
         );
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
       // Intentionally no historic discovery -> outbox replay.
     },
     () => {
-      const add = (table: string, column: string, definition: string) =>
-        addColumnIfMissing(sqlite, table, column, definition);
       for (const table of [
         "metadata_restore_previews",
         "metadata_restore_plans",
@@ -272,8 +217,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "write_acknowledged",
         "INTEGER NOT NULL DEFAULT 0"
       );
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => markOldFindsNotified(sqlite),
     () => {
@@ -282,31 +225,24 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       if (!tableColumns(sqlite, "download_queue").has("source_url")) {
         sqlite.exec("ALTER TABLE download_queue ADD COLUMN source_url TEXT");
       }
-      createSchemaTables(sqlite);
     },
     () => {
       // Persist parodies/characters/groups on gallery_tags and dismissed
       // gallery metadata so recommendations can learn from parodies and dismissals.
-      const add = (table: string, column: string, definition: string) =>
-        addColumnIfMissing(sqlite, table, column, definition);
       add("gallery_tags", "parodies_json", "TEXT NOT NULL DEFAULT '[]'");
       add("gallery_tags", "characters_json", "TEXT NOT NULL DEFAULT '[]'");
       add("gallery_tags", "groups_json", "TEXT NOT NULL DEFAULT '[]'");
       add("dismissed_galleries", "title", "TEXT");
       add("dismissed_galleries", "artists_json", "TEXT NOT NULL DEFAULT '[]'");
       add("dismissed_galleries", "tags_json", "TEXT NOT NULL DEFAULT '[]'");
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // Performance indexes for hot queries and retention sweeps.
-      createIndexes(sqlite, true);
     },
     () => {
       // The claim index gains `priority DESC, id` so claimNext needs no temp
       // sort; IF NOT EXISTS cannot redefine an index, so rebuild it.
       sqlite.exec("DROP INDEX IF EXISTS idx_download_queue_claim");
-      createIndexes(sqlite, true);
     },
     () => {
       // Scheduled refreshes of matched series, and better-edition context on Following finds.
@@ -316,8 +252,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         sqlite.exec(
           "ALTER TABLE watched_search_new ADD COLUMN better_edition_json TEXT"
         );
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       sqlite.exec(`
@@ -327,17 +261,13 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         DROP INDEX IF EXISTS idx_download_queue_status_id;
         DROP INDEX IF EXISTS idx_jobs_finished_at;
       `);
-      createIndexes(sqlite, true);
     },
     () => {
       // 21: saved Kavita series search metadata (library artists and tags).
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 22: download history thumbnails, removed with their download row by
       // `ON DELETE CASCADE`. Existing downloads get none (no backfill).
-      createSchemaTables(sqlite);
     },
     () => {
       // 23: Tasks dismissed from Needs attention. Existing rows stay NULL, so
@@ -347,18 +277,12 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 24: per-series plain-title choice (a provider title applied without its Edition Label).
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 25: the Better Editions a Better Edition Search found, per Kavita server address.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 26: what a Better Edition Search has searched, so a repeated search skips it.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 27: each watch keeps its seen count, so listing watches never counts seen rows.
@@ -383,16 +307,13 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 29: indexes for listing Better Edition finds and reading the search memory.
-      createIndexes(sqlite, true);
     },
     () => {
       // 30: chronological Following History and unreviewed finds by watch.
-      createIndexes(sqlite, true);
     },
     () => {
       // 31: match the per-series ordering of both history and retention.
       sqlite.exec("DROP INDEX IF EXISTS idx_metadata_operations_series");
-      createIndexes(sqlite, true);
       backfillHistoryChanges(sqlite);
     },
     () => {
@@ -408,26 +329,21 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       sqlite.exec(`UPDATE jobs SET has_warnings = 1
         WHERE status = 'completed' AND result_json IS NOT NULL
           AND htosho_has_warnings(result_json)`);
-      createIndexes(sqlite, true);
     },
     () => {
       // 33: file stamps for archives without comparable ComicInfo metadata.
-      createSchemaTables(sqlite);
     },
     () => {
       // 34: each Better Edition view has its own partial index in display order.
       sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
-      createIndexes(sqlite, true);
     },
     () => {
       // 35: the series each library already held when a scan first saw it.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
+      createIndexes(sqlite, "library_baselines");
       seedUpgradeBaselines(sqlite);
     },
     () => {
       // 36: sessions outlive a restart.
-      createSchemaTables(sqlite);
     },
     () => {
       // 37: new installs start with English titles, existing ones keep theirs.
@@ -444,8 +360,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 40: Applied matches for undo previews. Do not offer pre-upgrade runs.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 41: Per-library title language override (NULL follows the global setting).
@@ -483,8 +397,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 45: links from a Doujin Provider gallery to a local .cbz archive.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 46: the matching rule each Better Edition Search record was made with.
@@ -498,8 +410,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 47: fingerprints of compared images, kept between Better Edition Searches.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 48: the typical page size of a stored find. Earlier finds have none
@@ -543,8 +453,6 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 51: the editions that tags cut off from earlier downloads stated.
-      createSchemaTables(sqlite);
-      createIndexes(sqlite, true);
     },
     () => {
       // 52: Tasks of types that no longer exist, which the Task list can't read.
@@ -566,16 +474,23 @@ function keepUsageReporting(sqlite: Database.Database): void {
     ) THEN '"dismissed"' ELSE '"ready"' END`);
 }
 
-/** Whether `migrateSchema` would change the database. Reads only. */
-export function hasPendingMigrations(sqlite: Database.Database): boolean {
-  if (tableColumns(sqlite, "schema_migrations").size === 0) return true;
+/** The migrations the database lacks, by version. Reads only. */
+function pendingMigrations(sqlite: Database.Database): [number, () => void][] {
   const applied = new Set(
-    rowsOf(sqlite.prepare("SELECT version FROM schema_migrations").all(), {
-      version: "number",
-    }).map((row) => row.version)
+    tableColumns(sqlite, "schema_migrations").size
+      ? rowsOf(sqlite.prepare("SELECT version FROM schema_migrations").all(), {
+          version: "number",
+        }).map((row) => row.version)
+      : []
   );
-  return schemaMigrations(sqlite).some((_, index) => !applied.has(index + 1));
+  return schemaMigrations(sqlite)
+    .map((migration, index): [number, () => void] => [index + 1, migration])
+    .filter(([version]) => !applied.has(version));
 }
+
+/** Whether `migrateSchema` would change the database. Reads only. */
+export const hasPendingMigrations = (sqlite: Database.Database): boolean =>
+  pendingMigrations(sqlite).length > 0;
 
 /**
  * Run the pending migrations. They commit together, so an upgrade that fails
@@ -587,19 +502,18 @@ export function migrateSchema(sqlite: Database.Database): void {
     "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (current_timestamp))"
   );
   sqlite.transaction(() => {
-    for (const [index, migration] of schemaMigrations(sqlite).entries()) {
-      const version = index + 1;
-      if (
-        sqlite
-          .prepare("SELECT version FROM schema_migrations WHERE version = ?")
-          .get(version)
-      )
-        continue;
+    const pending = pendingMigrations(sqlite);
+    if (!pending.length) return;
+    createSchemaTables(sqlite);
+    const stamp = sqlite.prepare(
+      "INSERT INTO schema_migrations (version) VALUES (?)"
+    );
+    for (const [version, migration] of pending) {
       migration();
-      sqlite
-        .prepare("INSERT INTO schema_migrations (version) VALUES (?)")
-        .run(version);
+      stamp.run(version);
     }
+    // Last, once every column an index names exists.
+    createIndexes(sqlite);
   })();
 }
 

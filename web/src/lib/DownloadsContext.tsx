@@ -61,11 +61,6 @@ export interface StartDownloadInput {
   /** Canonical gallery URL; frozen as the queued task's origin. */
   url?: string;
   title?: string;
-  format?: "cbz" | "folder";
-  /** Merged download: shared folder name so all chapters land in one Kavita series. */
-  mergeFolder?: string;
-  /** Merged download: manual chapter number written to ComicInfo.Number. */
-  chapter?: number;
   allowDuplicate?: boolean;
 }
 
@@ -304,7 +299,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   // The server skips downloads that are stopping or busy and names the ones
   // it changed; nothing else will ever correct the rest.
   const settleQueue = (
-    { ids }: { ids?: number[] | null },
+    { ids }: { ids: number[] },
     shown: Optimistic | undefined
   ) => {
     optimistic.keepChanged(shown, ids);

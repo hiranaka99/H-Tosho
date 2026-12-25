@@ -559,7 +559,7 @@ export interface FilesReply {
 export interface BulkDownloadActionReply extends OkReply {
   count: number;
   /** The downloads the server changed; it leaves the others alone. */
-  ids?: number[] | null;
+  ids: number[];
 }
 
 export interface ClearDownloadsReply extends OkReply {

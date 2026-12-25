@@ -141,7 +141,6 @@ export interface MergeJobPort {
   setProgress(jobId: number, current: number, total: number): void;
   isCancelRequested(jobId: number): boolean;
   updateContext(jobId: number, context: JobContext): void;
-  invalidateContextCache(jobIds: number | readonly number[]): void;
   /** Append a line to a job's log, also after the job has finished. */
   log(jobId: number, level: "info" | "warn", message: string): void;
 }
