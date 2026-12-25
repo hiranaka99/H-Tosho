@@ -48,7 +48,6 @@ function newQueue(): Queue {
     maxConcurrentDownloads: 1,
     maxImageConcurrency: 1,
     requestDelayMs: 0,
-    autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
     hitomiBannedTags: [],

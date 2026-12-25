@@ -66,7 +66,7 @@ export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
   // Series is the primary series name, or falls back to the gallery title.
   const series = (g.series ?? "").trim() || g.title.trim();
   // Doujinshi "genres" are the gendered content tags (female:/male: areas);
-  // generic tags stay in Tags. An explicit genres list wins when present.
+  // generic tags stay in Tags.
   const genreNames = g.tags.filter(
     (_t, i) =>
       g.tagNamespaces?.[i] === "female" || g.tagNamespaces?.[i] === "male"
@@ -78,7 +78,7 @@ export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
     Writer: artists, // doujinshi typically credit the same circle for writing
     Characters: joinNames(g.characters),
     Publisher: joinNames(g.groups), // circles map to the ComicInfo Publisher role
-    Genre: joinNames(g.genres ?? genreNames),
+    Genre: joinNames(genreNames),
     SeriesGroup: joinNames(g.parodies),
     Summary: joinNames(g.tags).slice(0, 2000),
     Tags: joinNames(g.tags),
@@ -119,22 +119,6 @@ export function generateComicInfoXml(
   ];
   return lines.filter((l) => l.length > 0).join("\n") + "\n";
 }
-
-/** Fields offered in the editor form, in display order. */
-export const COMICINFO_EDITOR_FIELDS = [
-  "Title",
-  "Series",
-  "Number",
-  "Volume",
-  "Artist",
-  "Writer",
-  "Publisher",
-  "Summary",
-  "Tags",
-  "Language",
-  "Year",
-  "Web",
-] as const;
 
 /** Parsed ComicInfo document: decoded values plus raw inner content for round-tripping. */
 export interface ComicInfoDoc {

@@ -379,17 +379,11 @@ export function useSettingsDraft<K extends SettingsDraftId>({
 export function DraftFeedback({
   draft,
   hideSaved = false,
-  hideError = false,
 }: {
   draft: { status: DraftStatus; error: string; valid: boolean };
   hideSaved?: boolean;
-  hideError?: boolean;
 }) {
-  if (
-    draft.status === "clean" ||
-    (hideSaved && draft.status === "saved") ||
-    (hideError && draft.status === "error")
-  )
+  if (draft.status === "clean" || (hideSaved && draft.status === "saved"))
     return null;
   const text =
     draft.status === "pending"

@@ -1,10 +1,11 @@
+import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { desc, eq } from "drizzle-orm";
-import type { Job, JobPayload } from "../src/jobs/queue.js";
+import type { Job } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-apply-title-"));

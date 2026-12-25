@@ -1,8 +1,9 @@
+import { mergeTagLists } from "../src/contracts/metadata.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { KavitaPublicationStatus } from "../src/kavita/types.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
-import { buildSeriesPayload, mergeTagLists } from "../src/services/sync.js";
+import { buildSeriesPayload } from "../src/services/sync.js";
 import { matchVolumeCovers } from "../src/contracts/volumeCovers.js";
 
 describe("Kavita metadata mapping", () => {

@@ -706,7 +706,7 @@ function GalleryDetailModalView({
                   <TagList
                     label="Characters"
                     namespace="character"
-                    items={g.characters ?? g.genres}
+                    items={g.characters}
                     icon={<Star className="h-3 w-3" />}
                     onSearch={searchFor}
                     titleFor={searchTitle}

@@ -433,8 +433,7 @@ const isAnchor = (candidate: Candidate) =>
 export function selectBalancedRecommendations(
   candidates: Candidate[],
   count: number,
-  rng: () => number,
-  alreadySelected: RecommendationItem[] = []
+  rng: () => number
 ): RecommendationItem[] {
   if (count <= 0 || !candidates.length) return [];
   const picks: RecommendationItem[] = [];
@@ -444,7 +443,7 @@ export function selectBalancedRecommendations(
         from,
         Math.min(slots, count - picks.length),
         rng,
-        [...alreadySelected, ...picks]
+        picks
       )
     );
   };

@@ -200,7 +200,6 @@ test("an undo leaves the Task's cover in place and a later cover edit skips the 
   const applied = image.current;
   const job = await undo(route, [saved]);
   assert.equal(job.result.restored, 1, JSON.stringify(job.result));
-  assert.equal(job.result.items[0].keptCovers, 1);
   assert.deepEqual(image.current, applied);
   const later = await match([42]);
   Object.assign(later.kavita.state.details[42].series!, {

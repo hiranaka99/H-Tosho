@@ -156,7 +156,6 @@ beforeEach(() => {
     {
       id: 1,
       name: "Doujinshi",
-      monitor: true,
       mediaFormat: "manga",
       paths: [libraryRoot],
     },

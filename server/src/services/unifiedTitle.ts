@@ -499,20 +499,6 @@ function readTitle(
 const titleKey = (name: string, edition: CensorshipEdition): string =>
   `${edition}:${compact(name)}`;
 
-/**
- * The key two titles of one work share in the censorship edition they state,
- * or "" when the title names no work. A gallery's keys, which also take in its
- * tags and other titles, come from `readWorkTitles()`.
- */
-export function unifiedTitleKey(
-  title: string,
-  credits: readonly string[],
-  language: string
-): string {
-  const { name } = readTitle(title, { credits, language, tags: [] });
-  return compact(name) ? titleKey(name, censorshipEdition([title])) : "";
-}
-
 /** The chapters, volumes and parts a gallery's titles name. */
 interface NamedParts {
   /** Every part named: "Title Vol. 1 Ch. 2" gives 1 and 2. */

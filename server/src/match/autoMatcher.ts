@@ -79,10 +79,6 @@ export interface MatchOutcome {
   /** Other candidates the Metadata Providers link to the best one as the same work. */
   sameWork: CandidateMatch[];
   best: CandidateMatch | null;
-  /** How the best candidate's title compares with the series name. */
-  bestTitles: TitleComparison | null;
-  /** Other candidates whose titles fit exactly as well as the best one's. */
-  equallyGood: CandidateMatch[];
   candidates: CandidateMatch[];
   searchedProviders: string[];
   /** Enabled providers skipped for this search (providerId -> reason), e.g. no light novels. */
@@ -97,10 +93,6 @@ export interface AutoMatchOptions {
   type?: MediaType;
   /** The entries Kavita stores ids for: provider id to series id. */
   knownEntries?: Record<string, string>;
-  /** Search query override (defaults to series name). */
-  query?: string;
-  /** Threshold override. */
-  threshold?: number;
   /** Search providers concurrently and try more fallback parts for Identify and suggestions. */
   searchAll?: boolean;
   /** Credentials map: providerId -> Record<string,string>. */
@@ -290,7 +282,6 @@ export async function autoMatch(
   series: Pick<KavitaSeries, "name" | "id" | "pages">,
   options: AutoMatchOptions
 ): Promise<MatchOutcome> {
-  const threshold = options.threshold ?? AUTO_MATCH_THRESHOLD;
   const skippedProviders: Record<string, string> = {};
   const providers: MetadataProvider[] = [];
   for (const id of options.providerOrder ?? []) {
@@ -305,7 +296,7 @@ export async function autoMatch(
     } else providers.push(provider);
   }
   const knownEntries = options.knownEntries ?? {};
-  const query = options.query ?? series.name;
+  const query = series.name;
   const candidates: ScoredCandidate[] = [];
   const searchedProviders: string[] = [];
   const errors: Record<string, string> = {};
@@ -427,8 +418,10 @@ export async function autoMatch(
   // providers.
   const bestScore = () =>
     candidates.reduce((m, c) => Math.max(m, c.titles.score), 0);
-  if (bestScore() < threshold && (options.searchAll || !known())) {
-    const exitBar = options.searchAll ? CERTAIN_TITLE_SCORE : threshold;
+  if (bestScore() < AUTO_MATCH_THRESHOLD && (options.searchAll || !known())) {
+    const exitBar = options.searchAll
+      ? CERTAIN_TITLE_SCORE
+      : AUTO_MATCH_THRESHOLD;
     for (const part of titleSearchParts(query)) {
       if (part === query) continue;
       await searchProviders(part);
@@ -453,7 +446,7 @@ export async function autoMatch(
   };
   // Kavita's entry comes first, unless only another title is worth suggesting.
   const tier = ({ match, titles }: ScoredCandidate) =>
-    (titles.score >= threshold ? 2 : 0) + (match.idInKavita ? 1 : 0);
+    (titles.score >= AUTO_MATCH_THRESHOLD ? 2 : 0) + (match.idInKavita ? 1 : 0);
   merged.sort(
     (a, b) =>
       tier(b) - tier(a) ||
@@ -470,18 +463,15 @@ export async function autoMatch(
   if (certain) merged = [certain, ...merged.filter((c) => c !== certain)];
   const top = merged[0];
   return {
-    matched: !!top && (top.titles.score >= threshold || !!top.match.idInKavita),
+    matched:
+      !!top &&
+      (top.titles.score >= AUTO_MATCH_THRESHOLD || !!top.match.idInKavita),
     certain: !!certain,
     sameWork: merged
       .slice(1)
       .filter((c) => isSameWork(top, c))
       .map((c) => c.match),
     best: top?.match ?? null,
-    bestTitles: top?.titles ?? null,
-    equallyGood: merged
-      .slice(1)
-      .filter((c) => byTitleAndKind(c, top, options.type) === 0)
-      .map((c) => c.match),
     candidates: merged.slice(0, 10).map((c) => c.match),
     searchedProviders,
     skippedProviders,
@@ -506,21 +496,6 @@ export async function fetchProviderMetadata(
   return provider.getSeriesMetadata(providerSeriesId, signal, opts);
 }
 
-/**
- * Use the provider's batch metadata fetcher unless single-item `getSeriesMetadata`
- * was monkey-patched directly on the instance (e.g. test mocks) without its batch peer.
- */
-export function canBatchProviderMetadata(
-  provider: MetadataProvider
-): provider is MetadataProvider &
-  Required<Pick<MetadataProvider, "getSeriesMetadataBatch">> {
-  return (
-    typeof provider.getSeriesMetadataBatch === "function" &&
-    (Object.prototype.hasOwnProperty.call(provider, "getSeriesMetadataBatch") ||
-      !Object.prototype.hasOwnProperty.call(provider, "getSeriesMetadata"))
-  );
-}
-
 export async function fetchProviderMetadataBatch(
   providerId: string,
   providerSeriesIds: string[],
@@ -531,6 +506,6 @@ export async function fetchProviderMetadataBatch(
   const provider = getProvider(providerId);
   if (!provider) throw new Error(`Unknown provider: ${providerId}`);
   provider.setCredentials(credentials[providerId] ?? {});
-  if (!canBatchProviderMetadata(provider)) return null;
+  if (!provider.getSeriesMetadataBatch) return null;
   return provider.getSeriesMetadataBatch(providerSeriesIds, signal, opts);
 }

@@ -638,14 +638,12 @@ export const watchedSearches = sqliteTable(
     revision: integer("revision").notNull().default(0),
     nextCheckAt: text("next_check_at"),
     lastCheckedAt: text("last_checked_at"),
-    lastResultCount: integer("last_result_count"),
-    /** Rows in `watched_search_seen` for this watch, kept in step by each check. */
-    seenCount: integer("seen_count").notNull().default(0),
+    // The table also has last_result_count, seen_count and last_attempted_at,
+    // which nothing reads or writes any more.
     /** New galleries from the last check that found something (JSON array; null = no check yet). */
     lastResultsJson: text("last_results_json"),
     lastNewCount: integer("last_new_count"),
     lastFindsAt: text("last_finds_at"),
-    lastAttemptedAt: text("last_attempted_at"),
     lastFailedAt: text("last_failed_at"),
     lastError: text("last_error"),
     createdAt: text("created_at")

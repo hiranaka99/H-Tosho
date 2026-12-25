@@ -20,7 +20,6 @@ export interface MergeProtectionSeries extends FieldPolicy {
 export interface MergeProtectionPreview {
   series: MergeProtectionSeries[];
   inheritedFields: ProtectedField[];
-  unassociatedArchives: number;
   canQueue: boolean;
   warnings: string[];
 }

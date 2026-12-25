@@ -33,7 +33,7 @@ interface RecommendationsSectionProps {
   /** Galleries (`source:galleryId`) with a feedback request in flight. */
   feedbackPendingKeys: ReadonlySet<string>;
   onFeedback: (item: DoujinSearchResult) => void;
-  ownershipFor: (key: string) => GalleryOwnership["type"];
+  ownershipFor: (key: string) => GalleryOwnership;
   pendingKeys: ReadonlySet<string>;
   setupStatus: DownloadSetup["status"];
   onOpen: (item: DoujinSearchResult) => void;
@@ -177,7 +177,7 @@ export const RecommendationsSection = React.memo(
                       quietAction
                       compact
                       reasons={item.reasons}
-                      ownership={{ type: ownershipFor(key) }}
+                      ownership={ownershipFor(key)}
                       feedback={{
                         pending: busy || feedbackPendingKeys.has(key),
                         onOpen: onFeedback,

@@ -1,3 +1,4 @@
+import type { JobPayload, JobType } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +7,6 @@ import http from "node:http";
 import Database from "better-sqlite3";
 import { after, afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
-import type { JobPayload, JobType } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-job-context-"));

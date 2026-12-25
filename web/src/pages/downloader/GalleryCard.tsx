@@ -57,7 +57,7 @@ export function OwnershipChip({
   className,
   showHelp = false,
 }: {
-  type: Exclude<GalleryOwnership["type"], "available">;
+  type: Exclude<GalleryOwnership, "available">;
   className?: string;
   showHelp?: boolean;
 }) {
@@ -221,7 +221,7 @@ function sameGalleryCardProps(
     prev.quietAction !== next.quietAction ||
     prev.compact !== next.compact ||
     prev.priority !== next.priority ||
-    prev.ownership.type !== next.ownership.type ||
+    prev.ownership !== next.ownership ||
     prev.selection?.mode !== next.selection?.mode ||
     prev.selection?.selected !== next.selection?.selected ||
     prev.review?.state !== next.review?.state ||
@@ -397,9 +397,9 @@ export const GalleryCard = React.memo(function GalleryCard({
   const onFeedback = feedback?.onOpen,
     dismissing = feedback?.pending ?? false;
   const libraryMatch =
-    ownership.type === "in-library"
+    ownership === "in-library"
       ? "owned"
-      : ownership.type === "possible-duplicate"
+      : ownership === "possible-duplicate"
         ? "possible"
         : undefined;
   const showSource = display !== "recommendation",
@@ -408,10 +408,10 @@ export const GalleryCard = React.memo(function GalleryCard({
     display === "recommendation"
       ? summarizeRecommendationReasons(reasons)
       : null;
-  const ownershipType = ownership.type === "available" ? null : ownership.type;
+  const ownershipType = ownership === "available" ? null : ownership;
   const tags = item.tags.slice(0, 4);
   const inLibrary = libraryMatch === "owned";
-  const alreadyOwned = ownership.type === "downloaded" || inLibrary;
+  const alreadyOwned = ownership === "downloaded" || inLibrary;
   const taskPhase = useGalleryDownloadPhase(item.source, item.galleryId);
   const underway = starting || taskPhase !== undefined;
   const taskLabel = taskPhase && DOWNLOAD_PHASE_LOOK[taskPhase].label;

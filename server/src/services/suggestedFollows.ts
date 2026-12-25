@@ -293,7 +293,6 @@ function computeSuggestedFollows(): SuggestedFollow[] {
         downloads: entry.downloads,
         liked: entry.liked,
         titles: entry.titles,
-        lastDownloadedAt: entry.last,
       };
     });
 }

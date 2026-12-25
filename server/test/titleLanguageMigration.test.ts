@@ -64,8 +64,9 @@ const { listMatchUpdates, refreshMatchedSeries } =
 initDb();
 
 const provider = getProvider("anilist")!;
-const { getSeriesMetadata } = provider;
+const { getSeriesMetadata, getSeriesMetadataBatch } = provider;
 const originalFetch = globalThis.fetch;
+provider.getSeriesMetadataBatch = undefined;
 provider.getSeriesMetadata = async () => ({
   ...applied,
   titlesByLanguage: { english: ENGLISH, romaji: ROMAJI },
@@ -80,7 +81,7 @@ globalThis.fetch = (async (input) =>
       ])) as typeof fetch;
 after(() => {
   globalThis.fetch = originalFetch;
-  provider.getSeriesMetadata = getSeriesMetadata;
+  Object.assign(provider, { getSeriesMetadata, getSeriesMetadataBatch });
 });
 
 const proposed = async () => {

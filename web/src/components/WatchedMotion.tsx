@@ -1,6 +1,4 @@
 import * as React from "react";
-import { ChevronDown } from "lucide-react";
-import { cn } from "../lib/utils";
 
 /** Retain content through the closing animation, then release lazy subtrees. */
 export function WatchedReveal({
@@ -66,43 +64,6 @@ export function WatchedReveal({
             (typeof children === "function" ? children() : children)}
         </div>
       </div>
-    </div>
-  );
-}
-
-export function WatchedDisclosure({
-  open,
-  onOpenChange,
-  label,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  label: string;
-  children: React.ReactNode | (() => React.ReactNode);
-}) {
-  const id = React.useId();
-  return (
-    <div className="min-w-0">
-      <button
-        type="button"
-        className="watched-disclosure flex min-h-11 w-full items-center justify-between gap-2 rounded-md py-2 text-left text-sm font-medium text-foreground"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => onOpenChange(!open)}
-      >
-        <span className="min-w-0 flex-1">{label}</span>
-        <ChevronDown
-          aria-hidden="true"
-          className={cn(
-            "h-4 w-4 shrink-0 transition-transform duration-200",
-            open && "rotate-180"
-          )}
-        />
-      </button>
-      <WatchedReveal id={id} open={open} lazy>
-        {children}
-      </WatchedReveal>
     </div>
   );
 }

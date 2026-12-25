@@ -21,14 +21,6 @@ import { onTaskRowChange } from "./revision.js";
 
 export { JobCancelled };
 
-export { JOB_TYPES, isJobType } from "../contracts/jobs.js";
-export type {
-  JobType,
-  JobStatus,
-  JobContext,
-  JobPayload,
-  JobCommand,
-} from "../contracts/jobs.js";
 import {
   JOB_LOG_LIMIT,
   JOB_STATUSES,
@@ -556,16 +548,8 @@ class JobQueue {
     return id;
   }
 
-  enqueueCommand(
-    command: JobCommand,
-    state: JobExecutionState = {},
-    extraState?: Record<string, unknown>
-  ): number {
-    return this.enqueue(
-      command.type,
-      { ...command.payload, ...state },
-      extraState
-    );
+  enqueueCommand(command: JobCommand, state: JobExecutionState = {}): number {
+    return this.enqueue(command.type, { ...command.payload, ...state });
   }
 
   get(id: number): Job | null {

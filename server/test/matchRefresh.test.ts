@@ -30,6 +30,7 @@ const provider = getProvider("anilist")!;
 const originals = {
   search: provider.search,
   meta: provider.getSeriesMetadata,
+  batch: provider.getSeriesMetadataBatch,
   fetch: globalThis.fetch,
 };
 const base = (overrides: Partial<SeriesMetadata> = {}): SeriesMetadata => ({
@@ -98,6 +99,7 @@ beforeEach(() => {
   provider.search = async () => {
     throw new Error("A refresh must never search for candidates");
   };
+  provider.getSeriesMetadataBatch = undefined;
   provider.getSeriesMetadata = async (id) => {
     metadataReads.push(id);
     if (!latest[id]) throw new Error("not found");
@@ -124,6 +126,7 @@ beforeEach(() => {
 afterEach(() => {
   provider.search = originals.search;
   provider.getSeriesMetadata = originals.meta;
+  provider.getSeriesMetadataBatch = originals.batch;
   globalThis.fetch = originals.fetch;
   const current = getNotificationSettings();
   if (current.discord.enabled)
@@ -640,10 +643,11 @@ function stubReads(
 ) {
   for (const id of ["anilist", "mangadex", "myanimelist"]) {
     const instance = getProvider(id)!;
-    const original = instance.getSeriesMetadata;
+    const { getSeriesMetadata, getSeriesMetadataBatch } = instance;
+    instance.getSeriesMetadataBatch = undefined;
     instance.getSeriesMetadata = (seriesId) => read(id, seriesId);
     t.after(() => {
-      instance.getSeriesMetadata = original;
+      Object.assign(instance, { getSeriesMetadata, getSeriesMetadataBatch });
     });
     setProviderSetting(id, { enabled: true });
   }

@@ -66,12 +66,6 @@ import { useStableCallback } from "../../lib/useStableCallback";
 import { createWatchRows, useWatchRow, type WatchRows } from "./watchRowState";
 import { editCachedWatch, writeCachedWatch } from "./watchCache";
 
-export {
-  FollowingCheckStatus,
-  nextScheduledCheck,
-  formatCheckTime,
-} from "./FollowingCheckStatus";
-
 /** Unsent add-watch draft, kept across closing and reopening the side sheet. */
 let watchDraft: { source: DoujinSource; query: string } = {
   source: WATCHABLE_DOUJIN_SOURCES[0],

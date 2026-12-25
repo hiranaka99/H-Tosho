@@ -24,7 +24,6 @@ export function downloaderSettings(
     maxConcurrentDownloads: 2,
     maxImageConcurrency: 4,
     requestDelayMs: 150,
-    autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
     hitomiBannedTags: [],

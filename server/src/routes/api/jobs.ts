@@ -11,6 +11,7 @@ import {
   parseJobCommand,
   needsDoujinFeatures,
   validateMergeDownloads,
+  type JobPayload,
 } from "../../contracts/jobs.js";
 import {
   prepareDuplicateCheck,
@@ -19,11 +20,7 @@ import {
 import { Hono, type Context } from "hono";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
-import {
-  jobQueue,
-  type AttentionRefusal,
-  type JobPayload,
-} from "../../jobs/queue.js";
+import { jobQueue, type AttentionRefusal } from "../../jobs/queue.js";
 
 import {
   doujinFeaturesOn,

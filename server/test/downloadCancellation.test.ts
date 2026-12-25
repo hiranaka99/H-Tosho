@@ -50,7 +50,6 @@ test(
       maxConcurrentDownloads: 1,
       maxImageConcurrency: 1,
       requestDelayMs: 0,
-      autoSyncKavita: false,
     }));
     try {
       const first = queue.enqueue("hitomi", "slow", "slow", "cbz");

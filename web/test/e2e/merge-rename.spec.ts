@@ -81,7 +81,6 @@ test.beforeEach(async ({ page }) => {
         total: 1,
         inboxCount: 1,
         historyCount: 0,
-        betterEditionCount: 0,
         watches: [],
       },
     })
@@ -104,7 +103,6 @@ test.beforeEach(async ({ page }) => {
           },
         ],
         inheritedFields: [],
-        unassociatedArchives: 0,
         canQueue: true,
         warnings: [],
       },
@@ -434,7 +432,6 @@ function gardenStoriesPreview(
       },
     ],
     inheritedFields: policy.lockedFields,
-    unassociatedArchives: 0,
     canQueue: !titleChange || !policy.lockedFields.includes("title"),
     warnings: [],
   };

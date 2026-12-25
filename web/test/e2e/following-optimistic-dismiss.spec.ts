@@ -38,7 +38,6 @@ function feedServer() {
       total: listed.length,
       inboxCount,
       historyCount: all.length,
-      betterEditionCount: 0,
       watches: [],
     };
   };

@@ -138,7 +138,6 @@ test.beforeEach(async ({ page }) => {
         total: 8,
         inboxCount: 8,
         historyCount: 12,
-        betterEditionCount: 0,
         watches: [],
       },
     })
@@ -301,7 +300,6 @@ test("Not a match persists the displayed candidate identity and can be undone; d
         total: reviewed ? 0 : 1,
         inboxCount: reviewed ? 0 : 1,
         historyCount: 1,
-        betterEditionCount: 0,
         watches: [],
       },
     })
@@ -2596,7 +2594,6 @@ test.describe("Home answers before the server does", () => {
           total: reviewed ? 0 : 1,
           inboxCount: reviewed ? 0 : 1,
           historyCount: 1,
-          betterEditionCount: 0,
           watches: [],
         },
       })
@@ -2941,7 +2938,6 @@ test.describe("Home answers before the server does", () => {
           total: 4,
           inboxCount: 4,
           historyCount: 4,
-          betterEditionCount: 0,
           watches: [],
         },
       });

@@ -937,7 +937,7 @@ async function fetchListPage(
     // Keep the restriction even if an upstream continuation omits the mask.
     requestUrl.searchParams.set("f_cats", SEARCH_CATEGORY_MASK);
     requestUrl.searchParams.set("inline_set", "dm_l");
-    response = await ehentaiFetchText(requestUrl.toString(), "html", {
+    response = await ehentaiFetchText(requestUrl.toString(), {
       site,
       session,
       signal,
@@ -1487,7 +1487,6 @@ async function readTagSuggestions(
 
 export const ehentaiProvider: DoujinProvider = {
   ...descriptorIdentity(ehentaiDescriptor),
-  meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal, options) {
     const raw = query.trim().replace(/^[-~]/, "");
@@ -1695,7 +1694,7 @@ export const ehentaiProvider: DoujinProvider = {
     ): Promise<ParsedGalleryInfo> => {
       let response: EhentaiTextResponse;
       try {
-        response = await ehentaiFetchText(pageUrl, "html", {
+        response = await ehentaiFetchText(pageUrl, {
           site,
           session,
           headers: { Referer: url },
@@ -1807,7 +1806,7 @@ export const ehentaiProvider: DoujinProvider = {
       }
       let viewer: EhentaiTextResponse;
       try {
-        viewer = await ehentaiFetchText(viewerUrl, "html", {
+        viewer = await ehentaiFetchText(viewerUrl, {
           site,
           session,
           signal: opts?.signal,
@@ -1881,13 +1880,6 @@ export const ehentaiProvider: DoujinProvider = {
       pages: info.pageRefs,
       requestHeaders: {
         Referer: `https://${ehentaiHost(site)}/g/${identity.gid}/${identity.token}/`,
-      },
-      // Static pages are viewer HTML, never images: failures must propagate,
-      // never fall back to the /s/ URL.
-      strictPageResolver: true,
-      resolvePageUrl: async (index, opts) => {
-        const resolved = await resolveViewerPage(index, opts);
-        return resolved ? { url: resolved.imageUrl } : null;
       },
       downloadPage: async (index, destPath, opts) => {
         const resolved = await resolveViewerPage(index, {
@@ -2018,7 +2010,7 @@ export async function ehentaiPreviewBytes(
   const site: EhentaiSite =
     url.hostname === "exhentai.org" ? "exhentai" : "e-hentai";
   const referer = `https://${ehentaiHost(site)}/`;
-  const viewer = await ehentaiFetchText(viewerUrl, "html", {
+  const viewer = await ehentaiFetchText(viewerUrl, {
     site,
     session,
     signal,

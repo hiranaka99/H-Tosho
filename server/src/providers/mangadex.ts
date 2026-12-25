@@ -224,7 +224,6 @@ interface MangaDexRelationship {
 interface MangaDexAttributes {
   title?: MangaDexLocalizedMap;
   altTitles?: MangaDexLocalizedMap[];
-  published?: string;
   description?: MangaDexLocalizedMap;
   tags?: MangaDexTag[];
   status?: string;
@@ -302,7 +301,6 @@ const isMangaDexManga: Guard<MangaDexManga> = objectOf({
     objectOf({
       title: optional(isLocalizedMap),
       altTitles: optional(arrayOf(isLocalizedMap)),
-      published: optional(isString),
       description: optional(isLocalizedMap),
       tags: optional(arrayOf(isMangaDexTag)),
       status: optional(isString),
@@ -435,16 +433,6 @@ class MangaDexProvider extends BaseProvider {
   helpUrl = "https://api.mangadex.org/docs";
   supportedTypes: MediaType[] = ["MANGA", "WEBTOON"];
   requiresCredentials = false;
-  providesFields = [
-    "title",
-    "summary",
-    "genres",
-    "tags",
-    "releaseDate",
-    "status",
-    "cover",
-    "volumeCovers",
-  ];
   protected baseUrl = "https://api.mangadex.org";
   private imageBaseUrl = "https://uploads.mangadex.org";
 
@@ -732,21 +720,6 @@ class MangaDexProvider extends BaseProvider {
     return out;
   }
 
-  /**
-   * The Volume 1 cover when one exists — the image Apply & Sync pushes as the
-   * series cover (see getSeriesMetadata). Search thumbnails resolve only the
-   * main cover_art, so the identify dialog uses this to preview exactly what
-   * will land in Kavita. Returns undefined when there is no Volume 1 cover or
-   * the collection lookup fails; callers then keep their main-cover fallback.
-   */
-  async preferredSeriesCoverUrl(
-    mangaId: string,
-    signal?: AbortSignal
-  ): Promise<string | undefined> {
-    const resolved = await this.preferredSeriesCoverUrls([mangaId], signal);
-    return resolved.get(mangaId);
-  }
-
   /** Request init with the client headers and an optional cancellation signal. */
   private init(signal?: AbortSignal): RequestInit {
     return signal
@@ -944,14 +917,6 @@ class MangaDexProvider extends BaseProvider {
     ];
     if (!titleOptions.includes(title)) titleOptions.unshift(title);
 
-    let releaseDate: string | undefined;
-    const published = a.published;
-    if (published) {
-      const d = new Date(published);
-      if (!Number.isNaN(d.getTime()))
-        releaseDate = d.toISOString().slice(0, 10);
-    }
-
     // Doujinshi uploaders often leave `tags` sparse and put the real list in
     // the description text. Extract it once: parsed tags are appended after
     // the structured ones (existing spellings win on case-insensitive
@@ -1045,14 +1010,12 @@ class MangaDexProvider extends BaseProvider {
       titleOptions,
       titlesByLanguage,
       year: a.year ? Number(a.year) : undefined,
-      releaseDate,
       summary: summaryText,
       coverUrl,
       genres,
       tags,
       writers: people,
       artists: people,
-      readingDirection: a.originalLanguage === "ja" ? "RTL" : "LTR",
       language: a.originalLanguage,
       status: status as SeriesMetadata["status"],
       url: `https://mangadex.org/title/${providerSeriesId}`,

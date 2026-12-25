@@ -111,6 +111,7 @@ export function MetadataRestoreReview({
   }, []);
   React.useEffect(() => {
     if (!preview) return undefined;
+    previewHeading.current?.focus();
     const remaining = Date.parse(preview.expiresAt) - Date.now();
     const timer = window.setTimeout(
       () => setExpiredPreview(preview),
@@ -149,7 +150,6 @@ export function MetadataRestoreReview({
       setPreview(result);
       // A preview that arrives already expired is never approvable.
       if (Date.parse(result.expiresAt) <= Date.now()) setExpiredPreview(result);
-      requestAnimationFrame(() => previewHeading.current?.focus());
     } catch (cause) {
       if (generation.current === version)
         setError(

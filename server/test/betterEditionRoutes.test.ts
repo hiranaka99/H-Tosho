@@ -1157,7 +1157,6 @@ test("a deleted series, or a change to the library folders, shows in the list an
       id: 2,
       name: "Moved",
       paths: [seriesDir],
-      monitor: false,
       mediaFormat: "other",
     },
   ]);

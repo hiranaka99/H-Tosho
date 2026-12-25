@@ -109,17 +109,6 @@ export class AniListProvider extends BaseProvider {
   helpUrl = "https://docs.anilist.co/guide/http/";
   supportedTypes: MediaType[] = ["MANGA", "NOVEL"];
   requiresCredentials = false;
-  providesFields = [
-    "title",
-    "summary",
-    "genres",
-    "tags",
-    "writers",
-    "artists",
-    "releaseDate",
-    "status",
-    "cover",
-  ];
   protected baseUrl = ANILIST_API_URL;
 
   /**
@@ -257,11 +246,6 @@ export class AniListProvider extends BaseProvider {
 
   private mapMediaToSeriesMetadata(m: AniListMedia): SeriesMetadata {
     const date = m.startDate;
-    const releaseDate =
-      date?.year != null
-        ? `${date.year}-${String(date.month ?? 1).padStart(2, "0")}-${String(date.day ?? 1).padStart(2, "0")}`
-        : undefined;
-
     // Every known title (main fields + community synonyms) as plain strings —
     // the same convention as MangaDex's titleVariants: the identify dialog
     // offers each one for the ComicInfo.Series value, and apply validates
@@ -294,7 +278,6 @@ export class AniListProvider extends BaseProvider {
         native: m.title.native,
       }),
       year: date?.year ?? undefined,
-      releaseDate,
       summary: m.description?.replace(/<[^>]*>/g, "").trim(),
       coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || undefined,
       genres: m.genres ?? [],
@@ -302,7 +285,6 @@ export class AniListProvider extends BaseProvider {
       // AniList no longer exposes author/artist data for media, so these are empty.
       writers: [],
       artists: [],
-      readingDirection: "RTL",
       status: mapAniListStatus(m.status ?? ""),
       url: `https://anilist.co/manga/${m.id}`,
     };

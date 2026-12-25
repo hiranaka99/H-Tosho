@@ -121,7 +121,6 @@ type Action =
   | { type: "draft"; value: string }
   | { type: "sort"; sort: UnifiedSort }
   | { type: "start"; query: string }
-  | { type: "clear" }
   | { type: "busy-more" }
   | {
       type: "progress";
@@ -201,8 +200,6 @@ export function reducer(state: UnifiedState, action: Action): UnifiedState {
         status: "searching",
         totalUnique: null,
       };
-    case "clear":
-      return { ...INITIAL, draft: state.draft, sort: state.sort };
     case "busy-more":
       return { ...state, status: "loading-more" };
     case "progress":
@@ -480,7 +477,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
         return undefined;
       })
       .catch((e: unknown) => {
-        // A newer search or reset bumps the sequence first, so only an abort
+        // A newer search bumps the sequence first, so only an abort
         // that nothing replaced (unmount) reaches 'cancel'.
         if (seq !== seqRef.current) return;
         // A restored page outlived its server session: search again rather
@@ -498,18 +495,13 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       });
   }
 
-  // startSearch reads the draft through a ref so its identity never changes:
-  // memoized search cards that receive it skip re-rendering on every keystroke.
-  const draftRef = React.useRef(state.draft);
-  React.useLayoutEffect(() => {
-    draftRef.current = state.draft;
-  }, [state.draft]);
-
-  const startSearch = React.useCallback((query?: string) => {
-    const q = (query ?? draftRef.current).trim();
+  // Its identity never changes: memoized search cards that receive it skip
+  // re-rendering on every keystroke.
+  const startSearch = React.useCallback((query: string) => {
+    const q = query.trim();
     if (!q) return;
     startedRef.current = true;
-    if (query !== undefined) dispatch({ type: "draft", value: query });
+    dispatch({ type: "draft", value: query });
     run({ query: q }, "start");
   }, []);
 
@@ -542,12 +534,6 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     },
     [state.committed]
   );
-  const reset = React.useCallback(() => {
-    abortAll(requestsRef.current);
-    seqRef.current += 1;
-    startedRef.current = false;
-    dispatch({ type: "clear" });
-  }, []);
 
   // Restored committed query: start a fresh session the first time the tab is
   // visible — never for hidden tabs, never after a failed session.
@@ -578,9 +564,8 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       startSearch,
       loadMore,
       retrySource,
-      reset,
     }),
-    [state, setDraft, setSort, startSearch, loadMore, retrySource, reset]
+    [state, setDraft, setSort, startSearch, loadMore, retrySource]
   );
 }
 

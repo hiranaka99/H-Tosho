@@ -119,7 +119,6 @@ const feed = (items: WatchedNewGallery[], inboxCount: number) =>
     total: inboxCount,
     inboxCount,
     historyCount: 9,
-    betterEditionCount: 0,
     watches: [],
   }) satisfies WatchedGalleryFeed;
 

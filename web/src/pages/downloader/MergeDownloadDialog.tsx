@@ -11,7 +11,6 @@ import {
 } from "../../components/dialog";
 import { chapterErrors } from "../../lib/chapterNumbers";
 import { mergeSeriesNameError } from "../../lib/mergeNames";
-export { folderNameFrom } from "../../lib/mergeNames";
 
 import { DOWNLOADER_SETTINGS_URL, type DownloadSetup } from "./state";
 import { DownloadDestination } from "./DownloadSetup";

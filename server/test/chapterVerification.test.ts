@@ -14,22 +14,21 @@ const { readComicInfo } = await import("../src/lib/cbz.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "test" });
 jobQueue.registerHandler(runJob);
 
 const originalFetch = globalThis.fetch;
-const originalTimeout = process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS;
+const originalTimeout = kavitaScanTiming.editVerifyTimeoutMs;
 // Keep a real event-loop turn available while Date and application timers are mocked.
 const realSetTimeout = globalThis.setTimeout;
 const yieldToIo = () =>
   new Promise<void>((resolve) => realSetTimeout(resolve, 10));
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  if (originalTimeout === undefined)
-    delete process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS;
-  else process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS = originalTimeout;
+  kavitaScanTiming.editVerifyTimeoutMs = originalTimeout;
 });
 after(() => {
   closeDb();
@@ -68,9 +67,8 @@ async function edit(t: TestContext, options: Options = {}) {
       },
     ])
   );
-  process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS = String(
-    options.timeoutMs ?? 20 * 60_000
-  );
+  if (options.timeoutMs !== undefined)
+    kavitaScanTiming.editVerifyTimeoutMs = options.timeoutMs;
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const state: FakeState = {
     id: 0,

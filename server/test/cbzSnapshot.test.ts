@@ -7,24 +7,24 @@ import { test } from "node:test";
 
 import {
   captureArchiveSnapshot,
-  readZipEntries,
-  readZipEntry,
+  readZipEntryFromDisk,
   restoreComicInfoArchive,
   rewriteZipEntry,
   verifyArchiveSnapshot,
 } from "../src/lib/cbz.js";
 import { buildZip, buildZipFromFiles } from "../src/downloader/zip.js";
+import { zipEntries } from "./helpers/zip.js";
 
 const dir = fs.mkdtempSync(path.join(tmpdir(), "htosho-cbz-snapshot-"));
 
 /** Reference fingerprint: the original two-pass definition, computed from an in-memory copy. */
-function referenceHashes(file: string): {
+async function referenceHashes(file: string): Promise<{
   fileHash: string;
   contentHash: string;
-} {
+}> {
   const buf = fs.readFileSync(file);
   const content = createHash("sha256");
-  for (const entry of readZipEntries(buf)
+  for (const entry of (await zipEntries(file))
     .filter((e) => e.name !== "ComicInfo.xml")
     .toSorted((a, b) => a.name.localeCompare(b.name))) {
     content.update(
@@ -77,14 +77,15 @@ async function buildFromFiles(name: string, order: string[]): Promise<string> {
 
 test("streaming writer output round-trips every entry", async () => {
   const file = await buildFromFiles("written.cbz", Object.keys(pages));
-  const buf = fs.readFileSync(file);
   assert.deepEqual(
-    readZipEntries(buf).map((e) => e.name),
+    (await zipEntries(file)).map((e) => e.name),
     [...Object.keys(pages), "ComicInfo.xml"]
   );
   for (const [name, data] of Object.entries(pages))
-    assert.ok(readZipEntry(buf, name)!.equals(data), name);
-  assert.ok(readZipEntry(buf, "ComicInfo.xml")!.equals(comicInfo));
+    assert.ok((await readZipEntryFromDisk(file, name)).equals(data), name);
+  assert.ok(
+    (await readZipEntryFromDisk(file, "ComicInfo.xml")).equals(comicInfo)
+  );
 });
 
 test("single-pass capture matches the reference fingerprint for in-order and out-of-order layouts", async () => {
@@ -96,7 +97,7 @@ test("single-pass capture matches the reference fingerprint for in-order and out
     const snapshot = await captureArchiveSnapshot(file);
     assert.deepEqual(
       { fileHash: snapshot.fileHash, contentHash: snapshot.contentHash },
-      referenceHashes(file),
+      await referenceHashes(file),
       name
     );
     assert.equal(snapshot.xml, comicInfo.toString("utf8"));
@@ -116,7 +117,7 @@ test("capture of a small in-memory archive matches the reference fingerprint", a
   const snapshot = await captureArchiveSnapshot(file);
   assert.deepEqual(
     { fileHash: snapshot.fileHash, contentHash: snapshot.contentHash },
-    referenceHashes(file)
+    await referenceHashes(file)
   );
   assert.equal(snapshot.xml, null);
 });
@@ -128,15 +129,16 @@ test("rewrite through the read-ahead window preserves every other entry and cont
     '<?xml version="1.0"?>\n<ComicInfo><Series>After</Series></ComicInfo>\n'
   );
   await rewriteZipEntry(file, "ComicInfo.xml", replacement);
-  const buf = fs.readFileSync(file);
   for (const [name, data] of Object.entries(pages))
-    assert.ok(readZipEntry(buf, name)!.equals(data), name);
-  assert.ok(readZipEntry(buf, "ComicInfo.xml")!.equals(replacement));
+    assert.ok((await readZipEntryFromDisk(file, name)).equals(data), name);
+  assert.ok(
+    (await readZipEntryFromDisk(file, "ComicInfo.xml")).equals(replacement)
+  );
   const after = await captureArchiveSnapshot(file);
   assert.equal(after.contentHash, before.contentHash);
   assert.deepEqual(
     { fileHash: after.fileHash, contentHash: after.contentHash },
-    referenceHashes(file)
+    await referenceHashes(file)
   );
   assert.equal(await verifyArchiveSnapshot(file, before), false);
 });
@@ -167,7 +169,7 @@ test("verification rejects same-size byte changes and XML changes", async () => 
 test("truncated archives fail capture instead of producing a fingerprint", async () => {
   const file = await buildFromFiles("truncated.cbz", Object.keys(pages));
   const buf = fs.readFileSync(file);
-  const entries = readZipEntries(buf);
+  const entries = await zipEntries(file);
   // Point an entry's payload past the end of the file by shrinking the data region.
   const big = entries.find((e) => e.name === "002.jpg")!;
   const broken = Buffer.concat([
@@ -191,7 +193,7 @@ test("single-pass restoreComicInfoArchive on out-of-order archive matches refere
   assert.equal(after.contentHash, before.contentHash);
   assert.deepEqual(
     { fileHash: after.fileHash, contentHash: after.contentHash },
-    referenceHashes(file)
+    await referenceHashes(file)
   );
   assert.equal(await verifyArchiveSnapshot(file, after), true);
   assert.deepEqual(await captureArchiveSnapshot(file), after);

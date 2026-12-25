@@ -1,5 +1,4 @@
 import { pathContains, realpathJs } from "./paths.js";
-import fs from "node:fs";
 import path from "node:path";
 
 /** FIFO ownership of resources. '*' conflicts with every resource. */
@@ -97,50 +96,25 @@ export class MutationCoordinator {
   }
 }
 
-/** Try the archive first, then its ancestors if it hasn't been published yet or just moved. */
-function* archiveAncestors(absolute: string) {
-  const missing: string[] = [];
-  for (let current = absolute; ;) {
-    yield { current, missing };
-    const parent = path.dirname(current);
-    if (parent === current) return;
-    missing.unshift(path.basename(current));
-    current = parent;
-  }
-}
-
 function resourceKey(resolved: string, missing: string[] = []): string {
   const file = path.join(resolved, ...missing);
   return process.platform === "win32" ? file.toLowerCase() : file;
 }
 
 /** The nearest existing ancestor keeps a missing archive under a link at the same identity. */
-export function archiveResource(file: string): string {
-  const absolute = path.resolve(file);
-  for (const { current, missing } of archiveAncestors(absolute)) {
-    try {
-      return resourceKey(fs.realpathSync(current), missing);
-    } catch {
-      continue;
-    }
-  }
-  return resourceKey(absolute);
-}
-
-// realpathJs is the same JS resolver as fs.realpathSync, so both variants
-// produce identical identities.
-
-/** Non-blocking archiveResource for large batches; identical results. */
 export async function archiveResourceAsync(file: string): Promise<string> {
   const absolute = path.resolve(file);
-  for (const { current, missing } of archiveAncestors(absolute)) {
+  const missing: string[] = [];
+  for (let current = absolute; ;) {
     try {
       return resourceKey(await realpathJs(current), missing);
     } catch {
-      continue;
+      const parent = path.dirname(current);
+      if (parent === current) return resourceKey(absolute);
+      missing.unshift(path.basename(current));
+      current = parent;
     }
   }
-  return resourceKey(absolute);
 }
 
 export const libraryMutations = new MutationCoordinator();

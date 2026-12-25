@@ -125,24 +125,6 @@ interface ConnectionServerInfo {
 }
 const serverInfoCache = new Map<string, ConnectionServerInfo>();
 
-/** `promise`, or a rejection as soon as `signal` aborts; the promise itself keeps running. */
-function untilAborted<T>(
-  promise: Promise<T>,
-  signal?: AbortSignal
-): Promise<T> {
-  if (!signal) return promise;
-  const aborted = () =>
-    signal.reason instanceof Error ? signal.reason : new Error("Aborted");
-  if (signal.aborted) return Promise.reject(aborted());
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(aborted());
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
-
 onSettingChange("kavita-connection", () => {
   legacyTaskHosts.clear();
   libraryCache.clear();
@@ -172,14 +154,11 @@ export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
     id: series.id,
     libraryId: series.libraryId,
     name: series.name?.trim() || `Series ${series.id}`,
-    slug: String(series.id),
-    bookCount: 0,
     pages: series.pages ?? undefined,
     pagesRead: series.pagesRead ?? undefined,
     totalReads: series.totalReads ?? undefined,
     userRating: series.userRating ?? undefined,
     hasUserRated: series.hasUserRated ?? undefined,
-    totalChapterCount: 0,
     lastAdded: series.lastChapterAddedUtc ?? series.lastChapterAdded,
     created: series.created ?? undefined,
     // The filename is not a public URL; its presence enables our proxy.
@@ -205,8 +184,6 @@ export function kavitaNormalizeName(name: string): string {
 }
 
 export interface UpdateMetadataOptions {
-  /** When false, pushed fields are written without setting Kavita's field-lock flags. */
-  lockMetadata?: boolean;
   /**
    * Series metadata the caller already read (e.g. for tag merging) — skips
    * this method's own GET /Series/metadata re-read. Still normalized here.
@@ -343,9 +320,7 @@ export class KavitaClient {
     { retry = true } = {}
   ) {
     const send = () =>
-      (retry ? fetchJsonRetry : fetchJson)(this.url(path), init, 15_000, {
-        raw: true,
-      });
+      (retry ? fetchJsonRetry : fetchJson)(this.url(path), init, 15_000);
     if (!path.startsWith("/Series/") && !path.startsWith("/Person?"))
       return send();
     if (this.availableRequests) this.availableRequests--;
@@ -376,14 +351,12 @@ export class KavitaClient {
   private async postJson(
     path: string,
     body: unknown,
-    action: string,
-    signal?: AbortSignal
+    action: string
   ): Promise<unknown> {
     const res = await this.requestJson(path, {
       method: "POST",
       headers: { ...this.headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal,
     });
     if (res.status < 200 || res.status >= 300) {
       throw this.requestError(action, path, res.status, res.data);
@@ -402,7 +375,7 @@ export class KavitaClient {
   }
 
   /** GET /api/Server/server-info-slim, answered from the connection's 60-second cache. */
-  async getServerInfo(signal?: AbortSignal): Promise<KavitaServerInfo> {
+  async getServerInfo(): Promise<KavitaServerInfo> {
     const key = `${this.baseUrl}\0${this.apiKey}`;
     let connection = serverInfoCache.get(key);
     if (!connection) {
@@ -415,7 +388,6 @@ export class KavitaClient {
     let { pending } = connection;
     if (!pending) {
       const known = connection;
-      // Not bound to this caller's signal: other callers share the request.
       const request = this.fetchServerInfo()
         .then((info) => {
           if (serverInfoCache.get(key) === known)
@@ -427,7 +399,7 @@ export class KavitaClient {
         });
       known.pending = pending = request;
     }
-    return untilAborted(pending, signal);
+    return pending;
   }
 
   async fetchServerInfo(): Promise<KavitaServerInfo> {
@@ -446,9 +418,6 @@ export class KavitaClient {
     return {
       version: data.kavitaVersion,
       installId: data.installId ?? undefined,
-      isDocker: data.isDocker ?? undefined,
-      firstInstallDate: data.firstInstallDate ?? undefined,
-      firstInstallVersion: data.firstInstallVersion ?? undefined,
     };
   }
 
@@ -622,7 +591,6 @@ export class KavitaClient {
       name: library.name?.trim() || `Library ${library.id}`,
       path: library.folders?.[0] ?? undefined,
       paths: library.folders ?? [],
-      monitor: library.folderWatching ?? false,
       mediaFormat:
         library.type === undefined
           ? "other"
@@ -632,10 +600,7 @@ export class KavitaClient {
   }
 
   /** POST /api/Series/all-v2, filtered to one library. */
-  async getSeries(
-    libraryId: number,
-    signal?: AbortSignal
-  ): Promise<KavitaSeries[]> {
+  async getSeries(libraryId: number): Promise<KavitaSeries[]> {
     const path = "/Series/all-v2?PageNumber=1&PageSize=0";
     const reply = await this.postJson(
       path,
@@ -645,8 +610,7 @@ export class KavitaClient {
         entityType: 0,
         limitTo: 0,
       },
-      "Get series",
-      signal
+      "Get series"
     );
     return this.checked(
       "Get series",
@@ -666,13 +630,10 @@ export class KavitaClient {
    * Kavita answers a deleted (or inaccessible) series with an empty 204, and
    * some versions with a 404.
    */
-  async findSeries(
-    seriesId: number,
-    signal?: AbortSignal
-  ): Promise<KavitaSeries | null> {
+  async findSeries(seriesId: number): Promise<KavitaSeries | null> {
     const path = `/Series/${seriesId}`;
     const action = `Get series ${seriesId}`;
-    const res = await this.requestJson(path, { headers: this.headers, signal });
+    const res = await this.requestJson(path, { headers: this.headers });
     if (res.status === 204 || res.status === 404) return null;
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
@@ -794,7 +755,6 @@ export class KavitaClient {
     patch: SeriesMetadataPayload,
     opts: UpdateMetadataOptions = {}
   ): Promise<void> {
-    const lock = opts.lockMetadata !== false;
     // Kavita resolves people by person id and silently drops unknown ids, so names
     // must be resolved through the Person endpoints before the metadata write.
     // Resolution is independent of the series read, title update and metadata
@@ -815,14 +775,11 @@ export class KavitaClient {
       const current = await this.getSeriesDto(seriesId);
       const update: KavitaUpdateSeriesDto = {
         id: seriesId,
-        name: patch.name ?? current.name ?? null,
+        name: patch.name,
         localizedName: current.localizedName ?? null,
         sortName: current.sortName ?? null,
         coverImageLocked: current.coverImageLocked ?? false,
-        nameLocked:
-          patch.name !== undefined && lock
-            ? true
-            : (current.nameLocked ?? false),
+        nameLocked: true,
         sortNameLocked: current.sortNameLocked ?? false,
         localizedNameLocked: current.localizedNameLocked ?? false,
         metadataProviderOverride: current.metadataProviderOverride ?? null,
@@ -852,30 +809,28 @@ export class KavitaClient {
       const metadata = this.normalizeMetadata(read, seriesId);
       // Kavita skips a field's value whenever its lock flag is set in the payload, so
       // a previously locked field would never update. Write with the locks cleared…
-      this.mergeMetadataPatch(metadata, patch, false, people);
+      this.mergeMetadataPatch(metadata, patch, people);
       await this.postJson(
         "/Series/metadata",
         { seriesMetadata: metadata },
         `Update series ${seriesId} metadata`
       );
-      if (lock) {
-        // …then re-lock the fields we just wrote so Kavita's own provider fetches
-        // don't overwrite them.
-        if (patch.summary !== undefined) metadata.summaryLocked = true;
-        if (patch.genres !== undefined) metadata.genresLocked = true;
-        if (patch.tags !== undefined) metadata.tagsLocked = true;
-        if ((people?.writers ?? []).length > 0) metadata.writerLocked = true;
-        if ((people?.artists ?? []).length > 0) metadata.pencillerLocked = true;
-        if (patch.releaseYear !== undefined) metadata.releaseYearLocked = true;
-        if (patch.language !== undefined) metadata.languageLocked = true;
-        if (patch.publicationStatus !== undefined)
-          metadata.publicationStatusLocked = true;
-        await this.postJson(
-          "/Series/metadata",
-          { seriesMetadata: metadata },
-          `Lock series ${seriesId} metadata`
-        );
-      }
+      // …then re-lock the fields we just wrote so Kavita's own provider fetches
+      // don't overwrite them.
+      if (patch.summary !== undefined) metadata.summaryLocked = true;
+      if (patch.genres !== undefined) metadata.genresLocked = true;
+      if (patch.tags !== undefined) metadata.tagsLocked = true;
+      if ((people?.writers ?? []).length > 0) metadata.writerLocked = true;
+      if ((people?.artists ?? []).length > 0) metadata.pencillerLocked = true;
+      if (patch.releaseYear !== undefined) metadata.releaseYearLocked = true;
+      if (patch.language !== undefined) metadata.languageLocked = true;
+      if (patch.publicationStatus !== undefined)
+        metadata.publicationStatusLocked = true;
+      await this.postJson(
+        "/Series/metadata",
+        { seriesMetadata: metadata },
+        `Lock series ${seriesId} metadata`
+      );
     }
   }
 
@@ -1489,20 +1444,19 @@ export class KavitaClient {
   private mergeMetadataPatch(
     metadata: KavitaSeriesMetadataDto,
     patch: SeriesMetadataPayload,
-    lock = true,
     people?: { writers?: KavitaPersonDto[]; artists?: KavitaPersonDto[] }
   ): void {
     if (patch.summary !== undefined) {
       metadata.summary = patch.summary;
-      metadata.summaryLocked = lock;
+      metadata.summaryLocked = false;
     }
     if (patch.genres !== undefined) {
       metadata.genres = tags(patch.genres);
-      metadata.genresLocked = lock;
+      metadata.genresLocked = false;
     }
     if (patch.tags !== undefined) {
       metadata.tags = tags(patch.tags);
-      metadata.tagsLocked = lock;
+      metadata.tagsLocked = false;
     }
     if (patch.writers !== undefined) {
       // An empty resolved list means the names were all blank — keep the current
@@ -1510,7 +1464,7 @@ export class KavitaClient {
       const resolved = people?.writers;
       if (resolved && resolved.length > 0) {
         metadata.writers = resolved;
-        metadata.writerLocked = lock;
+        metadata.writerLocked = false;
       }
     }
     if (patch.artists !== undefined) {
@@ -1520,20 +1474,20 @@ export class KavitaClient {
       const resolved = people?.artists;
       if (resolved && resolved.length > 0) {
         metadata.pencillers = resolved;
-        metadata.pencillerLocked = lock;
+        metadata.pencillerLocked = false;
       }
     }
     if (patch.releaseYear !== undefined) {
       metadata.releaseYear = patch.releaseYear;
-      metadata.releaseYearLocked = lock;
+      metadata.releaseYearLocked = false;
     }
     if (patch.language !== undefined) {
       metadata.language = patch.language;
-      metadata.languageLocked = lock;
+      metadata.languageLocked = false;
     }
     if (patch.publicationStatus !== undefined) {
       metadata.publicationStatus = patch.publicationStatus;
-      metadata.publicationStatusLocked = lock;
+      metadata.publicationStatusLocked = false;
     }
     if (patch.webLinks !== undefined) metadata.webLinks = patch.webLinks;
   }

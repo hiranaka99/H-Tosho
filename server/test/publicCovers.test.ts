@@ -90,7 +90,6 @@ function standIn(source: DoujinSource): DoujinProvider {
     id: source,
     name: source,
     color: "#000",
-    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
     async search() {
       return structuredClone(items);
     },

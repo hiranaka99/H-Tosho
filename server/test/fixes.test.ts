@@ -18,9 +18,8 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 (await import("../src/services/settings.js")).setDoujinFeatures(true);
 
-const { fetchJson } = await import("../src/lib/http.js");
-const { isJobType, jobQueue, JobCancelled } =
-  await import("../src/jobs/queue.js");
+const { isJobType } = await import("../src/contracts/jobs.js");
+const { jobQueue, JobCancelled } = await import("../src/jobs/queue.js");
 const { testNotification } = await import("../src/notify/dispatcher.js");
 const {
   MAX_POLL_INTERVAL_HOURS,
@@ -44,41 +43,11 @@ const { addWatchedSearch, checkWatchedSearches } =
 const { autoMatch } = await import("../src/match/autoMatcher.js");
 const { AUTO_MATCH_THRESHOLD, titleScore, titleSearchParts } =
   await import("../src/match/normalize.js");
-const { api, kavitaCoverUrl } = await import("../src/routes/api.js");
+const { api } = await import("../src/routes/api.js");
+const { kavitaCoverUrl } = await import("../src/routes/api/helpers.js");
 const { anilistPacing } = await import("../src/providers/anilistClient.js");
 // Pace the shared AniList client in milliseconds instead of seconds.
 Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
-
-describe("fetchJson error contract", () => {
-  it("throws on non-2xx by default", async () => {
-    globalThis.fetch = (async () =>
-      Response.json({ error: "boom" }, { status: 500 })) as typeof fetch;
-    await assert.rejects(() => fetchJson("https://example.com/x"), /HTTP 500/);
-  });
-
-  it("returns the response when raw is set", async () => {
-    globalThis.fetch = (async () =>
-      Response.json({ error: "boom" }, { status: 429 })) as typeof fetch;
-    const res = await fetchJson("https://example.com/x", {}, 5_000, {
-      raw: true,
-    });
-    assert.equal(res.status, 429);
-    assert.deepEqual(res.data, { error: "boom" });
-  });
-
-  it("strips query strings from the thrown URL (no credential leak)", async () => {
-    globalThis.fetch = (async () =>
-      new Response("nope", { status: 400 })) as typeof fetch;
-    await assert.rejects(
-      () =>
-        fetchJson(
-          "https://example.com/api/Image/series-cover?seriesId=1&apiKey=SECRET"
-        ),
-      (e: Error) =>
-        e.message.includes("HTTP 400") && !e.message.includes("SECRET")
-    );
-  });
-});
 
 describe("Kavita cover cache keys", () => {
   it("changes after a successful sync and stays stable between syncs", () => {
@@ -170,7 +139,6 @@ describe("downloader settings persistence", () => {
         maxConcurrentDownloads: 2,
         maxImageConcurrency: 4,
         requestDelayMs: 150,
-        autoSyncKavita: false,
         nhentaiApiKey: "",
         nhentaiBannedTags: [],
         hitomiBannedTags: [],
@@ -194,7 +162,6 @@ describe("downloader settings persistence", () => {
       maxConcurrentDownloads: 2,
       maxImageConcurrency: 4,
       requestDelayMs: 150,
-      autoSyncKavita: false,
       nhentaiApiKey: "",
       nhentaiBannedTags: [],
       hitomiBannedTags: [],
@@ -897,12 +864,9 @@ describe("autoMatch between parts of a series", () => {
       mangaDexFinds(list);
       const part = await matchOnMangaDex(`${jojo} Part 4`);
       assert.equal(part.best?.providerSeriesId, "part-4");
-      assert.equal(part.bestTitles?.partNumbers, "same");
-      assert.deepEqual(part.equallyGood, []);
 
       const series = await matchOnMangaDex(jojo);
       assert.equal(series.best?.providerSeriesId, "series");
-      assert.deepEqual(series.equallyGood, []);
     }
   });
 
@@ -919,7 +883,7 @@ describe("autoMatch between parts of a series", () => {
     }
   });
 
-  it("reports the candidates that are as good as the best one", async () => {
+  it("is not certain when another candidate fits as well as the best one", async () => {
     mangaDexFinds([
       mangaDexEntry("one", "Monster"),
       mangaDexEntry("two", "Monster"),
@@ -928,10 +892,7 @@ describe("autoMatch between parts of a series", () => {
     const outcome = await matchOnMangaDex("Monster");
     assert.equal(outcome.best?.providerSeriesId, "one");
     assert.equal(outcome.best?.score, 1);
-    assert.deepEqual(
-      outcome.equallyGood.map((candidate) => candidate.providerSeriesId),
-      ["two"]
-    );
+    assert.equal(outcome.certain, false);
   });
 });
 

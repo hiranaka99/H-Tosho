@@ -5,8 +5,8 @@ import { statesCensorship } from "../services/unifiedTitle.js";
 
 /**
  * Shared helpers for the doujinshi downloader: filename sanitization,
- * JSON extraction from JS payloads, HTML decoding/tag stripping, and URL
- * helpers used by the scraper modules and the queue writer.
+ * HTML decoding/tag stripping, and URL helpers used by the scraper modules
+ * and the queue writer.
  */
 
 /** How many tags a downloaded gallery, and an nHentai search result, keeps. */
@@ -256,43 +256,6 @@ export function galleryArchivePath(
   );
 }
 
-/**
- * Pull the first balanced JSON object out of a blob of text (e.g. a JS file
- * containing `var galleryinfo = { ... };`).
- */
-export function extractJsonObject(text: string): unknown {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      continue;
-    }
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        try {
-          return JSON.parse(text.slice(start, i + 1));
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-  return null;
-}
-
 /** Decode the most common HTML entities present in scraped titles/tags. */
 export function decodeHtmlEntities(s: string | null | undefined): string {
   return (s ?? "").replace(
@@ -331,12 +294,6 @@ export function stripTags(s: string | null | undefined): string {
   return decodeHtmlEntities((s ?? "").replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
-}
-
-/** First capture group of a regex match, or null. */
-export function cap(text: string, re: RegExp, group = 1): string | null {
-  const m = re.exec(text);
-  return m ? (m[group] ?? null) : null;
 }
 
 /** File extension (lowercase, no dot) from a URL or filename. */

@@ -88,7 +88,7 @@ import { readBetterEditionSearchProgress } from "../../../server/src/contracts/b
 import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
 import { BETTER_EDITIONS_TAB } from "./downloader/state";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { useNow, useNowUntil } from "../lib/useNow";
+import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import {
   jobSeries,
@@ -150,7 +150,6 @@ const EMPTY_COPY: Record<JobFilter, { title: string; description: string }> = {
 const LOG_COLOR: Record<string, string> = {
   info: "text-muted",
   warn: "text-warning",
-  warning: "text-warning",
   error: "text-danger",
   success: "text-success",
 };
@@ -822,7 +821,6 @@ interface FailureGuidance {
   headline: string;
   paragraphs: string[];
   path?: string;
-  retryAfter: number | null;
   rateLimited: boolean;
 }
 
@@ -834,13 +832,9 @@ function failureGuidance(job: Job): FailureGuidance {
     return {
       headline: "Review required before restoring again",
       paragraphs: [jobOutcome(job)],
-      retryAfter: null,
       rateLimited: false,
     };
-  const retryAfterMatch = /Retry-After:\s*(\d+)/i.exec(message);
-  const retryAfter = retryAfterMatch ? Number(retryAfterMatch[1]) : null;
-  const rateLimited =
-    retryAfter !== null || /\b429\b|rate.?limit/i.test(message);
+  const rateLimited = /\b429\b|rate.?limit/i.test(message);
   const denied = /EACCES|EPERM|permission denied/i.test(message);
   const path = denied
     ? /\b(?:open|access|mkdir|rename|unlink|write|copyfile)\s+'([^']+)'/i.exec(
@@ -848,10 +842,6 @@ function failureGuidance(job: Job): FailureGuidance {
       )?.[1]
     : undefined;
   const paragraphs: string[] = [];
-  if (rateLimited && retryAfter !== null)
-    paragraphs.push(
-      `It asked H-Tosho to wait ${retryAfter} seconds before the next request.`
-    );
   if (job.recovery) paragraphs.push(job.recovery.explanation);
   else if (firstLine && !denied) paragraphs.push(firstLine);
   else if (!firstLine)
@@ -868,7 +858,6 @@ function failureGuidance(job: Job): FailureGuidance {
         : "This task failed.",
     paragraphs,
     path,
-    retryAfter,
     rateLimited,
   };
 }
@@ -964,29 +953,9 @@ function DismissButton({
 /** What happened, what to do next, then (collapsed) the raw error. */
 function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
   const guidance = failureGuidance(job);
-  const finished = job.finishedAt
-    ? new Date(toIsoUtc(job.finishedAt)).getTime()
-    : NaN;
-  const deadline =
-    guidance.retryAfter !== null && Number.isFinite(finished)
-      ? finished + guidance.retryAfter * 1000
-      : null;
-  const now = useNowUntil(1000, deadline);
-  // Capped at the server's own Retry-After so a skewed clock can never lock Retry for long.
-  const wait =
-    guidance.retryAfter !== null && deadline !== null
-      ? Math.min(
-          guidance.retryAfter,
-          Math.max(0, Math.ceil((deadline - now) / 1000))
-        )
-      : 0;
   const recoveryActions =
     job.type === "restore-metadata" ? [] : (job.recovery?.actions ?? []);
   const retryFirst = guidance.rateLimited || !recoveryActions.length;
-  const retryLabel =
-    wait > 0
-      ? `Retry in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")}`
-      : "Retry task";
   return (
     <>
       <section
@@ -1015,7 +984,7 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
               <Button
                 className={controlClass}
                 variant={retryFirst ? "default" : "outline"}
-                disabled={retry.disabled || retry.pending || wait > 0}
+                disabled={retry.disabled || retry.pending}
                 onClick={retry.onClick}
               >
                 {retry.pending ? (
@@ -1023,7 +992,7 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
                 ) : (
                   <RotateCcw className="h-4 w-4" />
                 )}
-                {retry.pending ? "Retrying…" : retryLabel}
+                {retry.pending ? "Retrying…" : "Retry task"}
               </Button>
             )}
             {recoveryActions.map((action, index) => (
@@ -1177,7 +1146,7 @@ function formatLogTime(log: JobLog): string {
 }
 
 const LogRow = React.memo(function LogRow({ log }: { log: JobLog }) {
-  const level = log.level === "warning" ? "warn" : log.level;
+  const { level } = log;
   return (
     <div
       className={cn(
@@ -1216,21 +1185,11 @@ const LogConsole = React.memo(function LogConsole({
   const [follow, setFollow] = React.useState(true);
   const [severity, setSeverity] = React.useState("all");
   const visible = React.useMemo(
-    () =>
-      logs.filter(
-        (log) =>
-          severity === "all" ||
-          (log.level === "warning" ? "warn" : log.level) === severity
-      ),
+    () => logs.filter((log) => severity === "all" || log.level === severity),
     [logs, severity]
   );
   const levels = React.useMemo(
-    () =>
-      Array.from(
-        new Set(
-          logs.map((log) => (log.level === "warning" ? "warn" : log.level))
-        )
-      ).toSorted(),
+    () => Array.from(new Set(logs.map((log) => log.level))).toSorted(),
     [logs]
   );
   const latestId = logs[logs.length - 1]?.id;

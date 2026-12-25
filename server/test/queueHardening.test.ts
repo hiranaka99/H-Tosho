@@ -57,7 +57,6 @@ doujinProviders.hitomi = {
   id: "hitomi",
   name: "Hitomi",
   color: "#000",
-  meta: { paging: "offset" },
   searchPage: async () => ({ items: [], total: 0 }),
   async search() {
     return [];
@@ -81,7 +80,6 @@ const settings = () => ({
   maxConcurrentDownloads: 1,
   maxImageConcurrency: 1,
   requestDelayMs: 0,
-  autoSyncKavita: false,
   nhentaiApiKey: "",
   nhentaiBannedTags: [],
   hitomiBannedTags: [],
@@ -193,7 +191,6 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: outputDir,
     requestDelayMs: 0,
-    autoSyncKavita: false,
   });
   stubFetch();
   claimed.length = 0;
@@ -217,13 +214,7 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
       body: JSON.stringify({ source: "hitomi", galleryId, title: "Dup" }),
     });
     assert.equal(res.status, 409, galleryId);
-    const body = (await readJson(res)) as {
-      error: string;
-      status?: string;
-      message?: string;
-    };
-    assert.equal(body.error, "already-queued", galleryId);
-    assert.ok(body.message, "in-flight 409 carries a human-readable message");
+    assert.deepEqual(await readJson(res), { error: "already-queued" });
   }
 
   const owned = await api.request("/downloads", {
@@ -231,13 +222,7 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
     body: JSON.stringify({ source: "hitomi", galleryId: "dup-owned" }),
   });
   assert.equal(owned.status, 409);
-  const ownedBody = (await readJson(owned)) as {
-    error: string;
-    message?: string;
-    finishedAt?: string | null;
-  };
-  assert.equal(ownedBody.error, "already-downloaded");
-  assert.ok(ownedBody.message);
+  assert.deepEqual(await readJson(owned), { error: "already-downloaded" });
 
   const removeActive = await api.request(`/downloads/${dupDownloadingId}`, {
     method: "DELETE",

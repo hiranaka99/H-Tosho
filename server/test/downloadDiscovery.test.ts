@@ -370,7 +370,7 @@ test("merged API registers the entire selection and discovers only after its pro
     await started.promise;
     await setImmediate();
     assert.equal(
-      downloadQueue.list().length,
+      downloadQueue.listForManager().length,
       0,
       "A fast preflight cannot start its gallery before the slower siblings are known"
     );
@@ -430,7 +430,7 @@ test("merged API rejects malformed or repeated selections without starting downl
     });
     assert.equal(response.status, 400);
   }
-  assert.equal(downloadQueue.list().length, 0);
+  assert.equal(downloadQueue.listForManager().length, 0);
 });
 
 test("canceling the final paused chapter discovers the successfully published siblings once", async () => {
@@ -519,7 +519,6 @@ test("completed CBZ and folder downloads queue discovery with either legacy auto
       format,
       maxConcurrentDownloads: 1,
       requestDelayMs: 0,
-      autoSyncKavita: format === "folder",
     };
     const queue = new DownloadQueue(() => settings);
     const id = queue.enqueue(

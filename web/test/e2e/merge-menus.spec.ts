@@ -93,7 +93,6 @@ test.beforeEach(async ({ page }) => {
       json: {
         series: [],
         inheritedFields: [],
-        unassociatedArchives: 0,
         canQueue: true,
         warnings: [],
       },

@@ -58,6 +58,7 @@ export interface SeriesMetadata {
    */
   appliedTitleFrom?: TitleLanguage | "picked";
   year?: number;
+  /** Only on metadata stored by older versions, where `releaseYear()` falls back to it. */
   releaseDate?: string;
   summary?: string;
   coverUrl?: string;
@@ -66,24 +67,12 @@ export interface SeriesMetadata {
   /** Person roles: Writer / Artist / Illustrator / etc. */
   writers: string[];
   artists: string[];
-  readingDirection?: "LTR" | "RTL" | "TBR";
   language?: string;
   /** ONGOING | COMPLETED | HIATUS | CANCELLED | UNKNOWN */
   status?: "ONGOING" | "COMPLETED" | "HIATUS" | "CANCELLED" | "UNKNOWN";
   url?: string;
   /** Per-volume cover art (MangaDex only), one entry per volume number. */
   volumeCovers?: VolumeCover[];
-}
-
-/** Unified book/chapter-level metadata (optional per provider). */
-export interface BookMetadata {
-  providerId: string;
-  providerBookId: string;
-  title: string;
-  number?: string | number;
-  releaseDate?: string;
-  summary?: string;
-  coverUrl?: string;
 }
 
 /** Credentials a provider may need (all optional strings). */
@@ -106,8 +95,6 @@ export interface MetadataProvider {
   supportedTypes: MediaType[];
   /** Whether this provider requires credentials to search. */
   requiresCredentials: boolean;
-  /** Field names this provider is known to populate (for UI hints). */
-  providesFields: string[];
 
   /** Inject credentials before search/metadata calls. */
   setCredentials(credentials: ProviderCredentials): void;
@@ -129,7 +116,6 @@ export interface MetadataProvider {
     signal?: AbortSignal,
     opts?: { skipVolumeCovers?: ReadonlySet<string>; bypassCache?: boolean }
   ): Promise<Map<string, SeriesMetadata>>;
-  getBookMetadata?(providerBookId: string): Promise<BookMetadata>;
   searchArtists?(
     query: string,
     page?: number

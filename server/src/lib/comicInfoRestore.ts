@@ -19,8 +19,6 @@ export const RESTORABLE_COMICINFO_FIELDS = [
   "Year",
   "Web",
 ] as const;
-export type ComicInfoRestoreField =
-  (typeof RESTORABLE_COMICINFO_FIELDS)[number];
 interface ElementSpan {
   start: number;
   end: number;

@@ -48,7 +48,6 @@ function stubProvider(
     id: source,
     name: source,
     color: "#000",
-    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
     async getGallery() {
       throw new Error("not used");
     },
@@ -236,7 +235,6 @@ test("manual refresh during an in-flight generation re-rolls instead of joining 
     id: source,
     name: source,
     color: "#000",
-    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
     async getGallery() {
       throw new Error("not used");
     },
@@ -282,7 +280,6 @@ test("empty daily generation is persisted and changes only on a manual refresh",
     id: source,
     name: source,
     color: "#000",
-    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
     async getGallery() {
       throw new Error("not used");
     },
@@ -502,7 +499,6 @@ test("repeated refreshes rotate through a static ranking via seeded skips", asyn
     id: "hitomi",
     name: "hitomi",
     color: "#000",
-    meta: { paging: "offset" },
     async getGallery() {
       throw new Error("not used");
     },

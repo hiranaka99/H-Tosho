@@ -207,7 +207,6 @@ describe("a series in a library's second folder", () => {
     {
       id: 7,
       name: "Manga",
-      monitor: true,
       mediaFormat: "manga" as const,
       path: first,
       paths: [first, second],

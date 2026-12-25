@@ -104,8 +104,6 @@ void test("Identify shows each candidate's type and names skipped providers", as
           id: 20,
           libraryId: 2,
           name: "Autumn Letters",
-          slug: "20",
-          bookCount: 1,
         },
         match: null,
         metadata: null,

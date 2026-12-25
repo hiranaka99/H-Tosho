@@ -50,8 +50,6 @@ export interface GateLane {
   ): Promise<() => void>;
   /** Defer every future start until `untilMs` (epoch ms). */
   setCooldown(untilMs: number): void;
-  /** Milliseconds remaining on the current cooldown (0 when none). */
-  cooldownRemainingMs(): number;
   /** Approximate queue/pacing wait (ms) before a new request on this lane could start. */
   estimatedWaitMs(): number;
 }
@@ -166,9 +164,6 @@ function createLane({
       // The provider asked for less traffic: no burst straight after.
       paidUntil = Math.max(paidUntil, untilMs + burstCreditMs);
     },
-    cooldownRemainingMs(): number {
-      return Math.max(0, cooldownUntil - Date.now());
-    },
     estimatedWaitMs(): number {
       const now = Date.now();
       const nextWindow = Math.max(now, lastStartAt + minGapMs, cooldownUntil);
@@ -206,36 +201,26 @@ export interface LaneConfig {
   previewBurst?: number;
 }
 
-let gate: EhentaiGate | null = null;
-let laneOverride: {
-  html?: LaneConfig;
-  api?: LaneConfig;
-  image?: LaneConfig;
-} | null = null;
-
-/** The shared gate across every E-Hentai-family workflow in this process. */
-export function getEhentaiGate(): EhentaiGate {
-  if (!gate) {
-    const html = laneOverride?.html ?? EHENTAI_GATE_DEFAULTS.html;
-    const api = laneOverride?.api ?? EHENTAI_GATE_DEFAULTS.api;
-    const image = laneOverride?.image ?? EHENTAI_GATE_DEFAULTS.image;
-    gate = {
-      html: createLane(html),
-      api: createLane(api),
-      image: createLane(image),
-    };
-  }
-  return gate;
+function createGate(
+  lanes: Partial<Record<keyof EhentaiGate, LaneConfig>> = {}
+): EhentaiGate {
+  const { html, api, image } = { ...EHENTAI_GATE_DEFAULTS, ...lanes };
+  return {
+    html: createLane(html),
+    api: createLane(api),
+    image: createLane(image),
+  };
 }
 
-/** Replace the shared gate (tests). Drops all pacing/cooldown state.
- *  `override` temporarily narrows per-lane pacing for fast tests; omitted
- *  lanes keep the production defaults. */
-export function resetEhentaiGate(override?: {
-  html?: LaneConfig;
-  api?: LaneConfig;
-  image?: LaneConfig;
-}): void {
-  gate = null;
-  laneOverride = override ?? null;
+let gate = createGate();
+
+/** The shared gate across every E-Hentai-family workflow in this process. */
+export const getEhentaiGate = (): EhentaiGate => gate;
+
+/** Replace the shared gate (tests). Drops all pacing/cooldown state; lanes not
+ *  given keep the production defaults. */
+export function resetEhentaiGate(
+  lanes?: Partial<Record<keyof EhentaiGate, LaneConfig>>
+): void {
+  gate = createGate(lanes);
 }

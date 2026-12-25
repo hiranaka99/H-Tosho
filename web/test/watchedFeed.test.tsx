@@ -42,7 +42,6 @@ function feedPage(options: FollowingFeedOptions, total: number) {
     total,
     inboxCount: total,
     historyCount: total,
-    betterEditionCount: 0,
     watches: [
       {
         id: 1,

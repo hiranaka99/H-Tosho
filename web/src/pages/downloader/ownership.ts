@@ -4,16 +4,12 @@ import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { DOWNLOAD_PHASE_LOOK } from "../../lib/downloadPhase";
 
 /** What the app knows about a gallery relative to the user's library. */
-export type GalleryOwnership = {
-  type:
-    | "available"
-    | "downloaded"
-    | "in-library"
-    | "possible-duplicate"
-    | "better-edition";
-  downloadedAt?: string | null;
-  preferenceOwned?: boolean;
-};
+export type GalleryOwnership =
+  | "available"
+  | "downloaded"
+  | "in-library"
+  | "possible-duplicate"
+  | "better-edition";
 export type LibraryMatch = "owned" | "possible" | "better" | undefined;
 
 /**
@@ -52,32 +48,18 @@ export function galleryOwnership(
   downloadedAt: ReadonlyMap<string, string | null>,
   ownedKeys: ReadonlySet<string>
 ): GalleryOwnership {
-  const anyInLibrary = keys.some((key) => libraryMatches.get(key) === "owned");
-  const anyDownloaded = keys.some(
-    (key) => downloadedAt.has(key) || ownedKeys.has(key)
-  );
-  const anyPossible = keys.some(
-    (key) => libraryMatches.get(key) === "possible"
-  );
-  const anyBetter = keys.some((key) => libraryMatches.get(key) === "better");
-  return {
-    type: anyInLibrary
-      ? "in-library"
-      : anyDownloaded
-        ? "downloaded"
-        : anyPossible
-          ? "possible-duplicate"
-          : anyBetter
-            ? "better-edition"
-            : "available",
-    downloadedAt: downloadedAt.get(keys[0] ?? "") ?? null,
-    preferenceOwned: keys.some((key) => ownedKeys.has(key)),
-  };
+  const anyMatch = (match: LibraryMatch) =>
+    keys.some((key) => libraryMatches.get(key) === match);
+  if (anyMatch("owned")) return "in-library";
+  if (keys.some((key) => downloadedAt.has(key) || ownedKeys.has(key)))
+    return "downloaded";
+  if (anyMatch("possible")) return "possible-duplicate";
+  return anyMatch("better") ? "better-edition" : "available";
 }
 
 /** Plain-language meaning of each non-default state, shown as a tooltip and in the legend. */
 export const OWNERSHIP_LABELS: Record<
-  Exclude<GalleryOwnership["type"], "available">,
+  Exclude<GalleryOwnership, "available">,
   { label: string; help: string }
 > = {
   "in-library": {

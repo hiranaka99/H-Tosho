@@ -29,7 +29,7 @@ export const dismissedFindsSummary = (
 interface FollowingRowProps {
   item: DoujinSearchResult;
   label?: string;
-  ownership: GalleryOwnership["type"];
+  ownership: GalleryOwnership;
   starting: boolean;
   setupStatus: DownloadSetup["status"];
   priority?: boolean;
@@ -160,7 +160,7 @@ interface FollowingSectionProps {
   loading: boolean;
   error: Error | null;
   onRetry: () => void;
-  ownershipFor: (key: string) => GalleryOwnership["type"];
+  ownershipFor: (key: string) => GalleryOwnership;
   pendingKeys: ReadonlySet<string>;
   setupStatus: DownloadSetup["status"];
   onOpen: (item: DoujinSearchResult) => void;

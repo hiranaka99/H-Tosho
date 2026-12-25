@@ -53,11 +53,8 @@ export interface WatchedSearchSummary {
   revision: number;
   coverageLimit: number;
   lastCheckedAt: string | null;
-  lastResultCount: number | null;
-  seenCount: number;
   lastNewCount: number | null;
   lastFindsAt: string | null;
-  lastAttemptedAt: string | null;
   lastFailedAt: string | null;
   lastError: string | null;
   /**
@@ -104,8 +101,6 @@ export interface WatchedGalleryFeed {
   total: number;
   inboxCount: number;
   historyCount: number;
-  /** Unreviewed finds that are better editions of owned galleries (same filters). */
-  betterEditionCount: number;
   watches: {
     id: number;
     query: string;
@@ -146,5 +141,4 @@ export interface SuggestedFollow {
   liked: number;
   /** A few downloaded titles, for recognition. */
   titles: string[];
-  lastDownloadedAt: string | null;
 }

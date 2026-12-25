@@ -261,11 +261,10 @@ test("Back restores a page 1 only under the sort it was searched with", () => {
   assert.equal(popular.cursor, "c1");
 });
 
-test("a new search or a cleared one keeps the chosen sort", () => {
+test("a new search keeps the chosen sort", () => {
   const popular = reducer(idle, { type: "sort", sort: "popular-today" });
   const searching = reducer(popular, { type: "start", query: "x" });
   assert.equal(searching.sort, "popular-today");
-  assert.equal(reducer(searching, { type: "clear" }).sort, "popular-today");
 });
 
 test("a search still running or one that failed is not kept for Back", () => {

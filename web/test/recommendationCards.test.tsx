@@ -158,7 +158,7 @@ function renderDiscoverTab(libraries: { id: number; name: string }[] = []) {
         onDownload={noop}
         downloadStatus="ready"
         startingKeys={NO_KEYS}
-        ownershipFor={() => ({ type: "available" })}
+        ownershipFor={() => "available"}
         selectMode={false}
         onToggleSelectMode={noop}
         selectedKeys={NO_KEYS}

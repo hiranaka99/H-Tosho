@@ -151,7 +151,6 @@ test("a check with no saved account skips E-Hentai watches without counting a fa
   assert.equal(skipped.needsAccount, true);
   assert.equal(skipped.lastError, null);
   assert.equal(skipped.lastFailedAt, null);
-  assert.equal(skipped.lastAttemptedAt, null);
   assert.equal(skipped.lastCheckedAt, null);
   assert.equal(skipped.nextCheckAt, watch.nextCheckAt);
   assert.equal(
@@ -182,7 +181,6 @@ test("waiting E-Hentai watches stay due but don't hold up the sweep, and run onc
   const checked = getWatchedSearch(waiting[0].id)!;
   assert.equal(checked.needsAccount, false);
   assert.equal(checked.lastNewCount, 0);
-  assert.equal(checked.seenCount, 2);
   assert.deepEqual(listGalleryPage().items, []);
 });
 

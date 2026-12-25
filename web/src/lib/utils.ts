@@ -53,15 +53,6 @@ export function sourceDisplayName(source: string): string {
     : source;
 }
 
-export type MatchStatus = "matched" | "unmatched" | "syncing" | "failed";
-
-export const STATUS_LABEL: Record<MatchStatus, string> = {
-  matched: "Matched",
-  unmatched: "Unmatched",
-  syncing: "Syncing",
-  failed: "Failed",
-};
-
 /** Provider accent colors; the values live as `--provider-*` tokens in index.css. */
 export const PROVIDER_COLORS: Record<string, string> = {
   anilist: "var(--provider-anilist)",
@@ -129,13 +120,6 @@ export function timeAgo(iso: string | null | undefined): string {
   const d = Math.floor(h / 24);
   if (d < 30) return d + "d ago";
   return new Date(toIsoUtc(iso)).toLocaleDateString();
-}
-
-export function shortDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(toIsoUtc(iso));
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toISOString().slice(0, 10);
 }
 
 /**

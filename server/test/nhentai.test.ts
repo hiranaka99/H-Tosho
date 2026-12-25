@@ -170,7 +170,6 @@ function galleryDetailPayload(): unknown {
     },
     cover: { path: "galleries/m123/cover.webp" },
     thumbnail: { path: "galleries/m123/thumb.webp" },
-    scanlator: " Scan Group ",
     num_pages: 1,
     upload_date: 1700000000,
     tags: Object.values(TAGS_BY_ID),
@@ -596,8 +595,7 @@ test("page URLs use the first image server with same-quality alternates as fallb
     "https://i2.nhentai.net/galleries/m123/1.jpg"
   );
 
-  // Detail mapping: scanlator, titleAlt, parodies/groups/characters, language.
-  assert.equal(gallery.scanlator, "Scan Group");
+  // Detail mapping: titleAlt, parodies/groups/characters, language.
   assert.equal(gallery.title, "Pretty Title");
   assert.equal(gallery.titleAlt, "日本語タイトル");
   assert.deepEqual(gallery.parodies, ["parody p"]);
@@ -625,7 +623,7 @@ test("page URLs use the first image server with same-quality alternates as fallb
   const rebuilt = await gallery.resolvePageUrl!(0, { forceRefresh: true });
   assert.deepEqual(rebuilt, {
     url: "https://i9.nhentai.net/galleries/m123/1.jpg",
-    fallback: "https://t9.nhentai.net/galleries/m123/1t.jpg",
+    fallbacks: ["https://t9.nhentai.net/galleries/m123/1t.jpg"],
   });
   assert.equal(await gallery.resolvePageUrl!(5), null);
 });

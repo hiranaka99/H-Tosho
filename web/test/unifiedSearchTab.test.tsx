@@ -62,7 +62,7 @@ function Tab() {
       onDownload={nothing}
       downloadStatus="ready"
       startingKeys={new Set()}
-      ownershipFor={() => ({ type: "available" })}
+      ownershipFor={() => "available"}
       selectedEntryIds={new Set()}
       onToggleGroup={nothing}
       selectMode={false}

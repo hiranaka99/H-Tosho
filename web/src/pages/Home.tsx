@@ -314,7 +314,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     return { inLibrary: inLib, possible: poss, better: bett };
   }, [reportsByKey, feed.data, kavitaMissing]);
   const ownershipFor = React.useCallback(
-    (key: string): GalleryOwnership["type"] =>
+    (key: string): GalleryOwnership =>
       inLibrary.has(key)
         ? "in-library"
         : owned.has(key)

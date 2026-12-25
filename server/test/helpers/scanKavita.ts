@@ -1,4 +1,5 @@
-import type { Job, JobPayload } from "../../src/jobs/queue.js";
+import type { JobPayload } from "../../src/contracts/jobs.js";
+import type { Job } from "../../src/jobs/queue.js";
 
 /** Libraries of a fake Kavita: library id to the series it holds. */
 export type FakeLibraries = Record<number, number[]>;

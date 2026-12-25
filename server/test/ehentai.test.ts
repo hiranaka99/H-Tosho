@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ehentaiSiteForHost } from "../src/contracts/doujin.js";
-import { classifyAccessEvidence } from "../src/downloader/ehentaiClient.js";
+import {
+  classifyAccessEvidence,
+  testEhentaiAccess,
+} from "../src/downloader/ehentaiClient.js";
 import {
   getEhentaiGate,
   resetEhentaiGate,
   RequestAbortedError,
 } from "../src/downloader/ehentaiGate.js";
+import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
 
 // Gallery identity and link parsing are covered by the descriptor contract
 // suite (doujinProviderDescriptors.test.ts).
@@ -20,15 +24,7 @@ test("family site lookup accepts only the exact hosts", () => {
 
 // ---------------- access classification ----------------
 
-const page = (
-  status: number,
-  finalUrl: string,
-  body = ""
-): { status: number; finalUrl: string; body: string } => ({
-  status,
-  finalUrl,
-  body,
-});
+const page = (finalUrl: string, body = "") => ({ finalUrl, body });
 
 test("classifyAccessEvidence requires a member page for verified", () => {
   const memberBody =
@@ -36,14 +32,14 @@ test("classifyAccessEvidence requires a member page for verified", () => {
   assert.equal(
     classifyAccessEvidence(
       "exhentai",
-      page(200, "https://exhentai.org/favorites.php", memberBody)
+      page("https://exhentai.org/favorites.php", memberBody)
     ).state,
     "verified"
   );
   assert.equal(
     classifyAccessEvidence(
       "e-hentai",
-      page(200, "https://e-hentai.org/favorites.php", memberBody)
+      page("https://e-hentai.org/favorites.php", memberBody)
     ).state,
     "verified"
   );
@@ -53,7 +49,6 @@ test("classifyAccessEvidence requires a member page for verified", () => {
     classifyAccessEvidence(
       "e-hentai",
       page(
-        200,
         "https://e-hentai.org/",
         '<table class="itg gltc">gallery list</table>'
       )
@@ -64,7 +59,7 @@ test("classifyAccessEvidence requires a member page for verified", () => {
   assert.equal(
     classifyAccessEvidence(
       "exhentai",
-      page(200, "https://exhentai.org/favorites.php", "<html>hello</html>")
+      page("https://exhentai.org/favorites.php", "<html>hello</html>")
     ).state,
     "unavailable"
   );
@@ -75,17 +70,9 @@ test("classifyAccessEvidence detects denials, including login redirects and empt
     classifyAccessEvidence(
       "exhentai",
       page(
-        200,
         "https://exhentai.org/favorites.php",
         "ExHentai is only available to registered E-Hentai users."
       )
-    ).state,
-    "denied"
-  );
-  assert.equal(
-    classifyAccessEvidence(
-      "exhentai",
-      page(403, "https://exhentai.org/favorites.php", "")
     ).state,
     "denied"
   );
@@ -93,14 +80,14 @@ test("classifyAccessEvidence detects denials, including login redirects and empt
   assert.equal(
     classifyAccessEvidence(
       "e-hentai",
-      page(200, "https://e-hentai.org/login.php", "login form")
+      page("https://e-hentai.org/login.php", "login form")
     ).state,
     "denied"
   );
   assert.equal(
     classifyAccessEvidence(
       "exhentai",
-      page(200, "https://exhentai.org/login.php", '<table class="itg gltc">')
+      page("https://exhentai.org/login.php", '<table class="itg gltc">')
     ).state,
     "denied"
   );
@@ -109,7 +96,7 @@ test("classifyAccessEvidence detects denials, including login redirects and empt
   assert.equal(
     classifyAccessEvidence(
       "exhentai",
-      page(200, "https://exhentai.org/favorites.php", "")
+      page("https://exhentai.org/favorites.php", "")
     ).state,
     "denied"
   );
@@ -118,35 +105,38 @@ test("classifyAccessEvidence detects denials, including login redirects and empt
   assert.equal(
     classifyAccessEvidence(
       "e-hentai",
-      page(200, "https://e-hentai.org/favorites.php", "<html>hello</html>")
+      page("https://e-hentai.org/favorites.php", "<html>hello</html>")
     ).state,
     "unavailable"
   );
 });
 
-test("classifyAccessEvidence keeps quota, rate-limit, content gates, and outages distinct", () => {
-  assert.equal(
-    classifyAccessEvidence("exhentai", page(509, "https://exhentai.org/"))
-      .state,
-    "quota-limited"
-  );
-  assert.equal(
-    classifyAccessEvidence("exhentai", page(429, "https://exhentai.org/"))
-      .state,
-    "rate-limited"
-  );
-  assert.equal(
-    classifyAccessEvidence("e-hentai", page(503, "https://e-hentai.org/"))
-      .state,
-    "unavailable"
-  );
+test("classifyAccessEvidence recognizes a content gate", () => {
   assert.equal(
     classifyAccessEvidence(
       "e-hentai",
-      page(200, "https://e-hentai.org/", "Content Warning: adult content only.")
+      page("https://e-hentai.org/", "Content Warning: adult content only.")
     ).state,
     "content-warning"
   );
+});
+
+test("an access test keeps refusals, rate limits, quota and outages distinct", async (t) => {
+  resetEhentaiGate({ html: { minGapMs: 0, maxConcurrent: 1 } });
+  let status = 0;
+  stubEhentaiTransport(t, () => ({ body: "", status }));
+  t.after(() => resetEhentaiGate());
+  const session = { ipb_member_id: "1", ipb_pass_hash: "a".repeat(32) };
+  for (const [code, state] of [
+    [403, "denied"],
+    [429, "rate-limited"],
+    [503, "unavailable"],
+    [509, "quota-limited"],
+  ] as const) {
+    status = code;
+    const { eHentai, exHentai } = await testEhentaiAccess(session);
+    assert.deepEqual([eHentai.state, exHentai.state], [state, state]);
+  }
 });
 
 // ---------------- request gate ----------------
@@ -224,7 +214,7 @@ test("gate cooldown defers starts and reports remaining time", async () => {
   resetEhentaiGate({ html: { minGapMs: 20, maxConcurrent: 1 } });
   const gate = getEhentaiGate();
   gate.html.setCooldown(Date.now() + 100);
-  assert.ok(gate.html.cooldownRemainingMs() >= 70, "cooldown must be reported");
+  assert.ok(gate.html.estimatedWaitMs() >= 70, "cooldown must be reported");
   const startedAt = Date.now();
   const release = await gate.html.acquire();
   release();
@@ -234,10 +224,10 @@ test("gate cooldown defers starts and reports remaining time", async () => {
   );
   // A longer cooldown is a strict increase; shorter ones never move it back.
   gate.html.setCooldown(Date.now() + 60_000);
-  assert.ok(gate.html.cooldownRemainingMs() > 59_000);
+  assert.ok(gate.html.estimatedWaitMs() > 59_000);
   gate.html.setCooldown(Date.now() + 10);
   assert.ok(
-    gate.html.cooldownRemainingMs() > 59_000,
+    gate.html.estimatedWaitMs() > 59_000,
     "an earlier cooldown must not shorten a longer one"
   );
 });
@@ -346,7 +336,7 @@ test("gate reset drops pacing state and restores production defaults", async () 
   const fresh = getEhentaiGate();
   assert.notEqual(fresh, gate);
   assert.equal(
-    fresh.html.cooldownRemainingMs(),
+    fresh.html.estimatedWaitMs(),
     0,
     "cooldown state must not survive a reset"
   );

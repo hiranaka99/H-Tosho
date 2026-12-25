@@ -183,14 +183,11 @@ function rowToSummary(
     revision: row.revision,
     coverageLimit: FOLLOWING_SEARCH_LIMIT,
     lastCheckedAt: row.lastCheckedAt,
-    lastResultCount: row.lastResultCount,
     lastNewCount: row.lastNewCount,
     lastFindsAt: row.lastFindsAt,
-    lastAttemptedAt: row.lastAttemptedAt,
     lastFailedAt: row.lastFailedAt,
     lastError: row.lastError,
     needsAccount,
-    seenCount: row.seenCount,
   };
 }
 
@@ -622,20 +619,6 @@ export function nextWatchedSearchDueAt(now = Date.now()): number | null {
 }
 
 /**
- * Pure diff: which current results are new for a watch. First runs seed the
- * seen set without reporting (no backlog spam); later runs report exactly the
- * ids never seen before.
- */
-export function diffSeenResults(
-  firstRun: boolean,
-  currentIds: string[],
-  seenIds: Set<string>
-): string[] {
-  if (firstRun) return [];
-  return currentIds.filter((id) => !seenIds.has(id));
-}
-
-/**
  * Upload-age threshold for "new" results. Provider index hiccups (e.g. hitomi.la
  * serving a mid-rebuild search window) can push old galleries back into the top-N;
  * those are not real releases, so results uploaded longer ago are suppressed from
@@ -791,7 +774,6 @@ export async function checkWatchedSearches(
         db.update(table)
           .set({
             lastError: message,
-            lastAttemptedAt: attemptedAt,
             lastFailedAt: attemptedAt,
             nextCheckAt:
               minutes > 0
@@ -838,7 +820,10 @@ export async function checkWatchedSearches(
               .map((row) => row.galleryId)
           )
         : new Set<string>();
-      const newIds = diffSeenResults(firstRun, ids, seenIds);
+      // The first check only records what is there, so it reports no backlog.
+      const newIds = firstRun
+        ? []
+        : ids.filter((galleryId) => !seenIds.has(galleryId));
       const fresh = newIds
         .map((galleryId) => byId.get(galleryId))
         .filter(
@@ -876,7 +861,7 @@ export async function checkWatchedSearches(
             )
             .onConflictDoNothing()
             .run();
-        const seenCount = pruneSeen(id, tx);
+        pruneSeen(id, tx);
         if (freshIds.length) {
           const reviewedRows = tx
             .select({
@@ -963,12 +948,9 @@ export async function checkWatchedSearches(
         }
         tx.update(table)
           .set({
-            seenCount,
             lastCheckedAt: checkedAt,
-            lastAttemptedAt: checkedAt,
             lastError: null,
             lastNewCount: freshIds.length,
-            lastResultCount: ids.length,
             nextCheckAt:
               minutes > 0
                 ? new Date(now + minutes * 60_000).toISOString()
@@ -1286,34 +1268,16 @@ async function recordBetterEditions(
   return better;
 }
 
-/**
- * Keep the seen table bounded: drop the oldest rows beyond the retention cap.
- * Returns how many seen rows the watch keeps, for its stored seen count.
- */
-function pruneSeen(searchId: number, db: Transaction): number {
-  // COUNT instead of loading every seen row just to call .all().length.
-  const counted = db
-    .select({ n: sql<number>`count(*)` })
-    .from(schema.watchedSearchSeen)
-    .where(eq(schema.watchedSearchSeen.searchId, searchId))
-    .get();
-  const count = counted?.n ?? 0;
-  if (count <= SEEN_RETENTION) return count;
-  const excess = count - SEEN_PRUNE_TO;
-  const oldest = db
-    .select({ id: schema.watchedSearchSeen.id })
-    .from(schema.watchedSearchSeen)
-    .where(eq(schema.watchedSearchSeen.searchId, searchId))
-    .orderBy(asc(schema.watchedSearchSeen.id))
-    .limit(excess)
-    .all();
-  const ids = oldest.map((r) => r.id);
-  for (let i = 0; i < ids.length; i += 500) {
-    db.delete(schema.watchedSearchSeen)
-      .where(inArray(schema.watchedSearchSeen.id, ids.slice(i, i + 500)))
-      .run();
-  }
-  return count - ids.length;
+/** Keep the seen table bounded: drop the oldest rows beyond the retention cap. */
+function pruneSeen(searchId: number, db: Transaction): void {
+  const seen = schema.watchedSearchSeen;
+  const { count } = db.get<{ count: number }>(
+    sql`SELECT count(*) AS count FROM ${seen} WHERE search_id = ${searchId}`
+  );
+  if (count <= SEEN_RETENTION) return;
+  db.run(sql`DELETE FROM ${seen} WHERE id IN (
+    SELECT id FROM ${seen} WHERE search_id = ${searchId}
+    ORDER BY id DESC LIMIT -1 OFFSET ${SEEN_PRUNE_TO})`);
 }
 
 type FeedRow = Pick<
@@ -1508,16 +1472,15 @@ function inboxWinners(options: FollowingFeedOptions): SQL {
       : sql`idx_watched_search_new_watch_inbox`;
   const filters = feedFilters(options);
   // A watch can only report a gallery once. Overlapping watches share review
-  // state, but only the newest matching find decides Better Edition status.
+  // state, so only the newest matching find is listed.
   const scoped = sql`FROM watched_search_new INDEXED BY ${index}
     WHERE reviewed_at IS NULL ${filters ? sql`AND ${filters}` : sql``}`;
-  if (options.searchId !== undefined)
-    return sql`SELECT id, found_at, better_edition_json IS NOT NULL AS better ${scoped}`;
+  if (options.searchId !== undefined) return sql`SELECT id, found_at ${scoped}`;
   return sql`WITH inbox AS NOT MATERIALIZED (
-    SELECT id, source, gallery_id, found_at, better_edition_json IS NOT NULL AS better
+    SELECT id, source, gallery_id, found_at
     ${scoped}
   )
-  SELECT id, found_at, better FROM inbox AS item
+  SELECT id, found_at FROM inbox AS item
   WHERE NOT EXISTS (
     SELECT 1 FROM inbox AS newer
     WHERE newer.source = item.source AND newer.gallery_id = item.gallery_id
@@ -1525,14 +1488,10 @@ function inboxWinners(options: FollowingFeedOptions): SQL {
   )`;
 }
 
-type InboxCounts = Pick<
-  WatchedGalleryFeed,
-  "inboxCount" | "betterEditionCount"
->;
 let inboxRevision = -1;
-const inboxCounts = new Map<string, InboxCounts>();
+const inboxCounts = new Map<string, number>();
 
-function cachedInboxCounts(db: Db, options: FollowingFeedOptions): InboxCounts {
+function cachedInboxCount(db: Db, options: FollowingFeedOptions): number {
   const revision = topicRevision(FOLLOWING_FEED, DISCOVERIES);
   if (revision !== inboxRevision) {
     inboxRevision = revision;
@@ -1540,13 +1499,13 @@ function cachedInboxCounts(db: Db, options: FollowingFeedOptions): InboxCounts {
   }
   const key = historyFilterKey(options);
   const cached = inboxCounts.get(key);
-  if (cached) return cached;
-  const counts = db.get<InboxCounts>(sql`
-    SELECT count(*) AS inboxCount, coalesce(sum(better), 0) AS betterEditionCount
-    FROM (${inboxWinners(options)})`);
+  if (cached !== undefined) return cached;
+  const { count } = db.get<{ count: number }>(
+    sql`SELECT count(*) AS count FROM (${inboxWinners(options)})`
+  );
   if (inboxCounts.size >= 256) inboxCounts.clear();
-  inboxCounts.set(key, counts);
-  return counts;
+  inboxCounts.set(key, count);
+  return count;
 }
 
 function historyWinners(options: FollowingFeedOptions): SQL {
@@ -1622,12 +1581,12 @@ export function listGalleryPage(
 ): Omit<WatchedGalleryFeed, "watches"> {
   const db = getDb();
   const historyCount = cachedHistoryCount(db, options);
-  const counts = cachedInboxCounts(db, options);
+  const inboxCount = cachedInboxCount(db, options);
   return {
     items: pageItems(db, options),
-    total: options.view === "inbox" ? counts.inboxCount : historyCount,
+    total: options.view === "inbox" ? inboxCount : historyCount,
     historyCount,
-    ...counts,
+    inboxCount,
   };
 }
 

@@ -121,8 +121,7 @@ export class AniListClient {
             body: JSON.stringify(body),
             signal,
           },
-          15_000,
-          { raw: true }
+          15_000
         );
       } catch (error) {
         signal?.throwIfAborted();

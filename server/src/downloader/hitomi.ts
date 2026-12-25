@@ -173,11 +173,8 @@ async function loadFreshGG(): Promise<GG> {
   return gg;
 }
 
-async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
-  const buf = await fetchBuffer(url, {
-    headers: headers(),
-    ...(signal ? { signal } : {}),
-  });
+async function fetchText(url: string): Promise<string> {
+  const buf = await fetchBuffer(url, { headers: headers() });
   return buf.toString("utf8");
 }
 
@@ -511,12 +508,6 @@ const RANGE_TIMEOUT_MS = 15_000;
 const NOZOMI_TIMEOUT_MS = 30_000;
 const SUGGEST_TIMEOUT_MS = 10_000;
 
-/** A request timeout, combined with an optional caller cancellation signal. */
-function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  return signal ? AbortSignal.any([timeout, signal]) : timeout;
-}
-
 /** Release an unread response body so undici can reuse the socket. */
 function discardBody(r: Response): void {
   void r.body?.cancel().catch(() => undefined);
@@ -551,12 +542,11 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 async function rangeFetch(
   url: string,
   start: number,
-  end: number,
-  signal?: AbortSignal
+  end: number
 ): Promise<Buffer> {
   const r = await fetch(url, {
     headers: { ...headers(), Range: `bytes=${start}-${end}` },
-    signal: requestSignal(RANGE_TIMEOUT_MS, signal),
+    signal: AbortSignal.timeout(RANGE_TIMEOUT_MS),
   });
   if (r.status !== 200 && r.status !== 206) {
     discardBody(r);
@@ -621,7 +611,7 @@ const INDEX_VERSION_TTL_MS = 4 * 60_000;
 let galleriesIndexVersion: { value: string; at: number } | null = null;
 let versionInflight: Promise<string> | null = null;
 
-async function getGalleriesIndexVersion(signal?: AbortSignal): Promise<string> {
+async function getGalleriesIndexVersion(): Promise<string> {
   if (
     galleriesIndexVersion &&
     Date.now() - galleriesIndexVersion.at < INDEX_VERSION_TTL_MS
@@ -640,7 +630,7 @@ async function getGalleriesIndexVersion(signal?: AbortSignal): Promise<string> {
         versionInflight = null;
       });
   }
-  return raceAbort(versionInflight, signal);
+  return versionInflight;
 }
 
 /**
@@ -657,8 +647,7 @@ const BTREE_NODE_CACHE_MAX = 256;
 async function loadBTreeNode(
   indexUrl: string,
   version: string,
-  addr: bigint,
-  signal?: AbortSignal
+  addr: bigint
 ): Promise<BTreeNode> {
   const nodeKey = `${version}:${addr}`;
   const cached = btreeNodeCache.get(nodeKey);
@@ -689,7 +678,7 @@ async function loadBTreeNode(
       });
     btreeNodeInflight.set(nodeKey, pending);
   }
-  return raceAbort(pending, signal);
+  return pending;
 }
 
 /**
@@ -722,20 +711,18 @@ const keywordIdsCache = new BoundedTtlCache<KeywordIdsEntry>({
  */
 function getGalleryIdsForTerm(
   term: string,
-  version: string,
-  signal?: AbortSignal
+  version: string
 ): Promise<Int32Array> {
-  return raceAbort(keywordIdsEntry(term, version).ids, signal);
+  return keywordIdsEntry(term, version).ids;
 }
 
 /** The gallery ids of a single keyword term as a shared set (never change it). */
 async function getGalleryIdSetForTerm(
   term: string,
-  version: string,
-  signal?: AbortSignal
+  version: string
 ): Promise<IdLookup> {
   const entry = keywordIdsEntry(term, version);
-  const ids = await raceAbort(entry.ids, signal);
+  const ids = await entry.ids;
   return (entry.set ??= idLookup([ids]));
 }
 
@@ -766,8 +753,7 @@ function keywordIdsEntry(term: string, version: string): KeywordIdsEntry {
 /** Read a keyword term's gallery ids from the galleries index. */
 async function readGalleryIdsForTerm(
   term: string,
-  version: string,
-  signal?: AbortSignal
+  version: string
 ): Promise<Int32Array> {
   const key = hashTerm(term);
   const indexUrl = `${API_BASE}/galleriesindex/galleries.${version}.index`;
@@ -775,7 +761,7 @@ async function readGalleryIdsForTerm(
 
   let addr = 0n;
   for (let depth = 0; depth < 12; depth++) {
-    const node = await loadBTreeNode(indexUrl, version, addr, signal);
+    const node = await loadBTreeNode(indexUrl, version, addr);
     if (!node.keys.length) return new Int32Array();
 
     let there = false;
@@ -795,7 +781,7 @@ async function readGalleryIdsForTerm(
     if (there) {
       const [offset, length] = node.datas[where];
       if (!length || length <= 0) return new Int32Array();
-      const d = await rangeFetch(dataUrl, offset, offset + length - 1, signal);
+      const d = await rangeFetch(dataUrl, offset, offset + length - 1);
       const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
       const count = dv.getInt32(0, false);
       if (count <= 0 || count > 10_000_000) return new Int32Array();
@@ -847,10 +833,9 @@ function parseNozomiIds(buf: Buffer): Int32Array {
 /** Fetch the big-endian int32 gallery-id list from a nozomi filter. */
 async function fetchNozomiIds(
   f: NozomiFilter,
-  strict = false,
-  signal?: AbortSignal
+  strict = false
 ): Promise<Int32Array> {
-  return fetchNozomiUrl(nozomiUrl(f), strict, signal);
+  return fetchNozomiUrl(nozomiUrl(f), strict);
 }
 
 /**
@@ -894,8 +879,7 @@ function cacheNozomi(url: string, ids: Int32Array): void {
 }
 
 async function loadNozomi(
-  url: string,
-  signal?: AbortSignal
+  url: string
 ): Promise<{ status: number; ids: Int32Array }> {
   const cached = nozomiCache.get(url);
   if (cached) {
@@ -911,7 +895,7 @@ async function loadNozomi(
     pending = (async () => {
       const r = await fetch(url, {
         headers: { ...headers() },
-        signal: requestSignal(NOZOMI_TIMEOUT_MS),
+        signal: AbortSignal.timeout(NOZOMI_TIMEOUT_MS),
       });
       if (r.status !== 200) {
         discardBody(r);
@@ -925,7 +909,7 @@ async function loadNozomi(
     });
     nozomiInflight.set(url, pending);
   }
-  return raceAbort(pending, signal);
+  return pending;
 }
 
 /**
@@ -935,11 +919,10 @@ async function loadNozomi(
  */
 async function fetchNozomiUrl(
   url: string,
-  strict = false,
-  signal?: AbortSignal
+  strict = false
 ): Promise<Int32Array> {
   try {
-    const { status, ids } = await loadNozomi(url, signal);
+    const { status, ids } = await loadNozomi(url);
     if (status !== 200) {
       if (strict && status !== 404)
         throw new Error(`Hitomi index request failed (HTTP ${status})`);
@@ -947,17 +930,14 @@ async function fetchNozomiUrl(
     }
     return ids;
   } catch (error) {
-    if (strict || signal?.aborted) throw error;
+    if (strict) throw error;
     return new Int32Array();
   }
 }
 
-async function getNozomiSet(
-  url: string,
-  strict = false,
-  signal?: AbortSignal
-): Promise<IdLookup> {
-  const ids = await fetchNozomiUrl(url, strict, signal);
+/** The ids of one `.nozomi` index as a set; one that cannot be read is an error. */
+async function getNozomiSet(url: string): Promise<IdLookup> {
+  const ids = await fetchNozomiUrl(url, true);
   const entry = nozomiCache.get(url);
   if (entry && entry.ids === ids) {
     return (entry.set ??= idLookup([ids]));
@@ -1133,8 +1113,7 @@ async function searchGalleryIds(
   version: string,
   sort?: DoujinSort,
   strictExclusions = false,
-  defaultLanguage?: string,
-  signal?: AbortSignal
+  defaultLanguage?: string
 ): Promise<Int32Array> {
   const { state, positive, negative, groups } = parseHitomiSearch(
     query,
@@ -1149,18 +1128,15 @@ async function searchGalleryIds(
     term.includes(":")
       ? fetchNozomiUrl(
           `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`,
-          true,
-          signal
+          true
         )
-      : getGalleryIdsForTerm(term, version, signal);
+      : getGalleryIdsForTerm(term, version);
   const resolveSet = (term: string) =>
     term.includes(":")
       ? getNozomiSet(
-          `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`,
-          true,
-          signal
+          `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`
         )
-      : getGalleryIdSetForTerm(term, version, signal);
+      : getGalleryIdSetForTerm(term, version);
   // The first positive namespace determines the ranking index on the website.
   // May be a shared cached array: never reorder it in place (the filter loop
   // always builds a fresh array, which is what gets reversed/shuffled).
@@ -1174,16 +1150,12 @@ async function searchGalleryIds(
     string[],
   ] = folded
     ? [
-        fetchNozomiUrl(
-          `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
-          true,
-          signal
-        ),
+        fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(folded.primary)}`, true),
         folded.rest,
       ]
     : useIndexRanking
       ? [
-          fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, true, signal),
+          fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, true),
           positive,
         ]
       : [resolveList(positive[0]), positive.slice(1)];
@@ -1193,10 +1165,7 @@ async function searchGalleryIds(
       Promise.all(remainingPositive.map(resolveSet)),
       Promise.all(groups.map((group) => Promise.all(group.map(resolveSet)))),
       Promise.all(negative.map(resolveSet)),
-      raceAbort(
-        bannedIdSet(strictExclusions ? "" : query, version, strictExclusions),
-        signal
-      ),
+      bannedIdSet(strictExclusions ? "" : query, version, strictExclusions),
     ]);
   if (!ids.length) return new Int32Array();
   for (let i = 0; i < allowed.length; i++)
@@ -1463,7 +1432,7 @@ async function readTagSuggestions(
       try {
         const r = await fetch(url, {
           headers: { ...headers() },
-          signal: requestSignal(SUGGEST_TIMEOUT_MS),
+          signal: AbortSignal.timeout(SUGGEST_TIMEOUT_MS),
         });
         if (r.status !== 200) {
           discardBody(r);
@@ -1893,7 +1862,6 @@ async function hydrateSearchIds(
 
 export const hitomiProvider: DoujinProvider = {
   ...descriptorIdentity(hitomiDescriptor),
-  meta: { paging: "offset" },
   smallCoverUrl,
 
   async getSmallPages(
@@ -2173,7 +2141,7 @@ export const hitomiProvider: DoujinProvider = {
           // second lookup does not re-fetch.
           const url = await buildHitomiPageUrl(ref);
           const fallback = await buildHitomiPageFallbackUrlLive(ref);
-          return { url, fallback };
+          return { url, fallbacks: fallback ? [fallback] : [] };
         }
         // Force-refresh path: load the routing table ONCE and hand it to both
         // builders — letting each force-refresh would fetch gg.js twice for a
@@ -2181,7 +2149,7 @@ export const hitomiProvider: DoujinProvider = {
         const shared = { preloadedGg: await loadGG(true) };
         const url = await buildHitomiPageUrl(ref, shared);
         const fallback = await buildHitomiPageFallbackUrlLive(ref, shared);
-        return { url, fallback };
+        return { url, fallbacks: fallback ? [fallback] : [] };
       },
     };
   },

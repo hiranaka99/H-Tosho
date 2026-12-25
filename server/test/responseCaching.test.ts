@@ -149,10 +149,10 @@ test("Following polls skip SQLite reads until a watch or discovery changes", asy
   await poll();
   const feedUrl = "/watched-searches/feed";
   const feed = async () => readJson(await api.request(feedUrl));
-  assert.equal((await feed()).betterEditionCount, 1);
+  assert.equal((await feed()).inboxCount, 1);
   db.update(schema.watchedSearchNew).set({ reviewedAt: "2026-02-01" }).run();
   await poll();
-  assert.equal((await feed()).betterEditionCount, 0);
+  assert.equal((await feed()).inboxCount, 0);
   db.delete(schema.watchedSearchNew).run();
   db.delete(schema.watchedSearches).run();
   await poll();

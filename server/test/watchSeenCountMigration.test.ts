@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import Database from "better-sqlite3";
+import { sql } from "drizzle-orm";
 import { migrateSchema } from "../src/db/migrations.js";
 
 const dataDir = fs.mkdtempSync(
@@ -27,9 +28,7 @@ legacy.exec(`
 legacy.close();
 
 // Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
-const { closeDb, initDb } = await import("../src/db/index.js");
-const { listWatchedSearches } =
-  await import("../src/services/watchedSearches.js");
+const { closeDb, getDb, initDb } = await import("../src/db/index.js");
 initDb();
 after(() => {
   closeDb();
@@ -38,7 +37,7 @@ after(() => {
 
 test("upgrading backfills each watch's seen count from its seen galleries", () => {
   assert.deepEqual(
-    listWatchedSearches().map((watch) => [watch.query, watch.seenCount]),
+    getDb().values(sql`SELECT query, seen_count FROM watched_searches`),
     [
       ["artist:three", 3],
       ["artist:one", 1],

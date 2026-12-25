@@ -1,9 +1,5 @@
 import * as React from "react";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
-import {
-  indexSelectableGalleries,
-  selectedGalleryItems,
-} from "../../lib/gallerySelection";
 const keyOf = (item: DoujinSearchResult) => `${item.source}:${item.galleryId}`;
 const emptySelection: {
   items: DoujinSearchResult[];
@@ -18,12 +14,8 @@ export function resolveGallerySelection(
 ) {
   if (chosen.size === 0) return emptySelection;
 
-  const keys = new Set(chosen.keys());
-  const index = indexSelectableGalleries(
-    [...chosen.values(), ...results],
-    [...discoveries]
-  );
-  const items = selectedGalleryItems(index, keys);
+  const current = new Map(results.map((item) => [keyOf(item), item]));
+  const items = [...chosen].map(([key, item]) => current.get(key) ?? item);
   const currentDiscoveries = new Set(discoveries.map(keyOf));
   return {
     items,

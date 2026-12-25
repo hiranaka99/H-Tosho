@@ -3,25 +3,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { canonicalPath, canonicalPathAsync } from "../src/lib/paths.js";
-import { archiveResource, archiveResourceAsync } from "../src/lib/mutations.js";
+import { canonicalPathAsync } from "../src/lib/paths.js";
+import { archiveResourceAsync } from "../src/lib/mutations.js";
 
-test("canonicalPathAsync spells paths as the filesystem does, like canonicalPath", async () => {
+test("canonicalPathAsync spells paths as the filesystem does", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-canonical-"));
   const dir = path.join(root, "Series Folder");
   fs.mkdirSync(dir);
-  const candidates = [
-    dir,
-    path.join(root, "missing folder"),
-    // On Windows, a different letter case resolves to the name on disk.
-    path.join(root, "SERIES FOLDER"),
-  ];
-  for (const value of candidates)
-    assert.equal(await canonicalPathAsync(value), canonicalPath(value));
+  const onDisk = fs.realpathSync.native(dir);
+  assert.equal(await canonicalPathAsync(dir), onDisk);
+  const missing = path.join(root, "missing folder");
+  assert.equal(await canonicalPathAsync(missing), missing);
   if (process.platform === "win32")
     assert.equal(
       await canonicalPathAsync(path.join(root, "SERIES FOLDER")),
-      fs.realpathSync.native(dir)
+      onDisk
     );
 });
 
@@ -35,15 +31,11 @@ test("an archive resource keeps one identity whether or not it exists yet, also 
   const through = path.join(link, "Series", "Chapter.cbz");
 
   // Not published yet: neither the archive nor its folder exists.
-  const unpublished = archiveResource(direct);
-  assert.equal(archiveResource(through), unpublished);
+  const unpublished = await archiveResourceAsync(direct);
   assert.equal(await archiveResourceAsync(through), unpublished);
-  assert.equal(await archiveResourceAsync(direct), unpublished);
 
   fs.mkdirSync(path.dirname(direct));
   fs.writeFileSync(direct, "");
-  for (const file of [direct, through]) {
-    assert.equal(archiveResource(file), unpublished);
+  for (const file of [direct, through])
     assert.equal(await archiveResourceAsync(file), unpublished);
-  }
 });

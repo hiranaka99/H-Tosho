@@ -1,3 +1,4 @@
+import { pathContains } from "../src/lib/paths.js";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import fs, {
@@ -12,15 +13,15 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { describe, it } from "node:test";
 
 import {
-  pathContains,
   listCbzImages,
   readCoverImage,
-  readZipEntries,
-  readZipEntry,
+  readComicInfo,
+  readZipEntryFromDisk,
   rewriteZipEntry,
   mergeCbzFiles,
 } from "../src/lib/cbz.js";
 import { buildZip, buildZipFromFiles } from "../src/downloader/zip.js";
+import { zipEntries } from "./helpers/zip.js";
 import {
   parseComicInfo,
   renderComicInfoXml,
@@ -88,7 +89,7 @@ describe("file-based archive replacement", () => {
       writeFileSync(page, "replacement image");
       await buildZipFromFiles([{ name: "001.jpg", path: page }], destination);
       assert.equal(
-        readZipEntry(readFileSync(destination), "001.jpg")?.toString(),
+        (await readZipEntryFromDisk(destination, "001.jpg")).toString(),
         "replacement image"
       );
       assert.deepEqual(readdirSync(fixture).toSorted(), [
@@ -151,41 +152,41 @@ function makeForeignArchive(p: string): void {
 }
 
 describe("cbz zip reader", () => {
-  it("reads entries and contents from our own writer", () => {
+  it("reads entries and contents from our own writer", async () => {
     const { entries } = makeSampleArchive();
-    const buf = readFileSync(cbzPath);
-    const list = readZipEntries(buf);
+    const list = await zipEntries(cbzPath);
     assert.deepEqual(
       list.map((e) => e.name),
       ["001.jpg", "002.jpg", "003.jpg", "004.jpg", "005.jpg", "ComicInfo.xml"]
     );
     for (const [name, data] of Object.entries(entries)) {
       assert.ok(
-        readZipEntry(buf, name)?.equals(data),
+        (await readZipEntryFromDisk(cbzPath, name)).equals(data),
         `entry ${name} round-trips`
       );
     }
-    assert.equal(readZipEntry(buf, "missing.jpg"), null);
+    await assert.rejects(
+      readZipEntryFromDisk(cbzPath, "missing.jpg"),
+      /not found/
+    );
   });
 
-  it("reads archives with local-header extra fields (foreign tools)", () => {
+  it("reads archives with local-header extra fields (foreign tools)", async () => {
     const foreign = path.join(dir, "foreign.cbz");
     makeForeignArchive(foreign);
-    const buf = readFileSync(foreign);
-    const list = readZipEntries(buf);
+    const list = await zipEntries(foreign);
     assert.equal(list.length, 1);
     assert.equal(list[0].name, "a.txt");
     assert.equal(
-      readZipEntry(buf, "a.txt")?.toString("utf8"),
+      (await readZipEntryFromDisk(foreign, "a.txt")).toString("utf8"),
       "foreign content"
     );
   });
 
-  it("rejects non-zip input", () => {
-    assert.throws(
-      () => readZipEntries(Buffer.from("definitely not a zip file")),
-      /Not a ZIP/
-    );
+  it("rejects non-zip input", async () => {
+    const file = path.join(dir, "not-a-zip.cbz");
+    writeFileSync(file, "definitely not a zip file");
+    await assert.rejects(readZipEntryFromDisk(file, "001.jpg"), /Not a ZIP/);
   });
 });
 
@@ -210,9 +211,12 @@ describe("cbz rewrite", () => {
       )
     );
     for (const name of names) {
-      const archive = readFileSync(path.join(fixture, name));
-      assert.deepEqual(readZipEntry(archive, "001.jpg"), image);
-      assert.deepEqual(readZipEntry(archive, "ComicInfo.xml"), metadata);
+      const archive = path.join(fixture, name);
+      assert.deepEqual(await readZipEntryFromDisk(archive, "001.jpg"), image);
+      assert.deepEqual(
+        await readZipEntryFromDisk(archive, "ComicInfo.xml"),
+        metadata
+      );
     }
     assert.deepEqual(
       readdirSync(fixture).toSorted(),
@@ -236,7 +240,7 @@ describe("cbz rewrite", () => {
 
   it("replaces an entry, preserving all others byte-for-byte", async () => {
     const { entries } = makeSampleArchive();
-    const before = readZipEntries(readFileSync(cbzPath));
+    const before = await zipEntries(cbzPath);
     const newXml = Buffer.from(
       "<ComicInfo><Title>New</Title></ComicInfo>",
       "utf8"
@@ -244,7 +248,7 @@ describe("cbz rewrite", () => {
 
     await rewriteZipEntry(cbzPath, "ComicInfo.xml", newXml);
 
-    const after = readZipEntries(readFileSync(cbzPath));
+    const after = await zipEntries(cbzPath);
     assert.equal(after.length, before.length);
     for (const name of Object.keys(entries)) {
       if (name === "ComicInfo.xml") continue;
@@ -253,11 +257,11 @@ describe("cbz rewrite", () => {
       // Same position and payload — nothing was reordered or re-compressed.
       assert.equal(a.localOffset, b.localOffset, `${name} offset unchanged`);
       assert.ok(
-        readZipEntry(readFileSync(cbzPath), name)?.equals(entries[name]),
+        (await readZipEntryFromDisk(cbzPath, name)).equals(entries[name]),
         `${name} content intact`
       );
     }
-    assert.equal(readComicInfoSync(cbzPath), newXml.toString("utf8"));
+    assert.equal(await readComicInfo(cbzPath), newXml.toString("utf8"));
   });
 
   it("appends an entry that did not exist before", async () => {
@@ -267,14 +271,20 @@ describe("cbz rewrite", () => {
       "extra.txt",
       Buffer.from("added later", "utf8")
     );
-    const buf = readFileSync(cbzPath);
-    assert.equal(readZipEntries(buf).length, Object.keys(entries).length + 1);
     assert.equal(
-      readZipEntry(buf, "extra.txt")?.toString("utf8"),
+      (await zipEntries(cbzPath)).length,
+      Object.keys(entries).length + 1
+    );
+    assert.equal(
+      (await readZipEntryFromDisk(cbzPath, "extra.txt")).toString("utf8"),
       "added later"
     );
     // Original entries survive the append.
-    assert.ok(readZipEntry(buf, "001.jpg")?.equals(entries["001.jpg"]));
+    assert.ok(
+      (await readZipEntryFromDisk(cbzPath, "001.jpg")).equals(
+        entries["001.jpg"]
+      )
+    );
   });
 
   it("leaves no temp file behind and keeps the original on a clean run", async () => {
@@ -385,11 +395,6 @@ describe("comicinfo parse/render", () => {
   });
 });
 
-function readComicInfoSync(p: string): string | null {
-  const buf = readFileSync(p);
-  return readZipEntry(buf, "ComicInfo.xml")?.toString("utf8") ?? null;
-}
-
 // ---------------- mergeCbzFiles ----------------
 
 /** Build a minimal .cbz at p; include ComicInfo.xml only when xml is given. */
@@ -432,12 +437,12 @@ describe("mergeCbzFiles", () => {
     // Sources are gone — this is a move, not a copy.
     assert.ok(!fs.existsSync(ch1) && !fs.existsSync(ch2));
     const f1 = parseComicInfo(
-      readComicInfoSync(path.join(target, "ch1.cbz"))!
+      (await readComicInfo(path.join(target, "ch1.cbz")))!
     ).fields;
     assert.equal(f1.Number, "7");
     assert.equal(f1.Title, "Chapter One"); // untouched fields survive
     const f2 = parseComicInfo(
-      readComicInfoSync(path.join(target, "ch2.cbz"))!
+      (await readComicInfo(path.join(target, "ch2.cbz")))!
     ).fields;
     assert.equal(f2.Number, "8");
   });
@@ -459,7 +464,7 @@ describe("mergeCbzFiles", () => {
     assert.equal(r.moved[0], path.join(target, "dup (2).cbz"));
     assert.ok(fs.existsSync(path.join(target, "dup.cbz")));
     assert.equal(
-      readComicInfoSync(path.join(target, "dup.cbz"))?.includes("Existing"),
+      (await readComicInfo(path.join(target, "dup.cbz")))?.includes("Existing"),
       true
     );
   });
@@ -492,7 +497,10 @@ describe("mergeCbzFiles", () => {
 
     assert.equal(r.failed.length, 0);
     assert.equal(r.moved[0], here);
-    assert.equal(parseComicInfo(readComicInfoSync(here)!).fields.Number, "3");
+    assert.equal(
+      parseComicInfo((await readComicInfo(here))!).fields.Number,
+      "3"
+    );
   });
 
   it("reports missing and non-cbz sources as failures instead of throwing", async () => {
@@ -563,11 +571,11 @@ describe("mergeCbzFiles", () => {
     assert.equal(r.failed.length, 0);
     assert.equal(r.moved.length, 2);
     const f1 = parseComicInfo(
-      readComicInfoSync(path.join(target, "a.cbz"))!
+      (await readComicInfo(path.join(target, "a.cbz")))!
     ).fields;
     assert.equal(f1.Series, "Merged Series C");
     const f2 = parseComicInfo(
-      readComicInfoSync(path.join(target, "b.cbz"))!
+      (await readComicInfo(path.join(target, "b.cbz")))!
     ).fields;
     assert.equal(f2.Series, "Merged Series C");
   });
