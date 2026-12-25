@@ -6,7 +6,6 @@ import {
   useQueryClient,
   type QueryClient,
   type QueryKey,
-  type UseMutationOptions,
 } from "@tanstack/react-query";
 import type { DoujinSource } from "./api/doujin";
 import {
@@ -26,7 +25,7 @@ import {
   useDownloadEvents,
   type DownloadStreamState,
 } from "./useDownloadEvents";
-import { toast } from "./toast";
+import { toast, notifyError } from "./toast";
 import { useSettleTracker } from "./SettleTrackerContext";
 import { useStableCallback } from "./useStableCallback";
 import { downloadErrorHelp } from "./downloadErrors";
@@ -41,7 +40,6 @@ import { SOURCE_LABELS } from "../pages/downloader/state";
 import {
   DownloadActionsContext as ActionsCtx,
   DownloadPendingContext as PendingCtx,
-  DownloadTasksContext as TasksCtx,
   GalleryPhaseContext as GalleryPhaseCtx,
 } from "./appContexts";
 import { queryKeys } from "./queryKeys";
@@ -54,6 +52,11 @@ import {
   createGalleryPhaseStore,
   type GalleryDownloadPhase,
 } from "./galleryPhaseStore";
+import { countOf } from "../../../server/src/contracts/counts";
+import type {
+  BulkDownloadActionReply,
+  ClearDownloadsReply,
+} from "../../../server/src/contracts/replies";
 
 export interface StartDownloadInput {
   source: DoujinSource;
@@ -84,82 +87,79 @@ export interface DownloadActionsApi {
   clearCancelled: () => void;
 }
 
-/** Churny surface: the task list itself, replaced on every SSE tick / poll. */
-export interface DownloadTasksApi {
-  tasks: DownloadTask[];
-  error: Error | null;
-  /** True until the first task list arrives, so views can tell loading from empty. */
-  loading: boolean;
-  refetch: () => Promise<unknown>;
-}
-
 /** Shared by every observer of ['downloads']: a refetch runs the most recently
  * attached observer's queryFn, so per-card observers must carry one too. */
-function downloadsQueryFn(qc: QueryClient) {
-  return async ({ signal }: { signal: AbortSignal }) => {
-    const fresh = await downloads({ signal });
-    return mergeDownloadSnapshot(
-      qc.getQueryData<DownloadTask[]>(["downloads"]),
-      fresh
-    );
-  };
+async function downloadsQueryFn({
+  client,
+  signal,
+}: {
+  client: QueryClient;
+  signal: AbortSignal;
+}) {
+  const fresh = await downloads({ signal });
+  return mergeDownloadSnapshot(
+    client.getQueryData<DownloadTask[]>(["downloads"]),
+    fresh
+  );
 }
 
-function DownloadTasksProvider({
+/** Polls the task list while the stream is down. */
+function DownloadPolling({
   stream,
   onPollSync,
-  children,
 }: {
   stream: DownloadStreamState;
   onPollSync: (tasks: DownloadTask[]) => void;
-  children: React.ReactNode;
 }) {
-  const qc = useQueryClient();
   const liveConnected = stream === "live";
-  const queryFn = React.useMemo(() => downloadsQueryFn(qc), [qc]);
 
   // The SSE stream opens with a full snapshot and then folds every task change
   // into this cache, so REST is only the fallback: no initial GET while the
   // stream is connecting, and polling only while it is down.
-  const downloadsQuery = useQuery({
+  const { data } = useQuery({
     queryKey: ["downloads"],
-    queryFn,
+    queryFn: downloadsQueryFn,
     enabled: stream !== "disabled" && stream !== "connecting",
     ...(liveConnected && { staleTime: Infinity, refetchOnReconnect: false }),
     refetchInterval: liveConnected ? false : 5000,
   });
-  const data = stream === "disabled" ? undefined : downloadsQuery.data;
-  const tasks = React.useMemo(() => (Array.isArray(data) ? data : []), [data]);
   React.useEffect(() => {
-    if (!liveConnected && Array.isArray(data)) onPollSync(tasks);
-  }, [liveConnected, data, tasks, onPollSync]);
-  const tasksValue = React.useMemo<DownloadTasksApi>(
-    () => ({
-      error:
-        downloadsQuery.error instanceof Error ? downloadsQuery.error : null,
-      loading: downloadsQuery.isPending,
-      refetch: downloadsQuery.refetch,
-      tasks,
-    }),
-    [
-      tasks,
-      downloadsQuery.error,
-      downloadsQuery.isPending,
-      downloadsQuery.refetch,
-    ]
-  );
-  return <TasksCtx.Provider value={tasksValue}>{children}</TasksCtx.Provider>;
+    if (stream !== "disabled" && !liveConnected && data) onPollSync(data);
+  }, [stream, liveConnected, data, onPollSync]);
+  return null;
 }
 
-const mutationError = (title: string) => (error: unknown) =>
-  toast({
-    tone: "danger",
-    title,
-    description: error instanceof Error ? error.message : String(error),
-  });
-
 type ControlVars = { id: number; control: DownloadControl };
-type BulkVars = { ids: number[] };
+type BulkVars = { kind: BulkControl; ids: number[] };
+
+const BULK: Record<
+  BulkControl,
+  {
+    request: () => Promise<BulkDownloadActionReply | ClearDownloadsReply>;
+    errorTitle: string;
+  }
+> = {
+  pauseAll: {
+    request: pauseAllDownloads,
+    errorTitle: "Could not pause downloads",
+  },
+  resumeAll: {
+    request: resumeAllDownloads,
+    errorTitle: "Could not resume downloads",
+  },
+  retryFailed: {
+    request: retryFailedDownloads,
+    errorTitle: "Could not retry failed downloads",
+  },
+  clearCompleted: {
+    request: clearCompletedDownloads,
+    errorTitle: "Could not clear completed downloads",
+  },
+  clearCancelled: {
+    request: clearCancelledDownloads,
+    errorTitle: "Could not clear cancelled downloads",
+  },
+};
 
 /**
  * App-wide download state. Lifts the downloads query + SSE subscription out of
@@ -167,9 +167,9 @@ type BulkVars = { ids: number[] };
  * completion/failure toasts as downloads settle.
  *
  * The context surfaces are split on update frequency: actions and each
- * gallery's Download Phase only update on phase changes, while live tasks live in
- * `DownloadTasksProvider` so progress ticks never re-render `DownloadsProvider`
- * or unrelated gallery grids.
+ * gallery's Download Phase only update on phase changes, while live tasks are
+ * read through `useDownloadsSelector`, so progress ticks never re-render
+ * `DownloadsProvider` or unrelated gallery grids.
  *
  * Every queue and history control is optimistic (see `createOptimisticDownloads`):
  * its result shows on the next frame and is undone, with the error, if the
@@ -269,7 +269,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       op === "retry" ? refetchOffline(...historyKeys) : refetchOffline(),
     onError: (error, { control: op }, shown) => {
       optimistic.rollBack(shown);
-      mutationError(
+      notifyError(
         op === "prioritize"
           ? "Could not prioritize download"
           : "Download action failed"
@@ -278,58 +278,35 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
     onSettled: (_result, _error, { id }) => finish([id]),
   });
 
-  const bulkMutation = <T,>(
-    bulk: BulkControl,
-    request: () => Promise<T>,
-    errorTitle: string,
-    onDone: (result: T, shown: Optimistic | undefined) => void
-  ): UseMutationOptions<T, Error, BulkVars, Optimistic> => ({
-    mutationFn: () => request(),
-    onMutate: ({ ids }) => optimistic.showBulk(bulk, ids),
-    onSuccess: (result, _vars, shown) => {
+  const bulk = useMutation({
+    mutationFn: ({ kind }: BulkVars) => BULK[kind].request(),
+    onMutate: ({ kind, ids }) => optimistic.showBulk(kind, ids),
+    onSuccess: (result, { kind }, shown) => {
       accepted(shown);
-      onDone(result, shown);
+      if ("ids" in result) {
+        // The server skips downloads that are stopping or busy and names the
+        // ones it changed; nothing else will ever correct the rest.
+        optimistic.keepChanged(shown, result.ids);
+        void refetchOffline();
+        return;
+      }
+      const completed = kind === "clearCompleted";
+      void refetchOffline(...(completed ? historyKeys : []));
+      const what = completed ? "completed download" : "cancelled download";
+      toast({
+        tone: "info",
+        title: `Cleared ${countOf(result.removed, what, `${what}s`)}`,
+        description: completed
+          ? "The downloaded files were not touched."
+          : "Saved partial pages were removed.",
+      });
     },
-    onError: (error, _vars, shown) => {
+    onError: (error, { kind }, shown) => {
       optimistic.rollBack(shown);
-      mutationError(errorTitle)(error);
+      notifyError(BULK[kind].errorTitle)(error);
     },
     onSettled: (_result, _error, { ids }) => finish(ids),
   });
-  // The server skips downloads that are stopping or busy and names the ones
-  // it changed; nothing else will ever correct the rest.
-  const settleQueue = (
-    { ids }: { ids: number[] },
-    shown: Optimistic | undefined
-  ) => {
-    optimistic.keepChanged(shown, ids);
-    void refetchOffline();
-  };
-
-  const pauseAll = useMutation(
-    bulkMutation(
-      "pauseAll",
-      pauseAllDownloads,
-      "Could not pause downloads",
-      settleQueue
-    )
-  );
-  const resumeAll = useMutation(
-    bulkMutation(
-      "resumeAll",
-      resumeAllDownloads,
-      "Could not resume downloads",
-      settleQueue
-    )
-  );
-  const retryFailed = useMutation(
-    bulkMutation(
-      "retryFailed",
-      retryFailedDownloads,
-      "Could not retry failed downloads",
-      settleQueue
-    )
-  );
   const remove = useMutation({
     mutationFn: (id: number) => deleteDownload(id),
     onMutate: (id) => optimistic.showRemove(id),
@@ -344,65 +321,24 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
     },
     onError: (error, _id, shown) => {
       optimistic.rollBack(shown);
-      mutationError("Could not remove download")(error);
+      notifyError("Could not remove download")(error);
     },
     onSettled: (_result, _error, id) => finish([id]),
   });
-  const clear = useMutation(
-    bulkMutation(
-      "clearCompleted",
-      clearCompletedDownloads,
-      "Could not clear completed downloads",
-      ({ removed }) => {
-        void refetchOffline(...historyKeys);
-        toast({
-          tone: "info",
-          title:
-            removed === 1
-              ? "Cleared 1 completed download"
-              : `Cleared ${removed} completed downloads`,
-          description: "The downloaded files were not touched.",
-        });
-      }
-    )
-  );
-  const clearCancelled = useMutation(
-    bulkMutation(
-      "clearCancelled",
-      clearCancelledDownloads,
-      "Could not clear cancelled downloads",
-      ({ removed }) => {
-        void refetchOffline();
-        toast({
-          tone: "info",
-          title:
-            removed === 1
-              ? "Cleared 1 cancelled download"
-              : `Cleared ${removed} cancelled downloads`,
-          description: "Saved partial pages were removed.",
-        });
-      }
-    )
-  );
-
   // mutate/mutateAsync are stable references, so this value never changes.
   const { mutateAsync: startMutate } = start;
   const { mutate: controlMutate } = control;
-  const { mutate: pauseAllMutate } = pauseAll;
-  const { mutate: resumeAllMutate } = resumeAll;
-  const { mutate: retryFailedMutate } = retryFailed;
+  const { mutate: bulkMutate } = bulk;
   const { mutate: removeMutate } = remove;
-  const { mutate: clearMutate } = clear;
-  const { mutate: clearCancelledMutate } = clearCancelled;
   const actionsValue = React.useMemo<DownloadActionsApi>(() => {
     // Claimed synchronously, so a second click before the first request
     // starts is refused too.
     const one = (id: number, op: DownloadControl) => {
       if (optimistic.claim(id)) controlMutate({ id, control: op });
     };
-    const bulk = (kind: BulkControl, mutate: (vars: BulkVars) => void) => {
+    const all = (kind: BulkControl) => {
       const ids = optimistic.claimBulk(kind);
-      if (ids) mutate({ ids });
+      if (ids) bulkMutate({ kind, ids });
     };
     return {
       startDownload: (input) => startMutate(input),
@@ -411,34 +347,23 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       cancel: (id) => one(id, "cancel"),
       retry: (id) => one(id, "retry"),
       prioritize: (id) => one(id, "prioritize"),
-      pauseAll: () => bulk("pauseAll", pauseAllMutate),
-      resumeAll: () => bulk("resumeAll", resumeAllMutate),
-      retryFailed: () => bulk("retryFailed", retryFailedMutate),
+      pauseAll: () => all("pauseAll"),
+      resumeAll: () => all("resumeAll"),
+      retryFailed: () => all("retryFailed"),
       removeTask: (id) => {
         if (optimistic.claim(id)) removeMutate(id);
       },
-      clearCompleted: () => bulk("clearCompleted", clearMutate),
-      clearCancelled: () => bulk("clearCancelled", clearCancelledMutate),
+      clearCompleted: () => all("clearCompleted"),
+      clearCancelled: () => all("clearCancelled"),
     };
-  }, [
-    optimistic,
-    startMutate,
-    controlMutate,
-    pauseAllMutate,
-    resumeAllMutate,
-    retryFailedMutate,
-    removeMutate,
-    clearMutate,
-    clearCancelledMutate,
-  ]);
+  }, [optimistic, startMutate, controlMutate, bulkMutate, removeMutate]);
 
   return (
     <GalleryPhaseCtx.Provider value={phaseStore}>
       <PendingCtx.Provider value={optimistic.pending}>
         <ActionsCtx.Provider value={actionsValue}>
-          <DownloadTasksProvider stream={stream} onPollSync={handleStateChange}>
-            {children}
-          </DownloadTasksProvider>
+          <DownloadPolling stream={stream} onPollSync={handleStateChange} />
+          {children}
         </ActionsCtx.Provider>
       </PendingCtx.Provider>
     </GalleryPhaseCtx.Provider>
@@ -453,15 +378,6 @@ export function useDownloadActions(): DownloadActionsApi {
     throw new Error(
       "useDownloadActions must be used within a DownloadsProvider"
     );
-  return ctx;
-}
-
-/** Live task list — changes on every SSE tick / poll. Use where progress is
- * actually displayed. */
-export function useDownloadTasks(): DownloadTasksApi {
-  const ctx = React.useContext(TasksCtx);
-  if (!ctx)
-    throw new Error("useDownloadTasks must be used within a DownloadsProvider");
   return ctx;
 }
 
@@ -510,10 +426,7 @@ export function useGalleryDownloadTask(
       ),
     [source, galleryId]
   );
-  const qc = useQueryClient();
-  const queryFn = React.useMemo(() => downloadsQueryFn(qc), [qc]);
-  return useQuery({ queryKey: ["downloads"], queryFn, enabled: false, select })
-    .data;
+  return useDownloadsSelector(select);
 }
 
 /**
@@ -530,9 +443,12 @@ export function useDownloadsSelector<T>(
 
 /** A selected view with the query's loading, error and retry state. */
 export function useDownloadsQuery<T>(select: (tasks: DownloadTask[]) => T) {
-  const qc = useQueryClient();
-  const queryFn = React.useMemo(() => downloadsQueryFn(qc), [qc]);
-  return useQuery({ queryKey: ["downloads"], queryFn, enabled: false, select });
+  return useQuery({
+    queryKey: ["downloads"],
+    queryFn: downloadsQueryFn,
+    enabled: false,
+    select,
+  });
 }
 
 const selectDownloadSummary = (tasks: DownloadTask[]) => ({

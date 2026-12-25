@@ -21,6 +21,7 @@ import {
   SectionHeading,
   SectionLink,
 } from "./parts";
+import { DATE_TIME_FORMAT } from "../../lib/format";
 
 type ActivityTone = "success" | "danger" | "muted";
 const activityMeta: Record<
@@ -42,16 +43,6 @@ const activityToneClass: Record<ActivityTone, string> = {
   muted: "bg-surface-2 text-muted",
 };
 const fallbackMeta = { label: "", icon: Link2, tone: "muted" as const };
-
-/** One formatter for every timestamp tooltip, in the user's locale (as `toLocaleString`). */
-const exactTime = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  second: "2-digit",
-});
 
 /** How many recent events Home lists. */
 const VISIBLE = 6;
@@ -158,7 +149,7 @@ export const ActivitySection = React.memo(function ActivitySection({
                       </span>
                       <time
                         dateTime={at}
-                        title={exactTime.format(new Date(at))}
+                        title={DATE_TIME_FORMAT.format(new Date(at))}
                       >
                         {timeAgo(item.createdAt)}
                       </time>

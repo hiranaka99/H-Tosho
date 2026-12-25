@@ -213,9 +213,8 @@ behaviour is documented in the [README](../README.md) and the
   `library_overrides` is a connection-scoped live table, per-library title
   language overrides move with the server through `services/kavitaServerMove.ts`
   and `services/kavitaState.ts`, and `library_overrides` triggers invalidate
-  `GET /home/updates` ETags. When a library has no provider order of its own,
-  saving a title preference stores JSON `null` in `priority_json` so it keeps
-  following global provider order. An explicit array stays local.
+  `GET /home/updates` ETags. `priority_json` is unused; new rows store
+  JSON `null` because older versions read its `[]` default as no providers.
 - `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
   Callers declare intent and the module picks the lookup. Writes (deletion,
   ComicInfo title rewrites, first-page cover uploads) require the exact Kavita
@@ -1183,7 +1182,9 @@ behaviour is documented in the [README](../README.md) and the
     `contracts/betterEditionSearch.ts`. Covers are made public there with
     `publicCover()`; stored rows keep the raw URL. The ticked libraries are kept
     per Kavita server address, and a search doesn't read them: the web sends the
-    ticked IDs in the command. Known limit: the search status is not scoped to
+    ticked IDs in the command. `GET /jobs` always includes the latest search,
+    even beyond its usual window, so the tab reads it from the Task list. Known
+    limit: the search status is not scoped to
     the Kavita server address, unlike the finds, the count and the ticked
     libraries. After the saved Kavita server changes, the tab shows the last
     search on the previous server until one runs on the new one. Scoping it
@@ -1412,16 +1413,15 @@ behaviour is documented in the [README](../README.md) and the
   entry. Series Tasks refresh only the series their payload names, and only
   the shelf of the library their payload or context names, with the Review
   Queue (every shelf when they name none); they leave Kavita's library list
-  alone. `settling()` lists the Tasks that have settled while their stale
-  data is still being refetched: Libraries keeps a syncing series Syncing
-  until then, so a shelf read mid-sync never shows its old status. Callers
-  that queue a Task refresh only data that shows the Task itself; whatever the
-  Task writes is refreshed once it settles. `useTaskFresh(id)` reports when a
-  Task's stale data has been refetched, which Libraries uses to show a match
-  run's outcome. Keys of data a Settle can make stale are built only from
+  alone. `useSettlingTasks()` lists the Tasks that have settled while their
+  stale data is still being refetched: Libraries keeps a syncing series Syncing
+  until then, so a shelf read mid-sync never shows its old status, and shows a
+  match run's outcome only after it. Callers that queue a Task refresh only
+  data that shows the Task itself; whatever the Task writes is refreshed once
+  it settles. Keys of data a Settle can make stale are built only from
   `lib/queryKeys.ts`. A settled Better Edition Search refreshes
-  `queryKeys.betterEditions()`, the prefix for its finds list, its search
-  status and the count of waiting finds. A download that is queued, fails, is
+  `queryKeys.betterEditions()`, the prefix for its finds list and the count
+  of waiting finds. A download that is queued, fails, is
   removed or completes refreshes the same prefix, because it hides finds or
   brings them back.
 - `web/src/pages/downloader/` owns search transitions, selection,

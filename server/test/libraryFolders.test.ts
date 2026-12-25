@@ -26,6 +26,25 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+test("a partial downloader save keeps every other field", async () => {
+  const save = (body: unknown) =>
+    sendJson(api, "PUT", "/settings/downloader", body);
+  const saved = {
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+    libraryPathMappings: mappings,
+  };
+  await save(saved);
+  assert.equal((await save({ nhentaiApiKey: "key" })).status, 200);
+  assert.equal((await save({ requestDelayMs: 750 })).status, 200);
+  assert.equal((await save({ requestDelayMs: "soon" })).status, 400);
+  assert.deepEqual(await readJson(await api.request("/settings/downloader")), {
+    ...saved,
+    nhentaiApiKey: "key",
+    requestDelayMs: 750,
+  });
+});
+
 test("saves multiple mappings and preserves them when an older client saves downloader settings", async () => {
   const save = (body: unknown) =>
     sendJson(api, "PUT", "/settings/downloader", body);

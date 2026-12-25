@@ -23,6 +23,7 @@ import {
   prefetchLandingRouteData,
   writeAuthSessionHint,
 } from "./authBootstrap";
+import { errorMessage } from "./utils";
 
 export interface AuthContextValue extends AuthStatus {
   setDoujinFeatures: (enabled: boolean) => Promise<void>;
@@ -49,7 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             prefetchLandingRouteData(qc, window.location.pathname, "gallery");
           setStatus(fresh);
         } catch (cause: unknown) {
-          setError(cause instanceof Error ? cause.message : String(cause));
+          setError(errorMessage(cause));
         }
       }),
     [qc]
@@ -218,7 +219,7 @@ function AuthScreen({
         : await login(username, password);
       onAuthenticated({ setupRequired: false, ...result });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setPending(false);
     }

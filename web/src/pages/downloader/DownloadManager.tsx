@@ -47,7 +47,7 @@ import {
 } from "../../lib/DownloadsContext";
 import { useNowUntil } from "../../lib/useNow";
 import { retryWaitReason } from "../../lib/downloadErrors";
-import { toast } from "../../lib/toast";
+import { copyText } from "../../lib/toast";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import {
@@ -84,7 +84,10 @@ const HISTORY_PAGE = 50;
 type Filter = "all" | "active" | "failed" | "completed";
 type RowAction = "pause" | "resume" | "retry" | "prioritize";
 type Confirmable = "cancel" | "remove";
-type Confirmation = { id: number; action: Confirmable };
+type Clearable = "completed" | "cancelled";
+/** The one open confirmation: a row's action, or clearing a whole list. */
+type Confirmation =
+  { id: number; action: Confirmable } | { action: "clear"; list: Clearable };
 
 const titleOf = (task: DownloadTask) =>
   task.title ?? `Gallery ${task.galleryId}`;
@@ -104,9 +107,7 @@ function sortUnsettled(tasks: DownloadTask[]): DownloadTask[] {
   return [...tasks].toSorted(
     (a, b) =>
       workOrder(a) - workOrder(b) ||
-      (isQueued(a) && isQueued(b)
-        ? (b.priority ?? 0) - (a.priority ?? 0)
-        : 0) ||
+      (isQueued(a) && isQueued(b) ? b.priority - a.priority : 0) ||
       a.id - b.id
   );
 }
@@ -184,6 +185,17 @@ function RetryCountdown({ at }: { at: string }) {
   );
 }
 
+function ViewTaskLink({ jobId }: { jobId: number }) {
+  return (
+    <Link
+      className="inline-flex min-h-9 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11"
+      to={`/jobs?job=${jobId}`}
+    >
+      View task
+    </Link>
+  );
+}
+
 function LibraryLine({ taskId }: { taskId: number }) {
   const state = useDownloadLibrary(taskId);
   if (!state) return null;
@@ -191,12 +203,7 @@ function LibraryLine({ taskId }: { taskId: number }) {
     return (
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
         <Spinner /> Importing into Kavita…
-        <Link
-          className="inline-flex min-h-9 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11"
-          to={`/jobs?job=${state.jobId}`}
-        >
-          View task
-        </Link>
+        <ViewTaskLink jobId={state.jobId} />
       </p>
     );
   }
@@ -210,12 +217,7 @@ function LibraryLine({ taskId }: { taskId: number }) {
         <span title={state.message ?? undefined}>
           Kavita import didn’t finish.
         </span>
-        <Link
-          className="inline-flex min-h-9 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11"
-          to={`/jobs?job=${state.jobId}`}
-        >
-          View task
-        </Link>
+        <ViewTaskLink jobId={state.jobId} />
       </p>
     );
   }
@@ -250,13 +252,6 @@ function LibraryLine({ taskId }: { taskId: number }) {
         </Button>
       )}
     </div>
-  );
-}
-
-function copyPath(value: string) {
-  void navigator.clipboard.writeText(value).then(
-    () => toast({ tone: "success", title: "Path copied" }),
-    () => toast({ tone: "danger", title: "Could not copy the path" })
   );
 }
 
@@ -295,10 +290,7 @@ const DownloadRow = React.memo(function DownloadRow({
   const counted = pagesDownloaded(task);
   const progress = downloadProgress(task);
   const eta =
-    working(task) &&
-    typeof task.bytesCurrent === "number" &&
-    typeof task.bytesTotal === "number" &&
-    task.bytesTotal > task.bytesCurrent
+    working(task) && task.bytesTotal > task.bytesCurrent
       ? formatEta(task.bytesTotal - task.bytesCurrent, task.speed)
       : "";
   const outputPath = task.state.type === "completed" ? task.outputPath : null;
@@ -306,12 +298,13 @@ const DownloadRow = React.memo(function DownloadRow({
   const cancelled = isCancelled(task);
   const retryWait = isRetryWait(task);
   const failed = isRealFailure(task);
+  const finished = timeAgo(task.finishedAt ?? task.createdAt);
   const when = completed
-    ? `Finished ${timeAgo(task.finishedAt ?? task.createdAt)}`
+    ? `Finished ${finished}`
     : cancelled
-      ? `Cancelled ${timeAgo(task.finishedAt ?? task.createdAt)}`
+      ? `Cancelled ${finished}`
       : failed
-        ? `Failed ${timeAgo(task.finishedAt ?? task.createdAt)}`
+        ? `Failed ${finished}`
         : working(task) && task.startedAt
           ? `Started ${timeAgo(task.startedAt)}`
           : `Added ${timeAgo(task.createdAt)}`;
@@ -447,10 +440,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 () => onRequest(task.id, "cancel"),
                 <XCircle className="h-4 w-4" />
               )}
-            {(completed ||
-              cancelled ||
-              failed ||
-              (task.state.type === "completed" && !task.outputPath)) &&
+            {isSettled(phase) &&
               icon(
                 "Remove from history",
                 () => onRequest(task.id, "remove"),
@@ -479,9 +469,8 @@ const DownloadRow = React.memo(function DownloadRow({
                 </span>
                 <span className="min-w-0 break-words tabular-nums sm:text-right">
                   {`${counted.current} of ${counted.total} pages (${counted.percent}%)`}
-                  {typeof task.bytesCurrent === "number" &&
-                    (task.bytesCurrent > 0 || (task.bytesTotal ?? 0) > 0) &&
-                    ` · ${formatBytes(task.bytesCurrent)}${(task.bytesTotal ?? 0) > 0 ? ` of ${formatBytes(task.bytesTotal)}` : ""}`}
+                  {(task.bytesCurrent > 0 || task.bytesTotal > 0) &&
+                    ` · ${formatBytes(task.bytesCurrent)}${task.bytesTotal > 0 ? ` of ${formatBytes(task.bytesTotal)}` : ""}`}
                   {formatSpeed(task.speed) && ` · ${formatSpeed(task.speed)}`}
                   {eta && ` · ${eta}`}
                 </span>
@@ -548,14 +537,20 @@ const DownloadRow = React.memo(function DownloadRow({
               <span className="min-w-0 truncate" title={outputPath}>
                 {fileName(outputPath)}
               </span>
-              {typeof navigator !== "undefined" && navigator.clipboard && (
+              {navigator.clipboard && (
                 <Button
                   size="icon"
                   variant="ghost"
                   className="shrink-0"
                   aria-label={`Copy the full path of ${title}`}
                   title="Copy full path"
-                  onClick={() => copyPath(outputPath)}
+                  onClick={() =>
+                    copyText(
+                      outputPath,
+                      "Path copied",
+                      "Could not copy the path"
+                    )
+                  }
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </Button>
@@ -631,6 +626,18 @@ function RowConfirm({
   );
 }
 
+/** Emptying a whole list: its button, and the question once `open`. */
+interface ClearControl {
+  list: Clearable;
+  open: boolean;
+  keepLabel: string;
+  /** What clearing does to the files. */
+  effect: string;
+  onOpen: () => void;
+  onKeep: () => void;
+  onConfirm: () => void;
+}
+
 function Section({
   id,
   title,
@@ -638,6 +645,7 @@ function Section({
   countTone = "muted",
   description,
   actions,
+  clear,
   children,
 }: {
   id: string;
@@ -646,6 +654,7 @@ function Section({
   countTone?: "muted" | "danger";
   description?: React.ReactNode;
   actions?: React.ReactNode;
+  clear?: ClearControl;
   children: React.ReactNode;
 }) {
   return (
@@ -673,7 +682,31 @@ function Section({
         {actions && (
           <div className="flex flex-wrap items-center gap-2">{actions}</div>
         )}
+        {clear && !clear.open && (
+          <Button size="sm" variant="ghost" onClick={clear.onOpen}>
+            <Trash2 className="h-4 w-4" /> Clear {clear.list}
+          </Button>
+        )}
       </div>
+      {clear?.open && (
+        <InlineConfirm
+          label={`Confirm clearing ${clear.list} downloads`}
+          keepLabel={clear.keepLabel}
+          confirmLabel={`Clear ${clear.list}`}
+          icon={<Trash2 className="h-4 w-4" />}
+          onKeep={clear.onKeep}
+          onConfirm={clear.onConfirm}
+        >
+          <span className="font-semibold">
+            Clear{" "}
+            {count === 1
+              ? `the ${clear.list} download`
+              : `all ${count} ${clear.list} downloads`}
+            {clear.list === "completed" && " from history"}?
+          </span>{" "}
+          {clear.effect}
+        </InlineConfirm>
+      )}
       {children}
     </section>
   );
@@ -967,10 +1000,11 @@ type RowControls = Pick<
 >;
 
 const ActiveSection = React.memo(function ActiveSection({
-  confirm,
+  cancellingId,
   controls,
 }: {
-  confirm: Confirmation | null;
+  /** The row whose cancel is being confirmed. */
+  cancellingId: number | null;
   controls: RowControls;
 }) {
   const unsettled = useDownloadsSelector(selectUnsettled) ?? EMPTY_UNSETTLED;
@@ -1027,7 +1061,7 @@ const ActiveSection = React.memo(function ActiveSection({
             task={task}
             queueLabel={queueLabels.get(task.id)}
             canPrioritize={isQueued(task) && task.id !== queued[0]?.id}
-            confirming={confirm?.id === task.id ? confirm.action : null}
+            confirming={cancellingId === task.id ? "cancel" : null}
             {...controls}
           />
         ))}
@@ -1066,14 +1100,9 @@ export function ManagerTab() {
   };
 
   const [confirm, setConfirm] = React.useState<Confirmation | null>(null);
-  const [confirmClear, setConfirmClear] = React.useState(false);
-  const [confirmClearCancelled, setConfirmClearCancelled] =
-    React.useState(false);
   const [showAllHistory, setShowAllHistory] = React.useState(false);
   const [wantOlder, setWantOlder] = React.useState(false);
-  const [comicInfo, setComicInfo] = React.useState<{ path?: string } | null>(
-    null
-  );
+  const [comicInfo, setComicInfo] = React.useState<string | null>(null);
 
   const { failed, cancelled, liveCompleted, unsettledCount, retryingCount } =
     selectedTasks;
@@ -1128,21 +1157,30 @@ export function ManagerTab() {
     "[data-download-id]"
   );
 
+  const removingId = confirm?.action === "remove" ? confirm.id : null;
+  const clearControl = (list: Clearable) => ({
+    list,
+    open: confirm?.action === "clear" && confirm.list === list,
+    onOpen: () => setConfirm({ action: "clear", list }),
+    onKeep: () => setConfirm(null),
+    onConfirm: () => {
+      setConfirm(null);
+      if (list === "completed") actions.clearCompleted();
+      else actions.clearCancelled();
+    },
+  });
+
   const controls = React.useMemo<RowControls>(
     () => ({
       onAction: (id, action) => actions[action](id),
-      onRequest: (id, action) => {
-        setConfirmClear(false);
-        setConfirmClearCancelled(false);
-        setConfirm({ id, action });
-      },
+      onRequest: (id, action) => setConfirm({ id, action }),
       onKeep: () => setConfirm(null),
       onConfirm: (id, action) => {
         setConfirm(null);
         if (action === "cancel") actions.cancel(id);
         else actions.removeTask(id);
       },
-      onEditComicInfo: (path) => setComicInfo({ path }),
+      onEditComicInfo: setComicInfo,
     }),
     [actions]
   );
@@ -1257,7 +1295,7 @@ export function ManagerTab() {
                 >
                   <HistoryRows
                     tasks={attention}
-                    pinnedId={confirm?.action === "remove" ? confirm.id : null}
+                    pinnedId={removingId}
                     controls={controls}
                   />
                 </Section>
@@ -1266,7 +1304,9 @@ export function ManagerTab() {
             {(filter === "all" || filter === "active") &&
               unsettledCount > 0 && (
                 <ActiveSection
-                  confirm={confirm?.action === "cancel" ? confirm : null}
+                  cancellingId={
+                    confirm?.action === "cancel" ? confirm.id : null
+                  }
                   controls={controls}
                 />
               )}
@@ -1278,48 +1318,16 @@ export function ManagerTab() {
                   title="Completed"
                   count={completedTotal}
                   description="Newest first."
-                  actions={
-                    !confirmClear && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setConfirm(null);
-                          setConfirmClearCancelled(false);
-                          setConfirmClear(true);
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4" /> Clear completed
-                      </Button>
-                    )
-                  }
+                  clear={{
+                    ...clearControl("completed"),
+                    keepLabel: "Keep history",
+                    effect:
+                      "Files stay on disk and in Kavita. Discover may stop marking these galleries as downloaded.",
+                  }}
                 >
-                  {confirmClear && (
-                    <InlineConfirm
-                      label="Confirm clearing completed downloads"
-                      keepLabel="Keep history"
-                      confirmLabel="Clear completed"
-                      icon={<Trash2 className="h-4 w-4" />}
-                      onKeep={() => setConfirmClear(false)}
-                      onConfirm={() => {
-                        actions.clearCompleted();
-                        setConfirmClear(false);
-                      }}
-                    >
-                      <span className="font-semibold">
-                        Clear{" "}
-                        {completedTotal === 1
-                          ? "the completed download"
-                          : `all ${completedTotal} completed downloads`}{" "}
-                        from history?
-                      </span>{" "}
-                      Files stay on disk and in Kavita. Discover may stop
-                      marking these galleries as downloaded.
-                    </InlineConfirm>
-                  )}
                   <HistoryRows
                     tasks={shownCompleted}
-                    pinnedId={confirm?.action === "remove" ? confirm.id : null}
+                    pinnedId={removingId}
                     controls={controls}
                   />
                   {(filter === "all" && completed.length > HISTORY_PREVIEW) ||
@@ -1367,48 +1375,16 @@ export function ManagerTab() {
                 title="Cancelled"
                 count={cancelledTasks.length}
                 description="You stopped these. Saved pages are kept until you remove them."
-                actions={
-                  !confirmClearCancelled && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setConfirm(null);
-                        setConfirmClear(false);
-                        setConfirmClearCancelled(true);
-                      }}
-                    >
-                      <Trash2 className="h-4 w-4" /> Clear cancelled
-                    </Button>
-                  )
-                }
+                clear={{
+                  ...clearControl("cancelled"),
+                  keepLabel: "Keep",
+                  effect:
+                    "Any partly downloaded pages are deleted. Nothing in your library changes.",
+                }}
               >
-                {confirmClearCancelled && (
-                  <InlineConfirm
-                    label="Confirm clearing cancelled downloads"
-                    keepLabel="Keep"
-                    confirmLabel="Clear cancelled"
-                    icon={<Trash2 className="h-4 w-4" />}
-                    onKeep={() => setConfirmClearCancelled(false)}
-                    onConfirm={() => {
-                      actions.clearCancelled();
-                      setConfirmClearCancelled(false);
-                    }}
-                  >
-                    <span className="font-semibold">
-                      Clear{" "}
-                      {cancelledTasks.length === 1
-                        ? "the cancelled download"
-                        : `all ${cancelledTasks.length} cancelled downloads`}
-                      ?
-                    </span>{" "}
-                    Any partly downloaded pages are deleted. Nothing in your
-                    library changes.
-                  </InlineConfirm>
-                )}
                 <HistoryRows
                   tasks={cancelledTasks}
-                  pinnedId={confirm?.action === "remove" ? confirm.id : null}
+                  pinnedId={removingId}
                   controls={controls}
                 />
               </Section>
@@ -1419,7 +1395,7 @@ export function ManagerTab() {
       {comicInfo && (
         <React.Suspense fallback={null}>
           <ComicInfoModal
-            initialPath={comicInfo.path}
+            initialPath={comicInfo}
             onClose={() => setComicInfo(null)}
           />
         </React.Suspense>

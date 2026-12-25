@@ -237,7 +237,7 @@ async function matchAndApply(
     errors: [],
   };
   const { credentials, enabledProviders } = getCredentialMap();
-  const order = providerOrderFor(series.libraryId, enabledProviders);
+  const order = providerOrderFor(enabledProviders);
 
   if (order.length === 0) {
     base.errors.push("No providers enabled/configured");

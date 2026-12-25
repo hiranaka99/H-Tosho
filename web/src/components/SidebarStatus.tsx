@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useNavigate } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Loader2,
   Clock,
@@ -11,11 +11,10 @@ import {
   Ban,
 } from "lucide-react";
 import type { DownloadTask } from "../lib/api/downloads";
-import { cancelJob, jobs as getJobs, type Job } from "../lib/api/jobs";
+import { cancelJob, type Job } from "../lib/api/jobs";
 import { toast } from "../lib/toast";
 import {
   useDownloadActions,
-  useDownloadTasks,
   useDownloadsSelector,
 } from "../lib/DownloadsContext";
 import {
@@ -41,8 +40,10 @@ import {
   CANCEL_JOB_KEY,
   isJobMutationPending,
   usePendingJobIds,
+  useJobsSelector,
 } from "../lib/jobsQuery";
 import { prefetchRoute } from "../lib/routeChunks";
+import { isActive } from "../lib/jobStatus";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
@@ -186,9 +187,7 @@ const DownloadRow = React.memo(function DownloadRow({
  * Settled Tasks that keep these the same never re-render the sidebar.
  */
 const selectSidebarJobs = (jobs: Job[]) => ({
-  activeJobs: jobs.filter(
-    (job) => job.status === "running" || job.status === "queued"
-  ),
+  activeJobs: jobs.filter((job) => isActive(job)),
   attentionCount: jobs.filter(needsAttention).length,
 });
 const NO_SIDEBAR_JOBS: ReturnType<typeof selectSidebarJobs> = {
@@ -209,10 +208,12 @@ const selectDownloadCounts = (tasks: DownloadTask[]) => {
 };
 const NO_DOWNLOAD_COUNTS = { shown: 0, downloading: false, failed: 0 };
 
+const selectShownTasks = (tasks: DownloadTask[]) =>
+  tasks.filter(isShownTask).slice(0, 6);
+
 /** The live progress rows: the only part that re-renders on download ticks. */
 function SidebarDownloadRows() {
-  const { tasks } = useDownloadTasks();
-  const shownTasks = tasks.filter(isShownTask).slice(0, 6);
+  const shownTasks = useDownloadsSelector(selectShownTasks) ?? [];
   return (
     <>
       {shownTasks.map((task) => (
@@ -256,13 +257,7 @@ export function SidebarStatus({
   showDownloads?: boolean;
 }) {
   const { activeJobs, attentionCount } =
-    useQuery({
-      queryKey: queryKeys.jobs(),
-      queryFn: getJobs,
-      // The Settle tracker owns the initial fetch and polling.
-      enabled: false,
-      select: selectSidebarJobs,
-    }).data ?? NO_SIDEBAR_JOBS;
+    useJobsSelector(selectSidebarJobs).data ?? NO_SIDEBAR_JOBS;
   const counts = useDownloadsSelector(selectDownloadCounts);
   const downloads = showDownloads && counts ? counts : NO_DOWNLOAD_COUNTS;
   if (

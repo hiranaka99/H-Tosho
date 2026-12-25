@@ -7,25 +7,21 @@ import type {
   DeletableArchivesReply,
   SeriesDeletionReply,
 } from "../../../../server/src/contracts/replies";
-import {
-  type GetRequestOptions,
-  type RequestSignalOption,
-  requestGet,
-} from "./core";
+import { type GetRequestOptions, requestGet } from "./core";
 
 /** Browse roots for the file picker (download dir + Kavita library paths). */
-export const cbzRoots = (options?: RequestSignalOption) =>
+export const cbzRoots = (options?: GetRequestOptions) =>
   requestGet<CbzRootsReply>("/cbz/roots", options);
 
 /** List a directory's subdirectories and .cbz files. */
-export const cbzBrowse = (dir: string, options?: RequestSignalOption) =>
+export const cbzBrowse = (dir: string, options?: GetRequestOptions) =>
   requestGet<CbzBrowseReply>(
     `/cbz/browse?path=${encodeURIComponent(dir)}`,
     options
   );
 
 /** Read + parse the ComicInfo.xml embedded in a .cbz. */
-export const cbzComicInfo = (file: string, options?: RequestSignalOption) =>
+export const cbzComicInfo = (file: string, options?: GetRequestOptions) =>
   requestGet<CbzComicInfoReply>(
     `/cbz/comicinfo?path=${encodeURIComponent(file)}`,
     options
@@ -34,18 +30,14 @@ export const cbzComicInfo = (file: string, options?: RequestSignalOption) =>
 /** A Kavita series' own .cbz archives on disk (resolved host-side), and the others in its folder. */
 export const cbzSeriesFiles = (
   seriesId: number,
-  options?:
-    | AbortSignal
-    | (GetRequestOptions & {
-        chapters?: boolean;
-        includeFirstImages?: boolean;
-      })
+  options: GetRequestOptions & {
+    chapters?: boolean;
+    includeFirstImages?: boolean;
+  } = {}
 ) => {
   const params = new URLSearchParams();
-  if (options && "chapters" in options && options.chapters === false)
-    params.set("chapters", "false");
-  if (options && "includeFirstImages" in options && options.includeFirstImages)
-    params.set("includeFirstImages", "true");
+  if (options.chapters === false) params.set("chapters", "false");
+  if (options.includeFirstImages) params.set("includeFirstImages", "true");
   const query = params.size ? `?${params}` : "";
   return requestGet<CbzSeriesFilesReply>(
     `/cbz/series/${seriesId}${query}`,
@@ -64,7 +56,7 @@ export const deletableArchives = (seriesId: number) =>
   );
 
 /** Image entries (pages) of a .cbz, in reading order. */
-export const cbzImages = (file: string, options?: RequestSignalOption) =>
+export const cbzImages = (file: string, options?: GetRequestOptions) =>
   requestGet<CbzImagesReply>(
     `/cbz/images?path=${encodeURIComponent(file)}`,
     options

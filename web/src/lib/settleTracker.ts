@@ -17,6 +17,7 @@ import {
   type DownloadPhase,
   type SettledPhase,
 } from "../../../server/src/contracts/downloads";
+import { isActive } from "./jobStatus";
 
 /**
  * The Settle tracker: the one module that notices when a Task or a download
@@ -36,20 +37,12 @@ export interface SettleTracker {
    */
   observeDownloads: (tasks: readonly DownloadTask[]) => DownloadSettle[];
   /**
-   * Whether Task `id` has settled and every active query its Settle made stale
-   * has been refetched, so what is on screen reflects the Task's outcome.
-   */
-  isFresh: (id: number) => boolean;
-  /**
    * Tasks that have settled while the active queries their Settle made stale
    * are still refetching: on screen, their old data still shows. The same set
    * is returned until it changes.
    */
   settling: () => ReadonlySet<number>;
-  /**
-   * Called whenever a Task starts settling or becomes fresh. Returns the
-   * unsubscribe.
-   */
+  /** Called whenever `settling` changes. Returns the unsubscribe. */
   subscribe: (listener: () => void) => () => void;
 }
 
@@ -68,11 +61,7 @@ export interface DownloadSettle {
  * its own timer, so other observers of the list read the cache without one.
  */
 export function jobsPollInterval(query: Query<Job[], Error, Job[]>): number {
-  return query.state.data?.some(
-    (j) => j.status === "running" || j.status === "queued"
-  )
-    ? 2500
-    : 15_000;
+  return query.state.data?.some(isActive) ? 2500 : 15_000;
 }
 
 /** What a settled Task makes stale: query keys, and which series' details. */
@@ -165,15 +154,9 @@ function hasStalenessRule(type: string): type is JobType {
 /** A Task type this build does not know (a newer server): assume the worst. */
 const UNKNOWN_TASK: Staleness = libraryWide;
 
-const SETTLED_STATUSES: ReadonlySet<string> = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-]);
-
 /** What the tracker remembers about a Task between observations. */
 interface TaskMemory {
-  status: string;
+  status: Job["status"];
   type: string;
   seriesIds: readonly number[];
   libraryId: number | null;
@@ -232,18 +215,23 @@ function taskSettles(
   const present = new Set<number>();
   for (const job of jobs) {
     present.add(job.id);
-    if (
-      SETTLED_STATUSES.has(job.status) &&
-      previous.get(job.id)?.status !== job.status
-    )
+    if (!isActive(job) && previous.get(job.id)?.status !== job.status)
       settles.push({ id: job.id, ...remember(job) });
   }
   for (const [id, memory] of previous) {
-    if (!present.has(id) && !SETTLED_STATUSES.has(memory.status))
-      settles.push({ id, ...memory });
+    if (!present.has(id) && isActive(memory)) settles.push({ id, ...memory });
   }
   return settles;
 }
+
+/** What is cached per series; without an id each key matches every series. */
+const SERIES_KEYS = [
+  queryKeys.series,
+  queryKeys.appliedCover,
+  queryKeys.volumeCovers,
+  queryKeys.metadataHistory,
+  queryKeys.metadataHistoryDetail,
+];
 
 /** The queries a group of Task Settles makes stale, without duplicates. */
 function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
@@ -281,21 +269,8 @@ function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
   }
   if (allArchiveListings) add(queryKeys.cbzSeriesFiles());
   else archiveSeriesIds.forEach((id) => add(queryKeys.cbzSeriesFiles(id)));
-  if (allSeries) {
-    add(queryKeys.series());
-    add(queryKeys.appliedCover());
-    add(queryKeys.volumeCovers());
-    add(queryKeys.metadataHistory());
-    add(queryKeys.metadataHistoryDetail());
-  } else {
-    seriesIds.forEach((id) => {
-      add(queryKeys.series(id));
-      add(queryKeys.appliedCover(id));
-      add(queryKeys.volumeCovers(id));
-      add(queryKeys.metadataHistory(id));
-      add(queryKeys.metadataHistoryDetail(id));
-    });
-  }
+  for (const id of allSeries ? [undefined] : seriesIds)
+    for (const key of SERIES_KEYS) add(key(id));
   const filters: QueryFilters[] = [...keys.values()].map((queryKey) => ({
     queryKey,
   }));
@@ -358,12 +333,6 @@ function findsChanged(
   );
 }
 
-/** How a download has Settled, or null while it is Unsettled. */
-const downloadOutcome = (task: DownloadTask) => settleOutcome(task.state.type);
-
-/** How many recently settled Tasks the tracker remembers as fresh. */
-const FRESH_MEMORY = 50;
-
 export function createSettleTracker(
   qc: QueryClient,
   fetchJobs: () => Promise<Job[]>
@@ -372,9 +341,7 @@ export function createSettleTracker(
   let tasks: Map<number, TaskMemory> | null = null;
   let lastJobs: readonly Job[] | undefined;
   /** Null until the first report: downloads settled then are old news. */
-  let downloads: Map<number, DownloadOutcome | null> | null = null;
-  let downloadPhases = new Map<number, DownloadPhase>();
-  let fresh: number[] = [];
+  let downloads: Map<number, DownloadPhase> | null = null;
   let settling: ReadonlySet<number> = new Set();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
@@ -385,10 +352,6 @@ export function createSettleTracker(
   };
 
   const markFresh = (ids: readonly number[]) => {
-    fresh = [...ids, ...fresh.filter((id) => !ids.includes(id))].slice(
-      0,
-      FRESH_MEMORY
-    );
     settling = new Set([...settling].filter((id) => !ids.includes(id)));
     notify();
   };
@@ -409,18 +372,17 @@ export function createSettleTracker(
 
   const observeDownloads = (list: readonly DownloadTask[]) => {
     const previous = downloads;
-    const previousPhases = downloadPhases;
-    downloads = new Map(list.map((task) => [task.id, downloadOutcome(task)]));
-    downloadPhases = new Map(list.map((task) => [task.id, task.state.type]));
+    downloads = new Map(list.map((task) => [task.id, task.state.type]));
     if (previous === null) return [];
-    if (findsChanged(previousPhases, list))
+    if (findsChanged(previous, list))
       void refresh([{ queryKey: queryKeys.betterEditions() }]);
     const settles: DownloadSettle[] = [];
     for (const task of list) {
-      const outcome = downloads.get(task.id) ?? null;
+      const outcome = settleOutcome(task.state.type);
+      const before = previous.get(task.id);
       // A download first seen now was queued since the last report: only a
       // change from one already known counts, as it did for the toasts.
-      if (outcome !== null && previous.get(task.id) === null)
+      if (outcome !== null && before && settleOutcome(before) === null)
         settles.push({ task, outcome });
     }
     const completed = settles.filter(
@@ -451,7 +413,6 @@ export function createSettleTracker(
       if (current) observeTasks(current);
       return unsubscribe;
     },
-    isFresh: (id) => fresh.includes(id),
     settling: () => settling,
     subscribe: (listener) => {
       listeners.add(listener);

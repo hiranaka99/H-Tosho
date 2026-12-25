@@ -56,7 +56,7 @@ async function mockLibraries(page: Page) {
   await page.route("**/api/libraries/*/override", (route) => {
     const id = Number(route.request().url().split("/").at(-2));
     return route.fulfill({
-      json: { libraryId: id, priority: [], autoMatch: true },
+      json: { libraryId: id, autoMatch: true },
     });
   });
   await page.route("**/api/kavita/series/*/cover", fulfillPixel);

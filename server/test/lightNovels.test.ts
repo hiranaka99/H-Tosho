@@ -224,17 +224,23 @@ test("library content type guides suggestions and new matches without replacing 
   assert.equal((await matchedRow(2, 20)).providerSeriesId, "manga");
 });
 
-test("choosing a content type keeps following changes to global provider order", async () => {
-  provide({ anilist: [], myanimelist: [] });
-  await setupLibraries({ 1: KavitaLibraryType.Book }, { 1: [] }, {});
-  const saved = await api.request("/libraries/1/override", {
-    method: "PUT",
-    body: JSON.stringify({ contentType: "light-novel" }),
+test("a library with a stored provider order follows the global one", async () => {
+  provide({
+    anilist: [{ id: "first", title: "Winter Lantern", type: "MANGA" }],
+    mangadex: [{ id: "second", title: "Winter Lantern", type: "MANGA" }],
   });
-  assert.equal(saved.status, 200);
-  setProviderPriorities(["myanimelist", "anilist", "mangadex"]);
-  const settings = await readJson(await api.request("/libraries/1/override"));
-  assert.deepEqual(settings.priority, ["myanimelist", "anilist", "mangadex"]);
+  await setupLibraries(
+    { 1: KavitaLibraryType.Manga },
+    { 1: [10] },
+    { 10: "Winter Lantern" }
+  );
+  getDb()
+    .insert(schema.libraryOverrides)
+    .values({ libraryId: 1, priorityJson: '["anilist"]', autoMatch: true })
+    .run();
+  setProviderPriorities(["mangadex", "anilist"]);
+  const search = await readJson(await api.request("/series/10/identify"));
+  assert.equal(search.best.providerSeriesId, "second");
 });
 
 test("a manga library checks later providers for a manga tied with the first provider's novel", async () => {

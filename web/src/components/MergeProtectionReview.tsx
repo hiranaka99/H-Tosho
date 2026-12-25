@@ -9,6 +9,7 @@ import { saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { mergeProtectionPreview } from "../lib/api/mergeProtection";
 import { queryKeys } from "../lib/queryKeys";
 import { Button, Loading } from "./ui";
+import { errorMessage } from "../lib/utils";
 
 /**
  * Checks which locked fields a merge affects. The merge can be queued once the
@@ -102,10 +103,7 @@ export function useMergeProtectionReview(
     } catch (error) {
       setFailedCheck({
         requestKey,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not refresh protection. Retry before queueing.",
+        message: errorMessage(error),
       });
       throw error;
     }
@@ -136,9 +134,7 @@ export function useMergeProtectionReview(
         status
       ) : query.isError ? (
         <p role="alert" className="break-words text-sm text-danger">
-          {query.error instanceof Error
-            ? query.error.message
-            : "Could not check protection. Retry before queueing."}
+          {errorMessage(query.error)}
         </p>
       ) : (
         relevant && (
@@ -208,9 +204,7 @@ export function useMergeProtectionReview(
       )}
       {unlock.isError && (
         <p role="alert" className="break-words text-sm text-danger">
-          {unlock.error instanceof Error
-            ? unlock.error.message
-            : "Could not unlock. Refresh and try again."}
+          {errorMessage(unlock.error)}
         </p>
       )}
       {reviewError && (

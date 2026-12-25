@@ -20,7 +20,7 @@ import {
   type RecommendationFeedback,
 } from "../lib/api/recommendations";
 import { artistKey, tagKey } from "../lib/recommendationFeedback";
-import { cn } from "../lib/utils";
+import { cn, errorMessage } from "../lib/utils";
 import { ArchiveFolderBrowser } from "./ArchiveFolderBrowser";
 import { Badge, Button, Input, Loading, SegmentedControl } from "./ui";
 import {
@@ -147,11 +147,7 @@ function OwnedArchivePicker({
             </Loading>
           ) : archivesQuery.isError ? (
             <div className="space-y-2 rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
-              <p>
-                {archivesQuery.error instanceof Error
-                  ? archivesQuery.error.message
-                  : String(archivesQuery.error)}
-              </p>
+              <p>{errorMessage(archivesQuery.error)}</p>
               <Button
                 size="sm"
                 variant="outline"

@@ -7,10 +7,7 @@ import {
   EDITION_MATCH_LABELS,
   type BetterEditionFindView,
 } from "../../../../server/src/contracts/betterEditionSearch";
-import {
-  betterEditionFinds,
-  betterEditionSearchStatus,
-} from "../../lib/api/betterEditions";
+import { betterEditionFinds } from "../../lib/api/betterEditions";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
 import { EmptyState, Pager, SegmentedControl } from "../../components/ui";
@@ -89,8 +86,7 @@ const inlineLinkClass = "text-primary underline underline-offset-4";
  * be reviewed or dismissed. The Settle tracker refreshes the lists when
  * a search settles and when a download is queued, fails or completes.
  * Dismissing or restoring a find changes the cached pages and Home's count at once
- * (`useFindDismissal()`), then reads only the two views and the count again,
- * never the search status.
+ * (`useFindDismissal()`), then reads only the two views and the count again.
  */
 export function BetterEditionsTab({
   onOpen,
@@ -113,13 +109,6 @@ export function BetterEditionsTab({
     // Another page of the same list may stand in while this one loads; the other list may not.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === view ? previous : undefined,
-  });
-  const search = useQuery({
-    queryKey: queryKeys.betterEditionSearch(),
-    queryFn: betterEditionSearchStatus,
-    refetchOnMount: "always",
-    refetchOnReconnect: false,
-    retry: false,
   });
   const total = finds.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -157,8 +146,7 @@ export function BetterEditionsTab({
       }),
     [finds.data]
   );
-  const initial = search.data ?? null;
-  const state = useSearchState(initial);
+  const { data: state, isPending: searchPending } = useSearchState();
   const searching = state === "searching";
   const { ticked } = useBetterEditionLibraries();
 
@@ -167,7 +155,7 @@ export function BetterEditionsTab({
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
       <BetterEditionSearchControls searching={searching} />
-      <BetterEditionSearchStatus initial={initial} />
+      <BetterEditionSearchStatus />
       <SegmentedControl
         items={VIEWS}
         value={view}
@@ -186,7 +174,7 @@ export function BetterEditionsTab({
           error={finds.error}
           onRetry={() => void finds.refetch()}
         />
-      ) : !finds.data || (!cards.length && search.isPending) ? (
+      ) : !finds.data || (!cards.length && searchPending) ? (
         <GallerySkeletonGrid label="Loading better editions" count={6} />
       ) : cards.length ? (
         <>

@@ -51,6 +51,8 @@ import {
   LIBRARY_STALE_TIME,
   librarySeriesQuery,
 } from "../../lib/libraryPrefetch";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
+import { normalizeArtist } from "../../../../server/src/contracts/recommendationFeedback";
 
 interface TargetOption {
   id: number;
@@ -86,8 +88,6 @@ interface MergeSubmission {
   seriesName?: string;
 }
 
-const galleryKey = (item: DoujinSearchResult) =>
-  `${item.source}:${item.galleryId}`;
 const NO_GALLERY_TASKS: readonly (
   { phase: DownloadPhase; outputPath: string | null } | undefined
 )[] = [];
@@ -107,14 +107,6 @@ const EAGER_TARGET_COVERS = 8;
 /** Same ordering as `localeCompare()` with no arguments, built once. */
 const NAME_COLLATOR = new Intl.Collator();
 const filename = (file: string) => file.split(/[\\/]/).pop() ?? file;
-const normalizeArtist = (name: string) =>
-  name
-    .normalize("NFKC")
-    .replace(/_/g, " ")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-
 interface IndexedTarget extends TargetOption {
   haystack: string;
   normalizedArtists: string[];
@@ -325,14 +317,14 @@ export function MergeIntoSeriesDialog({
   const qc = useQueryClient();
   // Only the phase and outputPath of these galleries' tasks: structurally shared, so
   // byte-level progress ticks don't re-render the dialog.
-  const itemsKey = items.map(galleryKey).join("\0");
+  const itemsKey = items.map(keyOf).join("\0");
   const selectGalleryTasks = React.useMemo(() => {
     const keys = itemsKey.split("\0");
     const selected = new Set(keys);
     return (tasks: DownloadTask[]) => {
       const best = new Map<string, DownloadTask>();
       for (const task of tasks) {
-        const key = `${task.source}:${task.galleryId}`;
+        const key = keyOf(task);
         if (!selected.has(key)) continue;
         const current = best.get(key);
         if (
@@ -364,7 +356,7 @@ export function MergeIntoSeriesDialog({
   const combineEntries = React.useCallback(
     (queries: UseQueryResult<{ files: string[] }>[]) =>
       items.map((item, index) => {
-        const key = galleryKey(item);
+        const key = keyOf(item);
         const task = galleryTasks[index];
         const query = queries[index];
         const underway = unsettled(task);
@@ -470,7 +462,6 @@ export function MergeIntoSeriesDialog({
       targetId != null
         ? ({ signal }) => cbzSeriesFiles(targetId, { signal })
         : skipToken,
-    enabled: targetId !== null,
     retry: false,
   });
   const targetReady =
@@ -622,7 +613,7 @@ export function MergeIntoSeriesDialog({
             : {}),
           downloads: submission.downloads.map((plan) => ({
             ...plan,
-            allowDuplicate: keys.has(`${plan.source}:${plan.galleryId}`),
+            allowDuplicate: keys.has(keyOf(plan)),
           })),
         });
       };

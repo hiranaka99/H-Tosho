@@ -7,6 +7,7 @@ import {
   followingFeedPage,
   type FollowingFeedFilters,
 } from "../../lib/queryKeys";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /**
  * How every cached Following feed changes the moment finds are dismissed or
@@ -21,9 +22,6 @@ import {
  */
 
 export const FEED_PAGE_SIZE = 12;
-
-export const findKey = (find: { source: string; galleryId: string }) =>
-  `${find.source}:${find.galleryId}`;
 
 export interface ReviewChange {
   /** The finds, as a feed last listed them. */
@@ -120,9 +118,9 @@ function placeOf(
   list: readonly WatchedNewGallery[],
   followers: ReadonlyMap<string, string | null> | undefined
 ): { index: number; placed: boolean } {
-  const keys = list.map(findKey);
+  const keys = list.map(keyOf);
   const seen = new Set<string>();
-  let follower = followers?.get(findKey(find));
+  let follower = followers?.get(keyOf(find));
   while (follower && !seen.has(follower)) {
     const index = keys.indexOf(follower);
     if (index >= 0) return { index, placed: true };
@@ -139,8 +137,8 @@ export function withoutFinds<T extends WatchedNewGallery>(
   list: readonly T[],
   finds: readonly WatchedNewGallery[]
 ): T[] {
-  const keys = new Set(finds.map(findKey));
-  return list.filter((item) => !keys.has(findKey(item)));
+  const keys = new Set(finds.map(keyOf));
+  return list.filter((item) => !keys.has(keyOf(item)));
 }
 
 /**
@@ -159,7 +157,7 @@ export function withRestoredFinds(
 ): WatchedNewGallery[] {
   let out = [...list];
   for (const find of finds) {
-    if (out.some((item) => findKey(item) === findKey(find))) continue;
+    if (out.some((item) => keyOf(item) === keyOf(find))) continue;
     const place = placeOf(find, out, followers);
     if (fits(place, out))
       out = out.toSpliced(place.index, 0, { ...find, reviewedAt: null });
@@ -186,20 +184,20 @@ function changedGroup(
 ) {
   const { filters, size, pages } = group;
   const inbox = filters.view === "inbox";
-  const listed = new Set(pages.flatMap((page) => page.feed.items.map(findKey)));
+  const listed = new Set(pages.flatMap((page) => page.feed.items.map(keyOf)));
   // A dismissed find leaves Inbox, and a restored one joins it, wherever these
   // filters list it.
   const changing = change.finds.filter((find) =>
     inbox && !change.reviewed
-      ? !listed.has(findKey(find)) && listedUnder(find, filters)
-      : listed.has(findKey(find)) || listedUnder(find, filters)
+      ? !listed.has(keyOf(find)) && listedUnder(find, filters)
+      : listed.has(keyOf(find)) || listedUnder(find, filters)
   );
   if (!changing.length) return;
   const delta = (change.reviewed ? -1 : 1) * changing.length;
 
   if (!inbox) {
     // All finds keeps every find; only its review state changes.
-    const keys = new Set(change.finds.map(findKey));
+    const keys = new Set(change.finds.map(keyOf));
     for (const page of pages)
       out.push([
         page.key,
@@ -207,7 +205,7 @@ function changedGroup(
           {
             ...page.feed,
             items: page.feed.items.map((item) =>
-              keys.has(findKey(item))
+              keys.has(keyOf(item))
                 ? {
                     ...item,
                     reviewedAt: change.reviewed ? change.reviewedAt : null,
@@ -274,13 +272,13 @@ export function followersOf(
   finds: readonly WatchedNewGallery[],
   earlier: Followers = new Map()
 ): Followers {
-  const leaving = new Set(finds.map(findKey));
+  const leaving = new Set(finds.map(keyOf));
   const all = new Map(earlier);
   for (const group of groupsOf(entries)) {
     if (group.filters.view !== "inbox") continue;
     const followers = new Map(all.get(group.id));
     for (const run of runsOf(group.pages)) {
-      const keys = run.flatMap((page) => page.feed.items.map(findKey));
+      const keys = run.flatMap((page) => page.feed.items.map(keyOf));
       keys.forEach((key, i) => {
         if (leaving.has(key))
           followers.set(

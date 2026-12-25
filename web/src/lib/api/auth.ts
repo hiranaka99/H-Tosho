@@ -7,10 +7,10 @@ import {
   ApiError,
   asReply,
   apiError,
-  type RequestSignalOption,
-  normalizeGetOptions,
+  type GetRequestOptions,
   request,
   requestGet,
+  send,
 } from "./core";
 
 export type { AuthStatus } from "../../../../server/src/contracts/replies";
@@ -23,10 +23,9 @@ declare global {
 }
 
 export const authStatus = async (
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ): Promise<AuthStatus> => {
-  const opts = normalizeGetOptions(options);
-  opts.signal?.throwIfAborted();
+  options?.signal?.throwIfAborted();
   const pending =
     globalThis.htoshoAuthPromise ??
     (typeof window !== "undefined" ? window.htoshoAuthPromise : undefined);
@@ -47,16 +46,10 @@ export const authStatus = async (
 };
 
 export const setup = (username: string, password: string) =>
-  request<SignedInReply>("/auth/setup", {
-    method: "POST",
-    body: JSON.stringify({ username, password }),
-  });
+  send<SignedInReply>("POST", "/auth/setup", { username, password });
 
 export const login = (username: string, password: string) =>
-  request<SignedInReply>("/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ username, password }),
-  });
+  send<SignedInReply>("POST", "/auth/login", { username, password });
 
 export const logout = () =>
   request<LoggedOutReply>("/auth/logout", {
@@ -68,7 +61,8 @@ export const changeCredentials = (
   username: string,
   password: string
 ) =>
-  request<SignedInReply>("/auth/credentials", {
-    method: "PUT",
-    body: JSON.stringify({ currentPassword, username, password }),
+  send<SignedInReply>("PUT", "/auth/credentials", {
+    currentPassword,
+    username,
+    password,
   });

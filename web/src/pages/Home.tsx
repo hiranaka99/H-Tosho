@@ -35,21 +35,15 @@ import {
   type MatchSuggestion,
   type MatchUpdate,
 } from "../lib/api/home";
-import {
-  cancelJob,
-  enqueue,
-  jobs as fetchJobs,
-  type Job,
-} from "../lib/api/jobs";
+import { cancelJob, enqueue, type Job } from "../lib/api/jobs";
 import { lowConfidenceCount } from "../lib/api/libraries";
 import { cn, timeAgo, toIsoUtc } from "../lib/utils";
-import { toast } from "../lib/toast";
+import { toast, notifyError } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
 import { useStableCallback } from "../lib/useStableCallback";
 import { useDownloadSummary } from "../lib/DownloadsContext";
 import { Button, PageHeader, Spinner } from "../components/ui";
-import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
-import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys, HOME_FEED_LIMIT } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "./downloader/state";
 import { lazyDialog } from "../lib/lazyPart";
 const SeriesReview = lazyDialog(
@@ -73,24 +67,12 @@ const GalleryFeedbackDialog = lazyDialog(
 );
 import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import { useRecommendations } from "./downloader/useRecommendations";
-import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
-import {
-  isActive,
-  isEditableTarget,
-  liveTask,
-  queuedTask,
-} from "./home/helpers";
+import { useGalleryOwnership } from "./downloader/useLibraryMatches";
+import { isEditableTarget, liveTask, queuedTask } from "./home/helpers";
 import { SCAN_TYPES, REFRESH_TYPES } from "./home/useLiveTask";
 import { readField } from "../../../server/src/contracts/guards";
-import { findKey } from "./downloader/followingFeedCache";
+import { PrefetchLink, SectionLink, TriageUndoBar } from "./home/parts";
 import {
-  PrefetchLink,
-  SectionLink,
-  TriageUndoBar,
-  notifyError,
-} from "./home/parts";
-import {
-  HOME_FEED_LIMIT,
   TRIAGE_KEY,
   useFindTriage,
   useMatchTriage,
@@ -110,6 +92,9 @@ import {
 import { RecommendationsSection } from "./home/RecommendationsSection";
 import { ActivitySection } from "./home/ActivitySection";
 import { UsageNotice } from "./home/UsageNotice";
+import { useJobsSelector } from "../lib/jobsQuery";
+import { isActive } from "../lib/jobStatus";
+import { keyOf } from "../../../server/src/contracts/doujinProviders/reference";
 
 /** A scan older than this has missed its daily run. */
 const STALE_SCAN_MS = 36 * 3_600_000;
@@ -120,8 +105,6 @@ const STALE_SCAN_MS = 36 * 3_600_000;
  * revalidate as `304 Not Modified`.
  */
 const HOME_POLL_MS = 60_000;
-/** Library checks for Home's galleries stay fresh this long; a completed download resets them. */
-const LIBRARY_MATCH_TTL_MS = 5 * 60_000;
 const NONE: readonly never[] = [];
 
 type WaitingItem = {
@@ -153,15 +136,10 @@ function useTaskStatus(
     },
     [knownScan, knownRefresh]
   );
-  const { data } = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: fetchJobs,
-    // The Settle tracker owns the initial fetch and polling.
-    enabled: false,
-    select,
-  });
-  return data ?? select([]);
+  return useJobsSelector(select).data ?? select([]);
 }
+
+type ReviewItem = MatchSuggestion | MatchUpdate;
 
 export function Home({ startupReady }: { startupReady: boolean }) {
   const galleries = useAuth().doujinFeatures === "on";
@@ -193,16 +171,10 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
     null
   );
-  const [review, setReview] = React.useState<MatchSuggestion | null>(null);
-  const [updateReview, setUpdateReview] = React.useState<MatchUpdate | null>(
-    null
-  );
+  const [review, setReview] = React.useState<ReviewItem | null>(null);
   const [openedIds, setOpenedIds] = React.useState<ReadonlySet<number>>(
     new Set()
   );
-  const [openedUpdateIds, setOpenedUpdateIds] = React.useState<
-    ReadonlySet<number>
-  >(new Set());
   const [recUndoHidden, setRecUndoHidden] = React.useState(false);
   const [retryingSeriesIds, markRetrying] = usePendingSet<number>();
   const matchTriage = useMatchTriage();
@@ -273,56 +245,16 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     () => (galleries ? [...recommendationItems, ...discoveryItems] : NONE),
     [galleries, recommendationItems, discoveryItems]
   );
-  const reportsByKey = useLibraryMatchReports(visibleGalleries, {
-    completed: completed.data,
-    ttlMs: LIBRARY_MATCH_TTL_MS,
-  });
-  const owned = React.useMemo(
-    () =>
-      new Set([
-        ...ownedKeys,
-        ...(completed.data ?? []).map(
-          (item) => `${item.source}:${item.galleryId}`
-        ),
-      ]),
-    [ownedKeys, completed.data]
+  const selectedKey = selected && keyOf(selected);
+  const { ownershipOf, inLibrary, owned, libraryCopyFor } = useGalleryOwnership(
+    visibleGalleries,
+    completed.data,
+    ownedKeys,
+    kavitaMissing ? undefined : feed.data?.items
   );
-  const { inLibrary, possible, better } = React.useMemo(() => {
-    const inLib = new Set<string>();
-    const poss = new Set<string>();
-    const bett = new Set<string>();
-    for (const [key, report] of reportsByKey) {
-      if (
-        report.matches.some(
-          (match) =>
-            match.confirmed &&
-            ["In library", "Owned", "completed"].includes(match.status)
-        )
-      )
-        inLib.add(key);
-      const verdict = libraryMatchFor(report);
-      if (verdict === "possible") poss.add(key);
-      else if (verdict === "better") bett.add(key);
-    }
-    if (!kavitaMissing) {
-      for (const item of feed.data?.items ?? []) {
-        if (item.betterEditionOf) bett.add(`${item.source}:${item.galleryId}`);
-      }
-    }
-    return { inLibrary: inLib, possible: poss, better: bett };
-  }, [reportsByKey, feed.data, kavitaMissing]);
   const ownershipFor = React.useCallback(
-    (key: string): GalleryOwnership =>
-      inLibrary.has(key)
-        ? "in-library"
-        : owned.has(key)
-          ? "downloaded"
-          : possible.has(key)
-            ? "possible-duplicate"
-            : better.has(key)
-              ? "better-edition"
-              : "available",
-    [inLibrary, owned, possible, better]
+    (key: string) => ownershipOf([key]),
+    [ownershipOf]
   );
 
   const { scanning, scanFailed, scanPartial, scanFinishedAt, refreshing } =
@@ -395,31 +327,22 @@ export function Home({ startupReady }: { startupReady: boolean }) {
 
   const matchItems = matches.data?.items ?? NONE;
   const updateItems = (configured && updates.data?.items) || NONE;
-  const openReview = React.useCallback((item: MatchSuggestion) => {
+  const openReview = React.useCallback((item: ReviewItem) => {
     setOpenedIds((current) => new Set(current).add(item.seriesId));
     setReview(item);
   }, []);
-  /** Opens the first candidate not yet opened this visit, so repeated presses work through the queue. */
-  const reviewNext = useStableCallback(() => {
+  /** Opens the first item not yet opened this visit, so repeated presses work through the queue. */
+  const openNext = (items: readonly ReviewItem[]) => {
     const next =
-      matchItems.find((item) => !openedIds.has(item.seriesId)) ?? matchItems[0];
+      items.find((item) => !openedIds.has(item.seriesId)) ?? items[0];
     if (next) openReview(next);
-  });
-  const openUpdateReview = React.useCallback((item: MatchUpdate) => {
-    setOpenedUpdateIds((current) => new Set(current).add(item.seriesId));
-    setUpdateReview(item);
-  }, []);
-  const reviewNextUpdate = useStableCallback(() => {
-    const next =
-      updateItems.find((item) => !openedUpdateIds.has(item.seriesId)) ??
-      updateItems[0];
-    if (next) openUpdateReview(next);
-  });
+  };
+  const reviewNext = useStableCallback(() => openNext(matchItems));
+  const reviewNextUpdate = useStableCallback(() => openNext(updateItems));
   // Closing without applying changes nothing on Home. What the dialog does
   // change refreshes itself: a queued sync once its Task settles, a protected
   // field or a removed match as soon as it is saved.
   const closeReview = React.useCallback(() => setReview(null), []);
-  const closeUpdateReview = React.useCallback(() => setUpdateReview(null), []);
 
   const { decide: rejectMatches } = matchTriage;
   const reject = React.useCallback(
@@ -433,9 +356,9 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   );
   const dismissFinds = useStableCallback(
     (targets: readonly DoujinSearchResult[]) => {
-      const keys = new Set(targets.map(findKey));
+      const keys = new Set(targets.map(keyOf));
       findTriage.decide(
-        (feed.data?.items ?? []).filter((item) => keys.has(findKey(item)))
+        (feed.data?.items ?? []).filter((item) => keys.has(keyOf(item)))
       );
     }
   );
@@ -502,9 +425,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   );
   const hideRecUndo = React.useCallback(() => setRecUndoHidden(true), []);
 
-  const hasActiveModal = Boolean(
-    review || updateReview || selected || feedbackItem
-  );
+  const hasActiveModal = Boolean(review || selected || feedbackItem);
   // R works through both review queues; J, K and Enter belong to the matches section.
   const onKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey || hasActiveModal)
@@ -754,8 +675,8 @@ export function Home({ startupReady }: { startupReady: boolean }) {
           refreshing={refreshing}
           requesting={refreshNow.isPending}
           onRefresh={startRefresh}
-          openedIds={openedUpdateIds}
-          onOpen={openUpdateReview}
+          openedIds={openedIds}
+          onOpen={openReview}
           onReviewNext={reviewNextUpdate}
           onDismiss={dismissUpdate}
           dismissed={updateTriage}
@@ -850,9 +771,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             item={feedbackItem}
             feedback={feedbackQuery.data}
             pending={
-              recPendingKeys.has(
-                `${feedbackItem.source}:${feedbackItem.galleryId}`
-              ) ||
+              recPendingKeys.has(keyOf(feedbackItem)) ||
               recsRefreshing ||
               recsLoading
             }
@@ -871,33 +790,15 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             onClose={closeReview}
           />
         )}
-        {updateReview && (
-          <SeriesReview
-            key={updateReview.seriesId}
-            item={updateReview}
-            onClose={closeUpdateReview}
-          />
-        )}
-        {selected && (
+        {selected && selectedKey && (
           <GalleryDetailModal
             item={selected}
             onClose={closeGallery}
             onDownload={downloadGallery}
-            checking={pendingKeys.has(
-              `${selected.source}:${selected.galleryId}`
-            )}
-            downloaded={
-              owned.has(`${selected.source}:${selected.galleryId}`) ||
-              inLibrary.has(`${selected.source}:${selected.galleryId}`)
-            }
-            inLibrary={inLibrary.has(
-              `${selected.source}:${selected.galleryId}`
-            )}
-            libraryMatch={reportsByKey
-              .get(`${selected.source}:${selected.galleryId}`)
-              ?.matches.find(
-                (match) => match.confirmed && match.status === "In library"
-              )}
+            checking={pendingKeys.has(selectedKey)}
+            downloaded={owned(selectedKey)}
+            inLibrary={inLibrary(selectedKey)}
+            libraryMatch={libraryCopyFor(selectedKey)}
             setup={setup}
             onSearchTag={searchTag}
           />

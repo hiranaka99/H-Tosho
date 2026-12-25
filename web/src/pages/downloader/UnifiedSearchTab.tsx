@@ -11,7 +11,6 @@
  * share their shape with single-source search.
  */
 import * as React from "react";
-import { useBufferedDraft } from "./useBufferedDraft";
 import { Link } from "react-router";
 import {
   Search,
@@ -27,28 +26,16 @@ import type {
   DoujinSource,
   ProviderSearchStatus,
   UnifiedSearchEntry,
-  UnifiedSort,
 } from "../../lib/api/doujin";
-import {
-  isUnifiedSort,
-  UNIFIED_SORTS,
-} from "../../../../server/src/contracts/doujinProviders/index";
+import { UNIFIED_SORTS } from "../../../../server/src/contracts/doujinProviders/index";
 import { cn } from "../../lib/utils";
 import { sameProps } from "../../lib/sameProps";
 import { UnifiedGrid } from "./UnifiedGrid";
-import {
-  Button,
-  Card,
-  CardContent,
-  EmptyState,
-  ErrorState,
-  Select,
-} from "../../components/ui";
+import { Button, Card, EmptyState, ErrorState } from "../../components/ui";
 import {
   GallerySelectionBar,
   type GallerySelectionActions,
 } from "../../components/GallerySelectionBar";
-import { GallerySearchInput } from "../../components/GallerySearchInput";
 
 import {
   EHENTAI_ACCOUNT_SETTINGS_URL,
@@ -57,7 +44,7 @@ import {
 } from "./state";
 import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
 import { editionFor, type UnifiedSearchValue } from "./useUnifiedSearch";
-import { SearchHint } from "./SearchHint";
+import { GallerySearchCard } from "./GallerySearchCard";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { SearchResultsHeader, SelectModeButton } from "./SearchResultsHeader";
 import type { GalleryOwnership } from "./ownership";
@@ -76,23 +63,12 @@ const isSearching = (p: ProviderSearchStatus) => p.status === "searching";
 const listNames = (providers: ProviderSearchStatus[]) =>
   providers.map((p) => SOURCE_LABELS[p.source]).join(", ");
 
-function chipClass(status: ProviderSearchStatus["status"]): string {
-  switch (status) {
-    case "failed":
-    case "unavailable":
-    case "rate-limited":
-      return "border-danger/40 bg-danger/10 text-danger";
-    case "not-configured":
-      return "border-warning/40 bg-warning/10 text-warning";
-    case "success":
-    case "exhausted":
-    case "searching":
-    case "unsupported-query":
-    case "not-applicable":
-    default:
-      return "border-border bg-surface-2/50 text-muted";
-  }
-}
+const chipClass = (p: ProviderSearchStatus) =>
+  isFailed(p)
+    ? "border-danger/40 bg-danger/10 text-danger"
+    : p.status === "not-configured"
+      ? "border-warning/40 bg-warning/10 text-warning"
+      : "border-border bg-surface-2/50 text-muted";
 
 /**
  * Sources that answered collapse into one quiet line, and one with a note about
@@ -176,7 +152,7 @@ function ProviderStatusSummary({
             <span
               className={cn(
                 "inline-flex max-w-full items-start gap-1.5 rounded-full border px-2.5 py-1",
-                chipClass(p.status)
+                chipClass(p)
               )}
             >
               {icon}
@@ -308,87 +284,6 @@ const UnifiedEntryCard = React.memo(function UnifiedEntryCard({
   );
 }, sameProps);
 
-const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
-  draft,
-  busy,
-  scopeControl,
-  onDraftChange,
-  onStartSearch,
-  sort,
-  onSortChange,
-}: {
-  draft: string;
-  busy: boolean;
-  scopeControl: React.ReactNode;
-  onDraftChange: (next: string) => void;
-  onStartSearch: (query: string) => void;
-  sort: UnifiedSort;
-  onSortChange: (sort: UnifiedSort) => void;
-}) {
-  const buffered = useBufferedDraft(draft, onDraftChange);
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const q = buffered.value.trim();
-    if (q) onStartSearch(buffered.flush(q));
-  }
-
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-3">
-        {scopeControl}
-        <form
-          onSubmit={submit}
-          onBlur={() => buffered.flush()}
-          className="flex flex-col gap-2 sm:flex-row"
-        >
-          <div className="flex min-w-0 flex-1 gap-2">
-            <GallerySearchInput
-              value={buffered.value}
-              source="unified"
-              onChange={buffered.change}
-              label="Search galleries"
-              describedBy="unified-search-hint"
-              placeholder="Keyword, tag, artist or gallery URL…"
-              clearLabel="Clear search input"
-              className="h-11"
-            />
-            <Button
-              className="h-11 shrink-0"
-              type="submit"
-              disabled={busy || !buffered.value.trim()}
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Search className="h-4 w-4" />
-              )}{" "}
-              Search
-            </Button>
-          </div>
-          {/* Only orderings every sorting source offers natively; a source
-              without the chosen order is skipped, never reordered. */}
-          <Select
-            value={sort}
-            onChange={(e) => {
-              if (isUnifiedSort(e.target.value)) onSortChange(e.target.value);
-            }}
-            aria-label="Sort results"
-            className="h-11 min-w-0 w-full shrink-0 text-sm sm:w-44"
-          >
-            {UNIFIED_SORTS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </form>
-        <SearchHint id="unified-search-hint" tagFilters />
-      </CardContent>
-    </Card>
-  );
-});
-
 function LoadMoreButton({
   status,
   onLoadMore,
@@ -464,16 +359,29 @@ export function UnifiedSearchTab({
         : totalUnique !== null
           ? `${galleries(totalUnique)} across sources`
           : `Showing ${galleries(loadedUniqueCount)}${hasMore ? " · more available" : ""}`;
+  const statusFor = (list: ProviderSearchStatus[], canRetry = !!cursor) => (
+    <ProviderStatusSummary
+      providers={list}
+      onRetry={unified.retrySource}
+      busy={retrying}
+      canRetry={canRetry}
+    />
+  );
 
   return (
     <div className="flex flex-col gap-4">
-      <UnifiedSearchCard
+      {/* Only orderings every sorting source offers natively; a source
+          without the chosen order is skipped, never reordered. */}
+      <GallerySearchCard
         draft={draft}
+        source="unified"
+        placeholder="Keyword, tag, artist or gallery URL…"
         busy={busy}
+        sort={sort}
+        sorts={UNIFIED_SORTS}
         scopeControl={scopeControl}
         onDraftChange={setDraft}
-        onStartSearch={onStartSearch}
-        sort={sort}
+        onCommit={onStartSearch}
         onSortChange={setSort}
       />
 
@@ -511,12 +419,7 @@ export function UnifiedSearchTab({
         status === "searching" &&
         entries.length === 0 && (
           <div className="flex flex-col gap-3">
-            <ProviderStatusSummary
-              providers={providers}
-              onRetry={(s) => unified.retrySource(s)}
-              busy={retrying}
-              canRetry={false}
-            />
+            {statusFor(providers, false)}
             <GallerySkeletonGrid label="Searching all sources" />
           </div>
         )}
@@ -531,12 +434,7 @@ export function UnifiedSearchTab({
               <p className="text-sm font-medium">
                 No source answered this search
               </p>
-              <ProviderStatusSummary
-                providers={providers}
-                onRetry={(s) => unified.retrySource(s)}
-                busy={retrying}
-                canRetry={!!cursor}
-              />
+              {statusFor(providers)}
               <p className="text-xs text-muted">
                 There may still be matches. Retry a source, or search again in a
                 minute.
@@ -547,14 +445,11 @@ export function UnifiedSearchTab({
           <div className="flex flex-col gap-3">
             {/* Only what explains the missing results: a source that could not
                 run this query, or that read it loosely. */}
-            <ProviderStatusSummary
-              providers={providers.filter(
+            {statusFor(
+              providers.filter(
                 (p) => p.status === "unsupported-query" || hasNote(p)
-              )}
-              onRetry={(s) => unified.retrySource(s)}
-              busy={retrying}
-              canRetry={!!cursor}
-            />
+              )
+            )}
             <Card className="flex items-center justify-center">
               <EmptyState
                 icon={<Search className="h-8 w-8" />}
@@ -591,12 +486,7 @@ export function UnifiedSearchTab({
               </>
             }
           >
-            <ProviderStatusSummary
-              providers={providers}
-              onRetry={(s) => unified.retrySource(s)}
-              busy={retrying}
-              canRetry={!!cursor}
-            />
+            {statusFor(providers)}
           </SearchResultsHeader>
           {showSelection && <GallerySelectionBar {...selectionActions} />}
           <UnifiedGrid

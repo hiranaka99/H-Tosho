@@ -15,8 +15,8 @@ import {
   type MatchSuggestion,
   type MatchUpdate,
 } from "../../lib/api/home";
-import { queryKeys } from "../../lib/queryKeys";
-import { toast } from "../../lib/toast";
+import { queryKeys, HOME_FEED_LIMIT } from "../../lib/queryKeys";
+import { toast, notifyError } from "../../lib/toast";
 import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
@@ -24,17 +24,15 @@ import type {
 import {
   feedWith,
   feedWithout,
-  matchesWith,
   seriesKey,
-  matchesWithout,
-  updatesWith,
-  updatesWithout,
+  itemsWith,
+  itemsWithout,
+  compareMatches,
+  compareUpdates,
 } from "./optimistic";
-import { notifyError, type RecentTriage } from "./parts";
-import { findKey } from "../downloader/followingFeedCache";
+import { type RecentTriage } from "./parts";
+import { keyOf as galleryKeyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
-/** How many Following finds Home lists. */
-export const HOME_FEED_LIMIT = 4;
 /** Every Home triage mutation's key starts with this. */
 export const TRIAGE_KEY = ["home-triage"] as const;
 
@@ -46,8 +44,6 @@ interface TriageOptions<TData, TItem> {
   /** What to refetch once the server has the decision (default `queryKey`). */
   refetchKey?: QueryKey;
   keyOf: (item: TItem) => string;
-  /** The items the cached list shows. */
-  itemsOf: (data: TData) => readonly TItem[];
   remove: (data: TData, items: readonly TItem[]) => TData;
   add: (data: TData, items: readonly TItem[]) => TData;
   /** Send the decision. */
@@ -59,12 +55,6 @@ interface TriageOptions<TData, TItem> {
   decideError: string;
 }
 
-/** What one optimistic change did, so a failure can reverse exactly that. */
-interface Changed<TItem> {
-  /** The items the change moved in or out of the cached list. */
-  items: readonly TItem[];
-}
-
 /**
  * One kind of Home triage (reject a suggestion, dismiss an update or a find):
  * the item leaves its list on the next frame, without waiting for the server,
@@ -73,28 +63,31 @@ interface Changed<TItem> {
  * a time, in the order they were made, and the list is refetched once the
  * last of them is answered, so an earlier reply never brings an item back.
  */
-function useTriage<TData, TItem>(
+function useTriage<TData extends { items: TItem[] }, TItem>(
   options: TriageOptions<TData, TItem>
 ): RecentTriage<TItem> & { decide: (items: readonly TItem[]) => void } {
   const qc = useQueryClient();
   const [recent, setRecent] = React.useState<readonly TItem[]>([]);
-  const { scope, queryKey, keyOf, itemsOf } = options;
+  const { scope, queryKey, keyOf } = options;
   const mutationKey = [...TRIAGE_KEY, scope];
   const inOrder = { id: `home-triage-${scope}` };
 
-  /** Apply `change` to the items it would move: listed ones (`present`) or missing ones. */
+  /**
+   * Apply `change` to the items it would move: listed ones (`present`) or
+   * missing ones. Returns those, so a failure can reverse exactly that.
+   */
   const patch = async (
     items: readonly TItem[],
     present: boolean,
     change: (data: TData, items: readonly TItem[]) => TData
-  ): Promise<Changed<TItem>> => {
+  ): Promise<readonly TItem[]> => {
     await qc.cancelQueries({ queryKey });
     const data = qc.getQueryData<TData>(queryKey);
-    if (data === undefined) return { items: [] };
-    const listed = new Set(itemsOf(data).map(keyOf));
+    if (data === undefined) return [];
+    const listed = new Set(data.items.map(keyOf));
     const moved = items.filter((item) => listed.has(keyOf(item)) === present);
     if (moved.length) qc.setQueryData<TData>(queryKey, change(data, moved));
-    return { items: moved };
+    return moved;
   };
   const keysOf = (items: readonly TItem[]) => new Set(items.map(keyOf));
   const forget = (items: readonly TItem[]) => {
@@ -123,11 +116,11 @@ function useTriage<TData, TItem>(
       forget(items);
       return patch(items, false, options.add);
     },
-    onError: (error, items, changed) => {
-      if (changed?.items.length)
+    onError: (error, items, moved) => {
+      if (moved?.length)
         qc.setQueryData<TData>(
           queryKey,
-          (data) => data && options.remove(data, changed.items)
+          (data) => data && options.remove(data, moved)
         );
       remember(items);
       notifyError("Could not undo")(error);
@@ -150,11 +143,11 @@ function useTriage<TData, TItem>(
       options.decidedToast(items, () => restore(items));
       return patch(items, true, options.remove);
     },
-    onError: (error, items, changed) => {
-      if (changed?.items.length)
+    onError: (error, items, moved) => {
+      if (moved?.length)
         qc.setQueryData<TData>(
           queryKey,
-          (data) => data && options.add(data, changed.items)
+          (data) => data && options.add(data, moved)
         );
       forget(items);
       notifyError(options.decideError)(error);
@@ -184,9 +177,8 @@ export function useMatchTriage() {
     scope: "matches",
     queryKey: queryKeys.homeMatches(),
     keyOf: seriesKey,
-    itemsOf: (data) => data.items,
-    remove: matchesWithout,
-    add: matchesWith,
+    remove: itemsWithout,
+    add: (data, items) => itemsWith(data, items, compareMatches),
     decide: ([item]) => rejectMatchCandidate(item),
     undo: (items) =>
       Promise.all(items.map((item) => restoreMatchCandidate(item))),
@@ -207,9 +199,8 @@ export function useUpdateTriage() {
     scope: "updates",
     queryKey: queryKeys.homeUpdates(),
     keyOf: seriesKey,
-    itemsOf: (data) => data.items,
-    remove: updatesWithout,
-    add: updatesWith,
+    remove: itemsWithout,
+    add: (data, items) => itemsWith(data, items, compareUpdates),
     decide: ([item]) => dismissMatchUpdate(item.seriesId, true),
     undo: (items) =>
       Promise.all(
@@ -236,8 +227,7 @@ export function useFindTriage() {
     queryKey: queryKeys.watchedGalleryFeed("home"),
     // Following's own lists show the same finds.
     refetchKey: queryKeys.watchedGalleryFeed(),
-    keyOf: findKey,
-    itemsOf: (feed) => feed.items,
+    keyOf: galleryKeyOf,
     remove: feedWithout,
     add: (feed, items) => feedWith(feed, items, HOME_FEED_LIMIT),
     decide: (items) => reviewWatchedGalleries(refs(items), true),

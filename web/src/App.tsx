@@ -58,6 +58,7 @@ import { useAuth } from "./lib/AuthContext";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { recommendationQuery } from "./lib/recommendationQuery";
+import { REVIEW_THRESHOLD } from "../../server/src/contracts/metadata";
 
 const DESKTOP_BREAKPOINT = "(min-width: 1024px)";
 
@@ -98,7 +99,7 @@ function LowConfidenceBadge({ enabled }: { enabled: boolean }) {
       onFocus={warm}
       className="absolute right-1 top-0 flex h-9 min-w-9 items-center justify-center rounded-md"
       aria-label={`Review queue · ${data.count}`}
-      title={`Review matches below ${Math.round(data.threshold * 100)}% confidence`}
+      title={`Review matches below ${Math.round(REVIEW_THRESHOLD * 100)}% confidence`}
     >
       <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-foreground">
         {data.count}

@@ -1,12 +1,7 @@
 import * as React from "react";
 import { useAuth } from "../lib/AuthContext";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
-import {
-  useQuery,
-  useQueryClient,
-  useMutation,
-  skipToken,
-} from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
   Search,
   RefreshCw,
@@ -28,13 +23,9 @@ import {
 } from "lucide-react";
 import { deletableArchives, seriesDeletion } from "../lib/api/cbz";
 import { countOf, notListedReason } from "../../../server/src/contracts/counts";
-import {
-  isLibraryContentType,
-  type LibraryContentType,
-} from "../../../server/src/contracts/libraryContentType";
+import { isLibraryContentType } from "../../../server/src/contracts/libraryContentType";
 import type { DoujinSource } from "../lib/api/doujin";
-import { fieldPolicy } from "../lib/api/fieldPolicy";
-import { enqueue as enqueueJob, jobs, type Job } from "../lib/api/jobs";
+import { enqueue as enqueueJob, type Job } from "../lib/api/jobs";
 import {
   kavitaStatus,
   libraries,
@@ -44,14 +35,7 @@ import {
   saveLibraryOverride,
   type SeriesRow,
 } from "../lib/api/libraries";
-import {
-  appliedCover,
-  identify as identifySeries,
-  series as fetchSeries,
-  seriesCandidateMetadata,
-  unmatch as unmatchSeries,
-  volumeCovers,
-} from "../lib/api/series";
+import { unmatch as unmatchSeries } from "../lib/api/series";
 import {
   LibraryActivity,
   type MatchBaseline,
@@ -86,7 +70,6 @@ import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "./downloader/state";
 import { useStartBetterEditionSearch } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
-import { isIdentifyCurrentLoading } from "../lib/identifyGating";
 import type { IdentifyInitialMatch } from "../components/IdentifyModal";
 import {
   LIBRARY_STALE_TIME,
@@ -96,13 +79,16 @@ import {
   prefetchLibrary,
   seriesPreviewQuery,
   warmCovers,
+  seriesQuery,
+  fieldPolicyQuery,
+  appliedCoverQuery,
+  identifyPreviewQuery,
+  volumeCoversQuery,
+  identifyQuery,
 } from "../lib/libraryPrefetch";
 import { Cover } from "../components/Cover";
 import { TitleLanguageOptions } from "../components/TitleLanguageOptions";
-import {
-  isTitleLanguage,
-  type TitleLanguage,
-} from "../../../server/src/contracts/titleLanguage";
+import { isTitleLanguage } from "../../../server/src/contracts/titleLanguage";
 import { lazyDialog } from "../lib/lazyPart";
 import type { DeleteArchiveTarget } from "../components/DeleteArchiveDialog";
 const ConfirmDialog = lazyDialog(
@@ -110,8 +96,13 @@ const ConfirmDialog = lazyDialog(
     import("../components/dialog").then((m) => ({ default: m.ConfirmDialog })),
   (props) => (props.open ? () => props.onOpenChange(false) : null)
 );
-import { buildTagSearchFragment, cn, sourceDisplayName } from "../lib/utils";
-import { toast } from "../lib/toast";
+import {
+  buildTagSearchFragment,
+  cn,
+  sourceDisplayName,
+  errorMessage,
+} from "../lib/utils";
+import { toast, notifyError } from "../lib/toast";
 import {
   patchShelfSeries,
   refreshSeriesShelves,
@@ -119,14 +110,13 @@ import {
   syncingSeries as selectSyncingSeries,
   unmatchedRow,
 } from "../lib/shelfCache";
-import { useSettleTracker } from "../lib/SettleTrackerContext";
+import { useSettlingTasks } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { useShortlist } from "../lib/useShortlist";
 import { MAX_FLIP_ROWS, useListMotion } from "../lib/listMotion";
 import { sameProps } from "../lib/sameProps";
 import {
-  DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
   indexLibraryRows,
   LIBRARY_SORTS,
@@ -139,10 +129,18 @@ import {
 } from "../lib/libraryShelf";
 import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
 import {
-  isOneOf,
-  isRecord,
-  parseJsonRecord,
+  isNumber,
+  isString,
+  literal,
+  objectOf,
+  optional,
+  recordOf,
+  type Guarded,
 } from "../../../server/src/contracts/guards";
+import { scheduleIdlePreload } from "../lib/chunkPreload";
+import { REVIEW_THRESHOLD } from "../../../server/src/contracts/metadata";
+import { isActive } from "../lib/jobStatus";
+import { useJobsSelector } from "../lib/jobsQuery";
 const SERIES_PAGE_SIZE = 40;
 /** Cards from this index on start below the fold at every grid width, so they render lazily. */
 const SERIES_CONTAINED_FROM = 12;
@@ -160,21 +158,25 @@ interface IdentifyTarget {
   id: number;
   name: string;
   cover?: string | null;
-  hasMatch?: boolean;
   initialMatch?: IdentifyInitialMatch | null;
 }
 
-const identifyTarget = (row: SeriesRow): IdentifyTarget => ({
-  id: row.id,
-  name: row.name,
-  cover: row.cover,
-  hasMatch: Boolean(row.providerId),
+const identifyTarget = (
+  { id, name, cover }: Pick<SeriesRow, "id" | "name" | "cover">,
+  match: Pick<
+    SeriesRow,
+    "providerId" | "providerSeriesId" | "matchScore"
+  > | null
+): IdentifyTarget => ({
+  id,
+  name,
+  cover,
   initialMatch:
-    row.providerId && row.providerSeriesId
+    match?.providerId && match.providerSeriesId
       ? {
-          providerId: row.providerId,
-          providerSeriesId: row.providerSeriesId,
-          matchScore: row.matchScore ?? null,
+          providerId: match.providerId,
+          providerSeriesId: match.providerSeriesId,
+          matchScore: match.matchScore ?? null,
         }
       : null,
 });
@@ -244,97 +246,97 @@ const DeleteArchiveDialog = lazyDialog(
     })),
   (props) => props.onClose
 );
-const DIALOG_PREFETCH_DELAY_MS = 1500;
-function prefetchLibraryDialogs() {
-  for (const load of [
-    loadIdentifyModal,
-    loadComicInfoModal,
-    loadSeriesPreviewModal,
-    loadMergeSeriesModal,
-    loadDeleteArchiveDialog,
-  ])
-    void load().catch(() => undefined);
-}
+const LIBRARY_DIALOG_LOADERS = [
+  loadIdentifyModal,
+  loadComicInfoModal,
+  loadSeriesPreviewModal,
+  loadMergeSeriesModal,
+  loadDeleteArchiveDialog,
+];
 
 const LIBRARY_STATE_KEY = "h-tosho:library-state";
 
-interface LibraryStateCache {
-  query?: string;
-  statusFilter?: string;
-  sortBy?: LibrarySort;
-  lastLibraryId?: number;
-  pages?: Record<string, number>;
+const isLibraryState = objectOf({
+  query: optional(isString),
+  statusFilter: optional(isString),
+  sortBy: optional(literal(...LIBRARY_SORTS)),
+  lastLibraryId: optional(isNumber),
+  pages: optional(recordOf(isNumber)),
+});
+type LibraryStateCache = Guarded<typeof isLibraryState>;
+
+function readLibraryState(): LibraryStateCache {
+  try {
+    const stored: unknown = JSON.parse(
+      sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
+    );
+    return isLibraryState(stored) ? stored : {};
+  } catch {
+    return {};
+  }
 }
 
-/** Updates not yet written; reads merge them in so state is never observed stale. */
-let pendingLibraryState: Partial<LibraryStateCache> | null = null;
-let libraryStateTimer: ReturnType<typeof setTimeout> | undefined;
-const LIBRARY_STATE_WRITE_DELAY_MS = 300;
-
-function flushLibraryState() {
-  clearTimeout(libraryStateTimer);
-  libraryStateTimer = undefined;
-  const update = pendingLibraryState;
-  pendingLibraryState = null;
-  if (!update) return;
+function writeLibraryState(update: Partial<LibraryStateCache>) {
   try {
-    const current =
-      parseJsonRecord(sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}") ?? {};
     sessionStorage.setItem(
       LIBRARY_STATE_KEY,
-      JSON.stringify({ ...current, ...update })
+      JSON.stringify({ ...readLibraryState(), ...update })
     );
   } catch {
     /* storage unavailable: the shelf just starts fresh next visit */
   }
 }
 
-/** The shelf's session state, keeping only fields that still have a usable value. */
-function parseLibraryState(json: string): LibraryStateCache {
-  const stored = parseJsonRecord(json) ?? {};
-  const { query, statusFilter, sortBy, lastLibraryId, pages } = stored;
-  return {
-    ...(typeof query === "string" ? { query } : {}),
-    ...(typeof statusFilter === "string" ? { statusFilter } : {}),
-    ...(isOneOf(LIBRARY_SORTS, sortBy) ? { sortBy } : {}),
-    ...(typeof lastLibraryId === "number" ? { lastLibraryId } : {}),
-    ...(isRecord(pages)
-      ? {
-          pages: Object.fromEntries(
-            Object.entries(pages).filter(
-              (entry): entry is [string, number] => typeof entry[1] === "number"
-            )
-          ),
-        }
-      : {}),
-  };
-}
+type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
+const LIBRARY_SETTING_KEY = ["library-setting"];
 
-function readLibraryState(): LibraryStateCache {
-  let stored: LibraryStateCache = {};
-  try {
-    stored = parseLibraryState(
-      sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
-    );
-  } catch {
-    /* fall through with an empty cache */
-  }
-  return pendingLibraryState ? { ...stored, ...pendingLibraryState } : stored;
+/** Saves one library setting; its control changes at once and goes back if the save fails. */
+function useSaveLibrarySetting<
+  Field extends "autoMatch" | "titleLanguage" | "contentType",
+>(
+  field: Field,
+  { errorTitle, onSaved }: { errorTitle: string; onSaved?: () => void }
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: LIBRARY_SETTING_KEY,
+    mutationFn: ({
+      libraryId,
+      value,
+    }: {
+      libraryId: number;
+      value: LibrarySettings[Field];
+    }) => saveLibraryOverride(libraryId, { [field]: value }),
+    // One save per setting at a time, so a quick second change cannot be
+    // overtaken by the first.
+    scope: { id: `library-${field}` },
+    onMutate: async ({ libraryId, value }) => {
+      const key = queryKeys.libraryOverride(libraryId);
+      await qc.cancelQueries({ queryKey: key });
+      const previous = qc.getQueryData<LibrarySettings>(key);
+      if (!previous) return undefined;
+      qc.setQueryData(key, { ...previous, [field]: value });
+      // Leaves other settings, and a newer choice for this one, as they are.
+      return () =>
+        qc.setQueryData<LibrarySettings>(key, (current) =>
+          current?.[field] === value
+            ? { ...current, [field]: previous[field] }
+            : current
+        );
+    },
+    onSuccess: onSaved,
+    onError: (error, { libraryId }, rollback) => {
+      rollback?.();
+      // The value put back may itself have failed to save. A read during
+      // another save could answer without it, so only the last one asks.
+      if (qc.isMutating({ mutationKey: LIBRARY_SETTING_KEY }) === 1)
+        void qc.invalidateQueries({
+          queryKey: queryKeys.libraryOverride(libraryId),
+        });
+      notifyError(errorTitle)(error);
+    },
+  });
 }
-
-/** Debounced sessionStorage write, so typing in the search box doesn't serialize on every keystroke. */
-function writeLibraryState(update: Partial<LibraryStateCache>) {
-  pendingLibraryState = pendingLibraryState
-    ? { ...pendingLibraryState, ...update }
-    : { ...update };
-  clearTimeout(libraryStateTimer);
-  libraryStateTimer = setTimeout(
-    flushLibraryState,
-    LIBRARY_STATE_WRITE_DELAY_MS
-  );
-}
-if (typeof window !== "undefined")
-  window.addEventListener("pagehide", flushLibraryState);
 
 function MatchingTags({ matches }: { matches: readonly string[] }) {
   if (!matches.length) return null;
@@ -1032,62 +1034,19 @@ export function Libraries({ review = false }: { review?: boolean }) {
     reviewIndex >= 0 ? reviewQueue[reviewIndex + 1] : undefined;
   React.useEffect(() => {
     if (!identify || !nextReview) return;
-    const nextId = nextReview.id;
-    void qc.prefetchQuery({
-      queryKey: queryKeys.series(nextId),
-      queryFn: ({ signal }) => fetchSeries(nextId, { signal }),
-      staleTime: QUERY_STALE_TIME.SHORT,
-    });
-    void qc.prefetchQuery({
-      queryKey: queryKeys.fieldPolicy(nextId),
-      queryFn: ({ signal }) => fieldPolicy(nextId, { signal }),
-      staleTime: QUERY_STALE_TIME.SHORT,
-    });
-    void qc.prefetchQuery({
-      queryKey: queryKeys.appliedCover(nextId),
-      queryFn: ({ signal }) => appliedCover(nextId, { signal }),
-      staleTime: QUERY_STALE_TIME.SHORT,
-    });
-    if (nextReview.providerId && nextReview.providerSeriesId) {
-      const providerId = nextReview.providerId;
-      const providerSeriesId = nextReview.providerSeriesId;
-      void qc.prefetchQuery({
-        queryKey: queryKeys.identifyPreview(
-          nextId,
-          providerId,
-          providerSeriesId
-        ),
-        queryFn: ({ signal }) =>
-          seriesCandidateMetadata(nextId, providerId, providerSeriesId, {
-            signal,
-          }),
-        staleTime: QUERY_STALE_TIME.SHORT,
-      });
-      if (providerId === "mangadex") {
-        void qc.prefetchQuery({
-          queryKey: queryKeys.volumeCovers(
-            nextId,
-            providerId,
-            providerSeriesId
-          ),
-          queryFn: ({ signal }) =>
-            volumeCovers(nextId, providerId, providerSeriesId, { signal }),
-          staleTime: QUERY_STALE_TIME.SHORT,
-        });
-      }
-    } else {
-      void qc.prefetchQuery({
-        queryKey: queryKeys.identify(nextId),
-        queryFn: ({ signal }) => identifySeries(nextId, { signal }),
-        staleTime: 60_000,
-      });
-    }
+    const { id, providerId, providerSeriesId } = nextReview;
+    void qc.prefetchQuery(seriesQuery(id));
+    void qc.prefetchQuery(fieldPolicyQuery(id));
+    void qc.prefetchQuery(appliedCoverQuery(id));
+    if (providerId && providerSeriesId) {
+      const entry = { providerId, providerSeriesId };
+      void qc.prefetchQuery(identifyPreviewQuery(id, entry));
+      if (providerId === "mangadex")
+        void qc.prefetchQuery(volumeCoversQuery(id, entry));
+    } else void qc.prefetchQuery(identifyQuery(id));
     if (nextReview.cover) warmCovers([nextReview.cover]);
   }, [identify, nextReview, qc]);
-  const [comicInfo, setComicInfo] = React.useState<{
-    id: number;
-    name: string;
-  } | null>(null);
+  const [comicInfoId, setComicInfoId] = React.useState<number | null>(null);
   const [preview, setPreview] = React.useState<{
     id: number;
     name: string;
@@ -1100,15 +1059,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const [unmatchTarget, setUnmatchTarget] = React.useState<SeriesRow | null>(
     null
   );
-  const [deleteTarget, setDeleteTarget] = React.useState<{
-    id: number;
-    name: string;
-    dir: string;
-    own: number;
-    sideFiles: number;
-    unlisted: number;
-    wholeFolder: boolean;
-  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<
+    | (Extract<Awaited<ReturnType<typeof seriesDeletion>>, { dir: string }> &
+        Pick<SeriesRow, "id" | "name">)
+    | null
+  >(null);
   const [deleteArchiveTarget, setDeleteArchiveTarget] =
     React.useState<DeleteArchiveTarget | null>(null);
   const [recoveryFile, setRecoveryFile] = React.useState<string | null>(null);
@@ -1126,14 +1081,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setConfirmMounted(true);
   const [matchBaseline, setMatchBaseline] =
     React.useState<MatchBaseline | null>(null);
-  const linkedSeries = useQuery({
-    queryKey: queryKeys.series(linkedSeriesId),
-    queryFn:
-      linkedSeriesId != null
-        ? ({ signal }) => fetchSeries(linkedSeriesId, { signal })
-        : skipToken,
-    enabled: linkedSeriesId !== null,
-  });
+  const linkedSeries = useQuery(seriesQuery(linkedSeriesId));
   // Apply each new link (?series, ?q, ?file) once, as soon as what it needs has loaded.
   const linkKey = searchParams.toString();
   const [handledLink, setHandledLink] = React.useState("");
@@ -1147,23 +1095,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
       setQuery(searchParams.get("q") ?? series.name);
       setStatusFilter("all");
       setPage(1);
-      const storedMatch = linkedSeries.data.match;
-      const target = {
-        id: series.id,
-        name: series.name,
-        cover: series.cover,
-        hasMatch: storedMatch !== null,
-        initialMatch:
-          storedMatch?.providerId && storedMatch.providerSeriesId
-            ? {
-                providerId: storedMatch.providerId,
-                providerSeriesId: storedMatch.providerSeriesId,
-                matchScore: storedMatch.matchScore ?? null,
-              }
-            : null,
-      };
-      if (searchParams.get("action") === "identify") setIdentify(target);
-      if (searchParams.get("action") === "comicinfo") setComicInfo(target);
+      if (searchParams.get("action") === "identify")
+        setIdentify(identifyTarget(series, linkedSeries.data.match));
+      if (searchParams.get("action") === "comicinfo") setComicInfoId(series.id);
       setHandledLink(linkKey);
     } else if (!linkedSeriesId) {
       if (searchParams.has("q")) {
@@ -1227,7 +1161,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     (all: Job[]) =>
       all.some((j) => {
         if (
-          (j.status !== "queued" && j.status !== "running") ||
+          !isActive(j) ||
           // Neither touches a shelf: they only read providers and the library.
           j.type === "check-watched-searches" ||
           j.type === "find-better-editions"
@@ -1243,12 +1177,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
       }),
     [review, selected]
   );
-  const { data: hasRelevantActiveJob = false } = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: jobs,
-    enabled: false,
-    select: selectHasRelevantActiveJob,
-  });
+  const hasRelevantActiveJob =
+    useJobsSelector(selectHasRelevantActiveJob).data ?? false;
 
   const series = useQuery({
     // Mutations and Settles refresh a library's shelf explicitly, so it stays
@@ -1257,14 +1187,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     enabled: !needsConnection && (review || selected !== null),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
-  const currentMeta = useQuery({
-    queryKey: queryKeys.series(identify?.id),
-    queryFn:
-      identify != null
-        ? ({ signal }) => fetchSeries(identify.id, { signal })
-        : skipToken,
-    enabled: identify !== null,
-  });
+  const currentMeta = useQuery(seriesQuery(identify?.id));
   const override = useQuery({
     ...libraryOverrideQuery(selected),
     enabled: !review && selected !== null,
@@ -1306,31 +1229,18 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   // Structurally shared: Task progress ticks keep the same list, and the shelf
   // is only re-derived when a sync starts, settles or its Settle refetch lands.
-  const settleTracker = useSettleTracker();
-  const settling = React.useSyncExternalStore(
-    settleTracker.subscribe,
-    settleTracker.settling
-  );
+  const settling = useSettlingTasks();
   const selectSyncing = React.useCallback(
     (all: Job[]) => selectSyncingSeries(all, settling),
     [settling]
   );
-  const { data: syncingSeries = NO_SERIES_IDS } = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: jobs,
-    enabled: false,
-    select: selectSyncing,
-  });
+  const syncingSeries = useJobsSelector(selectSyncing).data ?? NO_SERIES_IDS;
   const rows = React.useMemo(
     () => showSyncing(series.data ?? EMPTY_SERIES, syncingSeries),
     [series.data, syncingSeries]
   );
-  const threshold = reviewCount.data?.threshold ?? DEFAULT_REVIEW_THRESHOLD;
-  const thresholdPercent = Math.round(threshold * 100);
-  const shelfIndex = React.useMemo(
-    () => indexLibraryRows(rows, threshold),
-    [rows, threshold]
-  );
+  const thresholdPercent = Math.round(REVIEW_THRESHOLD * 100);
+  const shelfIndex = React.useMemo(() => indexLibraryRows(rows), [rows]);
   const shelf = React.useMemo(
     () => sortLibraryRows(shelfIndex, sortBy),
     [shelfIndex, sortBy]
@@ -1356,7 +1266,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           ? filtered.map((entry) => entry.row)
           : []
     );
-    setIdentify(identifyTarget(row));
+    setIdentify(identifyTarget(row, row));
   };
   const closeIdentify = React.useCallback(() => {
     setIdentify(null);
@@ -1366,7 +1276,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
   }, []);
   const identifyNext = React.useMemo(
     () =>
-      nextReview ? () => setIdentify(identifyTarget(nextReview)) : undefined,
+      nextReview
+        ? () => setIdentify(identifyTarget(nextReview, nextReview))
+        : undefined,
     [nextReview]
   );
   const identifyName = identify?.name;
@@ -1377,7 +1289,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const retryIdentifyCurrent = useStableCallback(
     () => void currentMeta.refetch()
   );
-  const closeComicInfo = React.useCallback(() => setComicInfo(null), []);
+  const closeComicInfo = React.useCallback(() => setComicInfoId(null), []);
   const closeDeleteArchive = React.useCallback(
     () => setDeleteArchiveTarget(null),
     []
@@ -1449,16 +1361,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
   };
   const prefetchCard = React.useCallback(
     (row: SeriesRow) => {
-      void qc.prefetchQuery({
-        queryKey: queryKeys.series(row.id),
-        queryFn: ({ signal }) => fetchSeries(row.id, { signal }),
-        staleTime: QUERY_STALE_TIME.SHORT,
-      });
-      void qc.prefetchQuery({
-        queryKey: queryKeys.fieldPolicy(row.id),
-        queryFn: ({ signal }) => fieldPolicy(row.id, { signal }),
-        staleTime: QUERY_STALE_TIME.SHORT,
-      });
+      void qc.prefetchQuery(seriesQuery(row.id));
+      void qc.prefetchQuery(fieldPolicyQuery(row.id));
     },
     [qc]
   );
@@ -1505,13 +1409,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
         description: `${libraryName ? `${libraryName}. ` : ""}Follow progress below or in Tasks.`,
       });
     },
-    onError: (error) =>
-      toast({
-        tone: "danger",
-        title: "Could not queue task",
-        description: error instanceof Error ? error.message : String(error),
-      }),
+    onError: notifyError("Could not queue task"),
   });
+  /** The job type being queued for this library. */
+  const queuing =
+    enqueue.isPending && enqueue.variables.libraryId === selected
+      ? enqueue.variables.type
+      : null;
   const queueLibraryJob = (type: "scan-new" | "match-unmatched") => {
     if (selected !== null && !enqueue.isPending)
       enqueue.mutate({ type, libraryId: selected });
@@ -1520,100 +1424,25 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setStatusFilter(status);
     setPage(1);
   }, []);
-  type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
-  const updateLibrarySetting = async <
-    K extends "autoMatch" | "titleLanguage" | "contentType",
-  >(
-    targetLibraryId: number,
-    field: K,
-    value: LibrarySettings[K]
-  ) => {
-    const key = queryKeys.libraryOverride(targetLibraryId);
-    await qc.cancelQueries({ queryKey: key });
-    const previous = qc.getQueryData<LibrarySettings>(key);
-    if (!previous) return undefined;
-    qc.setQueryData(key, { ...previous, [field]: value });
-    // Other settings can finish saving while this request is in flight.
-    return () =>
-      qc.setQueryData<LibrarySettings>(
-        key,
-        (current) => current && { ...current, [field]: previous[field] }
-      );
-  };
-  const saveAutoMatch = useMutation({
-    mutationFn: ({
-      libraryId: targetLibraryId,
-      autoMatch,
-    }: {
-      libraryId: number;
-      autoMatch: boolean;
-    }) => saveLibraryOverride(targetLibraryId, { autoMatch }),
-    // One save at a time, so a quick second toggle cannot be overtaken by the first.
-    scope: { id: "library-auto-match" },
-    // The switch flips in the cache at once; a refused save puts it back.
-    onMutate: ({ libraryId: targetLibraryId, autoMatch }) =>
-      updateLibrarySetting(targetLibraryId, "autoMatch", autoMatch),
-    onError: (error, _variables, rollback) => {
-      rollback?.();
-      toast({
-        tone: "danger",
-        title: "Could not update auto-match",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    },
+  const saveAutoMatch = useSaveLibrarySetting("autoMatch", {
+    errorTitle: "Could not update auto-match",
   });
-
-  const saveTitleLanguage = useMutation({
-    mutationFn: ({
-      libraryId: targetLibraryId,
-      titleLanguage,
-    }: {
-      libraryId: number;
-      titleLanguage: TitleLanguage | null;
-    }) => saveLibraryOverride(targetLibraryId, { titleLanguage }),
-    scope: { id: "library-title-language" },
-    onMutate: ({ libraryId: targetLibraryId, titleLanguage }) =>
-      updateLibrarySetting(targetLibraryId, "titleLanguage", titleLanguage),
-    onSuccess: () => {
+  const saveTitleLanguage = useSaveLibrarySetting("titleLanguage", {
+    errorTitle: "Could not update title language",
+    onSaved: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
     },
-    onError: (error, _variables, rollback) => {
-      rollback?.();
-      toast({
-        tone: "danger",
-        title: "Could not update title language",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    },
   });
-
-  const saveContentType = useMutation({
-    mutationFn: ({
-      libraryId: targetLibraryId,
-      contentType,
-    }: {
-      libraryId: number;
-      contentType: LibraryContentType;
-    }) => saveLibraryOverride(targetLibraryId, { contentType }),
-    scope: { id: "library-content-type" },
-    onMutate: ({ libraryId: targetLibraryId, contentType }) =>
-      updateLibrarySetting(targetLibraryId, "contentType", contentType),
-    onSuccess: () => {
+  const saveContentType = useSaveLibrarySetting("contentType", {
+    errorTitle: "Could not update content type",
+    onSaved: () => {
       qc.removeQueries({ queryKey: queryKeys.identify(), type: "inactive" });
       void qc.invalidateQueries({
         queryKey: queryKeys.identify(),
         type: "active",
       });
       void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
-    },
-    onError: (error, _variables, rollback) => {
-      rollback?.();
-      toast({
-        tone: "danger",
-        title: "Could not update content type",
-        description: error instanceof Error ? error.message : String(error),
-      });
     },
   });
 
@@ -1635,12 +1464,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           : { tone: "success", title: "Unmatched", description: row.name }
       );
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Unmatch failed",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Unmatch failed"),
   });
 
   const bulkUnmatch = useMutation({
@@ -1678,12 +1502,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             : { tone: "success", title: `Unmatched ${ok} series` }
       );
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Unmatch failed",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Unmatch failed"),
     onSettled: () => setUnmatchProgress(null),
   });
 
@@ -1715,12 +1534,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             : `H-Tosho found no .cbz files in ${res.dir}.`,
         });
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not load the series files",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Could not load the series files"),
   });
   const preparingDeleteId = prepareDelete.isPending
     ? prepareDelete.variables.row.id
@@ -1740,12 +1554,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           "The files are being removed in the background — follow progress on the Tasks page.",
       });
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not queue the deletion",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Could not queue the deletion"),
   });
 
   const openCard = useStableCallback((row: SeriesRow) => openIdentify(row));
@@ -1754,8 +1563,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     [setPreview]
   );
   const editCard = React.useCallback(
-    (row: SeriesRow) => setComicInfo({ id: row.id, name: row.name }),
-    [setComicInfo]
+    (row: SeriesRow) => setComicInfoId(row.id),
+    []
   );
   const deleteCard = useStableCallback((row: SeriesRow) =>
     prepareDelete.mutate({ row, oneFile: false })
@@ -1794,27 +1603,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
   );
 
   const hasSeries = series.data !== undefined;
-  React.useEffect(() => {
-    if (!hasSeries) return undefined;
-    // Respect Data Saver: the dialogs still load on first open.
-    if (
-      (navigator as Navigator & { connection?: { saveData?: boolean } })
-        .connection?.saveData
-    )
-      return undefined;
-    let idle: number | undefined;
-    const timer = window.setTimeout(() => {
-      if (typeof window.requestIdleCallback === "function")
-        idle = window.requestIdleCallback(prefetchLibraryDialogs, {
-          timeout: 5000,
-        });
-      else prefetchLibraryDialogs();
-    }, DIALOG_PREFETCH_DELAY_MS);
-    return () => {
-      window.clearTimeout(timer);
-      if (idle !== undefined) window.cancelIdleCallback(idle);
-    };
-  }, [hasSeries]);
+  React.useEffect(
+    () => (hasSeries ? scheduleIdlePreload(LIBRARY_DIALOG_LOADERS) : undefined),
+    [hasSeries]
+  );
 
   if (needsConnection) {
     return (
@@ -1866,11 +1658,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           {libs.isError ? (
             <ErrorState
               title="Could not load libraries"
-              description={
-                libs.error instanceof Error
-                  ? libs.error.message
-                  : String(libs.error)
-              }
+              description={errorMessage(libs.error)}
               onRetry={() => void libs.refetch()}
             />
           ) : libs.data && libs.data.length > 0 ? (
@@ -1946,11 +1734,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   {override.isError && (
                     <ErrorState
                       title="Could not load library settings"
-                      description={
-                        override.error instanceof Error
-                          ? override.error.message
-                          : String(override.error)
-                      }
+                      description={errorMessage(override.error)}
                       onRetry={() => void override.refetch()}
                     />
                   )}
@@ -1964,16 +1748,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     }}
                     disabled={selected === null || enqueue.isPending}
                   >
-                    {enqueue.isPending &&
-                    enqueue.variables?.type === "scan-new" &&
-                    enqueue.variables.libraryId === selected ? (
+                    {queuing === "scan-new" ? (
                       <Spinner />
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                     )}{" "}
-                    {enqueue.isPending &&
-                    enqueue.variables?.type === "scan-new" &&
-                    enqueue.variables.libraryId === selected
+                    {queuing === "scan-new"
                       ? "Queuing refresh…"
                       : "Refresh library"}
                   </Button>
@@ -1988,7 +1768,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                         if (selected !== null)
                           saveAutoMatch.mutate({
                             libraryId: selected,
-                            autoMatch,
+                            value: autoMatch,
                           });
                       }}
                       disabled={selected === null || !override.data}
@@ -2016,7 +1796,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                         if (titleLanguage !== undefined)
                           saveTitleLanguage.mutate({
                             libraryId: selected,
-                            titleLanguage,
+                            value: titleLanguage,
                           });
                       }}
                       disabled={selected === null || !override.data}
@@ -2038,7 +1818,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                         )
                           saveContentType.mutate({
                             libraryId: selected,
-                            contentType,
+                            value: contentType,
                           });
                       }}
                       disabled={selected === null || !override.data}
@@ -2060,7 +1840,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
             libraryId={selected}
             shelfIds={shelfIndex.byId}
             rows={rows}
-            threshold={threshold}
             lastQueuedJob={lastQueuedJob}
             matchBaseline={matchBaseline}
             onShowFilter={showFilter}
@@ -2192,9 +1971,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     onClick={() => queueLibraryJob("match-unmatched")}
                     disabled={selected === null || enqueue.isPending}
                   >
-                    {enqueue.isPending &&
-                    enqueue.variables?.type === "match-unmatched" &&
-                    enqueue.variables.libraryId === selected ? (
+                    {queuing === "match-unmatched" ? (
                       <Spinner />
                     ) : (
                       <Play className="h-3.5 w-3.5 shrink-0" />
@@ -2415,11 +2192,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
               <Card>
                 <ErrorState
                   title="Could not load series"
-                  description={
-                    series.error instanceof Error
-                      ? series.error.message
-                      : String(series.error)
-                  }
+                  description={errorMessage(series.error)}
                   onRetry={() => void series.refetch()}
                 />
               </Card>
@@ -2636,20 +2409,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
             onNext={identifyNext}
             seriesId={identify.id}
             autoReview
-            hasMatch={identify.hasMatch}
             initialMatch={identify.initialMatch}
             current={identifyCurrent}
-            currentLoading={isIdentifyCurrentLoading({
-              isPending: currentMeta.isPending,
-              isFetching: currentMeta.isFetching,
-              hasData: currentMeta.data !== undefined,
-            })}
+            currentLoading={currentMeta.isPending}
             currentError={
-              currentMeta.isError
-                ? currentMeta.error instanceof Error
-                  ? currentMeta.error.message
-                  : String(currentMeta.error)
-                : null
+              currentMeta.isError ? errorMessage(currentMeta.error) : null
             }
             onRetryCurrent={retryIdentifyCurrent}
             match={currentMeta.data?.match ?? null}
@@ -2658,8 +2422,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
           />
         )}
 
-        {comicInfo && (
-          <ComicInfoModal seriesId={comicInfo.id} onClose={closeComicInfo} />
+        {comicInfoId !== null && (
+          <ComicInfoModal seriesId={comicInfoId} onClose={closeComicInfo} />
         )}
         {preview && (
           <SeriesPreviewModal

@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { KavitaStatus, SaveConnectionReply } from "./api/libraries";
 import { queryKeys } from "./queryKeys";
+import { kavitaConnectionKey } from "../../../server/src/kavita/connectionKey";
 
 /**
  * Query families read from the connected Kavita server. Local Tasks and their
@@ -32,16 +33,6 @@ const KAVITA_QUERIES = new Set<string>(
 const kavitaQuery = (query: { queryKey: readonly unknown[] }) =>
   KAVITA_QUERIES.has(String(query.queryKey[0]));
 
-/** The server's own address comparison: a trailing slash or URL spelling doesn't make another server. */
-export function serverKey(baseUrl: string): string {
-  const value = baseUrl.trim();
-  try {
-    return new URL(value).href.replace(/\/+$/, "");
-  } catch {
-    return value.replace(/\/+$/, "");
-  }
-}
-
 /**
  * Applies a saved Kavita connection to the client caches. The save response
  * already carries the connection test the server cached for `/kavita/status`,
@@ -63,7 +54,8 @@ export async function applyKavitaConnectionSave(
   const sameServer =
     !result.installationChanged &&
     result.previousBaseUrl.trim() !== "" &&
-    serverKey(result.previousBaseUrl) === serverKey(saved.baseUrl);
+    kavitaConnectionKey(result.previousBaseUrl) ===
+      kavitaConnectionKey(saved.baseUrl);
   qc.setQueryData<KavitaStatus>(queryKeys.kavitaStatus(), {
     configured: true,
     baseUrl: saved.baseUrl,

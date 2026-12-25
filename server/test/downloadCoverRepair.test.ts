@@ -164,7 +164,7 @@ beforeEach(() => {
     downloadDirectory: output,
     requestDelayMs: 0,
   });
-  setLibraryOverride({ libraryId: 1, priority: ["anilist"], autoMatch: false });
+  setLibraryOverride({ libraryId: 1, autoMatch: false });
   for (const id of ["anilist", "mangadex", "myanimelist"])
     setProviderSetting(id, { enabled: id === "anilist" });
   provider.search = async () => [];

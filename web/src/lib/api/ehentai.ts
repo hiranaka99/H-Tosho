@@ -4,7 +4,7 @@ import type {
   EhentaiAccountView,
 } from "../../../../server/src/contracts/ehentai";
 import type { TestEhentaiAccountReply } from "../../../../server/src/contracts/replies";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import { type GetRequestOptions, requestGet, send } from "./core";
 
 export type {
   EhentaiAccountView,
@@ -13,7 +13,7 @@ export type {
 } from "../../../../server/src/contracts/ehentai";
 
 /** Public account view — never contains cookie values. */
-export const ehentaiAccount = (options?: RequestSignalOption) =>
+export const ehentaiAccount = (options?: GetRequestOptions) =>
   requestGet<EhentaiAccountView>("/settings/ehentai", options);
 
 /** Save/replace the stored session. `expectedRevision` guards against concurrent saves.
@@ -22,24 +22,17 @@ export const saveEhentaiAccount = (body: {
   site?: EhentaiSite;
   session?: EhentaiSessionInput;
   expectedRevision: number;
-}) =>
-  request<EhentaiAccountView>("/settings/ehentai", {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
+}) => send<EhentaiAccountView>("PUT", "/settings/ehentai", body);
 
 /** Test access with the saved account, or a draft session (which is never stored). */
 export const testEhentaiAccount = (
   mode: "saved" | "draft",
   session?: EhentaiSessionInput
 ) =>
-  request<TestEhentaiAccountReply>("/settings/ehentai/test", {
-    method: "POST",
-    body: JSON.stringify({ mode, ...(session ? { session } : {}) }),
+  send<TestEhentaiAccountReply>("POST", "/settings/ehentai/test", {
+    mode,
+    ...(session ? { session } : {}),
   });
 
 export const removeEhentaiAccount = (expectedRevision: number) =>
-  request<EhentaiAccountView>("/settings/ehentai", {
-    method: "DELETE",
-    body: JSON.stringify({ expectedRevision }),
-  });
+  send<EhentaiAccountView>("DELETE", "/settings/ehentai", { expectedRevision });

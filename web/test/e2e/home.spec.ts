@@ -1314,6 +1314,15 @@ test("restore Tasks show verified fields and send failed restores back to series
     status: "failed",
     result: null,
     errorMessage: "Metadata changed after preview; review required",
+    recovery: {
+      explanation: "This restore cannot be retried blindly.",
+      actions: [
+        {
+          label: "Review metadata history",
+          href: "/libraries?series=11&action=identify",
+        },
+      ],
+    },
   };
   const archiveOnly = {
     ...base,
@@ -1366,13 +1375,13 @@ test("restore Tasks show verified fields and send failed restores back to series
     .click();
   const dialog = taskPanel(page);
   await expect(
-    dialog.getByText(/This task cannot be retried directly/)
+    dialog.getByText("This restore cannot be retried blindly.")
   ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Retry task", exact: true })
   ).toHaveCount(0);
   await expect(
-    dialog.getByRole("link", { name: "Open series metadata history" })
+    dialog.getByRole("link", { name: "Review metadata history" })
   ).toHaveAttribute("href", "/libraries?series=11&action=identify");
   await page.keyboard.press("Escape");
   await expect(
@@ -2201,13 +2210,14 @@ test.describe("Home answers before the server does", () => {
     await expect(
       matchesCard.getByText(/No candidates waiting\./)
     ).toBeVisible();
-    await clearToasts(["Marked as not a match", "Could not dismiss"]);
     await dismissFind.click();
     const caughtUp = page.getByRole("heading", {
       name: "You’re all caught up",
     });
     await expect(caughtUp).toBeVisible();
     await page
+      .getByRole("status")
+      .filter({ hasText: "Dismissed: A new chapter" })
       .getByRole("button", { name: "Undo", exact: true })
       .last()
       .click();

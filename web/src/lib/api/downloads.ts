@@ -30,9 +30,10 @@ import type {
 } from "../../../../server/src/contracts/replies";
 import {
   ApiError,
-  type RequestSignalOption,
+  type GetRequestOptions,
   request,
   requestGet,
+  send,
 } from "./core";
 
 export type {
@@ -94,11 +95,7 @@ export const startDownload = (body: {
   url?: string;
   title?: string;
   allowDuplicate?: boolean;
-}) =>
-  request<StartDownloadReply>("/downloads", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+}) => send<StartDownloadReply>("POST", "/downloads", body);
 
 export const startMergedDownloads = (body: {
   mergeFolder: string;
@@ -109,58 +106,47 @@ export const startMergedDownloads = (body: {
     chapter?: number;
     allowDuplicate?: boolean;
   }[];
-}) =>
-  request<StartMergedDownloadsReply>("/downloads/merged", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+}) => send<StartMergedDownloadsReply>("POST", "/downloads/merged", body);
 
 export const checkDuplicates = (
   items: { source: DoujinSource; galleryId: string; url?: string }[]
-) =>
-  request<DuplicateCheck>("/downloads/duplicates", {
-    method: "POST",
-    body: JSON.stringify({ items }),
-  });
+) => send<DuplicateCheck>("POST", "/downloads/duplicates", { items });
 
 export const libraryMatches = (items: DoujinSearchResult[]) =>
-  request<DuplicateCheck>("/downloads/library-matches", {
-    method: "POST",
-    body: JSON.stringify({
-      items: items.map(
-        ({
-          source,
-          galleryId,
-          title,
-          titleAlt,
-          artists,
-          groups,
-          language,
-          pageCount,
-          tags,
-        }) => ({
-          source,
-          galleryId,
-          title,
-          titleAlt,
-          artists,
-          groups,
-          language,
-          pageCount,
-          ...(tags?.length ? { tags: tags.slice(0, 500) } : {}),
-        })
-      ),
-    }),
+  send<DuplicateCheck>("POST", "/downloads/library-matches", {
+    items: items.map(
+      ({
+        source,
+        galleryId,
+        title,
+        titleAlt,
+        artists,
+        groups,
+        language,
+        pageCount,
+        tags,
+      }) => ({
+        source,
+        galleryId,
+        title,
+        titleAlt,
+        artists,
+        groups,
+        language,
+        pageCount,
+        ...(tags?.length ? { tags: tags.slice(0, 500) } : {}),
+      })
+    ),
   });
 
-export const downloads = (options?: RequestSignalOption) =>
+export const downloads = (options?: GetRequestOptions) =>
   requestGet<DownloadTask[]>("/downloads", options);
 
 /** Older completed downloads beyond the live list, newest finish first. */
 export const downloadHistory = (
   offset: number,
   limit = 50,
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) =>
   requestGet<DownloadHistoryPage>(
     `/downloads/history?offset=${offset}&limit=${limit}`,
@@ -168,14 +154,14 @@ export const downloadHistory = (
   );
 
 /** Kavita import state for completed downloads, keyed by task id. */
-export const downloadLibrary = (ids: number[], options?: RequestSignalOption) =>
+export const downloadLibrary = (ids: number[], options?: GetRequestOptions) =>
   requestGet<Record<string, DownloadLibraryState>>(
     `/downloads/library?ids=${ids.join(",")}`,
     options
   );
 
 /** Completed galleries for the duplicate-download badges. */
-export const downloadsCompleted = (options?: RequestSignalOption) =>
+export const downloadsCompleted = (options?: GetRequestOptions) =>
   requestGet<DownloadedGallery[]>("/downloads/completed", options);
 
 /** .cbz files on disk for a gallery (completed task first, per-gallery folder as fallback). */
@@ -183,7 +169,7 @@ export const galleryFiles = (
   source: DoujinSource,
   galleryId: string,
   title: string,
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) =>
   requestGet<FilesReply>(
     `/downloads/gallery-files?source=${encodeURIComponent(source)}&galleryId=${encodeURIComponent(galleryId)}&title=${encodeURIComponent(title)}`,

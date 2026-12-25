@@ -3,7 +3,6 @@
  * Search stored, dismissing and restoring them, the libraries ticked for a
  * search, and starting a search.
  */
-import type { Job } from "../../contracts/replies.js";
 import { Hono, type Context } from "hono";
 import {
   BETTER_EDITION_FIND_VIEWS,
@@ -18,7 +17,6 @@ import { isDoujinSource } from "../../contracts/doujin.js";
 import { hasFields, isOneOf } from "../../contracts/guards.js";
 import { parseJobCommand } from "../../contracts/jobs.js";
 import { publicCover } from "../../downloader/publicCovers.js";
-import { jobQueue } from "../../jobs/queue.js";
 import { errMsg } from "../../lib/errors.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import {
@@ -119,14 +117,6 @@ api.post("/doujin/better-editions/restore", async (c) => {
   if (!restoreBetterEditionFinds(finds)) return noSuchFind(c);
   return c.json({ ok: true });
 });
-
-/** The queued or running Better Edition Search, else the latest one, else null. */
-api.get("/doujin/better-editions/search", (c) =>
-  c.json<Job | null>(
-    jobQueue.activeByTypes(["find-better-editions"])[0] ??
-      jobQueue.latest("find-better-editions")
-  )
-);
 
 /**
  * Start a Better Edition Search. The body is the Task's command. The queue

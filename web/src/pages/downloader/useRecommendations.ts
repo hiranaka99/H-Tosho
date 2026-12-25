@@ -20,9 +20,8 @@ import {
 import { withFeedback, withoutMuted } from "../../lib/recommendationFeedback";
 import { queryKeys } from "../../lib/queryKeys";
 import { recommendationQuery } from "../../lib/recommendationQuery";
-import { toast } from "../../lib/toast";
+import { toast, notifyError } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
-import { galleryKey } from "./ownership";
 import { invalidateLibraryMatches } from "./useLibraryMatches";
 import { usePendingSet } from "../../lib/usePendingSet";
 import {
@@ -31,6 +30,7 @@ import {
   withoutRecommendation,
   withRestoredRecommendation,
 } from "./recommendationWrites";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /** One empty list, so pages memoized on the picks keep it while none are loaded. */
 const EMPTY_RECS: RecommendationItem[] = [];
@@ -59,11 +59,7 @@ export function useRecommendations(tab: DownloaderTab) {
       qc.setQueryData(["recommendations"], refreshed);
       toast({ tone: "success", title: "Fresh picks ready" });
     } catch (e) {
-      toast({
-        tone: "danger",
-        title: "Could not refresh recommendations",
-        description: e instanceof Error ? e.message : String(e),
-      });
+      notifyError("Could not refresh recommendations")(e);
     } finally {
       setRecsRefreshing(false);
     }
@@ -86,14 +82,14 @@ export function useRecommendations(tab: DownloaderTab) {
   const writeFeedback = useLayeredWrites<RecommendationFeedback>(FEEDBACK_KEY);
   const updateFeedback = React.useCallback(
     async (request: FeedbackRequest) => {
-      const key = galleryKey(request);
+      const key = keyOf(request);
       // Liking saves the gallery itself, so find it among the picks or the
       // gallery whose dialog is open.
       const gallery =
         qc
           .getQueryData<RecommendationSet>(recommendationQuery.queryKey)
-          ?.items.find((item) => galleryKey(item) === key) ??
-        (feedbackItem && galleryKey(feedbackItem) === key
+          ?.items.find((item) => keyOf(item) === key) ??
+        (feedbackItem && keyOf(feedbackItem) === key
           ? feedbackItem
           : undefined);
       // The choice shows and the dialog closes now; the server's answer
@@ -128,11 +124,7 @@ export function useRecommendations(tab: DownloaderTab) {
               : undefined,
         });
       } catch (error) {
-        toast({
-          tone: "danger",
-          title: "Could not save recommendation feedback",
-          description: error instanceof Error ? error.message : String(error),
-        });
+        notifyError("Could not save recommendation feedback")(error);
       }
     },
     [qc, write, writeFeedback, feedbackItem]
@@ -143,9 +135,9 @@ export function useRecommendations(tab: DownloaderTab) {
       reason: DismissReason,
       archivePath?: string
     ) => {
-      const key = galleryKey(item);
+      const key = keyOf(item);
       const withoutItem = <T extends DoujinSearchResult>(galleries: T[]) =>
-        galleries.filter((gallery) => galleryKey(gallery) !== key);
+        galleries.filter((gallery) => keyOf(gallery) !== key);
       // Hide the card and close the dialog now; the replacement pick arrives
       // with the response.
       setDismissedGalleries((current) => [...withoutItem(current), item]);
@@ -179,21 +171,17 @@ export function useRecommendations(tab: DownloaderTab) {
           });
       } catch (e) {
         setDismissedGalleries(withoutItem);
-        toast({
-          tone: "danger",
-          title: "Could not dismiss gallery",
-          description: e instanceof Error ? e.message : String(e),
-        });
+        notifyError("Could not dismiss gallery")(e);
       }
     },
     [write]
   );
   const undoDismissGallery = React.useCallback(
     async (item: DoujinSearchResult) => {
-      const key = galleryKey(item);
+      const key = keyOf(item);
       // Put the card back now; the server confirms where it goes.
       setDismissedGalleries((current) =>
-        current.filter((gallery) => galleryKey(gallery) !== key)
+        current.filter((gallery) => keyOf(gallery) !== key)
       );
       try {
         await write({
@@ -214,15 +202,11 @@ export function useRecommendations(tab: DownloaderTab) {
         });
       } catch (e) {
         setDismissedGalleries((current) =>
-          current.some((gallery) => galleryKey(gallery) === key)
+          current.some((gallery) => keyOf(gallery) === key)
             ? current
             : [...current, item]
         );
-        toast({
-          tone: "danger",
-          title: "Could not undo dismissal",
-          description: e instanceof Error ? e.message : String(e),
-        });
+        notifyError("Could not undo dismissal")(e);
       }
     },
     [write]
@@ -274,11 +258,7 @@ export function useRecommendations(tab: DownloaderTab) {
             "This applies to your next daily picks or when you choose Refresh picks.",
         });
       } catch (e) {
-        toast({
-          tone: "danger",
-          title: "Could not update libraries",
-          description: e instanceof Error ? e.message : String(e),
-        });
+        notifyError("Could not update libraries")(e);
       } finally {
         markLibraryPending(lib.id, false);
       }

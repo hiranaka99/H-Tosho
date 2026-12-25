@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { DownloadActionsApi, DownloadTasksApi } from "./DownloadsContext";
+import type { DownloadActionsApi } from "./DownloadsContext";
 import type { GalleryPhaseStore } from "./galleryPhaseStore";
 import type { AuthContextValue } from "./AuthContext";
 import type { PendingDownloads } from "./optimisticDownloadCache";
@@ -17,8 +17,6 @@ import type { PendingDownloads } from "./optimisticDownloadCache";
  */
 export const DownloadActionsContext =
   React.createContext<DownloadActionsApi | null>(null);
-export const DownloadTasksContext =
-  React.createContext<DownloadTasksApi | null>(null);
 export const GalleryPhaseContext =
   React.createContext<GalleryPhaseStore | null>(null);
 export const DownloadPendingContext =

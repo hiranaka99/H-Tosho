@@ -7,10 +7,9 @@ import type {
 import type { JobPayloads } from "../../../../server/src/contracts/jobs";
 import type {
   IdReply,
-  Job,
   OkReply,
 } from "../../../../server/src/contracts/replies";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import { type GetRequestOptions, requestGet, send } from "./core";
 
 /** One page of the Better Edition finds in a view: waiting to be reviewed, or dismissed. */
 export const betterEditionFinds = (
@@ -19,7 +18,7 @@ export const betterEditionFinds = (
     offset: number;
     limit: number;
   },
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) =>
   requestGet<BetterEditionFindPage>(
     `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}&view=${page.view}`,
@@ -28,33 +27,19 @@ export const betterEditionFinds = (
 
 /** Dismiss finds: they leave the waiting list and are listed as dismissed. */
 export const dismissBetterEditionFinds = (items: BetterEditionFindRef[]) =>
-  request<OkReply>("/doujin/better-editions/dismiss", {
-    method: "POST",
-    body: JSON.stringify({ items }),
-  });
+  send<OkReply>("POST", "/doujin/better-editions/dismiss", { items });
 
 /** Restore dismissed finds to the waiting list. */
 export const restoreBetterEditionFinds = (items: BetterEditionFindRef[]) =>
-  request<OkReply>("/doujin/better-editions/restore", {
-    method: "POST",
-    body: JSON.stringify({ items }),
-  });
-
-/** The queued or running Better Edition Search, else the latest one, else null. */
-export const betterEditionSearchStatus = (options?: RequestSignalOption) =>
-  requestGet<Job | null>("/doujin/better-editions/search", options);
+  send<OkReply>("POST", "/doujin/better-editions/restore", { items });
 
 /** Queue a Better Edition Search; refused (409) while one is queued or running. */
 export const startBetterEditionSearch = (
   command: JobPayloads["find-better-editions"]
-) =>
-  request<IdReply>("/doujin/better-editions/search", {
-    method: "POST",
-    body: JSON.stringify(command),
-  });
+) => send<IdReply>("POST", "/doujin/better-editions/search", command);
 
 /** The Kavita libraries ticked for a Better Edition Search, on this Kavita server. */
-export const betterEditionLibraries = (options?: RequestSignalOption) =>
+export const betterEditionLibraries = (options?: GetRequestOptions) =>
   requestGet<BetterEditionLibraries>(
     "/doujin/better-editions/libraries",
     options
@@ -62,7 +47,6 @@ export const betterEditionLibraries = (options?: RequestSignalOption) =>
 
 /** Replace the ticked libraries; the reply is what was saved. */
 export const saveBetterEditionLibraries = (libraryIds: number[]) =>
-  request<BetterEditionLibraries>("/doujin/better-editions/libraries", {
-    method: "PUT",
-    body: JSON.stringify({ libraryIds }),
+  send<BetterEditionLibraries>("PUT", "/doujin/better-editions/libraries", {
+    libraryIds,
   });

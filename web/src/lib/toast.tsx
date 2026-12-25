@@ -1,6 +1,6 @@
 import * as React from "react";
 import { CheckCircle2, XCircle, Info, X } from "lucide-react";
-import { cn } from "./utils";
+import { cn, errorMessage } from "./utils";
 import { Button } from "../components/ui";
 import { useMediaQuery } from "./useMediaQuery";
 
@@ -42,6 +42,23 @@ export function toast(input: ToastInput): () => void {
   return () => {
     for (const l of withdrawListeners) l(item.id);
   };
+}
+
+/** Builds a handler that shows a failed action's message in a danger toast. */
+export const notifyError = (title: string) => (error: unknown) =>
+  toast({ tone: "danger", title, description: errorMessage(error) });
+
+export function copyText(
+  value: string,
+  success: string,
+  failure = "Could not copy"
+): void {
+  navigator.clipboard
+    .writeText(value)
+    .then(
+      () => toast({ tone: "success", title: success }),
+      notifyError(failure)
+    );
 }
 
 const TONE_STYLE: Record<ToastTone, { border: string; icon: React.ReactNode }> =

@@ -13,11 +13,10 @@ import {
   suggestedFollows,
   type SuggestedFollow,
 } from "../../lib/api/following";
-import { toast } from "../../lib/toast";
+import { toast, notifyError } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
-import { errorMessage } from "../../lib/utils";
 import { queryKeys } from "../../lib/queryKeys";
 import { addCachedWatch, removeCachedWatch } from "./watchCache";
 
@@ -126,11 +125,7 @@ export function SuggestedFollows({
       return await request();
     } catch (error) {
       undo();
-      toast({
-        tone: "danger",
-        title: failureTitle,
-        description: errorMessage(error),
-      });
+      notifyError(failureTitle)(error);
       return undefined;
     } finally {
       // Reading while another action is still in flight could bring back a

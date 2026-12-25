@@ -51,6 +51,7 @@ import {
   offeredSort,
   parseGalleryReference,
   type UnifiedSort,
+  galleryKey,
 } from "../contracts/doujinProviders/index.js";
 import { normalizeWatchQuery } from "../contracts/watchRules.js";
 import { getAccountRevision, isAccountConfigured } from "./ehentaiAccount.js";
@@ -270,12 +271,6 @@ function settingsFingerprint(): string {
 }
 
 // ---------------- identity & matching works ----------------
-
-function identityKey(source: DoujinSource, galleryId: string): string {
-  // E-Hentai galleryId is already the canonical family `<gid>-<token>` shared
-  // by both family hosts, so both representations coalesce here.
-  return `${source}:${galleryId}`;
-}
 
 /** What decides whether two galleries are copies of one work (see `sameWork`). */
 interface Work {
@@ -849,7 +844,7 @@ function deliverCandidate(
   session: UnifiedSession,
   cand: Candidate
 ): UnifiedSearchEntry | null {
-  const ident = identityKey(cand.pub.source, cand.pub.galleryId);
+  const ident = galleryKey(cand.pub.source, cand.pub.galleryId);
   const existingId = session.identityToEntry.get(ident);
   if (existingId) {
     addVariant(session, existingId, cand);
@@ -907,7 +902,7 @@ async function fillDetails(
     // Cards hold this object, so it is completed in place.
     Object.assign(pub, row && toPublicSearchResult(row));
     delete pub.detailsPending;
-    const entryId = session.identityToEntry.get(identityKey(source, galleryId));
+    const entryId = session.identityToEntry.get(galleryKey(source, galleryId));
     if (!entryId) continue;
     const entry = sessionEntry(session, entryId);
     entry.variants = entry.variants.map((variant) =>
@@ -948,7 +943,7 @@ function joinMatchingEntry(
   group.variants.push(...entry.variants);
   for (const variant of entry.variants)
     session.identityToEntry.set(
-      identityKey(variant.source, variant.galleryId),
+      galleryKey(variant.source, variant.galleryId),
       groupId
     );
   session.entries.delete(entry.entryId);

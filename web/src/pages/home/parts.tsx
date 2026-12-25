@@ -2,16 +2,12 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ArrowRight, RotateCcw, X } from "lucide-react";
-import { cn, errorMessage } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { prefetchRoute } from "../../lib/routeChunks";
-import { toast } from "../../lib/toast";
 import { Badge, Button, Skeleton, Spinner } from "../../components/ui";
 import { Cover } from "../../components/Cover";
 
 /** Building blocks shared by Home's sections. */
-
-export const notifyError = (title: string) => (error: unknown) =>
-  toast({ tone: "danger", title, description: errorMessage(error) });
 
 export function SectionHeading({
   id,

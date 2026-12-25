@@ -11,62 +11,50 @@ import type {
   SuggestedFollowsReply,
   WatchedCheckStartReply,
 } from "../../../../server/src/contracts/replies";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import { type GetRequestOptions, requestGet, send } from "./core";
 
 export type { SuggestedFollow } from "../../../../server/src/contracts/following";
 
-export const suggestedFollows = (options?: RequestSignalOption) =>
+export const suggestedFollows = (options?: GetRequestOptions) =>
   requestGet<SuggestedFollowsReply>("/watched-searches/suggestions", options);
 
 export const followSuggestedArtist = (artist: string, source: DoujinSource) =>
-  request<WatchedSearch>("/watched-searches/suggestions/follow", {
-    method: "POST",
-    body: JSON.stringify({ artist, source }),
+  send<WatchedSearch>("POST", "/watched-searches/suggestions/follow", {
+    artist,
+    source,
   });
 
 export const dismissSuggestedFollow = (artist: string, dismissed: boolean) =>
-  request<OkReply>("/watched-searches/suggestions/dismiss", {
-    method: "POST",
-    body: JSON.stringify({ artist, dismissed }),
+  send<OkReply>("POST", "/watched-searches/suggestions/dismiss", {
+    artist,
+    dismissed,
   });
 
-export const watchedSearches = (options?: RequestSignalOption) =>
+export const watchedSearches = (options?: GetRequestOptions) =>
   requestGet<WatchedSearch[]>("/watched-searches", options);
 
 /** Every watch without its latest finds: a fraction of the full listing's size. */
-export const watchedSearchSummaries = (options?: RequestSignalOption) =>
+export const watchedSearchSummaries = (options?: GetRequestOptions) =>
   requestGet<WatchedSearchSummary[]>(
     "/watched-searches?includeResults=false",
     options
   );
 
 export const addWatchedSearch = (source: DoujinSource, query: string) =>
-  request<WatchedSearch>("/watched-searches", {
-    method: "POST",
-    body: JSON.stringify({ source, query }),
-  });
+  send<WatchedSearch>("POST", "/watched-searches", { source, query });
 
 export const updateWatchedSearch = (id: number, patch: WatchedSearchPatch) =>
-  request<WatchedSearch>(`/watched-searches/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  });
+  send<WatchedSearch>("PATCH", `/watched-searches/${id}`, patch);
 
 export const removeWatchedSearch = (id: number, expectedRevision: number) =>
-  request<OkReply>(`/watched-searches/${id}`, {
-    method: "DELETE",
-    body: JSON.stringify({ expectedRevision }),
-  });
+  send<OkReply>("DELETE", `/watched-searches/${id}`, { expectedRevision });
 
 export const checkWatchedSearches = () =>
-  request<WatchedCheckStartReply>("/watched-searches/check", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
+  send<WatchedCheckStartReply>("POST", "/watched-searches/check", {});
 
 export const watchedGalleryFeed = (
   feedOptions: FollowingFeedOptions & { includeWatches?: boolean },
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) => {
   const params = new URLSearchParams();
   if (feedOptions.view) params.set("view", feedOptions.view);
@@ -91,8 +79,4 @@ export const watchedGalleryFeed = (
 export const reviewWatchedGalleries = (
   items: { source: DoujinSource; galleryId: string }[],
   reviewed: boolean
-) =>
-  request<OkReply>("/watched-searches/review", {
-    method: "POST",
-    body: JSON.stringify({ items, reviewed }),
-  });
+) => send<OkReply>("POST", "/watched-searches/review", { items, reviewed });

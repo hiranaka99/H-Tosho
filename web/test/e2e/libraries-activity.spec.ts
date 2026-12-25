@@ -31,7 +31,7 @@ const SHELF: SeriesRow[] = [
 interface Server {
   /** The Task list the next poll returns. */
   jobs: (poll: number) => Job[];
-  /** The shelf the next series fetch returns. */
+  /** The shelf the next series fetch returns; change it in place. */
   shelf: SeriesRow[];
   /** How many times the Task list was read. */
   polls: number;
@@ -42,7 +42,7 @@ interface Server {
 async function open(page: Page, server: Server) {
   await mockKavita(page, server.shelf);
   await page.route("**/api/libraries/7/override", (route) =>
-    route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
+    route.fulfill({ json: { libraryId: 7, autoMatch: false } })
   );
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({ json: recommendationSet() })

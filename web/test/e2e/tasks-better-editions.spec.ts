@@ -247,7 +247,7 @@ test("a Better Edition Search started from Libraries is listed on Tasks at once,
     }),
   ]);
   await page.route("**/api/libraries/7/override", (route) =>
-    route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
+    route.fulfill({ json: { libraryId: 7, autoMatch: false } })
   );
 
   // Home reads its count of waiting finds.

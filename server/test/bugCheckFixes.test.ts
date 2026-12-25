@@ -316,11 +316,6 @@ test("malformed bodies are client errors, never 500s or silent resets", async ()
     "a null body must not disable background scans"
   );
 
-  const unknownProvider = await app.request(
-    "/api/libraries/1/override",
-    json("PUT", { priority: ["not-a-provider"] }, session)
-  );
-  assert.equal(unknownProvider.status, 400);
   const badCredentials = await app.request(
     "/api/providers/anilist",
     json("PUT", { credentials: "secret" }, session)

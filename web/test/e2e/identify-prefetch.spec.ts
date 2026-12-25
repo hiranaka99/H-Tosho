@@ -168,6 +168,18 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
       ),
     });
   });
+  await page.route("**/api/series/*/identify", (route) => {
+    hit("identify");
+    return route.fulfill({
+      json: {
+        matched: false,
+        searchedProviders: ["anilist"],
+        candidates: [],
+        best: null,
+        errors: {},
+      },
+    });
+  });
   await page.route("**/api/series/22/volume-covers?*", (route) => {
     hit("volume-covers:22");
     return route.fulfill({
@@ -210,6 +222,11 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
   expect(counts.get("applied-cover:22")).toBe(1);
   expect(counts.get("preview:22")).toBe(1);
   expect(counts.get("volume-covers:22")).toBe(1);
+
+  // A stored match opens in review: its candidates wait until they are asked for.
+  expect(counts.get("identify")).toBeUndefined();
+  await dialog.getByRole("button", { name: "Back to matches" }).click();
+  await expect.poll(() => counts.get("identify")).toBe(1);
 });
 
 test("hovering a shelf card and candidate row prefetches metadata without duplicate fetches", async ({

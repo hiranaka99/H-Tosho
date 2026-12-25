@@ -16,10 +16,11 @@ import {
   DialogTitle,
   DialogDescription,
 } from "./dialog";
-import { toast } from "../lib/toast";
+import { toast, notifyError } from "../lib/toast";
 import { folderNameFrom, mergeSeriesNameError } from "../lib/mergeNames";
 import { useMergeProtectionReview } from "./MergeProtectionReview";
 import { queryKeys } from "../lib/queryKeys";
+import { errorMessage } from "../lib/utils";
 
 interface MergeSeriesModalProps {
   /** The selected Kavita series (two or more) whose files will be merged. */
@@ -79,9 +80,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
           series: s,
           files: [],
           chapterNumbers: {},
-          reason:
-            r.error &&
-            (r.error instanceof Error ? r.error.message : String(r.error)),
+          reason: r.error && errorMessage(r.error),
         };
       }),
     }),
@@ -164,12 +163,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       });
       onClose();
     },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not queue merge",
-        description: e instanceof Error ? e.message : String(e),
-      }),
+    onError: notifyError("Could not queue merge"),
   });
 
   return (

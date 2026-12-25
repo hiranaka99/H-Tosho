@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
-const keyOf = (item: DoujinSearchResult) => `${item.source}:${item.galleryId}`;
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 const emptySelection: {
   items: DoujinSearchResult[];
   reviewable: DoujinSearchResult[];

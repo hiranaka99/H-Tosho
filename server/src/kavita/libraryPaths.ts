@@ -14,7 +14,7 @@ import {
   remoteRootKey,
   toPosix,
   toPosixRoot,
-} from "./remoteRoots.js";
+} from "../contracts/remoteRoots.js";
 import type { KavitaLibrary } from "./types.js";
 
 /** One Library Path Mapping: a library folder as Kavita and H-Tosho each see it. */

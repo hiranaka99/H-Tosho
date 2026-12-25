@@ -1,4 +1,3 @@
-import type { DoujinSearchResult } from "../../lib/api/doujin";
 import type { DuplicateReport } from "../../lib/api/downloads";
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { DOWNLOAD_PHASE_LOOK } from "../../lib/downloadPhase";
@@ -33,10 +32,6 @@ export function libraryMatchFor(
     ? "better"
     : "possible";
 }
-
-export const galleryKey = (
-  item: Pick<DoujinSearchResult, "source" | "galleryId">
-) => `${item.source}:${item.galleryId}`;
 
 /**
  * One ownership verdict for one or more keys (unified entries pass every

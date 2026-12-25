@@ -109,8 +109,6 @@ const copyKeys = (find: ListedFind) =>
 
 const start = (body: unknown = { seriesId: SERIES_ID }) =>
   sendJson(api, "POST", "/doujin/better-editions/search", body);
-const searchStatus = async () =>
-  readJson(await api.request("/doujin/better-editions/search"));
 
 beforeEach(() => {
   resetDatabase();
@@ -545,26 +543,6 @@ test("a search is not started for a malformed command or without Kavita", async 
   assert.deepEqual(await readJson(await api.request("/jobs")), []);
 });
 
-test("the search status is the queued or running search, else the latest one, else nothing", async () => {
-  // Another kind of Task is not a Better Edition Search.
-  getDb().insert(schema.jobs).values({ type: "scan-matchable" }).run();
-  assert.equal(await searchStatus(), null);
-
-  const first = await readJson(await start());
-  const queued = await searchStatus();
-  assert.deepEqual(
-    [queued.id, queued.type, queued.status],
-    [first.id, "find-better-editions", "queued"]
-  );
-
-  await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });
-  const settled = await searchStatus();
-  assert.deepEqual([settled.id, settled.status], [first.id, "cancelled"]);
-
-  const second = await readJson(await start());
-  assert.equal((await searchStatus()).id, second.id);
-});
-
 test("the daily maintenance deletes finds that can never be listed again, and no others", async () => {
   // Another series keeps the library folder in use while this one changes.
   fs.mkdirSync(path.join(seriesDir, "..", "Other Series"));
@@ -710,7 +688,7 @@ test("listing and counting look up at most 16 archives at a time, never blocking
   await until(() => lookups.inFlight === 16, "16 archive lookups in flight");
 
   // The share has not answered, yet an unrelated request is.
-  const status = await api.request("/doujin/better-editions/search");
+  const status = await api.request("/jobs");
   assert.equal(status.status, 200);
 
   lookups.release();
@@ -732,7 +710,7 @@ test("a search looks up archives without blocking, and other requests are answer
   await until(() => lookups.inFlight > 0, "an archive lookup in flight");
 
   // The share has not answered, yet an unrelated request is.
-  const status = await api.request("/doujin/better-editions/search");
+  const status = await api.request("/jobs");
   assert.equal(status.status, 200);
 
   lookups.release();
@@ -1078,7 +1056,7 @@ test("the maintenance answers requests while it waits on library storage, then d
 
   const sweep = pruneBetterEditionSearch();
   assert.equal(storage.seen.waiting, 1);
-  const status = await api.request("/doujin/better-editions/search");
+  const status = await api.request("/jobs");
   assert.equal(status.status, 200);
   storage.release();
   await sweep;

@@ -9,10 +9,11 @@ import type {
   SaveRecommendationFeedbackReply,
 } from "../../../../server/src/contracts/replies";
 import {
-  type RequestSignalOption,
+  type GetRequestOptions,
   request,
   requestGet,
   requestRefresh,
+  send,
 } from "./core";
 
 export type {
@@ -37,7 +38,7 @@ export interface FeedbackRequest {
 }
 
 /** Today's recommendation set (cached per local date server-side). */
-export const recommendations = (options?: RequestSignalOption) =>
+export const recommendations = (options?: GetRequestOptions) =>
   requestRefresh<RecommendationSet>("/recommendations", options);
 
 /** Re-roll today's picks with a fresh seed. */
@@ -52,16 +53,12 @@ export const dismissGallery = (body: {
   galleryId: string;
   reason: DismissReason;
   archivePath?: string;
-}) =>
-  request<DismissReply>("/recommendations/dismiss", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+}) => send<DismissReply>("POST", "/recommendations/dismiss", body);
 
 /** Local .cbz archives to choose from when linking an already-owned pick. */
 export const recommendationLibraryArchives = (
   params: { source?: DoujinSource; galleryId?: string; q?: string },
-  options?: RequestSignalOption
+  options?: GetRequestOptions
 ) => {
   const search = new URLSearchParams();
   if (params.source) search.set("source", params.source);
@@ -78,26 +75,20 @@ export const recommendationLibraryArchives = (
 export const undoDismissGallery = (body: {
   source: DoujinSource;
   galleryId: string;
-}) =>
-  request<RecommendationSet>("/recommendations/undo-dismiss", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+}) => send<RecommendationSet>("POST", "/recommendations/undo-dismiss", body);
 
-export const recommendationSettings = (options?: RequestSignalOption) =>
+export const recommendationSettings = (options?: GetRequestOptions) =>
   requestGet<RecommendationSettings>("/recommendations/settings", options);
 
-export const recommendationFeedback = (options?: RequestSignalOption) =>
+export const recommendationFeedback = (options?: GetRequestOptions) =>
   requestGet<RecommendationFeedback>("/recommendations/feedback", options);
 
 export const saveRecommendationFeedback = (body: FeedbackRequest) =>
-  request<SaveRecommendationFeedbackReply>("/recommendations/feedback", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  send<SaveRecommendationFeedbackReply>(
+    "POST",
+    "/recommendations/feedback",
+    body
+  );
 
 export const saveRecommendationSettings = (body: RecommendationSettings) =>
-  request<RecommendationSettings>("/recommendations/settings", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  send<RecommendationSettings>("POST", "/recommendations/settings", body);

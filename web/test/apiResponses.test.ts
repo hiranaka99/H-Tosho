@@ -90,7 +90,7 @@ test("bodyless GET requests omit Content-Type while JSON mutations include it", 
   assert.equal(seenHeaders[1]?.get("content-type"), "application/json");
 });
 
-test("GET requests forward AbortSignal directly or via { signal } and compose default timeout", async () => {
+test("GET requests forward { signal } and compose default timeout", async () => {
   const signals: (AbortSignal | null | undefined)[] = [];
   globalThis.fetch = async (_input, init) => {
     signals.push(init?.signal);
@@ -102,18 +102,12 @@ test("GET requests forward AbortSignal directly or via { signal } and compose de
   assert.ok(signals[0] instanceof AbortSignal);
   assert.equal(signals[0]?.aborted, false);
 
-  // Direct AbortSignal and TanStack { signal } both cancel the forwarded signal.
-  const directAc = new AbortController();
-  await jobs(directAc.signal);
-  assert.ok(signals[1] instanceof AbortSignal);
-  directAc.abort(new Error("cancelled direct"));
-  assert.equal(signals[1]?.aborted, true);
-
+  // TanStack's { signal } cancels the forwarded signal.
   const optsAc = new AbortController();
   await librarySeries(7, { signal: optsAc.signal });
-  assert.ok(signals[2] instanceof AbortSignal);
+  assert.ok(signals[1] instanceof AbortSignal);
   optsAc.abort(new Error("cancelled opts"));
-  assert.equal(signals[2]?.aborted, true);
+  assert.equal(signals[1]?.aborted, true);
 });
 
 test("suppressUnauthorized suppresses htosho:unauthorized on 401 while still rejecting", async () => {

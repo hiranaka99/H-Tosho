@@ -1,45 +1,25 @@
 import { memo } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { newFindsLabel } from "../../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../../server/src/contracts/betterEditionSearchProgress";
 import { hasWarnings } from "../../../../server/src/contracts/jobAttention";
-import { jobs as fetchJobs, type Job } from "../../lib/api/jobs";
-import { queryKeys } from "../../lib/queryKeys";
+import { type Job } from "../../lib/api/jobs";
 import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { BetterEditionSearchLanes } from "../../components/BetterEditionSearchLanes";
 import { DATE_TIME_FMT } from "./FollowingCheckStatus";
+import { useJobsSelector } from "../../lib/jobsQuery";
 
-// The shared list includes the latest search even beyond its usual window.
-// Keep the one-shot read until the poll catches up with it.
-function latestSearch(jobs: Job[], initial: Job | null): Job | null {
-  const live = jobs.find((job) => job.type === "find-better-editions");
-  if (!live || (initial && live.id < initial.id)) return initial;
-  if (initial?.id === live.id && !isActive(initial)) return initial;
-  return live;
-}
+/** The queued or running search, else the latest one: the Task list always carries it. */
+const latestSearch = (jobs: Job[]): Job | null =>
+  jobs.find((job) => job.type === "find-better-editions") ?? null;
 
-function useSearchTask<T>(
-  initial: Job | null,
-  select: (task: Job | null) => T
-) {
-  // The Settle tracker owns the poll. Only notify this observer when its
-  // selection changes, so lane progress never reaches the library controls.
-  const { data } = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: fetchJobs,
-    enabled: false,
-    select: (jobs) => select(latestSearch(jobs, initial)),
+/** Where the latest search stands: null when there was none, pending until the Task list is read. */
+export const useSearchState = () =>
+  useJobsSelector((jobs) => {
+    const task = latestSearch(jobs);
+    return task && (isActive(task) ? "searching" : task.status);
   });
-  return data === undefined ? select(initial) : data;
-}
-
-export function useSearchState(initial: Job | null) {
-  return useSearchTask(initial, (task) =>
-    task && isActive(task) ? "searching" : task?.status
-  );
-}
 
 const linkClass =
   "inline-flex min-h-8 shrink-0 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11";
@@ -64,8 +44,8 @@ function outcomeOf(task: Job): string {
  * stays in place when the search settles so that the outcome is read out;
  * while the search runs only the line that changed is.
  */
-function SearchStatus({ initial }: { initial: Job | null }) {
-  const task = useSearchTask(initial, (job) => job);
+function SearchStatus() {
+  const { data: task } = useJobsSelector(latestSearch);
   if (!task) return null;
   const active = isActive(task);
   const progress = readBetterEditionSearchProgress(task.progressDetail);

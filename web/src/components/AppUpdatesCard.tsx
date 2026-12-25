@@ -14,8 +14,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { appUpdateStatus, checkAppUpdate } from "../lib/api/appUpdates";
-import { toast } from "../lib/toast";
-import { timeAgo } from "../lib/utils";
+import { toast, notifyError } from "../lib/toast";
+import { timeAgo, errorMessage } from "../lib/utils";
 import {
   Badge,
   Button,
@@ -163,11 +163,7 @@ export function AppUpdatesCard() {
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], next);
     },
     onError: (error) => {
-      toast({
-        tone: "danger",
-        title: "Could not check for updates",
-        description: error instanceof Error ? error.message : String(error),
-      });
+      notifyError("Could not check for updates")(error);
     },
   });
 
@@ -224,9 +220,7 @@ export function AppUpdatesCard() {
               </Button>
             }
           >
-            {statusQuery.error instanceof Error
-              ? statusQuery.error.message
-              : String(statusQuery.error)}
+            {errorMessage(statusQuery.error)}
           </Notice>
         ) : data ? (
           <>

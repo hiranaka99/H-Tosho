@@ -62,7 +62,6 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({
       json: {
         libraryId: 7,
-        priority: ["anilist", "mangadex"],
         autoMatch: false,
       },
     })

@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { countOf, notListedReason } from "../../../server/src/contracts/counts";
 import { enqueue } from "../lib/api/jobs";
 import { queryKeys } from "../lib/queryKeys";
-import { toast } from "../lib/toast";
+import { toast, notifyError } from "../lib/toast";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./dialog";
 
@@ -49,12 +49,7 @@ export function DeleteArchiveDialog({
       });
       onClose();
     },
-    onError: (error) =>
-      toast({
-        tone: "danger",
-        title: "Could not queue the deletion",
-        description: error instanceof Error ? error.message : String(error),
-      }),
+    onError: notifyError("Could not queue the deletion"),
   });
   return (
     <ConfirmDialog

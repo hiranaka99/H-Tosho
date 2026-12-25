@@ -364,30 +364,12 @@ const put = async (url: string, value: unknown) => {
 const readOverride = async (id: number) =>
   readJson(await api.request(`/libraries/${id}/override`));
 
-test("saving a title language leaves the library's provider order inherited or explicit", async () => {
-  await put("/settings/priorities", { priorities: ["anilist", "mangadex"] });
-  await put("/libraries/8/override", {
-    priority: ["anilist"],
-    autoMatch: false,
-  });
-  for (const id of [7, 8]) {
-    assert.equal((await saveLibraryLanguage(id, "keep")).status, 200);
-    assert.equal((await readOverride(id)).titleLanguage, "keep");
-  }
-  await put("/settings/priorities", { priorities: ["mangadex", "anilist"] });
-  assert.deepEqual(
-    (await readOverride(7)).priority,
-    (await readOverride(9)).priority
-  );
-  assert.deepEqual((await readOverride(8)).priority, ["anilist"]);
-  assert.equal((await readOverride(8)).autoMatch, false);
+test("changing another library option keeps its title language", async () => {
+  assert.equal((await saveLibraryLanguage(7, "keep")).status, 200);
+  assert.equal((await readOverride(7)).titleLanguage, "keep");
   await put("/libraries/7/override", { autoMatch: false });
   assert.equal((await readOverride(7)).titleLanguage, "keep");
-  await put("/settings/priorities", { priorities: [] });
-  assert.deepEqual(
-    (await readOverride(7)).priority,
-    (await readOverride(9)).priority
-  );
+  assert.equal((await readOverride(7)).autoMatch, false);
 });
 
 test("a library can override the global title language and fall back to it with null", async () => {

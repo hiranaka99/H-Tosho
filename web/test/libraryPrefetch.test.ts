@@ -91,7 +91,7 @@ test("prefetchLibrary loads a library's series and auto-match settings once whil
     },
     libraryOverride: async (id: number) => {
       calls.push(`override:${id}`);
-      return { libraryId: id, priority: [], autoMatch: true };
+      return { libraryId: id, autoMatch: true };
     },
   };
   await prefetchLibrary(qc, 8, load);
@@ -100,7 +100,6 @@ test("prefetchLibrary loads a library's series and auto-match settings once whil
   assert.deepEqual(qc.getQueryData(queryKeys.librarySeries(8)), [rows[0]]);
   assert.deepEqual(qc.getQueryData(queryKeys.libraryOverride(8)), {
     libraryId: 8,
-    priority: [],
     autoMatch: true,
   });
 

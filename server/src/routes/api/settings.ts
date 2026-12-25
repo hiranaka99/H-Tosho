@@ -303,18 +303,9 @@ api.get("/settings/downloader", (c) =>
 
 api.put("/settings/downloader", async (c) => {
   const raw: unknown = await c.req.json<unknown>().catch(() => null);
-  const body = isRecord(raw) ? raw : null;
-  // Older clients omit mappings; preserve saved library access in that case.
+  // Each settings card sends its own fields; the rest keep their saved values.
   const settings = parseDownloaderSettings(
-    body
-      ? {
-          ...body,
-          libraryPathMappings:
-            body.libraryPathMappings === undefined
-              ? getDownloaderSettings().libraryPathMappings
-              : body.libraryPathMappings,
-        }
-      : raw
+    isRecord(raw) ? { ...getDownloaderSettings(), ...raw } : raw
   );
   if (!settings) {
     return c.json({ error: "Invalid downloader settings" }, 400);

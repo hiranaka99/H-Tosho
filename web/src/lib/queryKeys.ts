@@ -69,17 +69,7 @@ export const queryKeys = {
     seriesId?: number | null,
     providerId?: string,
     providerSeriesId?: string
-  ) =>
-    seriesId === undefined
-      ? (["identify-preview"] as const)
-      : providerId === undefined || providerSeriesId === undefined
-        ? (["identify-preview", seriesId] as const)
-        : ([
-            "identify-preview",
-            seriesId,
-            providerId,
-            providerSeriesId,
-          ] as const),
+  ) => scoped("identify-preview", seriesId, providerId, providerSeriesId),
   /** Provider covers H-Tosho last pushed for a series. */
   appliedCover: (seriesId?: number | null) => scoped("applied-cover", seriesId),
   /** Kavita volumes and previously applied volume covers for a candidate. */
@@ -87,29 +77,15 @@ export const queryKeys = {
     seriesId?: number | null,
     providerId?: string,
     providerSeriesId?: string
-  ) =>
-    seriesId === undefined
-      ? (["volume-covers"] as const)
-      : providerId === undefined || providerSeriesId === undefined
-        ? (["volume-covers", seriesId] as const)
-        : (["volume-covers", seriesId, providerId, providerSeriesId] as const),
+  ) => scoped("volume-covers", seriesId, providerId, providerSeriesId),
   /** Paginated Metadata History list for a series. */
   metadataHistory: (seriesId?: number | null, cursor?: number) =>
-    seriesId === undefined
-      ? (["metadata-history"] as const)
-      : cursor === undefined
-        ? (["metadata-history", seriesId] as const)
-        : (["metadata-history", seriesId, cursor] as const),
+    scoped("metadata-history", seriesId, cursor),
   /** Single Metadata History operation detail. */
   metadataHistoryDetail: (
     seriesId?: number | null,
     operationId?: string | null
-  ) =>
-    seriesId === undefined
-      ? (["metadata-history-detail"] as const)
-      : operationId === undefined
-        ? (["metadata-history-detail", seriesId] as const)
-        : (["metadata-history-detail", seriesId, operationId] as const),
+  ) => scoped("metadata-history-detail", seriesId, operationId),
   homeMatches: () => ["home-matches"] as const,
   homeUpdates: () => ["home-updates"] as const,
   homeActivity: () => ["home-activity"] as const,
@@ -142,8 +118,6 @@ export const queryKeys = {
   /** What a Better Edition Search stored: its finds, in any view, and their count. */
   betterEditions: (...scope: unknown[]) =>
     ["better-editions", ...scope] as const,
-  /** Initial Task, independent of changes to the finds and waiting count. */
-  betterEditionSearch: () => ["better-edition-search"] as const,
   /** The Kavita libraries ticked for a Better Edition Search. No Task changes them. */
   betterEditionLibraries: () => ["better-edition-libraries"] as const,
   /** Kavita's libraries by name, as the Discover library pickers list them. */
@@ -202,10 +176,21 @@ function isFeedFilters(value: unknown): value is FollowingFeedFilters {
   );
 }
 
-/** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */
-function scoped<const Root extends string, Scope>(
-  root: Root,
-  scope: Scope | undefined
-): readonly [Root] | readonly [Root, Scope] {
-  return scope === undefined ? [root] : [root, scope];
+/**
+ * `root` and its scopes up to the first undefined one, so leaving scopes out
+ * gives the prefix that matches them all. Null is a scope like any other.
+ */
+function scoped(
+  root: string,
+  ...scopes: readonly (string | number | null | undefined)[]
+): readonly [string, ...(string | number | null)[]] {
+  const key: [string, ...(string | number | null)[]] = [root];
+  for (const scope of scopes) {
+    if (scope === undefined) break;
+    key.push(scope);
+  }
+  return key;
 }
+
+/** How many Following finds Home lists. */
+export const HOME_FEED_LIMIT = 4;

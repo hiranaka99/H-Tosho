@@ -49,24 +49,9 @@ export function MergeDownloadDialog({
   const [numbers, setNumbers] = React.useState<string[]>(() =>
     items.map((_, i) => String(i + 1))
   );
-  // Per-item status lookups as sets/maps, so each row is O(1) instead of scanning the result lists.
-  const { settled, queued, skipped, failuresByKey } = React.useMemo(() => {
-    const failures = new Map<string, MergeDownloadResult["failures"]>();
-    for (const failure of result?.failures ?? [])
-      failures.set(failure.key, [
-        ...(failures.get(failure.key) ?? []),
-        failure,
-      ]);
-    return {
-      settled: new Set([
-        ...(result?.queuedKeys ?? []),
-        ...(result?.skippedKeys ?? []),
-      ]),
-      queued: new Set(result?.queuedKeys ?? []),
-      skipped: new Set(result?.skippedKeys ?? []),
-      failuresByKey: failures,
-    };
-  }, [result]);
+  const settledKeys = result
+    ? [...result.queuedKeys, ...result.skippedKeys]
+    : [];
   const setNumber = (i: number, v: string) => {
     setNumbers((prev) => prev.map((n, j) => (j === i ? v : n)));
   };
@@ -146,7 +131,7 @@ export function MergeDownloadDialog({
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
               placeholder="Series name"
-              disabled={pending || settled.size > 0}
+              disabled={pending || settledKeys.length > 0}
               aria-invalid={!!folderError}
               aria-describedby={`merge-name-help${folderError ? " merge-folder-error" : ""}`}
               autoFocus
@@ -163,53 +148,51 @@ export function MergeDownloadDialog({
           </div>
           <hr className="border-border" />
           <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-1">
-            {items.map((item, i) => (
-              <div
-                key={`${item.source}:${item.galleryId}`}
-                className="flex shrink-0 items-center gap-2 rounded-md border border-border-2 bg-surface-2 px-2 py-1.5"
-              >
-                <div className="min-w-0 flex-1 text-xs">
-                  <p className="break-words">{item.title}</p>
-                  {queued.has(`${item.source}:${item.galleryId}`) && (
-                    <p className="text-success">Queued</p>
-                  )}
-                  {skipped.has(`${item.source}:${item.galleryId}`) && (
-                    <p className="text-muted">Already owned or queued</p>
-                  )}
-                  {failuresByKey
-                    .get(`${item.source}:${item.galleryId}`)
-                    ?.map((failure) => (
-                      <p key={failure.key} className="mt-1 text-danger">
-                        {failure.message}
+            {items.map((item, i) => {
+              const key = `${item.source}:${item.galleryId}`;
+              const failure = result?.failures.find((f) => f.key === key);
+              return (
+                <div
+                  key={key}
+                  className="flex shrink-0 items-center gap-2 rounded-md border border-border-2 bg-surface-2 px-2 py-1.5"
+                >
+                  <div className="min-w-0 flex-1 text-xs">
+                    <p className="break-words">{item.title}</p>
+                    {result?.queuedKeys.includes(key) && (
+                      <p className="text-success">Queued</p>
+                    )}
+                    {result?.skippedKeys.includes(key) && (
+                      <p className="text-muted">Already owned or queued</p>
+                    )}
+                    {failure && (
+                      <p className="mt-1 text-danger">{failure.message}</p>
+                    )}
+                    {numberErrors[String(i)] && (
+                      <p
+                        id={`merge-number-error-${i}`}
+                        className="mt-1 text-danger"
+                      >
+                        {numberErrors[String(i)]}
                       </p>
-                    ))}
-                  {numberErrors[String(i)] && (
-                    <p
-                      id={`merge-number-error-${i}`}
-                      className="mt-1 text-danger"
-                    >
-                      {numberErrors[String(i)]}
-                    </p>
-                  )}
+                    )}
+                  </div>
+                  <Input
+                    inputMode="decimal"
+                    aria-label={`Chapter number for ${item.title}`}
+                    value={numbers[i]}
+                    aria-invalid={!!numberErrors[String(i)]}
+                    aria-describedby={
+                      numberErrors[String(i)]
+                        ? `merge-number-error-${i}`
+                        : undefined
+                    }
+                    disabled={pending || settledKeys.includes(key)}
+                    onChange={(e) => setNumber(i, e.target.value)}
+                    className="h-7 w-20 px-2 text-right text-base sm:text-base lg:text-xs pointer-coarse:text-base"
+                  />
                 </div>
-                <Input
-                  inputMode="decimal"
-                  aria-label={`Chapter number for ${item.title}`}
-                  value={numbers[i]}
-                  aria-invalid={!!numberErrors[String(i)]}
-                  aria-describedby={
-                    numberErrors[String(i)]
-                      ? `merge-number-error-${i}`
-                      : undefined
-                  }
-                  disabled={
-                    pending || settled.has(`${item.source}:${item.galleryId}`)
-                  }
-                  onChange={(e) => setNumber(i, e.target.value)}
-                  className="h-7 w-20 px-2 text-right text-base sm:text-base lg:text-xs pointer-coarse:text-base"
-                />
-              </div>
-            ))}
+              );
+            })}
           </div>
           {protection.review}
         </div>

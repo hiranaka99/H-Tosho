@@ -1,15 +1,14 @@
 import * as React from "react";
 import { Link } from "react-router";
-import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { jobs, type Job } from "../../lib/api/jobs";
+import { type Job } from "../../lib/api/jobs";
 import type { SeriesRow } from "../../lib/api/libraries";
 import { Button, ProgressBar, Spinner } from "../../components/ui";
-import { queryKeys } from "../../lib/queryKeys";
 import { cn, jobLabel } from "../../lib/utils";
-import { useTaskFresh } from "../../lib/SettleTrackerContext";
+import { useSettlingTasks } from "../../lib/SettleTrackerContext";
 import { isActive } from "../../lib/jobStatus";
 import { rowBucket, type LibraryStatusFilter } from "../../lib/libraryShelf";
+import { useJobsSelector } from "../../lib/jobsQuery";
 
 /** A Task queued from the Libraries page, before the Task list reports it. */
 export interface QueuedLibraryJob {
@@ -30,7 +29,6 @@ export interface LibraryActivityProps {
   /** The series on that shelf: Tasks naming one of them belong to it. */
   shelfIds: ShelfIds;
   rows: readonly SeriesRow[];
-  threshold: number;
   lastQueuedJob: QueuedLibraryJob | null;
   matchBaseline: MatchBaseline | null;
   onShowFilter: (status: LibraryStatusFilter) => void;
@@ -64,8 +62,7 @@ const FLASH_MS = 2600;
 
 function matchOutcome(
   rows: readonly SeriesRow[],
-  baseline: MatchBaseline,
-  threshold: number
+  baseline: MatchBaseline
 ): MatchOutcome {
   const outcome: MatchOutcome = {
     total: baseline.ids.size,
@@ -77,7 +74,7 @@ function matchOutcome(
   };
   for (const row of rows) {
     if (!baseline.ids.has(row.id)) continue;
-    const bucket = rowBucket(row, threshold);
+    const bucket = rowBucket(row);
     if (bucket === "matched") outcome.matched++;
     else if (bucket === "review") outcome.review++;
     else if (bucket === "failed") outcome.failed++;
@@ -130,12 +127,7 @@ function useShelfTasks(
     }),
     [libraryId, shelfIds, lastQueuedJobId]
   );
-  const data = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: jobs,
-    enabled: false,
-    select,
-  }).data;
+  const { data } = useJobsSelector(select);
   const running = (data?.libraryJobs ?? EMPTY_JOBS).filter((job) =>
     isActive(job)
   );
@@ -163,16 +155,14 @@ function useShelfTasks(
 function useMatchOutcome(
   lastJob: Job | undefined,
   baseline: MatchBaseline | null,
-  rows: readonly SeriesRow[],
-  threshold: number
+  rows: readonly SeriesRow[]
 ): MatchOutcome | null {
-  const fresh = useTaskFresh(lastJob?.id);
+  const fresh = !useSettlingTasks().has(lastJob?.id ?? 0);
   const settled =
     lastJob?.status === "completed" && fresh && baseline?.jobId === lastJob.id;
   return React.useMemo(
-    () =>
-      settled && baseline ? matchOutcome(rows, baseline, threshold) : null,
-    [settled, baseline, rows, threshold]
+    () => (settled && baseline ? matchOutcome(rows, baseline) : null),
+    [settled, baseline, rows]
   );
 }
 
@@ -215,7 +205,6 @@ export const LibraryActivity = React.memo(function LibraryActivity({
   libraryId,
   shelfIds,
   rows,
-  threshold,
   lastQueuedJob,
   matchBaseline,
   onShowFilter,
@@ -227,7 +216,7 @@ export const LibraryActivity = React.memo(function LibraryActivity({
     shelfIds,
     lastQueuedJob
   );
-  const outcome = useMatchOutcome(lastJob, matchBaseline, rows, threshold);
+  const outcome = useMatchOutcome(lastJob, matchBaseline, rows);
   useChangedFlash(lastJob?.id, outcome, onFlash);
 
   if (!activity || (!isActive(activity) && activity.id === dismissedJob))

@@ -2,9 +2,9 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ApiError } from "../lib/api/core";
-import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
+import { saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { metadataRestorePreview, restoreMetadata } from "../lib/api/metadata";
-import { withUniqueKeys } from "../lib/utils";
+import { withUniqueKeys, errorMessage } from "../lib/utils";
 import { ComparisonRow } from "./ComparisonRow";
 import { Button, Disclosure, Spinner } from "./ui";
 import type {
@@ -19,54 +19,18 @@ import {
   type RestoreSnapshotSide,
 } from "../../../server/src/contracts/metadataRestore";
 import { RESTORABLE_COMICINFO_FIELDS } from "../../../server/src/lib/comicInfoRestore";
-import type { ProtectedField } from "../../../server/src/contracts/metadata";
-import { readField } from "../../../server/src/contracts/guards";
+import {
+  PROTECTED_FIELD_LABELS,
+  type ProtectedField,
+} from "../../../server/src/contracts/metadata";
 import { queryKeys } from "../lib/queryKeys";
+import { recordedValue } from "../lib/recordedValue";
+import { fieldPolicyQuery } from "../lib/libraryPrefetch";
 
 const labels: Record<string, string> = {
-  summary: "Description",
-  genres: "Genres",
-  tags: "Tags",
-  writers: "Writers",
-  artists: "Artists",
-  releaseDate: "Release year",
-  language: "Language",
-  status: "Publication status",
-  url: "Source URL",
-  title: "Title",
-  cover: "Cover",
+  ...PROTECTED_FIELD_LABELS,
   archives: "ComicInfo.xml",
 };
-function formatScalar(item: unknown): string {
-  return item === null || item === undefined
-    ? ""
-    : typeof item === "string" ||
-        typeof item === "number" ||
-        typeof item === "boolean"
-      ? String(item)
-      : (JSON.stringify(item) ?? "");
-}
-
-function display(cell: RecordedValue): string {
-  if (!cell.present) return "Field absent";
-  if (cell.value === null) return "Null";
-  if (cell.value === "") return "Empty text";
-  if (Array.isArray(cell.value)) {
-    return cell.value.length
-      ? (cell.value as unknown[])
-          .map((item) => {
-            if (item && typeof item === "object")
-              return formatScalar(
-                readField(item, "name") ?? readField(item, "title") ?? item
-              );
-            return formatScalar(item);
-          })
-          .join(", ")
-      : "Empty list";
-  }
-  return formatScalar(cell.value);
-}
-
 const lockNote = (
   preview: MetadataRestorePreview,
   field: MetadataRestorePreview["fields"][number]["field"],
@@ -94,10 +58,10 @@ const archiveValue = (
       aria-label={`${label} complete XML for ${archive.target}`}
       className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
     >
-      {display(cell)}
+      {recordedValue(cell)}
     </pre>
   ) : (
-    display(cell)
+    recordedValue(cell)
   );
 
 export function MetadataRestoreReview({
@@ -108,10 +72,7 @@ export function MetadataRestoreReview({
   detail: MetadataHistoryDetail;
 }) {
   const qc = useQueryClient();
-  const policy = useQuery({
-    queryKey: queryKeys.fieldPolicy(seriesId),
-    queryFn: ({ signal }) => fieldPolicy(seriesId, { signal }),
-  });
+  const policy = useQuery(fieldPolicyQuery(seriesId));
   const [side, setSide] = React.useState<RestoreSnapshotSide>("before");
   const [fields, setFields] = React.useState<RestorableMetadataField[]>([]);
   const [nativeFields, setNativeFields] = React.useState<
@@ -184,12 +145,7 @@ export function MetadataRestoreReview({
       // A preview that arrives already expired is never approvable.
       if (Date.parse(result.expiresAt) <= Date.now()) setExpiredPreview(result);
     } catch (cause) {
-      if (generation.current === version)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not preview restore. Retry the preview."
-        );
+      if (generation.current === version) setError(errorMessage(cause));
     } finally {
       setPending(null);
     }
@@ -208,11 +164,7 @@ export function MetadataRestoreReview({
         queryKey: queryKeys.metadataHistoryDetail(seriesId, detail.id),
       });
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not save field protection."
-      );
+      setError(errorMessage(cause));
       void policy.refetch();
     } finally {
       setPending(null);
@@ -231,11 +183,7 @@ export function MetadataRestoreReview({
       setTaskId(result.id);
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not queue restore. Retry or refresh the preview."
-      );
+      setError(errorMessage(cause));
       if (
         cause instanceof ApiError &&
         (cause.status === 409 || cause.status === 404 || cause.status === 400)
@@ -580,12 +528,12 @@ export function MetadataRestoreReview({
                 cells={[
                   {
                     label: "Current",
-                    value: display(row.current),
+                    value: recordedValue(row.current),
                     note: lockNote(preview, row.field, row.current),
                   },
                   {
                     label: "Restore to",
-                    value: display(row.restoreTo),
+                    value: recordedValue(row.restoreTo),
                     note: lockNote(preview, row.field, row.restoreTo),
                   },
                 ]}

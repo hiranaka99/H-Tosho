@@ -222,7 +222,6 @@ async function sampleLibrary(page: Page) {
     route.fulfill({
       json: {
         libraryId: 7,
-        priority: ["anilist", "mangadex"],
         autoMatch: false,
       },
     })

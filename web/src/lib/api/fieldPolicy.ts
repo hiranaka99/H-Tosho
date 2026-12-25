@@ -2,9 +2,9 @@ import type {
   ProtectedField,
   FieldPolicy,
 } from "../../../../server/src/contracts/metadata";
-import { type RequestSignalOption, request, requestRefresh } from "./core";
+import { type GetRequestOptions, requestRefresh, send } from "./core";
 
-export const fieldPolicy = (id: number, options?: RequestSignalOption) =>
+export const fieldPolicy = (id: number, options?: GetRequestOptions) =>
   requestRefresh<FieldPolicy>(`/series/${id}/field-locks`, options);
 
 export const saveFieldPolicy = (
@@ -13,8 +13,4 @@ export const saveFieldPolicy = (
     lockedFields: ProtectedField[];
     expectedRevision: number;
   }
-) =>
-  request<FieldPolicy>(`/series/${id}/field-locks`, {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
+) => send<FieldPolicy>("PUT", `/series/${id}/field-locks`, body);

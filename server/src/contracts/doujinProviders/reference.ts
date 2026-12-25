@@ -47,6 +47,10 @@ export function galleryKey(source: string, galleryId: string): string {
   return `${source}:${galleryId}`;
 }
 
+/** `galleryKey` of anything that names its gallery. */
+export const keyOf = (item: { source: string; galleryId: string }): string =>
+  galleryKey(item.source, item.galleryId);
+
 export function reference(
   source: DoujinSource,
   galleryId: string,

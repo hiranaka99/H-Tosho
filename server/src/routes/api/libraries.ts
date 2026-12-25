@@ -2,18 +2,15 @@ import type { LibraryOverrideReply } from "../../contracts/replies.js";
 import { Hono } from "hono";
 import {
   getLibraryOverride,
-  getProviderPriorities,
   setLibraryOverride,
   currentConnectionKey,
 } from "../../services/settings.js";
 
 import { getDb } from "../../db/index.js";
 import { errMsg } from "../../lib/errors.js";
-import { getProvider } from "../../providers/registry.js";
 import { recordLibraryBaseline } from "../../services/libraryBaselines.js";
 import { connectedClient } from "../../services/kavitaClient.js";
 import { intParam } from "./helpers.js";
-import { isStringArray } from "../../contracts/guards.js";
 import {
   isTitleLanguage,
   TITLE_LANGUAGES,
@@ -28,7 +25,6 @@ api.get("/libraries/:id/override", (c) => {
   return c.json<LibraryOverrideReply>(
     ov ?? {
       libraryId: id,
-      priority: getProviderPriorities(),
       autoMatch: true,
       titleLanguage: null,
       contentType: "automatic",
@@ -43,24 +39,12 @@ api.put("/libraries/:id/override", async (c) => {
   // client can flip a single option without snapshotting the rest.
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "Provide library settings" }, 400);
-  const { priority, autoMatch, titleLanguage, contentType } = body;
+  const { autoMatch, titleLanguage, contentType } = body;
   if (contentType !== undefined && !isLibraryContentType(contentType))
     return c.json(
       { error: "contentType must be automatic, manga or light-novel" },
       400
     );
-  // Same rule as the global priority list: unique, known providers only.
-  if (
-    priority !== undefined &&
-    (!isStringArray(priority) ||
-      priority.some((p) => !getProvider(p)) ||
-      new Set(priority).size !== priority.length)
-  ) {
-    return c.json(
-      { error: "priority must contain unique known providers" },
-      400
-    );
-  }
   if (autoMatch !== undefined && typeof autoMatch !== "boolean")
     return c.json({ error: "autoMatch must be true or false" }, 400);
   if (
@@ -103,7 +87,6 @@ api.put("/libraries/:id/override", async (c) => {
     if (baseline) recordLibraryBaseline(id, baseline);
     setLibraryOverride({
       libraryId: id,
-      priority,
       autoMatch: autoMatch ?? getLibraryOverride(id)?.autoMatch ?? true,
       titleLanguage,
       contentType,

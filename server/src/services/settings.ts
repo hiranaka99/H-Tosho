@@ -8,7 +8,7 @@ import type { KavitaLibrary } from "../kavita/types.js";
 import type { LibraryContentType } from "../contracts/libraryContentType.js";
 import path from "node:path";
 import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
-import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
+import { hasDotSegment, remoteRootKey } from "../contracts/remoteRoots.js";
 import { createHash } from "node:crypto";
 import {
   isDoujinFeatures,
@@ -45,7 +45,6 @@ export interface ProviderSetting {
 export interface LibraryOverride {
   libraryId: number;
   contentType?: LibraryContentType;
-  priority: string[];
   autoMatch: boolean;
   /** Per-library title language override, or null to follow the global setting. */
   titleLanguage?: TitleLanguage | null;
@@ -150,7 +149,6 @@ export function setProviderPriorities(orderedIds: string[]): void {
         .run();
   });
   providerPrioritiesSetting.clear();
-  libraryOverrideSetting.clear();
 }
 
 const kavitaConnectionSetting = settingCache<KavitaConnection>(
@@ -309,12 +307,6 @@ export function getCredentialMap(): {
   return { credentials, enabledProviders };
 }
 
-// JSON null follows the global order. An explicit list (even []) stays local.
-function libraryPriority(json: string) {
-  const priority = parseJson(json);
-  return priority === null ? getProviderPriorities() : priority;
-}
-
 // Per-library key: read once per series inside the match loop.
 const libraryOverrideSetting = keyedSettingCache<
   number,
@@ -329,12 +321,8 @@ const libraryOverrideSetting = keyedSettingCache<
       .where(eq(schema.libraryOverrides.libraryId, libraryId))
       .get();
     if (!row) return null;
-    const priority = libraryPriority(row.priorityJson);
-    // A malformed override falls back to the global priorities.
-    if (!isStringArray(priority)) return null;
     return {
       libraryId,
-      priority,
       autoMatch: row.autoMatch,
       titleLanguage: isTitleLanguage(row.titleLanguage)
         ? row.titleLanguage
@@ -369,16 +357,14 @@ function discardSuggestionsOnTypeChange(
     .run();
 }
 
-export function setLibraryOverride(
-  lib: Omit<LibraryOverride, "priority"> & { priority?: string[] }
-): void {
+export function setLibraryOverride(lib: LibraryOverride): void {
   const db = getDb();
-  const priorityJson = JSON.stringify(lib.priority);
   discardSuggestionsOnTypeChange(lib.libraryId, lib.contentType);
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
-      priorityJson: priorityJson ?? "null",
+      // Unused. Older versions read the column's "[]" default as no providers.
+      priorityJson: "null",
       autoMatch: lib.autoMatch,
       titleLanguage: lib.titleLanguage,
       contentType: lib.contentType,
@@ -386,7 +372,6 @@ export function setLibraryOverride(
     .onConflictDoUpdate({
       target: schema.libraryOverrides.libraryId,
       set: {
-        priorityJson,
         autoMatch: lib.autoMatch,
         titleLanguage: lib.titleLanguage,
         contentType: lib.contentType,
@@ -396,19 +381,9 @@ export function setLibraryOverride(
   libraryOverrideSetting.clear(lib.libraryId);
 }
 
-/** Effective provider order for a library (override-aware, enabled providers only). */
-export function providerOrderFor(
-  libraryId?: number,
-  enabledProviders?: string[]
-): string[] {
-  // Callers that already fetched the credential map may pass its enabled list
-  // to avoid a second full scan of the provider settings.
-  const enabled = enabledProviders ?? getCredentialMap().enabledProviders;
-  const base =
-    libraryId !== undefined
-      ? (getLibraryOverride(libraryId)?.priority ?? getProviderPriorities())
-      : getProviderPriorities();
-  return base.filter((id) => enabled.includes(id));
+/** The global provider order, enabled providers only. */
+export function providerOrderFor(enabledProviders: string[]): string[] {
+  return getProviderPriorities().filter((id) => enabledProviders.includes(id));
 }
 
 const titleLanguageSetting = settingCache<TitleLanguage>(

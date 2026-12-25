@@ -3,10 +3,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import {
-  STREAM_REOPEN_MS,
-  useDownloadEvents,
-} from "../src/lib/useDownloadEvents.ts";
+import { useDownloadEvents } from "../src/lib/useDownloadEvents.ts";
+import { STREAM_REOPEN_MS } from "../src/lib/downloadStream.js";
 
 /** The download stream as the browser offers it, driven by the test. */
 class FakeStream extends EventTarget {

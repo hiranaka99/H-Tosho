@@ -2,11 +2,9 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { IdentifyModal } from "../../components/IdentifyModal";
 import type { MatchSuggestion, MatchUpdate } from "../../lib/api/home";
-import { series } from "../../lib/api/series";
 import { currentKavita } from "../../lib/identifyCurrent";
-import { isIdentifyCurrentLoading } from "../../lib/identifyGating";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { queryKeys } from "../../lib/queryKeys";
+import { seriesQuery } from "../../lib/libraryPrefetch";
 
 /** Open Identify on the suggested candidate or the series' existing match. */
 export const SeriesReview = React.memo(function SeriesReview({
@@ -16,10 +14,7 @@ export const SeriesReview = React.memo(function SeriesReview({
   item: MatchSuggestion | MatchUpdate;
   onClose: () => void;
 }) {
-  const current = useQuery({
-    queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => series(item.seriesId, { signal }),
-  });
+  const current = useQuery(seriesQuery(item.seriesId));
   const details = React.useMemo(
     () => currentKavita(current.data, item.name),
     [current.data, item.name]
@@ -46,11 +41,7 @@ export const SeriesReview = React.memo(function SeriesReview({
       seriesId={item.seriesId}
       initialCandidate={candidate}
       current={details}
-      currentLoading={isIdentifyCurrentLoading({
-        isPending: current.isPending,
-        isFetching: current.isFetching,
-        hasData: current.data !== undefined,
-      })}
+      currentLoading={current.isPending}
       currentError={current.isError ? current.error.message : null}
       onRetryCurrent={retry}
       match={current.data?.match ?? null}

@@ -23,8 +23,8 @@ import {
   watchedSearches,
 } from "../../lib/api/following";
 import { saveWatchedSearchInterval, settings } from "../../lib/api/settings";
-import { cn, eventElement, timeAgo } from "../../lib/utils";
-import { toast } from "../../lib/toast";
+import { cn, eventElement, timeAgo, errorMessage } from "../../lib/utils";
+import { toast, notifyError } from "../../lib/toast";
 import {
   Button,
   Badge,
@@ -109,11 +109,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
       setQuery("");
       onAdded();
     } catch (e) {
-      toast({
-        tone: "danger",
-        title: "Could not add watch",
-        description: e instanceof Error ? e.message : String(e),
-      });
+      notifyError("Could not add watch")(e);
     } finally {
       setAdding(false);
     }
@@ -519,11 +515,7 @@ export function WatchedTab({
             "The latest watches have been requested. Review the watch before removing it again.",
         });
       } else {
-        toast({
-          tone: "danger",
-          title: "Could not remove watch",
-          description: e instanceof Error ? e.message : String(e),
-        });
+        notifyError("Could not remove watch")(e);
       }
       return false;
     } finally {
@@ -565,9 +557,7 @@ export function WatchedTab({
       error =
         e instanceof ApiError && e.status === 409
           ? "This watch changed elsewhere. The latest version has been requested; review it before trying again."
-          : e instanceof Error
-            ? e.message
-            : String(e);
+          : errorMessage(e);
       if (e instanceof ApiError && (e.status === 409 || e.status === 404))
         await watchesQuery.refetch();
     } finally {
@@ -591,11 +581,7 @@ export function WatchedTab({
       });
     } catch (e) {
       void settingsQuery.refetch(); // snap the select back to the server value
-      toast({
-        tone: "danger",
-        title: "Could not save check interval",
-        description: e instanceof Error ? e.message : String(e),
-      });
+      notifyError("Could not save check interval")(e);
     } finally {
       setSavingInterval(false);
     }
@@ -670,11 +656,7 @@ export function WatchedTab({
       {watchesQuery.isError && (
         <ErrorState
           title="Could not load watched searches"
-          description={
-            watchesQuery.error instanceof Error
-              ? watchesQuery.error.message
-              : String(watchesQuery.error)
-          }
+          description={errorMessage(watchesQuery.error)}
           onRetry={() => void watchesQuery.refetch()}
         />
       )}
@@ -694,11 +676,7 @@ export function WatchedTab({
         {settingsQuery.isError ? (
           <ErrorState
             title="Could not load the check interval"
-            description={
-              settingsQuery.error instanceof Error
-                ? settingsQuery.error.message
-                : String(settingsQuery.error)
-            }
+            description={errorMessage(settingsQuery.error)}
             onRetry={() => void settingsQuery.refetch()}
           />
         ) : (

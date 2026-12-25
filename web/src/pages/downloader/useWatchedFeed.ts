@@ -9,7 +9,7 @@ import {
   reviewWatchedGalleries,
   watchedGalleryFeed,
 } from "../../lib/api/following";
-import { toast } from "../../lib/toast";
+import { toast, notifyError } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
 import { useStableCallback } from "../../lib/useStableCallback";
 import type {
@@ -18,7 +18,6 @@ import type {
 } from "../../../../server/src/contracts/following";
 import {
   FEED_PAGE_SIZE,
-  findKey,
   followersOf,
   reviewedFeeds,
   type Followers,
@@ -29,6 +28,7 @@ import {
   queryKeys,
   type FollowingFeedFilters,
 } from "../../lib/queryKeys";
+import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /** The finds behind these cards, as the cached feeds last listed them. */
 function findsOf(
@@ -37,10 +37,10 @@ function findsOf(
 ): WatchedNewGallery[] {
   const known = new Map<string, WatchedNewGallery>();
   for (const [, feed] of feeds)
-    for (const find of feed?.items ?? []) known.set(findKey(find), find);
+    for (const find of feed?.items ?? []) known.set(keyOf(find), find);
   return items.map(
     (item) =>
-      known.get(findKey(item)) ?? {
+      known.get(keyOf(item)) ?? {
         source: item.source,
         galleryId: item.galleryId,
         title: item.title,
@@ -153,14 +153,10 @@ export function useWatchedFeed(
   // only grows, in place, so recording a new page's finds costs no render.
   const [knownDiscoveries] = React.useState(() => new Set<string>());
   React.useEffect(() => {
-    for (const item of feedItems)
-      knownDiscoveries.add(`${item.source}:${item.galleryId}`);
+    for (const item of feedItems) knownDiscoveries.add(keyOf(item));
   }, [feedItems, knownDiscoveries]);
   const feedMetaByKey = React.useMemo(
-    () =>
-      new Map(
-        (galleryFeed?.items ?? []).map((g) => [`${g.source}:${g.galleryId}`, g])
-      ),
+    () => new Map((galleryFeed?.items ?? []).map((g) => [keyOf(g), g])),
     [galleryFeed]
   );
   const feedPageCount = Math.max(
@@ -216,8 +212,8 @@ export function useWatchedFeed(
         followers.current = followersOf(cached(), finds, followers.current);
       const reviewedAt = new Date().toISOString();
       apply({ finds, reviewed, reviewedAt });
-      for (const find of finds) latestReview.current.set(findKey(find), id);
-      if (reviewed) onReviewed(new Set(finds.map(findKey)));
+      for (const find of finds) latestReview.current.set(keyOf(find), id);
+      if (reviewed) onReviewed(new Set(finds.map(keyOf)));
       // Dismiss is one keystroke away from a mistake; every dismissal can be taken back.
       const withdrawUndo = reviewed
         ? toast({
@@ -246,7 +242,7 @@ export function useWatchedFeed(
       );
       reviewQueue.current = request.catch(() => undefined);
       const own = () =>
-        finds.filter((find) => latestReview.current.get(findKey(find)) === id);
+        finds.filter((find) => latestReview.current.get(keyOf(find)) === id);
       try {
         await request;
         return true;
@@ -257,14 +253,10 @@ export function useWatchedFeed(
         const rollback = own();
         if (rollback.length)
           apply({ finds: rollback, reviewed: !reviewed, reviewedAt });
-        toast({
-          tone: "danger",
-          title: "Could not update Inbox",
-          description: error instanceof Error ? error.message : String(error),
-        });
+        notifyError("Could not update Inbox")(error);
         return false;
       } finally {
-        for (const find of own()) latestReview.current.delete(findKey(find));
+        for (const find of own()) latestReview.current.delete(keyOf(find));
         // Once the last review is answered, the server's feeds replace the guesses.
         if (--reviewsInFlight.current === 0)
           void qc.invalidateQueries({ queryKey: feedKey });

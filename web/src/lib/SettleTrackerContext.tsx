@@ -45,13 +45,8 @@ export function useSettleTracker(): SettleTracker {
   return tracker;
 }
 
-/**
- * Whether Task `id` has settled and the data it made stale has been refetched.
- * False for no Task.
- */
-export function useTaskFresh(id: number | null | undefined): boolean {
+/** Tasks that have settled while the data they made stale is still being refetched. */
+export function useSettlingTasks(): ReadonlySet<number> {
   const tracker = useSettleTracker();
-  return React.useSyncExternalStore(tracker.subscribe, () =>
-    id == null ? false : tracker.isFresh(id)
-  );
+  return React.useSyncExternalStore(tracker.subscribe, tracker.settling);
 }

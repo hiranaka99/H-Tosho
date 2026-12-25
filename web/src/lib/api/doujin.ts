@@ -15,7 +15,7 @@ import type {
   DoujinSearchResult,
   DoujinSuggestion,
 } from "../../../../server/src/contracts/replies";
-import { ApiError, asReply, apiError, apiFetch, request } from "./core";
+import { ApiError, asReply, apiError, apiFetch, send } from "./core";
 
 export type {
   DoujinSearchResult,
@@ -141,16 +141,13 @@ export const doujinSearchPage = (
   limit: number,
   sort?: DoujinSort
 ) =>
-  request<DoujinSearchPage>("/doujin/search", {
-    method: "POST",
-    body: JSON.stringify({
-      source,
-      query,
-      offset,
-      limit,
-      deferDetails: true,
-      ...(sort && sort !== "default" ? { sort } : {}),
-    }),
+  send<DoujinSearchPage>("POST", "/doujin/search", {
+    source,
+    query,
+    offset,
+    limit,
+    deferDetails: true,
+    ...(sort && sort !== "default" ? { sort } : {}),
   });
 
 /** The complete results behind `detailsPending` ones. */
@@ -159,11 +156,12 @@ export const doujinSearchDetails = (
   galleryIds: readonly string[],
   signal?: AbortSignal
 ) =>
-  request<DoujinSearchResult[]>("/doujin/search/details", {
-    method: "POST",
-    body: JSON.stringify({ source, galleryIds }),
-    signal,
-  });
+  send<DoujinSearchResult[]>(
+    "POST",
+    "/doujin/search/details",
+    { source, galleryIds },
+    signal
+  );
 
 export const doujinSuggestions = (
   source: DoujinSource | "unified",
@@ -171,23 +169,20 @@ export const doujinSuggestions = (
   context?: string,
   signal?: AbortSignal
 ) =>
-  request<DoujinSuggestion[]>("/doujin/suggestions", {
-    method: "POST",
-    body: JSON.stringify({
+  send<DoujinSuggestion[]>(
+    "POST",
+    "/doujin/suggestions",
+    {
       source,
       query,
       ...(context !== undefined ? { context } : {}),
-    }),
-    signal,
-  });
+    },
+    signal
+  );
 
 export const doujinGallery = (
   source: DoujinSource,
   idOrUrl: string,
   signal?: AbortSignal
 ) =>
-  request<DoujinGallery>("/doujin/gallery", {
-    method: "POST",
-    body: JSON.stringify({ source, idOrUrl }),
-    signal,
-  });
+  send<DoujinGallery>("POST", "/doujin/gallery", { source, idOrUrl }, signal);
