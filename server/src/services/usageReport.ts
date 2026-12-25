@@ -40,8 +40,7 @@ import {
 
 /**
  * Where reports go: H-Tosho's entry in the shared usage Worker. Released
- * installs keep sending here, so the address must never change. No report is
- * sent while it is empty.
+ * installs keep sending here, so the address must never change.
  */
 export const USAGE_REPORT_URL = "https://usage.hiranet.de/v1/h-tosho/reports";
 /** This install's random ID and when its last report was accepted. Deleted when reports are off. */
@@ -94,12 +93,10 @@ function doNotTrack(env: NodeJS.ProcessEnv): boolean {
 /** Why no report may be sent, or null when one may. */
 export function usageReportsOff(
   enabled: boolean,
-  env: NodeJS.ProcessEnv = process.env,
-  endpoint: string = USAGE_REPORT_URL
+  env: NodeJS.ProcessEnv = process.env
 ): string | null {
   if (!enabled) return "turned off in Settings";
   if (doNotTrack(env)) return "DO_NOT_TRACK is set";
-  if (!endpoint) return "no endpoint is set";
   return null;
 }
 
@@ -268,11 +265,9 @@ export function forgetUsageInstall(reason: string): void {
   }
 }
 
-export type UsageReportOutcome = "sent" | "not_due" | "off" | "failed";
+type UsageReportOutcome = "sent" | "not_due" | "off" | "failed";
 
-export interface UsageReportOptions {
-  /** Defaults to the saved **Send anonymous usage data** setting. */
-  enabled?: boolean;
+interface UsageReportOptions {
   endpoint?: string;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
@@ -296,11 +291,7 @@ export async function reportUsage(
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now();
   try {
-    const off = usageReportsOff(
-      options.enabled ?? getSendUsageData(),
-      env,
-      endpoint
-    );
+    const off = usageReportsOff(getSendUsageData(), env);
     if (off) {
       forgetUsageInstall(off);
       return "off";
@@ -332,7 +323,7 @@ export async function reportUsage(
     await response.body?.cancel().catch(() => {});
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     // Turned off while the report was on its way: keep no ID.
-    if (options.enabled === undefined && !getSendUsageData()) return "off";
+    if (!getSendUsageData()) return "off";
     writeState({ install_id: state.install_id, last_report: now });
     failureLogged = false;
     console.log(
@@ -351,18 +342,10 @@ export async function reportUsage(
 
 /** Checks hourly, from 10 minutes after startup, whether a report is due. Stopped at shutdown. */
 export function startUsageReports(): () => void {
-  let running = false;
-  const check = (): void => {
-    if (running) return;
-    running = true;
-    void reportUsage().finally(() => {
-      running = false;
-    });
-  };
   let interval: NodeJS.Timeout | undefined;
   const first = setTimeout(() => {
-    check();
-    interval = setInterval(check, CHECK_INTERVAL_MS);
+    void reportUsage();
+    interval = setInterval(() => void reportUsage(), CHECK_INTERVAL_MS);
     interval.unref();
   }, FIRST_CHECK_DELAY_MS);
   first.unref();

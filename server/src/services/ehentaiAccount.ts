@@ -19,8 +19,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { eq } from "drizzle-orm";
-import { DATA_DIR, getDb, schema } from "../db/index.js";
+import { DATA_DIR } from "../db/index.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
+import { errMsg } from "../lib/errors.js";
 import {
   parseEhentaiSession,
   parseEhentaiSite,
@@ -31,11 +32,16 @@ import {
 } from "../contracts/ehentai.js";
 import { createEmitter } from "../lib/emitter.js";
 import { isEhentaiSite, type EhentaiSite } from "../contracts/doujin.js";
-import { errnoCode, hasFields, isRecord } from "../contracts/guards.js";
+import {
+  errnoCode,
+  hasFields,
+  isNonNegativeInteger,
+  isRecord,
+  parseJsonRecord,
+} from "../contracts/guards.js";
 
 /** The key_value_store row the account record lives in. */
 export const EHENTAI_ACCOUNT_KEY = "ehentai_account";
-const STORE_KEY = EHENTAI_ACCOUNT_KEY;
 const KEY_FILE = path.join(DATA_DIR, "ehentai-account.key");
 
 export class EhentaiAccountError extends Error {}
@@ -117,9 +123,8 @@ function encrypt(
 
 function decrypt(
   key: Buffer,
-  envelope: StoredRecord["envelope"]
+  envelope: NonNullable<StoredRecord["envelope"]>
 ): EhentaiSessionInput | null {
-  if (!envelope) return null;
   try {
     const decipher = crypto.createDecipheriv(
       "aes-256-gcm",
@@ -159,133 +164,53 @@ function parseAccess(raw: unknown): EhentaiSiteAccess {
   };
 }
 
-let cachedRecord: {
-  raw: string | null;
-  record: StoredRecord;
-  key?: Buffer;
-  session?: EhentaiSessionInput | null;
-} | null = null;
-
-function loadRecordEntry(): {
-  record: StoredRecord;
-  readDecrypted: () => EhentaiSessionInput | null;
-} {
-  const row = getDb()
-    .select({ valueJson: schema.keyValueStore.valueJson })
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, STORE_KEY))
-    .get();
-  const raw = row?.valueJson ?? null;
-  if (cachedRecord && cachedRecord.raw === raw) {
-    const entry = cachedRecord;
+function loadRecord(): StoredRecord {
+  const raw = readStoredValue(EHENTAI_ACCOUNT_KEY);
+  if (raw === undefined)
     return {
-      record: entry.record,
-      readDecrypted: () => {
-        if (!entry.record.envelope) return null;
-        const key = loadKey();
-        if (entry.key === key && entry.session !== undefined)
-          return entry.session;
-        const session = decrypt(key, entry.record.envelope);
-        entry.key = key;
-        entry.session = session;
-        return session;
-      },
-    };
-  }
-  let record: StoredRecord;
-  if (raw === null) {
-    record = {
       revision: 0,
       site: "e-hentai",
       envelope: null,
       access: { eHentai: { ...untested }, exHentai: { ...untested } },
     };
-  } else {
-    let parsedRaw: unknown;
-    try {
-      parsedRaw = JSON.parse(raw);
-    } catch {
-      // Malformed stored record is a configuration error, not a silent reset:
-      // wiping it here would discard a user's only copy of the envelope.
-      throw new EhentaiAccountCryptoError();
-    }
-    if (!isRecord(parsedRaw)) throw new EhentaiAccountCryptoError();
-    const stored = parsedRaw;
-    const storedAccess = isRecord(stored.access) ? stored.access : {};
-    record = {
-      revision:
-        typeof stored.revision === "number" &&
-        Number.isSafeInteger(stored.revision) &&
-        stored.revision >= 0
-          ? stored.revision
-          : 0,
-      site: isEhentaiSite(stored.site) ? stored.site : "e-hentai",
-      envelope: hasFields(stored.envelope, {
-        iv: "string",
-        tag: "string",
-        ciphertext: "string",
-      })
-        ? {
-            iv: stored.envelope.iv,
-            tag: stored.envelope.tag,
-            ciphertext: stored.envelope.ciphertext,
-          }
-        : null,
-      access: {
-        eHentai: parseAccess(storedAccess.eHentai),
-        exHentai: parseAccess(storedAccess.exHentai),
-      },
-    };
-  }
-  const entry: NonNullable<typeof cachedRecord> = { raw, record };
-  cachedRecord = entry;
+  // Malformed stored record is a configuration error, not a silent reset:
+  // wiping it here would discard a user's only copy of the envelope.
+  const stored = parseJsonRecord(raw);
+  if (!stored) throw new EhentaiAccountCryptoError();
+  const access = isRecord(stored.access) ? stored.access : {};
   return {
-    record,
-    readDecrypted: () => {
-      if (!entry.record.envelope) return null;
-      const key = loadKey();
-      if (entry.key === key && entry.session !== undefined)
-        return entry.session;
-      const session = decrypt(key, entry.record.envelope);
-      entry.key = key;
-      entry.session = session;
-      return session;
+    revision: isNonNegativeInteger(stored.revision) ? stored.revision : 0,
+    site: isEhentaiSite(stored.site) ? stored.site : "e-hentai",
+    envelope: hasFields(stored.envelope, {
+      iv: "string",
+      tag: "string",
+      ciphertext: "string",
+    })
+      ? {
+          iv: stored.envelope.iv,
+          tag: stored.envelope.tag,
+          ciphertext: stored.envelope.ciphertext,
+        }
+      : null,
+    access: {
+      eHentai: parseAccess(access.eHentai),
+      exHentai: parseAccess(access.exHentai),
     },
   };
 }
 
-function loadRecord(): StoredRecord {
-  return loadRecordEntry().record;
-}
+/** The decrypted session, or null when the record holds none. */
+const readSession = ({ envelope }: StoredRecord): EhentaiSessionInput | null =>
+  envelope && decrypt(loadKey(), envelope);
 
-function saveRecord(
-  record: StoredRecord,
-  session?: EhentaiSessionInput | null
-): void {
-  const raw = JSON.stringify(record);
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: STORE_KEY, valueJson: raw })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: raw },
-    })
-    .run();
-  cachedRecord =
-    session !== undefined
-      ? { raw, record, key: cachedKey ?? undefined, session }
-      : { raw, record };
-}
+const saveRecord = (record: StoredRecord): void =>
+  writeStoredValue(EHENTAI_ACCOUNT_KEY, JSON.stringify(record));
 
 function requireRevision(
   record: StoredRecord,
   expectedRevision: unknown
 ): void {
-  if (
-    typeof expectedRevision !== "number" ||
-    !Number.isSafeInteger(expectedRevision) ||
-    expectedRevision < 0
-  ) {
+  if (!isNonNegativeInteger(expectedRevision)) {
     throw new EhentaiAccountError(
       "expectedRevision must be a nonnegative integer"
     );
@@ -309,25 +234,21 @@ export const onEhentaiAccountChange = accountChange.on;
 
 /** Public account view — never contains cookie values. */
 export function getEhentaiAccountView(): EhentaiAccountView {
-  const { record, readDecrypted } = loadRecordEntry();
-  return viewFrom(record, readDecrypted);
+  return viewFrom(loadRecord());
 }
 
 /** Server-side only: the decrypted session, or null when unconfigured.
  *  Throws EhentaiAccountCryptoError when the envelope cannot be decrypted. */
 export function getStoredSession(): EhentaiSessionInput | null {
-  const { record, readDecrypted } = loadRecordEntry();
-  if (!record.envelope) return null;
-  return readDecrypted();
+  return readSession(loadRecord());
 }
 
 /** Has a stored session (public flag; a crypto failure reports unconfigured
  *  rather than leaking secrets — the detailed error surfaces on save/test). */
 export function isAccountConfigured(): boolean {
-  const { record, readDecrypted } = loadRecordEntry();
-  if (!record.envelope) return false;
+  const record = loadRecord();
   try {
-    return readDecrypted() !== null;
+    return readSession(record) !== null;
   } catch {
     return false;
   }
@@ -353,32 +274,21 @@ export function getEhentaiAccountSnapshot(): {
   revision: number;
   readSession: () => EhentaiSessionInput | null;
 } {
-  const { record, readDecrypted } = loadRecordEntry();
+  const record = loadRecord();
   return {
     site: record.site,
     revision: record.revision,
-    readSession: readDecrypted,
+    readSession: () => readSession(record),
   };
 }
 
-function viewFrom(
-  record: StoredRecord,
-  readDecrypted?: () => EhentaiSessionInput | null
-): EhentaiAccountView {
+function viewFrom(record: StoredRecord): EhentaiAccountView {
   let hasIgneous = false;
   let sessionError: string | null = null;
-  if (record.envelope) {
-    try {
-      const session = readDecrypted
-        ? readDecrypted()
-        : decrypt(loadKey(), record.envelope);
-      hasIgneous = session?.igneous !== undefined;
-    } catch (error) {
-      sessionError =
-        error instanceof Error
-          ? error.message
-          : "The stored E-Hentai session cannot be decrypted.";
-    }
+  try {
+    hasIgneous = readSession(record)?.igneous !== undefined;
+  } catch (error) {
+    sessionError = errMsg(error);
   }
   return {
     site: record.site,
@@ -405,12 +315,11 @@ export interface EhentaiSaveInput {
 export function saveEhentaiAccount(
   input: EhentaiSaveInput
 ): EhentaiAccountView {
-  const { record, readDecrypted } = loadRecordEntry();
+  const record = loadRecord();
   requireRevision(record, input.expectedRevision);
   const site = parseEhentaiSite(input.site, record.site);
   if (site.error !== undefined) throw new EhentaiAccountError(site.error);
   let envelope = record.envelope;
-  let nextSession: EhentaiSessionInput | null | undefined;
   if (input.session !== undefined) {
     // Re-validate through the contract even though the route already did:
     // this is the persistence boundary.
@@ -421,7 +330,6 @@ export function saveEhentaiAccount(
     });
     if (parsed.error || !parsed.session)
       throw new EhentaiAccountError(parsed.error ?? "Invalid session");
-    nextSession = parsed.session;
     envelope = encrypt(loadKey(), parsed.session);
   }
   const next: StoredRecord = {
@@ -430,17 +338,9 @@ export function saveEhentaiAccount(
     envelope,
     access: record.access,
   };
-  saveRecord(next, nextSession);
+  saveRecord(next);
   accountChange.emit();
-  const savedSession = nextSession;
-  return viewFrom(
-    next,
-    savedSession !== undefined
-      ? () => savedSession
-      : next.envelope === record.envelope
-        ? readDecrypted
-        : undefined
-  );
+  return viewFrom(next);
 }
 
 /** Remove the stored session, reset access evidence, advance the revision,
@@ -457,9 +357,9 @@ export function removeEhentaiAccount(
     envelope: null,
     access: { eHentai: { ...untested }, exHentai: { ...untested } },
   };
-  saveRecord(next, null);
+  saveRecord(next);
   accountChange.emit();
-  return viewFrom(next, () => null);
+  return viewFrom(next);
 }
 
 export interface EhentaiAccessUpdate {

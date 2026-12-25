@@ -1,5 +1,10 @@
-import { eq, inArray, ne, type Table } from "drizzle-orm";
+import { inArray, ne, type Table } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import {
+  deleteStoredValue,
+  readStoredValue,
+  writeStoredValue,
+} from "../db/keyValue.js";
 import { isTableRow } from "../db/tableInfo.js";
 import { parseJsonRecord } from "../contracts/guards.js";
 import { kavitaConnectionKey } from "../kavita/connectionKey.js";
@@ -61,34 +66,19 @@ const insertChunks = <T extends Record<string, unknown>>(
 export function savedConnectionState(
   connectionKey: string
 ): ConnectionState | undefined {
-  const stored = getDb()
-    .select()
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, key(connectionKey)))
-    .get();
-  return stored ? parseConnectionState(stored.valueJson) : undefined;
+  const stored = readStoredValue(key(connectionKey));
+  return stored ? parseConnectionState(stored) : undefined;
 }
 
 export function saveConnectionState(
   connectionKey: string,
   state: ConnectionState
 ): void {
-  const valueJson = JSON.stringify(state);
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: key(connectionKey), valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue(key(connectionKey), JSON.stringify(state));
 }
 
 export function deleteConnectionState(connectionKey: string): void {
-  getDb()
-    .delete(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, key(connectionKey)))
-    .run();
+  deleteStoredValue(key(connectionKey));
 }
 
 /** Add saved rows to the live tables; a live row wins over a saved one for the same thing. */

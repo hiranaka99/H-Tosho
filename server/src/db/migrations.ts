@@ -4,7 +4,7 @@ import { getTableConfig, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
 import { registerWarningCheck } from "./jobAttention.js";
 import { migrateLegacyColumns } from "./legacyColumns.js";
-import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import { addColumns, tableColumns } from "./tableInfo.js";
 import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
@@ -99,12 +99,9 @@ function createIndexes(sqlite: Database.Database, only?: string): void {
 }
 
 function backfillHistoryChanges(sqlite: Database.Database): void {
-  addColumnIfMissing(
-    sqlite,
-    "metadata_operations",
-    "changed_fields_json",
-    "TEXT NOT NULL DEFAULT '[]'"
-  );
+  addColumns(sqlite, "metadata_operations", {
+    changed_fields_json: "TEXT NOT NULL DEFAULT '[]'",
+  });
   // Keep only one pair of snapshots in memory during the upgrade.
   const next =
     sqlite.prepare(`SELECT sequence, before_json, after_json FROM metadata_operations
@@ -136,8 +133,8 @@ const noop = (): void => {};
 function schemaMigrations(sqlite: Database.Database): (() => void)[] {
   // Capture this before migration 1 creates the store on a fresh install.
   const existingInstall = tableColumns(sqlite, "key_value_store").size > 0;
-  const add = (table: string, column: string, definition: string) =>
-    addColumnIfMissing(sqlite, table, column, definition);
+  const add = (table: string, columns: Record<string, string>) =>
+    addColumns(sqlite, table, columns);
   return [
     () => {
       migrateLegacyColumns(sqlite);
@@ -147,17 +144,18 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       sqlite.exec("DROP TABLE IF EXISTS mangadex_catalog");
     },
     () => {
-      add("jobs", "state_json", "TEXT NOT NULL DEFAULT '{}'");
-      add("jobs", "error_code", "TEXT");
-      for (const [column, definition] of [
-        ["phase", "TEXT"],
-        ["error_code", "TEXT"],
-        ["retry_at", "TEXT"],
-        ["retry_count", "INTEGER NOT NULL DEFAULT 0"],
-        ["attempt", "INTEGER NOT NULL DEFAULT 0"],
-        ["revision", "INTEGER NOT NULL DEFAULT 0"],
-      ])
-        add("download_queue", column, definition);
+      add("jobs", {
+        state_json: "TEXT NOT NULL DEFAULT '{}'",
+        error_code: "TEXT",
+      });
+      add("download_queue", {
+        phase: "TEXT",
+        error_code: "TEXT",
+        retry_at: "TEXT",
+        retry_count: "INTEGER NOT NULL DEFAULT 0",
+        attempt: "INTEGER NOT NULL DEFAULT 0",
+        revision: "INTEGER NOT NULL DEFAULT 0",
+      });
       sqlite.exec(
         "UPDATE download_queue SET error_code = 'cancelled' WHERE status = 'failed' AND error_message = 'Cancelled by user'"
       );
@@ -166,26 +164,13 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     noop,
     noop,
     noop,
-    () => {
-      if (
-        !tableColumns(sqlite, "metadata_operations").has(
-          "restored_from_operation_id"
-        )
-      )
-        sqlite.exec(
-          "ALTER TABLE metadata_operations ADD COLUMN restored_from_operation_id TEXT"
-        );
-    },
+    () => add("metadata_operations", { restored_from_operation_id: "TEXT" }),
     () => {
       for (const table of [
         "metadata_restore_previews",
         "metadata_restore_plans",
-      ]) {
-        if (!tableColumns(sqlite, table).has("archives_json"))
-          sqlite.exec(
-            `ALTER TABLE ${quote(table)} ADD COLUMN archives_json TEXT NOT NULL DEFAULT '[]'`
-          );
-      }
+      ])
+        add(table, { archives_json: "TEXT NOT NULL DEFAULT '[]'" });
     },
     noop,
     noop,
@@ -198,10 +183,9 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // Removed the storage of a retired feature. The step keeps its number.
     },
     () => {
-      if (!tableColumns(sqlite, "watched_searches").has("notification_mode"))
-        sqlite.exec(
-          "ALTER TABLE watched_searches ADD COLUMN notification_mode TEXT NOT NULL DEFAULT 'immediate'"
-        );
+      add("watched_searches", {
+        notification_mode: "TEXT NOT NULL DEFAULT 'immediate'",
+      });
       // Intentionally no historic discovery -> outbox replay.
     },
     () => {
@@ -209,32 +193,32 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "metadata_restore_previews",
         "metadata_restore_plans",
       ])
-        add(table, "covers_json", "TEXT NOT NULL DEFAULT '[]'");
-      add("metadata_series_covers", "after_evidence_json", "TEXT");
-      add("metadata_series_covers", "requested_lock", "INTEGER");
-      add(
-        "metadata_series_covers",
-        "write_acknowledged",
-        "INTEGER NOT NULL DEFAULT 0"
-      );
+        add(table, { covers_json: "TEXT NOT NULL DEFAULT '[]'" });
+      add("metadata_series_covers", {
+        after_evidence_json: "TEXT",
+        requested_lock: "INTEGER",
+        write_acknowledged: "INTEGER NOT NULL DEFAULT 0",
+      });
     },
     () => markOldFindsNotified(sqlite),
     () => {
       // Freeze a queued gallery's canonical origin so a Settings/site change
       // never rewrites where an in-flight or resumed task resolves from.
-      if (!tableColumns(sqlite, "download_queue").has("source_url")) {
-        sqlite.exec("ALTER TABLE download_queue ADD COLUMN source_url TEXT");
-      }
+      add("download_queue", { source_url: "TEXT" });
     },
     () => {
       // Persist parodies/characters/groups on gallery_tags and dismissed
       // gallery metadata so recommendations can learn from parodies and dismissals.
-      add("gallery_tags", "parodies_json", "TEXT NOT NULL DEFAULT '[]'");
-      add("gallery_tags", "characters_json", "TEXT NOT NULL DEFAULT '[]'");
-      add("gallery_tags", "groups_json", "TEXT NOT NULL DEFAULT '[]'");
-      add("dismissed_galleries", "title", "TEXT");
-      add("dismissed_galleries", "artists_json", "TEXT NOT NULL DEFAULT '[]'");
-      add("dismissed_galleries", "tags_json", "TEXT NOT NULL DEFAULT '[]'");
+      add("gallery_tags", {
+        parodies_json: "TEXT NOT NULL DEFAULT '[]'",
+        characters_json: "TEXT NOT NULL DEFAULT '[]'",
+        groups_json: "TEXT NOT NULL DEFAULT '[]'",
+      });
+      add("dismissed_galleries", {
+        title: "TEXT",
+        artists_json: "TEXT NOT NULL DEFAULT '[]'",
+        tags_json: "TEXT NOT NULL DEFAULT '[]'",
+      });
     },
     () => {
       // Performance indexes for hot queries and retention sweeps.
@@ -246,12 +230,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // Scheduled refreshes of matched series, and better-edition context on Following finds.
-      if (
-        !tableColumns(sqlite, "watched_search_new").has("better_edition_json")
-      )
-        sqlite.exec(
-          "ALTER TABLE watched_search_new ADD COLUMN better_edition_json TEXT"
-        );
+      add("watched_search_new", { better_edition_json: "TEXT" });
     },
     () => {
       sqlite.exec(`
@@ -272,8 +251,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     () => {
       // 23: Tasks dismissed from Needs attention. Existing rows stay NULL, so
       // tasks already flagged keep needing attention until the user dismisses them.
-      if (!tableColumns(sqlite, "jobs").has("dismissed_at"))
-        sqlite.exec("ALTER TABLE jobs ADD COLUMN dismissed_at TEXT");
+      add("jobs", { dismissed_at: "TEXT" });
     },
     () => {
       // 24: per-series plain-title choice (a provider title applied without its Edition Label).
@@ -286,10 +264,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 27: each watch keeps its seen count, so listing watches never counts seen rows.
-      if (!tableColumns(sqlite, "watched_searches").has("seen_count"))
-        sqlite.exec(
-          "ALTER TABLE watched_searches ADD COLUMN seen_count INTEGER NOT NULL DEFAULT 0"
-        );
+      add("watched_searches", { seen_count: "INTEGER NOT NULL DEFAULT 0" });
       sqlite.exec(`UPDATE watched_searches SET seen_count =
         (SELECT count(*) FROM watched_search_seen WHERE search_id = watched_searches.id)`);
     },
@@ -297,13 +272,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 28: genres and web links on saved Kavita series search metadata, so
       // recommendation taste signals can start from it. Existing rows stay NULL
       // and are read from Kavita again.
-      addColumnIfMissing(
-        sqlite,
-        "series_search_metadata",
-        "genres_json",
-        "TEXT"
-      );
-      addColumnIfMissing(sqlite, "series_search_metadata", "web_links", "TEXT");
+      add("series_search_metadata", { genres_json: "TEXT", web_links: "TEXT" });
     },
     () => {
       // 29: indexes for listing Better Edition finds and reading the search memory.
@@ -319,12 +288,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     () => {
       // 32: classify retained results once, including dismissed Tasks that
       // can later be restored. SQLite streams one result at a time.
-      addColumnIfMissing(
-        sqlite,
-        "jobs",
-        "has_warnings",
-        "INTEGER NOT NULL DEFAULT 0"
-      );
+      add("jobs", { has_warnings: "INTEGER NOT NULL DEFAULT 0" });
       registerWarningCheck(sqlite);
       sqlite.exec(`UPDATE jobs SET has_warnings = 1
         WHERE status = 'completed' AND result_json IS NOT NULL
@@ -363,37 +327,26 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     },
     () => {
       // 41: Per-library title language override (NULL follows the global setting).
-      addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
+      add("library_overrides", { title_language: "TEXT" });
     },
     () => {
       // 42: existing libraries continue to follow Kavita's type.
-      addColumnIfMissing(
-        sqlite,
-        "library_overrides",
-        "content_type",
-        "TEXT NOT NULL DEFAULT 'automatic'"
-      );
+      add("library_overrides", {
+        content_type: "TEXT NOT NULL DEFAULT 'automatic'",
+      });
     },
     () => {
       // 43: preserve the identification a matching Task replaced.
-      addColumnIfMissing(sqlite, "metadata_operations", "match_undo", "TEXT");
-      addColumnIfMissing(
-        sqlite,
-        "metadata_operations",
-        "match_before_json",
-        "TEXT"
-      );
-      addColumnIfMissing(
-        sqlite,
-        "metadata_operations",
-        "match_after_json",
-        "TEXT"
-      );
+      add("metadata_operations", {
+        match_undo: "TEXT",
+        match_before_json: "TEXT",
+        match_after_json: "TEXT",
+      });
     },
     () => {
       // 44: why a pick was dismissed. Earlier dismissals may mean either
       // "already have it" or "not interested", so they stay NULL.
-      addColumnIfMissing(sqlite, "dismissed_galleries", "reason", "TEXT");
+      add("dismissed_galleries", { reason: "TEXT" });
     },
     () => {
       // 45: links from a Doujin Provider gallery to a local .cbz archive.
@@ -401,12 +354,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     () => {
       // 46: the matching rule each Better Edition Search record was made with.
       // Earlier records stay NULL, so the next search covers their copies again.
-      addColumnIfMissing(
-        sqlite,
-        "better_edition_searched",
-        "rule_version",
-        "INTEGER"
-      );
+      add("better_edition_searched", { rule_version: "INTEGER" });
     },
     () => {
       // 47: fingerprints of compared images, kept between Better Edition Searches.
@@ -414,42 +362,26 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     () => {
       // 48: the typical page size of a stored find. Earlier finds have none
       // until a search sees them again.
-      addColumnIfMissing(
-        sqlite,
-        "better_edition_finds",
-        "page_width",
-        "INTEGER"
-      );
-      addColumnIfMissing(
-        sqlite,
-        "better_edition_finds",
-        "page_height",
-        "INTEGER"
-      );
+      add("better_edition_finds", {
+        page_width: "INTEGER",
+        page_height: "INTEGER",
+      });
       // The same for the archives whose fingerprints are kept.
-      addColumnIfMissing(sqlite, "image_fingerprints", "page_width", "INTEGER");
-      addColumnIfMissing(
-        sqlite,
-        "image_fingerprints",
-        "page_height",
-        "INTEGER"
-      );
+      add("image_fingerprints", {
+        page_width: "INTEGER",
+        page_height: "INTEGER",
+      });
     },
     () => {
       // 49: a stored find's alternate title, which may be all it shares with
       // the copy it improves on. Earlier finds have none until a search sees
       // them again.
-      addColumnIfMissing(sqlite, "better_edition_finds", "title_alt", "TEXT");
+      add("better_edition_finds", { title_alt: "TEXT" });
     },
     () => {
       // 50: the uncensored copies whose images showed a stored find's work.
       // Earlier finds have none until a search sees them again.
-      addColumnIfMissing(
-        sqlite,
-        "better_edition_finds",
-        "owned_uncensored_json",
-        "TEXT"
-      );
+      add("better_edition_finds", { owned_uncensored_json: "TEXT" });
     },
     () => {
       // 51: the editions that tags cut off from earlier downloads stated.
@@ -519,12 +451,9 @@ export function migrateSchema(sqlite: Database.Database): void {
 
 /** Finds from before notifications were tracked count as notified, so none is replayed. */
 function markOldFindsNotified(sqlite: Database.Database): void {
-  addColumnIfMissing(
-    sqlite,
-    "watched_search_new",
-    "notification_attempted_at",
-    "TEXT"
-  );
+  addColumns(sqlite, "watched_search_new", {
+    notification_attempted_at: "TEXT",
+  });
   sqlite.exec(
     "UPDATE watched_search_new SET notification_attempted_at = found_at WHERE notification_attempted_at IS NULL"
   );
@@ -532,18 +461,17 @@ function markOldFindsNotified(sqlite: Database.Database): void {
 
 /** Migration 10: retain history while consolidating old non-unique watch identities. */
 function migrateFollowing(sqlite: Database.Database): void {
-  const add = (table: string, column: string, definition: string) =>
-    addColumnIfMissing(sqlite, table, column, definition);
-  for (const [column, definition] of [
-    ["display_name", "TEXT"],
-    ["paused_at", "TEXT"],
-    ["interval_minutes", "INTEGER"],
-    ["revision", "INTEGER NOT NULL DEFAULT 0"],
-    ["next_check_at", "TEXT"],
-    ["last_failed_at", "TEXT"],
-  ])
-    add("watched_searches", column, definition);
-  add("watched_search_new", "watch_label", "TEXT NOT NULL DEFAULT ''");
+  addColumns(sqlite, "watched_searches", {
+    display_name: "TEXT",
+    paused_at: "TEXT",
+    interval_minutes: "INTEGER",
+    revision: "INTEGER NOT NULL DEFAULT 0",
+    next_check_at: "TEXT",
+    last_failed_at: "TEXT",
+  });
+  addColumns(sqlite, "watched_search_new", {
+    watch_label: "TEXT NOT NULL DEFAULT ''",
+  });
   sqlite.exec(`UPDATE watched_searches SET last_failed_at = last_attempted_at WHERE last_error IS NOT NULL AND last_failed_at IS NULL;
     UPDATE watched_search_new SET watch_label = COALESCE(
       (SELECT COALESCE(NULLIF(display_name, ''), query) FROM watched_searches WHERE id = search_id), query)

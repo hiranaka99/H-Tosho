@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDb, isDbInTransaction, schema } from "../db/index.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
@@ -940,7 +941,7 @@ function saveIdentity(identity: GalleryIdentity): void {
   const previous = index.entries.get(key);
   // Re-previewing a gallery usually yields identical metadata: skip the write.
   if (previous?.json === valueJson) return;
-  writeIdentity(key, valueJson);
+  writeStoredValue(key, valueJson);
   if (isDbInTransaction()) return;
   if (previous) indexEntry(index, key, previous, false);
   indexEntry(
@@ -950,17 +951,6 @@ function saveIdentity(identity: GalleryIdentity): void {
     true
   );
   storedRevision = topicRevision(STORED_IDENTITIES);
-}
-
-function writeIdentity(key: string, valueJson: string): void {
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key, valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
 }
 
 /** Publish archive updates and prunes together, then update the live index. */
@@ -1006,7 +996,7 @@ function saveLibraryScan(
       db.delete(table)
         .where(inArray(table.path, removed.slice(i, i + 500)))
         .run();
-    for (const [key, { json }] of updated) writeIdentity(key, json);
+    for (const [key, { json }] of updated) writeStoredValue(key, json);
     for (let i = 0; i < stale.length; i += 500)
       db.delete(schema.keyValueStore)
         .where(inArray(schema.keyValueStore.key, stale.slice(i, i + 500)))
@@ -1154,20 +1144,8 @@ export function rememberDuplicateLibraryRoots(
       (library) => library.paths ?? (library.path ? [library.path] : [])
     ),
   });
-  const db = getDb();
-  const existing = db
-    .select({ valueJson: schema.keyValueStore.valueJson })
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, "library-duplicate-roots"))
-    .get();
-  if (existing?.valueJson === valueJson) return;
-  db.insert(schema.keyValueStore)
-    .values({ key: "library-duplicate-roots", valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  if (readStoredValue("library-duplicate-roots") === valueJson) return;
+  writeStoredValue("library-duplicate-roots", valueJson);
   invalidateDuplicateLibrary();
 }
 
@@ -1213,15 +1191,11 @@ async function scanLibrary(
     const roots = [settings.downloadDirectory, ...paths.hostRoots()].filter(
       Boolean
     );
-    const storedRoots = getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "library-duplicate-roots"))
-      .get();
+    const storedRoots = readStoredValue("library-duplicate-roots");
     let rootsKnown = false;
     if (storedRoots) {
       try {
-        const known = parseJson(storedRoots.valueJson);
+        const known = parseJson(storedRoots);
         const knownPaths = readField(known, "paths");
         if (
           !hasFields(known, { baseUrl: "string" }) ||

@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { moveKavitaServer, switchKavitaState } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
 import { allProviderIds } from "../providers/registry.js";
 import type { MediaType, ProviderCredentials } from "../providers/types.js";
 import type { KavitaLibrary } from "../kavita/types.js";
@@ -51,7 +52,7 @@ export interface LibraryOverride {
 }
 
 /** The stored Kavita connection; a malformed record reads as not configured. */
-function parseKavitaConnection(json: string): KavitaConnection {
+function parseKavitaConnection(json: string | undefined): KavitaConnection {
   const stored = parseJson(json);
   if (!hasFields(stored, { baseUrl: "string", apiKey: "string" }))
     return { baseUrl: "", apiKey: "" };
@@ -154,16 +155,7 @@ export function setProviderPriorities(orderedIds: string[]): void {
 
 const kavitaConnectionSetting = settingCache<KavitaConnection>(
   (v) => ({ ...v }),
-  () => {
-    const db = getDb();
-    const row = db
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "kavita"))
-      .get();
-    if (!row) return { baseUrl: "", apiKey: "" };
-    return parseKavitaConnection(row.valueJson);
-  }
+  () => parseKavitaConnection(readStoredValue("kavita"))
 );
 
 export function getKavitaConnection(): KavitaConnection {
@@ -171,15 +163,7 @@ export function getKavitaConnection(): KavitaConnection {
 }
 
 function storeKavitaConnection(conn: KavitaConnection): void {
-  const valueJson = JSON.stringify(conn);
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: "kavita", valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue("kavita", JSON.stringify(conn));
 }
 
 /**
@@ -429,13 +413,8 @@ export function providerOrderFor(
 const titleLanguageSetting = settingCache<TitleLanguage>(
   (v) => v,
   () => {
-    const row = getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "titleLanguage"))
-      .get();
     // Upgraded installs have a stored value (see `keepProviderTitles()`).
-    const stored = parseJson(row?.valueJson);
+    const stored = parseJson(readStoredValue("titleLanguage"));
     return isTitleLanguage(stored) ? stored : "english";
   }
 );
@@ -446,15 +425,7 @@ export function getTitleLanguage(): TitleLanguage {
 }
 
 export function setTitleLanguage(language: TitleLanguage): void {
-  const valueJson = JSON.stringify(language);
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: "titleLanguage", valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue("titleLanguage", JSON.stringify(language));
   titleLanguageSetting.clear();
 }
 
@@ -486,144 +457,67 @@ export function matchingLibrary(library: KavitaLibrary | undefined): {
   return { name };
 }
 
-const DEFAULT_POLL_INTERVAL_HOURS = 12;
+/** How often something runs on its own; 0 turns it off. */
+function intervalSetting(
+  key: string,
+  { fallback, max, event }: { fallback: number; max: number; event?: string }
+) {
+  const setting = settingCache<number>(
+    (v) => v,
+    () => {
+      const stored = readStoredValue(key);
+      if (stored === undefined) return fallback;
+      const parsed = Number(parseJson(stored) ?? null);
+      return Number.isFinite(parsed) && parsed >= 0
+        ? Math.min(parsed, max)
+        : fallback;
+    }
+  );
+  return {
+    get: (): number => setting.get(),
+    set: (value: number): void => {
+      const safe = Math.min(Math.max(0, value), max);
+      writeStoredValue(key, JSON.stringify(safe));
+      setting.clear();
+      if (event) notifySettingChange(event);
+    },
+  };
+}
+
 export const MAX_POLL_INTERVAL_HOURS = 24 * 24;
+/** Polling interval (hours) for detecting new series in Kavita. */
+export const { get: getPollIntervalHours, set: setPollIntervalHours } =
+  intervalSetting("pollIntervalHours", {
+    fallback: 12,
+    max: MAX_POLL_INTERVAL_HOURS,
+    event: "poll-interval",
+  });
 
-const pollIntervalSetting = settingCache<number>(
-  (v) => v,
-  () => {
-    const db = getDb();
-    const row = db
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "pollIntervalHours"))
-      .get();
-    if (!row) return DEFAULT_POLL_INTERVAL_HOURS;
-    const parsed = Number(parseJson(row.valueJson) ?? null);
-    return Number.isFinite(parsed) && parsed >= 0
-      ? Math.min(parsed, MAX_POLL_INTERVAL_HOURS)
-      : DEFAULT_POLL_INTERVAL_HOURS;
-  }
-);
-
-/** Polling interval (hours) for detecting new series in Kavita. 0 disables. */
-export function getPollIntervalHours(): number {
-  return pollIntervalSetting.get();
-}
-
-export function setPollIntervalHours(hours: number): void {
-  const safeHours = Math.min(Math.max(0, hours), MAX_POLL_INTERVAL_HOURS);
-  const db = getDb();
-  db.insert(schema.keyValueStore)
-    .values({ key: "pollIntervalHours", valueJson: JSON.stringify(safeHours) })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(safeHours) },
-    })
-    .run();
-  pollIntervalSetting.clear();
-  notifySettingChange("poll-interval");
-}
-
-const DEFAULT_MATCH_REFRESH_INTERVAL_DAYS = 7;
 export const MAX_MATCH_REFRESH_INTERVAL_DAYS = 60;
+/** Whole days between scheduled provider refreshes of matched series. */
+export const {
+  get: getMatchRefreshIntervalDays,
+  set: setMatchRefreshIntervalDays,
+} = intervalSetting("matchRefreshIntervalDays", {
+  fallback: 7,
+  max: MAX_MATCH_REFRESH_INTERVAL_DAYS,
+});
 
-const matchRefreshIntervalSetting = settingCache<number>(
-  (v) => v,
-  () => {
-    const row = getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "matchRefreshIntervalDays"))
-      .get();
-    if (!row) return DEFAULT_MATCH_REFRESH_INTERVAL_DAYS;
-    const parsed = Number(parseJson(row.valueJson) ?? null);
-    return Number.isInteger(parsed) && parsed >= 0
-      ? Math.min(parsed, MAX_MATCH_REFRESH_INTERVAL_DAYS)
-      : DEFAULT_MATCH_REFRESH_INTERVAL_DAYS;
-  }
-);
-
-/** Days between scheduled provider refreshes of matched series. 0 disables. */
-export function getMatchRefreshIntervalDays(): number {
-  return matchRefreshIntervalSetting.get();
-}
-
-export function setMatchRefreshIntervalDays(days: number): void {
-  const safeDays = Math.min(
-    Math.max(0, Math.round(days)),
-    MAX_MATCH_REFRESH_INTERVAL_DAYS
-  );
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({
-      key: "matchRefreshIntervalDays",
-      valueJson: JSON.stringify(safeDays),
-    })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(safeDays) },
-    })
-    .run();
-  matchRefreshIntervalSetting.clear();
-}
-
-const DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES = 15;
 export const MAX_WATCHED_SEARCH_INTERVAL_MINUTES = 24 * 60;
-
-const watchedSearchIntervalSetting = settingCache<number>(
-  (v) => v,
-  () => {
-    const db = getDb();
-    const row = db
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "watchedSearchIntervalMinutes"))
-      .get();
-    if (!row) return DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES;
-    const parsed = Number(parseJson(row.valueJson) ?? null);
-    return Number.isFinite(parsed) && parsed >= 0
-      ? Math.min(parsed, MAX_WATCHED_SEARCH_INTERVAL_MINUTES)
-      : DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES;
-  }
-);
-
-/** Interval (minutes) at which watched searches are re-checked. 0 disables auto-checks. */
-export function getWatchedSearchIntervalMinutes(): number {
-  return watchedSearchIntervalSetting.get();
-}
-
-export function setWatchedSearchIntervalMinutes(minutes: number): void {
-  const safeMinutes = Math.min(
-    Math.max(0, minutes),
-    MAX_WATCHED_SEARCH_INTERVAL_MINUTES
-  );
-  const db = getDb();
-  db.insert(schema.keyValueStore)
-    .values({
-      key: "watchedSearchIntervalMinutes",
-      valueJson: JSON.stringify(safeMinutes),
-    })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(safeMinutes) },
-    })
-    .run();
-  watchedSearchIntervalSetting.clear();
-  notifySettingChange("watched-search-interval");
-}
+/** Interval (minutes) at which watched searches are re-checked. */
+export const {
+  get: getWatchedSearchIntervalMinutes,
+  set: setWatchedSearchIntervalMinutes,
+} = intervalSetting("watchedSearchIntervalMinutes", {
+  fallback: 15,
+  max: MAX_WATCHED_SEARCH_INTERVAL_MINUTES,
+  event: "watched-search-interval",
+});
 
 const sendUsageDataSetting = settingCache<boolean>(
   (v) => v,
-  () => {
-    const row = getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "sendUsageData"))
-      .get();
-    // On unless the user turned it off, including on installs from before the setting.
-    return parseJson(row?.valueJson) !== false;
-  }
+  // On unless the user turned it off, including on installs from before the setting.
+  () => parseJson(readStoredValue("sendUsageData")) !== false
 );
 
 /** Whether the anonymous usage report (`services/usageReport.ts`) may be sent. On by default. */
@@ -632,12 +526,7 @@ export function getSendUsageData(): boolean {
 }
 
 export function usageNoticeState(): "waiting" | "ready" | "dismissed" {
-  const row = getDb()
-    .select()
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, "usageNotice"))
-    .get();
-  const state = parseJson(row?.valueJson);
+  const state = parseJson(readStoredValue("usageNotice"));
   return state === "ready" || state === "dismissed" ? state : "waiting";
 }
 
@@ -650,28 +539,12 @@ export function markUsageNoticeShown(): void {
 }
 
 export function dismissUsageNotice(): void {
-  const valueJson = JSON.stringify("dismissed");
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: "usageNotice", valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue("usageNotice", JSON.stringify("dismissed"));
 }
 
 export function setSendUsageData(enabled: boolean): void {
   getDb().transaction(() => {
-    const valueJson = JSON.stringify(enabled);
-    getDb()
-      .insert(schema.keyValueStore)
-      .values({ key: "sendUsageData", valueJson })
-      .onConflictDoUpdate({
-        target: schema.keyValueStore.key,
-        set: { valueJson },
-      })
-      .run();
+    writeStoredValue("sendUsageData", JSON.stringify(enabled));
     if (!enabled) dismissUsageNotice();
   });
   sendUsageDataSetting.clear();
@@ -680,13 +553,8 @@ export function setSendUsageData(enabled: boolean): void {
 const doujinFeaturesSetting = settingCache<DoujinFeatures>(
   (v) => v,
   () => {
-    const row = getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "doujinFeatures"))
-      .get();
     // The upgrade stored "on" for installs that already had an account.
-    const stored = parseJson(row?.valueJson);
+    const stored = parseJson(readStoredValue("doujinFeatures"));
     return isDoujinFeatures(stored) ? stored : "unanswered";
   }
 );
@@ -708,15 +576,7 @@ export const DOUJIN_FEATURES_OFF =
 export function setDoujinFeatures(enabled: boolean): DoujinFeatures {
   const next: DoujinFeatures = enabled ? "on" : "off";
   if (getDoujinFeatures() === next) return next;
-  const valueJson = JSON.stringify(next);
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: "doujinFeatures", valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue("doujinFeatures", JSON.stringify(next));
   doujinFeaturesSetting.clear();
   notifySettingChange("doujin-features");
   return next;
@@ -789,18 +649,9 @@ export function parseNotificationSettings(
 export class NotificationSettingsConflict extends Error {}
 const notificationsSetting = settingCache<NotificationSettings>(
   (v) => structuredClone(v),
-  () => {
-    const db = getDb();
-    const row = db
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "notifications"))
-      .get();
-    const parsed = row
-      ? parseNotificationSettings(parseJson(row.valueJson))
-      : null;
-    return parsed ?? structuredClone(DEFAULT_NOTIFICATIONS);
-  }
+  () =>
+    parseNotificationSettings(parseJson(readStoredValue("notifications"))) ??
+    structuredClone(DEFAULT_NOTIFICATIONS)
 );
 
 export function getNotificationSettings(): NotificationSettings {
@@ -819,14 +670,7 @@ export function setNotificationSettings(
   const settings = parseNotificationSettings({ ...previous, ...s });
   if (!settings) throw new Error("Invalid notification settings");
   settings.revision = previous.revision + 1;
-  const db = getDb();
-  db.insert(schema.keyValueStore)
-    .values({ key: "notifications", valueJson: JSON.stringify(settings) })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(settings) },
-    })
-    .run();
+  writeStoredValue("notifications", JSON.stringify(settings));
   notificationsSetting.clear();
   return settings;
 }
@@ -848,7 +692,6 @@ export interface DownloaderSettings {
   maxImageConcurrency: number;
   /** Delay (ms) between individual image requests to avoid rate limits. */
   requestDelayMs: number;
-  /** Legacy preference retained for stored-settings compatibility; downloads now always discover review candidates. */
   /** Optional nhentai.net API key for higher rate limits. Falls back to the NHENTAI_API_KEY env var when empty. */
   nhentaiApiKey: string;
   /** Tag names to exclude from all NHentai searches (e.g. "loli", "big breasts"). */
@@ -955,14 +798,7 @@ export function parseDownloaderSettings(
 const downloaderSetting = settingCache<DownloaderSettings>(
   (v) => structuredClone(v),
   () => {
-    const db = getDb();
-    const row = db
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "downloader"))
-      .get();
-    if (!row) return { ...DEFAULT_DOWNLOADER };
-    const stored = parseJsonRecord(row.valueJson);
+    const stored = parseJsonRecord(readStoredValue("downloader"));
     return (
       parseDownloaderSettings({ ...DEFAULT_DOWNLOADER, ...stored }, "load") ?? {
         ...DEFAULT_DOWNLOADER,
@@ -976,14 +812,7 @@ export function getDownloaderSettings(): DownloaderSettings {
 }
 
 export function setDownloaderSettings(s: DownloaderSettings): void {
-  const db = getDb();
-  db.insert(schema.keyValueStore)
-    .values({ key: "downloader", valueJson: JSON.stringify(s) })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(s) },
-    })
-    .run();
+  writeStoredValue("downloader", JSON.stringify(s));
   downloaderSetting.clear();
   notifySettingChange("downloader");
 }
@@ -995,21 +824,13 @@ export interface RecommendationSettings {
   excludedLibraryIds: number[];
 }
 
-const DEFAULT_RECOMMENDATION_SETTINGS: RecommendationSettings = {
-  excludedLibraryIds: [],
-};
-
 const recommendationsSetting = settingCache<RecommendationSettings>(
   (v) => structuredClone(v),
   () => {
-    const db = getDb();
-    const row = db
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, "recommendations"))
-      .get();
-    if (!row) return { ...DEFAULT_RECOMMENDATION_SETTINGS };
-    const excluded = readField(parseJson(row.valueJson), "excludedLibraryIds");
+    const excluded = readField(
+      parseJson(readStoredValue("recommendations")),
+      "excludedLibraryIds"
+    );
     return {
       excludedLibraryIds: Array.isArray(excluded)
         ? (excluded as unknown[]).filter(
@@ -1025,13 +846,6 @@ export function getRecommendationSettings(): RecommendationSettings {
 }
 
 export function setRecommendationSettings(s: RecommendationSettings): void {
-  const db = getDb();
-  db.insert(schema.keyValueStore)
-    .values({ key: "recommendations", valueJson: JSON.stringify(s) })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(s) },
-    })
-    .run();
+  writeStoredValue("recommendations", JSON.stringify(s));
   recommendationsSetting.clear();
 }

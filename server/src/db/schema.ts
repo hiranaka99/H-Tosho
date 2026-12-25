@@ -11,6 +11,11 @@ import { sql } from "drizzle-orm";
 import { needsAttentionSql } from "./jobAttention.js";
 import { LIBRARY_CONTENT_TYPES } from "../contracts/libraryContentType.js";
 
+const currentTimestamp = (name: string) =>
+  text(name)
+    .notNull()
+    .default(sql`(current_timestamp)`);
+
 /**
  * Drizzle ORM schema for H-Tosho's local SQLite store.
  * All persistent app state: provider credentials, priorities, field-level
@@ -90,27 +95,35 @@ export const metadataAssets = sqliteTable(
   (table) => [index("idx_metadata_assets_byte_size").on(table.byteSize)]
 );
 
+/** What series and volume cover checkpoints both record, in the order their tables declare it. */
+const coverCheckpoint = {
+  status: text("status").notNull().default("preparing"),
+  beforeState: text("before_state").notNull().default("unavailable"),
+  beforeAssetId: text("before_asset_id"),
+  beforeLocked: integer("before_locked", { mode: "boolean" }),
+  beforeEvidenceJson: text("before_evidence_json"),
+  beforeReason: text("before_reason"),
+  afterState: text("after_state").notNull().default("unavailable"),
+  afterAssetId: text("after_asset_id"),
+  afterLocked: integer("after_locked", { mode: "boolean" }),
+};
+const coverWrite = {
+  requestedLock: integer("requested_lock", { mode: "boolean" }),
+  writeAcknowledged: integer("write_acknowledged", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  reservedBytes: integer("reserved_bytes").notNull().default(0),
+};
+
 /** One series-cover checkpoint per operation; volume checkpoints share the same retained assets. */
 export const metadataSeriesCovers = sqliteTable(
   "metadata_series_covers",
   {
     operationId: text("operation_id").primaryKey(),
-    status: text("status").notNull().default("preparing"),
-    beforeState: text("before_state").notNull().default("unavailable"),
-    beforeAssetId: text("before_asset_id"),
-    beforeLocked: integer("before_locked", { mode: "boolean" }),
-    beforeEvidenceJson: text("before_evidence_json"),
-    beforeReason: text("before_reason"),
-    afterState: text("after_state").notNull().default("unavailable"),
-    afterAssetId: text("after_asset_id"),
-    afterLocked: integer("after_locked", { mode: "boolean" }),
+    ...coverCheckpoint,
     afterReason: text("after_reason"),
     afterEvidenceJson: text("after_evidence_json"),
-    requestedLock: integer("requested_lock", { mode: "boolean" }),
-    writeAcknowledged: integer("write_acknowledged", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    reservedBytes: integer("reserved_bytes").notNull().default(0),
+    ...coverWrite,
   },
   (table) => [
     index("idx_metadata_series_covers_before").on(table.beforeAssetId),
@@ -128,22 +141,10 @@ export const metadataVolumeCovers = sqliteTable(
     operationId: text("operation_id").notNull(),
     volumeId: integer("volume_id").notNull(),
     name: text("name").notNull(),
-    status: text("status").notNull().default("preparing"),
-    beforeState: text("before_state").notNull().default("unavailable"),
-    beforeAssetId: text("before_asset_id"),
-    beforeLocked: integer("before_locked", { mode: "boolean" }),
-    beforeEvidenceJson: text("before_evidence_json"),
-    beforeReason: text("before_reason"),
-    afterState: text("after_state").notNull().default("unavailable"),
-    afterAssetId: text("after_asset_id"),
-    afterLocked: integer("after_locked", { mode: "boolean" }),
+    ...coverCheckpoint,
     afterEvidenceJson: text("after_evidence_json"),
     afterReason: text("after_reason"),
-    requestedLock: integer("requested_lock", { mode: "boolean" }),
-    writeAcknowledged: integer("write_acknowledged", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    reservedBytes: integer("reserved_bytes").notNull().default(0),
+    ...coverWrite,
   },
   (table) => [
     uniqueIndex("idx_metadata_volume_cover_operation").on(
@@ -281,12 +282,8 @@ export const seriesMatches = sqliteTable(
     metadataJson: text("metadata_json"),
     errorMessage: text("error_message"),
     lastSyncedAt: text("last_synced_at"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    createdAt: currentTimestamp("created_at"),
+    updatedAt: currentTimestamp("updated_at"),
   },
   (table) => [
     index("idx_series_matches_status_review").on(
@@ -459,9 +456,7 @@ export const jobs = sqliteTable(
       .default(false),
     errorMessage: text("error_message"),
     errorCode: text("error_code"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    createdAt: currentTimestamp("created_at"),
     startedAt: text("started_at"),
     finishedAt: text("finished_at"),
     /** UTC ISO-8601 time the user dismissed a failed or warning task from Needs attention. */
@@ -506,9 +501,7 @@ export const jobLogs = sqliteTable(
     jobId: integer("job_id").notNull(),
     level: text("level").notNull().default("info"),
     message: text("message").notNull(),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    createdAt: currentTimestamp("created_at"),
   },
   (table) => [index("idx_job_logs_job_id").on(table.jobId)]
 );
@@ -522,9 +515,7 @@ export const syncHistory = sqliteTable(
     /** matched | updated | failed | unmatched | cover | cleared */
     action: text("action").notNull(),
     detailsJson: text("details_json"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    createdAt: currentTimestamp("created_at"),
   },
   (table) => [
     index("idx_sync_history_series").on(table.kavitaSeriesId),
@@ -575,9 +566,7 @@ export const downloadQueue = sqliteTable(
     retryCount: integer("retry_count").notNull().default(0),
     attempt: integer("attempt").notNull().default(0),
     revision: integer("revision").notNull().default(0),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    createdAt: currentTimestamp("created_at"),
     startedAt: text("started_at"),
     finishedAt: text("finished_at"),
   },
@@ -646,9 +635,7 @@ export const watchedSearches = sqliteTable(
     lastFindsAt: text("last_finds_at"),
     lastFailedAt: text("last_failed_at"),
     lastError: text("last_error"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    createdAt: currentTimestamp("created_at"),
   },
   (table) => [
     uniqueIndex("idx_watched_searches_source_query").on(
@@ -668,9 +655,7 @@ export const watchedSearchSeen = sqliteTable(
     /** Redundant with the parent row so a deleted search's history stays queryable. */
     source: text("source").notNull(),
     galleryId: text("gallery_id").notNull(),
-    firstSeenAt: text("first_seen_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    firstSeenAt: currentTimestamp("first_seen_at"),
   },
   (table) => [
     uniqueIndex("idx_watched_search_seen_unique").on(
@@ -889,9 +874,7 @@ export const galleryTags = sqliteTable(
     charactersJson: text("characters_json").notNull().default("[]"),
     groupsJson: text("groups_json").notNull().default("[]"),
     language: text("language"),
-    fetchedAt: text("fetched_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    fetchedAt: currentTimestamp("fetched_at"),
   },
   (table) => [
     uniqueIndex("idx_gallery_tags_unique").on(table.source, table.galleryId),
@@ -911,9 +894,7 @@ export const galleryEditions = sqliteTable(
     galleryId: text("gallery_id").notNull(),
     /** uncensored | censored; NULL when the gallery states none, or is gone. */
     edition: text("edition"),
-    checkedAt: text("checked_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    checkedAt: currentTimestamp("checked_at"),
   },
   (table) => [
     uniqueIndex("idx_gallery_editions_unique").on(
@@ -945,9 +926,7 @@ export const ownedGalleries = sqliteTable(
   {
     source: text("source").notNull(),
     galleryId: text("gallery_id").notNull(),
-    markedAt: text("marked_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    markedAt: currentTimestamp("marked_at"),
   },
   (table) => [
     uniqueIndex("idx_owned_galleries_unique").on(table.source, table.galleryId),
@@ -966,9 +945,7 @@ export const ownedArchiveLinks = sqliteTable(
     galleryId: text("gallery_id").notNull(),
     archivePath: text("archive_path").notNull(),
     title: text("title"),
-    linkedAt: text("linked_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    linkedAt: currentTimestamp("linked_at"),
   },
   (table) => [
     uniqueIndex("idx_owned_archive_links_gallery").on(
@@ -991,9 +968,7 @@ export const dismissedGalleries = sqliteTable(
     tagsJson: text("tags_json").notNull().default("[]"),
     /** owned | disliked; NULL when dismissed before the choice existed. */
     reason: text("reason"),
-    dismissedAt: text("dismissed_at")
-      .notNull()
-      .default(sql`(current_timestamp)`),
+    dismissedAt: currentTimestamp("dismissed_at"),
   },
   (table) => [
     uniqueIndex("idx_dismissed_galleries_unique").on(

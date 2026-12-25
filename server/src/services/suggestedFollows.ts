@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import {
   type CommonSearchQuery,
@@ -59,13 +60,8 @@ function parseList(json: string | null | undefined): unknown[] {
 }
 
 function dismissedArtists(): Set<string> {
-  const row = getDb()
-    .select({ valueJson: schema.keyValueStore.valueJson })
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, DISMISSED_KEY))
-    .get();
   return new Set(
-    parseList(row?.valueJson).filter(
+    parseList(readStoredValue(DISMISSED_KEY)).filter(
       (name): name is string => typeof name === "string"
     )
   );
@@ -331,13 +327,5 @@ export function setSuggestedFollowDismissed(
   const current = dismissedArtists();
   if (dismissed) current.add(key);
   else current.delete(key);
-  const valueJson = JSON.stringify([...current].slice(-1000));
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: DISMISSED_KEY, valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue(DISMISSED_KEY, JSON.stringify([...current].slice(-1000)));
 }
