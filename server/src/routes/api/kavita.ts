@@ -7,7 +7,6 @@ import type {
   TestConnectionReply,
 } from "../../contracts/replies.js";
 import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.js";
-import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { inArray } from "drizzle-orm";
 import { libraryMutations } from "../../lib/mutations.js";
@@ -15,7 +14,6 @@ import { isRecord } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { downloadQueue } from "../../downloader/engine.js";
-import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { getDb, schema } from "../../db/index.js";
 import {
   deleteStoredValue,
@@ -29,6 +27,7 @@ import {
   rememberKavitaInstallId,
   setKavitaConnection,
   type KavitaConnection,
+  currentConnectionKey,
 } from "../../services/settings.js";
 import {
   listingMatchMetadata,
@@ -36,26 +35,20 @@ import {
 } from "../../services/listingMatches.js";
 import { kavitaSeriesSearchMetadata } from "../../services/seriesArtists.js";
 import {
-  seriesCoverCache,
-  seriesCoverInflight,
-  volumeCoverCache,
-  volumeCoverInflight,
+  seriesCovers,
+  volumeCovers,
   type CachedCover,
 } from "../../services/seriesCoverCache.js";
-
-import type { BoundedTtlCache } from "../../lib/boundedTtlCache.js";
 import { errMsg } from "../../lib/errors.js";
 import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
 import {
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
-import {
-  connectedClient,
-  intParam,
-  kavitaCoverUrl,
-  upstreamFailure,
-} from "./helpers.js";
+import { connectedClient } from "../../services/kavitaClient.js";
+import { intParam, kavitaCoverUrl, upstreamFailure } from "./helpers.js";
+import { kavitaConnectionKey } from "../../kavita/connectionKey.js";
+import { batches } from "../../lib/collections.js";
 export const api = new Hono();
 
 /**
@@ -376,7 +369,7 @@ api.get("/kavita/libraries/:id/series", async (c) => {
     const libraryId = intParam(c.req.param("id"));
     if (libraryId === null) return c.json({ error: "Invalid library id" }, 400);
     return await librarySeriesListingResponse(
-      `${kavitaConnectionKey(getKavitaConnection().baseUrl)}\0${libraryId}`,
+      `${currentConnectionKey()}\0${libraryId}`,
       {
         acceptEncoding: c.req.header("Accept-Encoding"),
         ifNoneMatch: c.req.header("If-None-Match"),
@@ -403,9 +396,8 @@ async function buildLibrarySeriesListing(
       .where(inArray(schema.seriesMatches.kavitaSeriesId, ids))
       .all();
   const byId = new Map<number, ReturnType<typeof selectMatches>[number]>();
-  for (let i = 0; i < seriesIds.length; i += 400) {
-    for (const row of selectMatches(seriesIds.slice(i, i + 400)))
-      byId.set(row.kavitaSeriesId, row);
+  for (const batch of batches(seriesIds)) {
+    for (const row of selectMatches(batch)) byId.set(row.kavitaSeriesId, row);
   }
   const metadata = listingMatchMetadata([...byId.keys()]);
   // Series without match-derived artists fall back to Kavita's own people
@@ -447,83 +439,58 @@ async function buildLibrarySeriesListing(
   };
 }
 
-/** Answer with one cover of the connected Kavita, kept in memory; concurrent requests share one load. */
-async function coverReply(
-  c: Context,
-  id: number,
-  covers: {
-    cache: BoundedTtlCache<CachedCover>;
-    inflight: Map<string, Promise<CachedCover | null>>;
-  },
-  load: () => Promise<Omit<CachedCover, "id" | "etag"> | null>
-) {
-  const version = c.req.query("v") ?? "";
-  const key = `${kavitaConnectionKey(getKavitaConnection().baseUrl)}\0${id}\0${version}`;
-  let entry: CachedCover | null | undefined = covers.cache.get(key);
-  if (!entry) {
-    let pending = covers.inflight.get(key);
-    if (!pending) {
-      pending = load()
-        .then((cover) => {
-          if (!cover) return null;
-          const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;
-          const built = { id, ...cover, etag };
-          // A load that was cleared meanwhile may hold the old cover.
-          if (covers.inflight.get(key) === pending)
-            covers.cache.set(key, built);
-          return built;
-        })
-        .finally(() => {
-          if (covers.inflight.get(key) === pending) covers.inflight.delete(key);
-        });
-      covers.inflight.set(key, pending);
-    }
-    entry = await pending;
-  }
-  if (!entry) return c.json({ error: "Volume has no cover" }, 404);
+/** A cached cover as the reply: 304 when the browser already holds it. */
+function serveCover(c: Context, cover: CachedCover): Response {
   const headers = {
-    "Cache-Control": version ? "private, max-age=86400" : "private, no-cache",
-    ETag: entry.etag,
+    "Cache-Control": c.req.query("v")
+      ? "private, max-age=86400"
+      : "private, no-cache",
+    ETag: cover.etag,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox",
   };
-  if (etagMatches(c.req.header("If-None-Match"), entry.etag))
-    return c.body(null, 304, headers);
-  return c.body(toUint8Array(entry.data), 200, {
-    "Content-Type": entry.contentType,
-    ...headers,
+  if (etagMatches(c.req.header("If-None-Match"), cover.etag))
+    return new Response(null, { status: 304, headers });
+  return new Response(toUint8Array(cover.data), {
+    headers: { ...headers, "Content-Type": cover.contentType },
   });
 }
 
-const seriesCovers = {
-  cache: seriesCoverCache,
-  inflight: seriesCoverInflight,
-};
-const volumeCovers = {
-  cache: volumeCoverCache,
-  inflight: volumeCoverInflight,
-};
+const coverKey = (c: Context, id: number): string =>
+  `${currentConnectionKey()}\0${id}\0${c.req.query("v") ?? ""}`;
 
-for (const kind of ["series", "volumes"] as const)
-  api.get(`/kavita/${kind}/:id/cover`, async (c) => {
-    const client = connectedClient();
-    if (!client) return c.json({ error: "Kavita not configured" }, 503);
-    const id = intParam(c.req.param("id"));
-    if (id === null)
-      return c.json(
-        { error: `Invalid ${kind === "series" ? kind : "volume"} id` },
-        400
-      );
-    try {
-      return kind === "series"
-        ? await coverReply(c, id, seriesCovers, () => client.getSeriesCover(id))
-        : await coverReply(c, id, volumeCovers, () =>
-            client.getVolumeCover(id)
-          );
-    } catch (e) {
-      return c.json({ error: errMsg(e) }, 502);
-    }
-  });
+api.get("/kavita/series/:id/cover", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  try {
+    const cover = await seriesCovers.load(coverKey(c, seriesId), seriesId, () =>
+      client.getSeriesCover(seriesId)
+    );
+    if (!cover) return c.json({ error: "Series has no cover" }, 404);
+    return serveCover(c, cover);
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
+/** One Kavita volume's current cover, for the review dialog's volume-cover comparison. */
+api.get("/kavita/volumes/:id/cover", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const volumeId = intParam(c.req.param("id"));
+  if (volumeId === null) return c.json({ error: "Invalid volume id" }, 400);
+  try {
+    const cover = await volumeCovers.load(coverKey(c, volumeId), volumeId, () =>
+      client.getVolumeCover(volumeId)
+    );
+    if (!cover) return c.json({ error: "Volume has no cover" }, 404);
+    return serveCover(c, cover);
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
 
 // ---------------- Series detail / identify / apply ----------------
 

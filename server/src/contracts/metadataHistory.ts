@@ -6,6 +6,7 @@ import {
   isRecord,
   isStringArray,
   parseJson,
+  readField,
 } from "./guards.js";
 
 export interface RecordedValue {
@@ -41,6 +42,20 @@ export function isRecordedValue(value: unknown): value is RecordedValue {
     typeof value.present === "boolean" &&
     absentOr(value.nativeLocked, isBoolean)
   );
+}
+
+/** Whether `source` has `key`, its value, and its native lock when it reports one. */
+export function recordedCell(
+  source: object,
+  key: string,
+  lock?: string
+): RecordedValue {
+  const nativeLocked = lock ? readField(source, lock) : undefined;
+  return {
+    present: Object.hasOwn(source, key),
+    ...(Object.hasOwn(source, key) ? { value: readField(source, key) } : {}),
+    ...(typeof nativeLocked === "boolean" ? { nativeLocked } : {}),
+  };
 }
 
 /** A metadata snapshot as this app records it in history and restore plans. */
@@ -108,10 +123,5 @@ export interface MetadataHistoryDetail extends MetadataHistoryEntry {
   restoreAvailability: {
     before: RestoreFieldAvailability[];
     after: RestoreFieldAvailability[];
-  };
-  availability: {
-    metadata: string;
-    archives: string;
-    restore: string;
   };
 }

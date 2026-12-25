@@ -246,7 +246,7 @@ async function resolvedLibraryRoots(
   mappings: LibraryPathMapping[]
 ) {
   const folders = libraries.flatMap((library) =>
-    (library.paths ?? (library.path ? [library.path] : [])).map((root) => ({
+    library.paths.map((root) => ({
       library,
       folder: kavitaToHost(root, mappings) ?? root,
     }))
@@ -257,29 +257,13 @@ async function resolvedLibraryRoots(
   }));
 }
 
-/**
- * The path-to-library resolution for many paths: each library folder is mapped
- * to this machine and resolved once, and the returned function names the first
- * library with a folder that contains the path it is given.
- */
-export async function libraryPathMatcher(
-  libraries: KavitaLibrary[],
-  mappings: LibraryPathMapping[] = []
-) {
-  const resolved = await resolvedLibraryRoots(libraries, mappings);
-  return async (localPath: string) => {
-    const target = await safeRealpathAsync(localPath);
-    return resolved.find(({ root }) => pathContains(root, target))?.library;
-  };
-}
-
 // Containing roots are nested, so the longest is innermost. A stable sort
 // preserves library order when multiple libraries share the same root.
 const rootLength = (root: string) => root.replace(/[\\/]+$/, "").length;
 
 /**
- * Like `libraryPathMatcher()`, for the library a path belongs to when library
- * folders lie inside one another: the returned function names the library
+ * For the library a path belongs to when library folders lie inside one
+ * another: the returned function names the library
  * with the innermost folder that contains the path, and the first of them
  * when two libraries share that folder. It is made for asking about every
  * archive of a library: where a folder really lies is found out once and
@@ -299,11 +283,15 @@ export async function owningLibraryMatcher(
   };
 }
 
+/** The first library with a folder that contains the path. */
 export async function libraryContainingPath(
   libraries: KavitaLibrary[],
   localPath: string,
   mappings: LibraryPathMapping[] = []
 ): Promise<KavitaLibrary | undefined> {
-  const match = await libraryPathMatcher(libraries, mappings);
-  return match(localPath);
+  const [resolved, target] = await Promise.all([
+    resolvedLibraryRoots(libraries, mappings),
+    safeRealpathAsync(localPath),
+  ]);
+  return resolved.find(({ root }) => pathContains(root, target))?.library;
 }

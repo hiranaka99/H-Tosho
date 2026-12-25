@@ -278,23 +278,6 @@ test("concurrent requests share one Kavita read", async () => {
   assert.equal(seriesFetches, 1);
 });
 
-test("an unrelated series write keeps the pending listing shared and cacheable", async () => {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  kavitaAnswers = promise;
-  const before = listing();
-  while (fetchesSoFar() === 0) await new Promise((r) => setImmediate(r));
-  invalidateSeriesCoverCache(12345);
-  const during = listing();
-  resolve();
-  const responses = await Promise.all([before, during, listing()]);
-  assert.deepEqual(
-    responses.map((response) => response.status),
-    [200, 200, 200]
-  );
-  assert.equal((await listing()).status, 200);
-  assert.equal(fetchesSoFar(), 1);
-});
-
 test("a listing read before a write lands is not kept", async () => {
   let answer!: () => void;
   kavitaAnswers = new Promise((resolve) => {

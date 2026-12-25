@@ -213,11 +213,7 @@ export function renderComicInfoXml(opts: {
     '<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
   ];
   for (const t of tags) {
-    if (edited.includes(t)) {
-      const v = (values[t] ?? "").trim();
-      if (!v) continue;
-      lines.push(`  <${t}>${cdata(v)}</${t}>`);
-    } else if (rawInner[t] !== undefined) {
+    if (rawInner[t] !== undefined && !edited.includes(t)) {
       lines.push(`  <${t}>${rawInner[t]}</${t}>`);
     } else {
       const v = (values[t] ?? "").trim();

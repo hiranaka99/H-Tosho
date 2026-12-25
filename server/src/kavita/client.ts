@@ -5,6 +5,8 @@ import {
   mapLimit,
   readBodyWithCap,
 } from "../lib/http.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { createSlots } from "../lib/slots.js";
 import { onSettingChange } from "../services/settings.js";
 import { isSameLink, splitWebLinks } from "../contracts/metadata.js";
 import {
@@ -45,9 +47,10 @@ import {
   type MediaFormat,
   type SeriesMetadataPayload,
 } from "./types.js";
-import type {
-  MetadataSnapshot,
-  RecordedValue,
+import {
+  recordedCell,
+  type MetadataSnapshot,
+  type RecordedValue,
 } from "../contracts/metadataHistory.js";
 import {
   getMetadataRestoreFieldAvailability,
@@ -59,8 +62,6 @@ import {
   type ExactMetadataRestoreValues,
   type RestorableMetadataField,
 } from "../contracts/metadataRestore.js";
-import { boundedSet } from "../lib/collections.js";
-import { createSlots } from "../lib/slots.js";
 
 function isVersionAtLeast(actual: string, minimum: string): boolean {
   const actualParts = (actual.match(/\d+/g) ?? []).map(Number);
@@ -87,9 +88,10 @@ const LIBRARY_MEDIA_FORMATS: Partial<Record<number, MediaFormat>> = {
  * job, so module-level state is what survives between syncs). Keyed by
  * `${baseUrl}|${lowercased name}`; a person's id never changes once created.
  */
-const personCache = new Map<string, { id: number; name: string; at: number }>();
-const PERSON_CACHE_TTL_MS = 60 * 60_000;
-const PERSON_CACHE_MAX_ENTRIES = 5000;
+const personCache = new BoundedTtlCache<KavitaPersonDto>({
+  ttlMs: 60 * 60_000,
+  maxEntries: 5000,
+});
 const legacyTaskHosts = new Map<string, boolean>();
 
 /** GET /api/Person?name= answers the person, or null when Kavita has none by that name. */
@@ -200,43 +202,57 @@ const cellFrom = (
   field: RestorableMetadataField
 ): RecordedValue => {
   const mapping = RESTORE_FIELD_MAPPINGS[field];
-  const nativeLocked =
-    "lock" in mapping ? readField(metadata, mapping.lock) : undefined;
-  return {
-    present: Object.hasOwn(metadata, mapping.key),
-    ...(Object.hasOwn(metadata, mapping.key)
-      ? { value: readField(metadata, mapping.key) }
-      : {}),
-    ...(typeof nativeLocked === "boolean" ? { nativeLocked } : {}),
-  };
+  return recordedCell(
+    metadata,
+    mapping.key,
+    "lock" in mapping ? mapping.lock : undefined
+  );
 };
 
 const tags = (values: string[]): KavitaTagDto[] =>
   values.map((title) => ({ id: 0, title }));
 
-const removeTags = (
-  current: KavitaTagDto[],
-  values?: string[]
-): KavitaTagDto[] => {
+/** The tags or people whose `key` text is not one of `values`. */
+const withoutValues = <
+  K extends "title" | "name",
+  T extends { [key in K]?: string | null },
+>(
+  current: T[] | null | undefined,
+  key: K,
+  values: string[] | undefined
+): T[] => {
   const removed = new Set(
     (values ?? []).map((value) => value.trim().toLowerCase())
   );
-  return current.filter(
-    (item) => !removed.has((item.title ?? "").trim().toLowerCase())
+  return (current ?? []).filter(
+    (item) => !removed.has((item[key] ?? "").trim().toLowerCase())
   );
 };
 
-const removePeople = (
-  current: KavitaPersonDto[],
-  values?: string[]
-): KavitaPersonDto[] => {
-  const removed = new Set(
-    (values ?? []).map((value) => value.trim().toLowerCase())
-  );
-  return current.filter(
-    (item) => !removed.has((item.name ?? "").trim().toLowerCase())
-  );
-};
+/** Kavita's series update replaces every field, so the body repeats the current ones. */
+const seriesUpdateBody = (
+  id: number,
+  current: KavitaSeriesDto,
+  name: string | null,
+  nameLocked: boolean
+): KavitaUpdateSeriesDto => ({
+  id,
+  name,
+  localizedName: current.localizedName ?? null,
+  sortName: current.sortName ?? null,
+  coverImageLocked: current.coverImageLocked ?? false,
+  nameLocked,
+  sortNameLocked: current.sortNameLocked ?? false,
+  localizedNameLocked: current.localizedNameLocked ?? false,
+  metadataProviderOverride: current.metadataProviderOverride ?? null,
+  aniListId: current.aniListId ?? null,
+  malId: current.malId ?? null,
+  hardcoverId: current.hardcoverId ?? null,
+  metronId: current.metronId ?? null,
+  comicVineId: current.comicVineId ?? null,
+  mangaBakaId: current.mangaBakaId ?? null,
+  cbrId: current.cbrId ?? null,
+});
 
 const same = (
   left: string | null | undefined,
@@ -313,7 +329,7 @@ export class KavitaClient {
 
   // All targets of a batch use this client. Acquire only at the HTTP boundary:
   // a caller awaiting a shared person lookup never occupies one of its slots.
-  private readonly withRequestSlot = createSlots(6);
+  private readonly inSlot = createSlots(6);
 
   private async requestJson(
     path: string,
@@ -322,9 +338,9 @@ export class KavitaClient {
   ) {
     const send = () =>
       (retry ? fetchJsonRetry : fetchJson)(this.url(path), init, 15_000);
-    if (!path.startsWith("/Series/") && !path.startsWith("/Person?"))
-      return send();
-    return this.withRequestSlot(send);
+    return path.startsWith("/Series/") || path.startsWith("/Person?")
+      ? this.inSlot(send)
+      : send();
   }
 
   private async getJson<T>(
@@ -339,17 +355,26 @@ export class KavitaClient {
     return this.checked(action, path, guard, res.data);
   }
 
-  /** POST a JSON body; the reply is returned unchecked, for callers that read it to narrow. */
+  /**
+   * POST a JSON body; the reply is returned unchecked, for callers that read it
+   * to narrow. A restore turns `retry` off: an ambiguous mutation must not be
+   * blindly replayed.
+   */
   private async postJson(
     path: string,
     body: unknown,
-    action: string
+    action: string,
+    options?: { retry: boolean }
   ): Promise<unknown> {
-    const res = await this.requestJson(path, {
-      method: "POST",
-      headers: { ...this.headers, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const res = await this.requestJson(
+      path,
+      {
+        method: "POST",
+        headers: { ...this.headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      options
+    );
     if (res.status < 200 || res.status >= 300) {
       throw this.requestError(action, path, res.status, res.data);
     }
@@ -484,44 +509,33 @@ export class KavitaClient {
       }
     }
     const controller = new AbortController();
-    const scoped = methods.flatMap((method) =>
-      SCAN_TASK_QUEUES.map((queue) =>
-        this.getJson(
+    const answers: boolean[] = [];
+    // The answer is an OR: settle as soon as one call reports a running task
+    // rather than waiting for the slowest of the six.
+    const reportsRunning = async (method: string, queue: string) => {
+      const running = parse(
+        await this.getJson(
           `/Server/is-task-running?methodName=${encodeURIComponent(method)}&queue=${queue}`,
           "Kavita task status",
           isUnknown,
           controller.signal
         )
-      )
-    );
-    // The answer is an OR: settle as soon as one call reports a running task
-    // rather than waiting for the slowest of the six.
-    const answered = await new Promise<boolean | null>((resolve) => {
-      let pending = scoped.length,
-        any = false,
-        settled = false;
-      for (const request of scoped) {
-        request
-          .then(
-            (value) => {
-              any = true;
-              if (!settled && parse(value)) {
-                settled = true;
-                controller.abort();
-                resolve(true);
-              }
-              return undefined;
-            },
-            () => {
-              /* unanswered; the legacy call covers the all-failed case */
-            }
-          )
-          .finally(() => {
-            if (--pending === 0 && !settled) resolve(any ? false : null);
-          });
-      }
-    });
-    if (answered !== null) return answered;
+      );
+      answers.push(running);
+      if (!running) throw new Error(`${method} is not running`);
+    };
+    try {
+      await Promise.any(
+        methods.flatMap((method) =>
+          SCAN_TASK_QUEUES.map((queue) => reportsRunning(method, queue))
+        )
+      );
+      controller.abort();
+      return true;
+    } catch {
+      // No call reported a running task; the legacy call covers "none answered".
+      if (answers.length) return false;
+    }
     if (!scanOnly)
       throw new Error(
         "This Kavita version cannot report the status of the requested task"
@@ -705,14 +719,10 @@ export class KavitaClient {
     const resolvedByKey = new Map<string, KavitaPersonDto>();
     await mapLimit([...unique.entries()], 6, async ([lower, name]) => {
       const key = `${this.baseUrl}|${lower}`;
-      const now = Date.now();
       const cached = personCache.get(key);
       if (cached) {
-        if (now - cached.at < PERSON_CACHE_TTL_MS) {
-          resolvedByKey.set(lower, { id: cached.id, name: cached.name });
-          return;
-        }
-        personCache.delete(key);
+        resolvedByKey.set(lower, cached);
+        return;
       }
       let lookup = inflightPeople.get(key);
       if (!lookup) {
@@ -720,10 +730,7 @@ export class KavitaClient {
           const found = await this.findPerson(name);
           if (!found || found.id <= 0) return { id: 0, name };
           const entry = { id: found.id, name: found.name ?? name };
-          boundedSet(personCache, PERSON_CACHE_MAX_ENTRIES, key, {
-            ...entry,
-            at: Date.now(),
-          });
+          personCache.set(key, entry);
           return entry;
         })().finally(() => {
           if (inflightPeople.get(key) === lookup) inflightPeople.delete(key);
@@ -763,27 +770,9 @@ export class KavitaClient {
     resolvingPeople?.catch(() => undefined);
     if (patch.name !== undefined) {
       const current = await this.getSeriesDto(seriesId);
-      const update: KavitaUpdateSeriesDto = {
-        id: seriesId,
-        name: patch.name,
-        localizedName: current.localizedName ?? null,
-        sortName: current.sortName ?? null,
-        coverImageLocked: current.coverImageLocked ?? false,
-        nameLocked: true,
-        sortNameLocked: current.sortNameLocked ?? false,
-        localizedNameLocked: current.localizedNameLocked ?? false,
-        metadataProviderOverride: current.metadataProviderOverride ?? null,
-        aniListId: current.aniListId ?? null,
-        malId: current.malId ?? null,
-        hardcoverId: current.hardcoverId ?? null,
-        metronId: current.metronId ?? null,
-        comicVineId: current.comicVineId ?? null,
-        mangaBakaId: current.mangaBakaId ?? null,
-        cbrId: current.cbrId ?? null,
-      };
       await this.postJson(
         "/Series/update",
-        update,
+        seriesUpdateBody(seriesId, current, patch.name, true),
         `Update series ${seriesId}`
       );
     }
@@ -834,6 +823,7 @@ export class KavitaClient {
     values: ExactMetadataRestoreValues,
     options: ExactMetadataRestoreOptions
   ): Promise<void> {
+    // Runtime validation is intentional: historical JSON is not a trusted DTO.
     for (const field of Object.keys(values)) {
       const availability = getMetadataRestoreFieldAvailability(
         field,
@@ -858,19 +848,12 @@ export class KavitaClient {
     const { title, ...scalars } = values;
     let expected = options.expected;
     if (title !== undefined) {
-      const availability = getMetadataRestoreFieldAvailability("title", title);
-      if (!availability.available)
-        throw new Error(`Cannot restore title: ${availability.reason}`);
       const name = title.value;
       if (typeof name !== "string")
         throw new Error("Cannot restore title: the saved title is not text");
       options.checkCancelled?.();
       const current = await this.getSeriesDto(seriesId);
-      const cell = {
-        present: Object.hasOwn(current, "name"),
-        value: current.name,
-        nativeLocked: current.nameLocked,
-      };
+      const cell = recordedCell(current, "name", "nameLocked");
       if (
         current.id !== seriesId ||
         current.id !== expected.series.id ||
@@ -900,24 +883,13 @@ export class KavitaClient {
       // the fresh post-rename DTO (the second request no longer renames anything).
       const stageSortLock =
         current.name !== title.value && !current.sortNameLocked;
-      const post = async (body: KavitaSeriesDto) => {
-        const response = await this.requestJson(
+      const post = (body: KavitaSeriesDto) =>
+        this.postJson(
           "/Series/update",
-          {
-            method: "POST",
-            headers: { ...this.headers, "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          },
+          body,
+          `Restore series ${seriesId} title`,
           { retry: false }
         );
-        if (response.status < 200 || response.status >= 300)
-          throw this.requestError(
-            `Restore series ${seriesId} title`,
-            "/Series/update",
-            response.status,
-            response.data
-          );
-      };
       let writeFailure: unknown,
         writeFailed = false;
       try {
@@ -1032,33 +1004,7 @@ export class KavitaClient {
     values: ExactMetadataRestoreValues,
     options: ExactMetadataRestoreOptions
   ): Promise<void> {
-    const fields = Object.keys(values);
-    if (!fields.length)
-      throw new Error("No metadata fields were selected for restoration.");
-    for (const field of fields) {
-      const availability = getMetadataRestoreFieldAvailability(
-        field,
-        isRestorableMetadataField(field) ? values[field] : undefined
-      );
-      if (!availability.available)
-        throw new Error(`Cannot restore ${field}: ${availability.reason}`);
-    }
-    // Runtime validation is intentional: historical JSON is not a trusted DTO.
-    const selected = fields.filter(isRestorableMetadataField);
-    if (
-      !Array.isArray(options.nativeLockFields) ||
-      options.nativeLockFields.some(
-        (field) =>
-          !isRestorableMetadataField(field) ||
-          !selected.includes(field) ||
-          !getMetadataRestoreFieldAvailability(field, values[field])
-            .nativeLockAvailable
-      )
-    ) {
-      throw new Error(
-        "Native locks can only be restored for selected fields with supported, captured lock flags."
-      );
-    }
+    const selected = Object.keys(values).filter(isRestorableMetadataField);
     const historicalLocks = new Set(options.nativeLockFields);
     const prepared = new Map<RestorableMetadataField, unknown>();
 
@@ -1207,51 +1153,18 @@ export class KavitaClient {
       const changed = keys.filter(
         (key) =>
           !selectedDtoKeys.has(key) &&
-          metadataValueKey(
-            {
-              present: Object.hasOwn(metadata, key),
-              ...(Object.hasOwn(metadata, key)
-                ? { value: readField(metadata, key) }
-                : {}),
-            },
-            false
-          ) !==
-            metadataValueKey(
-              {
-                present: Object.hasOwn(before, key),
-                ...(Object.hasOwn(before, key) ? { value: before[key] } : {}),
-              },
-              false
-            )
+          metadataValueKey(recordedCell(metadata, key), false) !==
+            metadataValueKey(recordedCell(before, key), false)
       );
       if (changed.length)
         throw new Error(
           `Metadata restore review required: unselected metadata changed during restoration: ${changed.join(", ")}.`
         );
     };
-    const postMetadata = async (
-      metadata: Record<string, unknown>,
-      action: string
-    ): Promise<void> => {
-      // An ambiguous mutation must not be blindly replayed by the retry helper.
-      const response = await this.requestJson(
-        "/Series/metadata",
-        {
-          method: "POST",
-          headers: { ...this.headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ seriesMetadata: metadata }),
-        },
-        { retry: false }
-      );
-      if (response.status < 200 || response.status >= 300) {
-        throw this.requestError(
-          action,
-          "/Series/metadata",
-          response.status,
-          response.data
-        );
-      }
-    };
+    const postMetadata = (metadata: Record<string, unknown>, action: string) =>
+      this.postJson("/Series/metadata", { seriesMetadata: metadata }, action, {
+        retry: false,
+      });
 
     // Resolve all names first, then re-read identity and the full DTO immediately
     // before writing; a cached/provider-normalized DTO would lose unrelated nulls.
@@ -1499,27 +1412,9 @@ export class KavitaClient {
       : undefined;
     if (removeName && currentDto) {
       const current = await currentDto;
-      const update: KavitaUpdateSeriesDto = {
-        id: seriesId,
-        name: current.name ?? null,
-        localizedName: current.localizedName ?? null,
-        sortName: current.sortName ?? null,
-        coverImageLocked: current.coverImageLocked ?? false,
-        nameLocked: false,
-        sortNameLocked: current.sortNameLocked ?? false,
-        localizedNameLocked: current.localizedNameLocked ?? false,
-        metadataProviderOverride: current.metadataProviderOverride ?? null,
-        aniListId: current.aniListId ?? null,
-        malId: current.malId ?? null,
-        hardcoverId: current.hardcoverId ?? null,
-        metronId: current.metronId ?? null,
-        comicVineId: current.comicVineId ?? null,
-        mangaBakaId: current.mangaBakaId ?? null,
-        cbrId: current.cbrId ?? null,
-      };
       await this.postJson(
         "/Series/update",
-        update,
+        seriesUpdateBody(seriesId, current, current.name ?? null, false),
         `Clear series ${seriesId} identity metadata`
       );
     }
@@ -1529,17 +1424,23 @@ export class KavitaClient {
       if (remove.has("summary") && same(metadata.summary, applied.summary))
         metadata.summary = "";
       if (remove.has("genres"))
-        metadata.genres = removeTags(metadata.genres ?? [], applied.genres);
+        metadata.genres = withoutValues(
+          metadata.genres,
+          "title",
+          applied.genres
+        );
       if (remove.has("tags"))
-        metadata.tags = removeTags(metadata.tags ?? [], applied.tags);
+        metadata.tags = withoutValues(metadata.tags, "title", applied.tags);
       if (remove.has("writers"))
-        metadata.writers = removePeople(
-          metadata.writers ?? [],
+        metadata.writers = withoutValues(
+          metadata.writers,
+          "name",
           applied.writers
         );
       if (remove.has("artists"))
-        metadata.pencillers = removePeople(
-          metadata.pencillers ?? [],
+        metadata.pencillers = withoutValues(
+          metadata.pencillers,
+          "name",
           applied.artists
         );
       if (
@@ -1576,17 +1477,23 @@ export class KavitaClient {
     }
   }
 
+  /** `image` is a base64 payload; an empty one clears the custom cover. */
+  private async uploadCover(
+    kind: "series" | "volume",
+    id: number,
+    image: string,
+    lockCover: boolean
+  ): Promise<void> {
+    await this.postJson(
+      `/Upload/${kind}`,
+      { id, url: image, lockCover } satisfies KavitaUploadCoverFileDto,
+      `${image ? "Update" : "Reset"} ${kind} ${id} cover`
+    );
+  }
+
   /** Clear H-Tosho's custom series cover and unlock Kavita's cover selection. */
   async resetSeriesCover(seriesId: number): Promise<void> {
-    await this.postJson(
-      "/Upload/series",
-      {
-        id: seriesId,
-        url: "",
-        lockCover: false,
-      } satisfies KavitaUploadCoverFileDto,
-      `Reset series ${seriesId} cover`
-    );
+    await this.uploadCover("series", seriesId, "", false);
   }
 
   /**
@@ -1600,15 +1507,11 @@ export class KavitaClient {
     image: Buffer,
     lockCover: boolean
   ): Promise<void> {
-    const body: KavitaUploadCoverFileDto = {
-      id: seriesId,
-      url: image.toString("base64"),
-      lockCover,
-    };
-    await this.postJson(
-      "/Upload/series",
-      body,
-      `Update series ${seriesId} cover`
+    await this.uploadCover(
+      "series",
+      seriesId,
+      image.toString("base64"),
+      lockCover
     );
   }
 
@@ -1638,15 +1541,11 @@ export class KavitaClient {
     image: Buffer,
     lockCover: boolean
   ): Promise<void> {
-    const body: KavitaUploadCoverFileDto = {
-      id: volumeId,
-      url: image.toString("base64"),
-      lockCover,
-    };
-    await this.postJson(
-      "/Upload/volume",
-      body,
-      `Update volume ${volumeId} cover`
+    await this.uploadCover(
+      "volume",
+      volumeId,
+      image.toString("base64"),
+      lockCover
     );
   }
 
@@ -1700,10 +1599,10 @@ export class KavitaClient {
     seriesId: number,
     url: string,
     lockCover: boolean,
-    beforeUpload?: () => Promise<void>
+    beforeUpload?: () => void
   ): Promise<void> {
     const image = await this.fetchCoverViaServer(url);
-    await beforeUpload?.();
+    beforeUpload?.();
     await this.updateSeriesCover(seriesId, image, lockCover);
   }
 
@@ -1712,10 +1611,10 @@ export class KavitaClient {
     volumeId: number,
     url: string,
     lockCover: boolean,
-    beforeUpload?: () => Promise<void>
+    beforeUpload?: () => void
   ): Promise<void> {
     const image = await this.fetchCoverViaServer(url);
-    await beforeUpload?.();
+    beforeUpload?.();
     await this.updateVolumeCover(volumeId, image, lockCover);
   }
 
@@ -1836,15 +1735,7 @@ export class KavitaClient {
 
   /** Clear a custom volume cover and unlock Kavita's generated cover. */
   async resetVolumeCover(volumeId: number): Promise<void> {
-    await this.postJson(
-      "/Upload/volume",
-      {
-        id: volumeId,
-        url: "",
-        lockCover: false,
-      } satisfies KavitaUploadCoverFileDto,
-      `Reset volume ${volumeId} cover`
-    );
+    await this.uploadCover("volume", volumeId, "", false);
   }
 
   /** DELETE /api/Series/{seriesId} — removes the series record; files on disk are untouched. */

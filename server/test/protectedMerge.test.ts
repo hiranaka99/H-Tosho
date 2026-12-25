@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { webAppHeaders } from "./helpers/webApp.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DownloadTask } from "../src/contracts/downloads.js";
@@ -39,8 +39,12 @@ await import("../src/lib/paths.js");
 fs.realpath = originalRealpath;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { createProtectedMerge, protectedMerge, ProtectedMergeError } =
-  await import("../src/merge/index.js");
+const {
+  createProtectedMerge,
+  mergeDownloadLinks,
+  protectedMerge,
+  ProtectedMergeError,
+} = await import("../src/merge/index.js");
 const {
   setKavitaConnection,
   setDownloaderSettings,
@@ -518,40 +522,7 @@ function createScriptedDownloads(root: string): {
           api.port.cancel(row.id);
         }
       },
-      attachToMergeJob: (
-        downloadIds: readonly number[],
-        mergeJobId: number
-      ) => {
-        if (!downloadIds.length) return;
-        getDb()
-          .update(schema.downloadQueue)
-          .set({ mergeJobId })
-          .where(inArray(schema.downloadQueue.id, [...downloadIds]))
-          .run();
-      },
-      reassignMergeJob: (
-        downloadId: number,
-        fromMergeJobId: number,
-        toMergeJobId: number
-      ) => {
-        getDb()
-          .update(schema.downloadQueue)
-          .set({ mergeJobId: toMergeJobId })
-          .where(
-            and(
-              eq(schema.downloadQueue.id, downloadId),
-              eq(schema.downloadQueue.mergeJobId, fromMergeJobId)
-            )
-          )
-          .run();
-      },
-      markOutputPublished: (oldPath: string, newPath: string) => {
-        getDb()
-          .update(schema.downloadQueue)
-          .set({ outputPath: newPath, mergeJobId: null })
-          .where(eq(schema.downloadQueue.outputPath, oldPath))
-          .run();
-      },
+      ...mergeDownloadLinks,
       subscribe: (listener: (task: DownloadTask) => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -652,12 +623,6 @@ function makeFixture(
   const merge: ProtectedMerge = createProtectedMerge(
     {
       kavita: kavita.port,
-      settings: {
-        getDownloaderPaths: () => ({
-          downloadDirectory: root,
-          libraryPathMappings: opts?.mappings ?? [],
-        }),
-      },
       downloads: downloads.port,
       covers: {
         repairMissingCoverWithinLock: (series, options) =>
@@ -666,18 +631,6 @@ function makeFixture(
             series,
             options
           ),
-      },
-      jobs: {
-        get: (id) => jobQueue.get(id),
-        enqueueMergeJob: (command, initialState) =>
-          jobQueue.enqueue("merge-series", command, initialState),
-        setProgress: (jobId, current, total) =>
-          jobQueue.setProgress(jobId, current, total),
-        isCancelRequested: (jobId) => jobQueue.isCancelRequested(jobId),
-        updateContext: (jobId, context) => {
-          jobQueue.updateContext(jobId, context);
-        },
-        log: (id, level, message) => jobQueue.log(id, level, message),
       },
       libraryIndex: {
         checkDownloadDuplicates: async () => duplicateKeys,
@@ -2318,7 +2271,7 @@ test("cancelling a merge stops only owned downloads and waiting on an independen
   );
 });
 
-test("registerMergedDownloads reviews, rechecks, rejects async enqueue, and links siblings synchronously", async () => {
+test("registerMergedDownloads reviews, rechecks, and links siblings synchronously", async () => {
   const f = makeFixture("register-merged");
   const dl1 = Number(
     getDb()
@@ -2341,15 +2294,6 @@ test("registerMergedDownloads reviews, rechecks, rejects async enqueue, and link
         outputFormat: "cbz",
       })
       .run().lastInsertRowid
-  );
-
-  // Async enqueue callback is rejected at runtime (and type-level via SyncOnly).
-  await assert.rejects(
-    f.merge.registerMergedDownloads("Target", {
-      prepare: async () => "ready",
-      enqueue: (async () => "bad") as unknown as () => string,
-    }),
-    /synchronous/
   );
 
   const count = await f.merge.registerMergedDownloads("Target", {
@@ -2450,29 +2394,21 @@ test("registerMergedDownloads cancels downloads attached by a failed or async en
     /second insert failed/
   );
 
-  const beforeAwaitId = queued("fail-async-before");
-  const afterAwaitId = queued("fail-async-after");
-  let lateAttach: Promise<unknown> | undefined;
+  const asyncId = queued("fail-async");
   await assert.rejects(
     f.merge.registerMergedDownloads("Target", {
       prepare: async () => null,
-      enqueue: ((
+      enqueue: (async (
         _prepared: null,
         attach: (e: ReturnType<typeof entry>) => void
       ) => {
-        attach(entry(beforeAwaitId, "fail-async-before"));
-        lateAttach = (async () => {
-          await Promise.resolve();
-          attach(entry(afterAwaitId, "fail-async-after"));
-        })();
-        return lateAttach;
+        attach(entry(asyncId, "fail-async"));
       }) as unknown as () => string,
     }),
     /synchronous/
   );
-  await assert.rejects(lateAttach!, /after merged registration/);
 
-  for (const id of [thrownId, beforeAwaitId, afterAwaitId]) {
+  for (const id of [thrownId, asyncId]) {
     assert.ok(
       f.downloads.cancelledIds.includes(id),
       `download #${id} must not download as an unprotected plain task`

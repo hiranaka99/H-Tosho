@@ -116,11 +116,9 @@ test("a fast scan reports initial and final counts without a progress write per 
   ]);
 });
 
-test("unchanged suggestions reuse candidates but a rescan in the same millisecond can replace them", async (t) => {
+test("a rescan in the same millisecond replaces the candidates", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await scan();
-  const [first] = listMatchSuggestions();
-  assert.equal(listMatchSuggestions()[0].candidate, first.candidate);
   candidates = [{ ...candidates[0], providerSeriesId: "replacement" }];
   await scan();
   assert.equal(

@@ -1,7 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { mapLimit } from "../lib/http.js";
 import { getDb, schema } from "../db/index.js";
-import { KavitaClient } from "../kavita/client.js";
 import {
   autoMatch,
   type CandidateMatch,
@@ -12,17 +11,14 @@ import { AUTO_MATCH_THRESHOLD } from "../match/normalize.js";
 import { providerName } from "../notify/dispatcher.js";
 import {
   getCredentialMap,
-  getKavitaConnection,
   matchingLibrary,
   providerOrderFor,
+  currentConnectionKey,
 } from "./settings.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
 import { kavitaEntries } from "./kavitaEntries.js";
 import type { KavitaSeries } from "../kavita/types.js";
-
-export function currentMatchConnection(): string {
-  return kavitaConnectionKey(getKavitaConnection().baseUrl);
-}
+import { batches } from "../lib/collections.js";
+import { requireKavitaClient } from "./kavitaClient.js";
 
 function candidateKey(
   candidate: Pick<CandidateMatch, "providerId" | "providerSeriesId">
@@ -31,15 +27,6 @@ function candidateKey(
 }
 
 type SuggestionRow = typeof schema.matchSuggestions.$inferSelect;
-
-type ParsedSuggestion = Pick<
-  SuggestionRow,
-  "connectionKey" | "checkedAt" | "candidatesJson"
-> & {
-  candidates: CandidateMatch[];
-};
-// Only retain the last listing. Rejections and match status are checked afresh.
-let parsedSuggestions = new Map<number, ParsedSuggestion>();
 
 /**
  * For the series that have suggestions: which are already matched (or being
@@ -54,8 +41,7 @@ function suggestionState(
   const settled = new Set<number>();
   const rejected = new Set<string>();
   const unique = [...new Set(seriesIds)];
-  for (let i = 0; i < unique.length; i += 500) {
-    const chunk = unique.slice(i, i + 500);
+  for (const chunk of batches(unique)) {
     for (const row of db
       .select({
         id: schema.seriesMatches.kavitaSeriesId,
@@ -92,7 +78,7 @@ export function hasRejectedCandidate(
   seriesId: number,
   candidates: readonly CandidateMatch[]
 ): boolean {
-  const { rejected } = suggestionState([seriesId], currentMatchConnection());
+  const { rejected } = suggestionState([seriesId], currentConnectionKey());
   return candidates.some((item) =>
     rejected.has(`${seriesId}:${candidateKey(item)}`)
   );
@@ -101,53 +87,37 @@ export function hasRejectedCandidate(
 /** The first candidate the user has not rejected, unless the series is already matched. */
 function pendingCandidate(
   row: Pick<SuggestionRow, "seriesId" | "candidatesJson">,
-  state: ReturnType<typeof suggestionState>,
-  candidates = () => parseCandidateMatches(row.candidatesJson)
+  state: ReturnType<typeof suggestionState>
 ): CandidateMatch | undefined {
   if (state.settled.has(row.seriesId)) return undefined;
-  return candidates().find(
+  return parseCandidateMatches(row.candidatesJson).find(
     (item) => !state.rejected.has(`${row.seriesId}:${candidateKey(item)}`)
   );
 }
 
 /** Fast lookup of series IDs that currently have at least one unrejected match suggestion. */
 export function pendingMatchSuggestionSeriesIds(
-  seriesIds?: readonly number[]
+  seriesIds: readonly number[]
 ): Set<number> {
-  if (seriesIds && !seriesIds.length) return new Set();
   const db = getDb(),
-    connectionKey = currentMatchConnection();
-  const targetIds = seriesIds ? [...new Set(seriesIds)] : null;
-  const columns = {
-    seriesId: schema.matchSuggestions.seriesId,
-    candidatesJson: schema.matchSuggestions.candidatesJson,
-  };
+    connectionKey = currentConnectionKey();
+  const targetIds = [...new Set(seriesIds)];
   const suggestionRows: Array<{ seriesId: number; candidatesJson: string }> =
     [];
-  if (targetIds) {
-    for (let i = 0; i < targetIds.length; i += 500) {
-      suggestionRows.push(
-        ...db
-          .select(columns)
-          .from(schema.matchSuggestions)
-          .where(
-            and(
-              eq(schema.matchSuggestions.connectionKey, connectionKey),
-              inArray(
-                schema.matchSuggestions.seriesId,
-                targetIds.slice(i, i + 500)
-              )
-            )
-          )
-          .all()
-      );
-    }
-  } else {
+  for (const batch of batches(targetIds)) {
     suggestionRows.push(
       ...db
-        .select(columns)
+        .select({
+          seriesId: schema.matchSuggestions.seriesId,
+          candidatesJson: schema.matchSuggestions.candidatesJson,
+        })
         .from(schema.matchSuggestions)
-        .where(eq(schema.matchSuggestions.connectionKey, connectionKey))
+        .where(
+          and(
+            eq(schema.matchSuggestions.connectionKey, connectionKey),
+            inArray(schema.matchSuggestions.seriesId, batch)
+          )
+        )
         .all()
     );
   }
@@ -163,40 +133,13 @@ export function pendingMatchSuggestionSeriesIds(
   );
 }
 
-function candidatesForListing(
-  row: SuggestionRow,
-  previous: Map<number, ParsedSuggestion>
-) {
-  const cached = previous.get(row.seriesId);
-  const { connectionKey, checkedAt, candidatesJson } = row;
-  // Two writes can share a millisecond, so verify the text on a timestamp hit.
-  const parsed =
-    cached?.connectionKey === connectionKey &&
-    cached.checkedAt === checkedAt &&
-    cached.candidatesJson === candidatesJson
-      ? cached
-      : {
-          connectionKey,
-          checkedAt,
-          candidatesJson,
-          candidates: parseCandidateMatches(candidatesJson).map((candidate) =>
-            Object.freeze(candidate)
-          ),
-        };
-  parsedSuggestions.set(row.seriesId, parsed);
-
-  return parsed.candidates;
-}
-
 export function listMatchSuggestions() {
-  const connectionKey = currentMatchConnection();
+  const connectionKey = currentConnectionKey();
   const rows = getDb()
     .select()
     .from(schema.matchSuggestions)
     .where(eq(schema.matchSuggestions.connectionKey, connectionKey))
     .all();
-  const previous = parsedSuggestions;
-  parsedSuggestions = new Map();
   if (!rows.length) return [];
   const state = suggestionState(
     rows.map((row) => row.seriesId),
@@ -204,9 +147,7 @@ export function listMatchSuggestions() {
   );
   return rows
     .flatMap((row) => {
-      const candidate = pendingCandidate(row, state, () =>
-        candidatesForListing(row, previous)
-      );
+      const candidate = pendingCandidate(row, state);
       if (!candidate) return [];
       const { candidatesJson: _, ...identity } = row;
       return [{ ...identity, candidate }];
@@ -223,7 +164,7 @@ export function rejectMatchCandidate(
   providerId: string,
   providerSeriesId: string
 ): boolean {
-  const connectionKey = currentMatchConnection(),
+  const connectionKey = currentConnectionKey(),
     db = getDb();
   const row = db
     .select()
@@ -263,7 +204,7 @@ export function restoreMatchCandidate(
   providerId: string,
   providerSeriesId: string
 ): void {
-  const connectionKey = currentMatchConnection(),
+  const connectionKey = currentConnectionKey(),
     db = getDb();
   db.delete(schema.rejectedMatchCandidates)
     .where(
@@ -339,66 +280,52 @@ export async function scanMatchSuggestions(options: {
   targets?: MatchSuggestionTarget[];
   signal?: AbortSignal;
 }) {
-  const connection = getKavitaConnection(),
-    connectionKey = currentMatchConnection();
-  if (!connection.baseUrl || !connection.apiKey)
-    throw new Error("Kavita is not configured");
+  const client = requireKavitaClient(),
+    connectionKey = currentConnectionKey();
   const { credentials, enabledProviders } = getCredentialMap();
   if (!enabledProviders.length)
     throw new Error("No providers enabled/configured");
-  const client = new KavitaClient(connection.baseUrl, connection.apiKey),
-    db = getDb();
+  const db = getDb();
   const check = () => {
     options.checkCancelled();
-    if (currentMatchConnection() !== connectionKey)
+    if (currentConnectionKey() !== connectionKey)
       throw new Error("Kavita connection changed during scan. Scan again.");
   };
-  const statuses = new Map(
+  const settled = new Set(
     db
-      .select({
-        id: schema.seriesMatches.kavitaSeriesId,
-        status: schema.seriesMatches.status,
-      })
+      .select({ id: schema.seriesMatches.kavitaSeriesId })
       .from(schema.seriesMatches)
+      .where(inArray(schema.seriesMatches.status, ["matched", "syncing"]))
       .all()
-      .map((row) => [row.id, row.status])
+      .map((row) => row.id)
   );
-  const targets: MatchSuggestionTarget[] = [];
+  let targets = options.targets ?? [];
   const scopedIds = options.targets
     ? new Set(options.targets.map((item) => item.id))
     : null;
   const libraries = await client.getLibraries();
   check();
   const byId = new Map(libraries.map((library) => [library.id, library]));
-  if (options.targets) {
-    targets.push(
-      ...options.targets.filter(
-        (item) => !["matched", "syncing"].includes(statuses.get(item.id) ?? "")
-      )
-    );
-  } else {
+  if (!options.targets) {
     // Library listings are independent reads; results stay in library order.
     const seriesByLibrary = await mapLimit(libraries, 4, async (library) => {
       check();
       return client.getSeries(library.id);
     });
     check();
-    for (const [index, library] of libraries.entries()) {
-      for (const item of seriesByLibrary[index]) {
-        if (["matched", "syncing"].includes(statuses.get(item.id) ?? ""))
-          continue;
-        targets.push({
-          id: item.id,
-          name: item.name,
-          libraryId: library.id,
-          libraryName: library.name,
-          cover: item.cover,
-          pages: item.pages,
-          providerEntries: item.providerEntries,
-        });
-      }
-    }
+    targets = libraries.flatMap((library, index) =>
+      seriesByLibrary[index].map((item) => ({
+        id: item.id,
+        name: item.name,
+        libraryId: library.id,
+        libraryName: library.name,
+        cover: item.cover,
+        pages: item.pages,
+        providerEntries: item.providerEntries,
+      }))
+    );
   }
+  targets = targets.filter((item) => !settled.has(item.id));
   // Only prune within the successfully resolved scope; download checks keep other galleries intact.
   const live = new Set(targets.map((item) => item.id));
   const stale = db
@@ -413,15 +340,12 @@ export async function scanMatchSuggestions(options: {
     );
   if (stale.length)
     db.transaction((tx) => {
-      for (let index = 0; index < stale.length; index += 500) {
+      for (const batch of batches(stale)) {
         tx.delete(schema.matchSuggestions)
           .where(
             and(
               eq(schema.matchSuggestions.connectionKey, connectionKey),
-              inArray(
-                schema.matchSuggestions.seriesId,
-                stale.slice(index, index + 500)
-              )
+              inArray(schema.matchSuggestions.seriesId, batch)
             )
           )
           .run();
@@ -458,7 +382,6 @@ export async function scanMatchSuggestions(options: {
       type,
       knownEntries: kavitaEntries(series),
       credentials,
-      enabledProviders,
       searchAll: true,
       signal: options.signal,
     });

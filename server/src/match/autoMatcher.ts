@@ -87,8 +87,8 @@ export interface MatchOutcome {
 }
 
 export interface AutoMatchOptions {
-  /** Ordered provider ids to evaluate. Missing/empty = use stored priorities. */
-  providerOrder?: string[];
+  /** Enabled provider ids, in the order to evaluate them. */
+  providerOrder: string[];
   /** Media type hint (MANGA | NOVEL | COMIC | WEBTOON). */
   type?: MediaType;
   /** The entries Kavita stores ids for: provider id to series id. */
@@ -97,7 +97,6 @@ export interface AutoMatchOptions {
   searchAll?: boolean;
   /** Credentials map: providerId -> Record<string,string>. */
   credentials: Record<string, Record<string, string>>;
-  enabledProviders: string[];
   signal?: AbortSignal;
 }
 
@@ -284,8 +283,7 @@ export async function autoMatch(
 ): Promise<MatchOutcome> {
   const skippedProviders: Record<string, string> = {};
   const providers: MetadataProvider[] = [];
-  for (const id of options.providerOrder ?? []) {
-    if (!options.enabledProviders.includes(id)) continue;
+  for (const id of options.providerOrder) {
     const provider = getProvider(id);
     if (!provider) continue;
     if (options.type && !provider.supportedTypes.includes(options.type)) {
@@ -296,7 +294,6 @@ export async function autoMatch(
     } else providers.push(provider);
   }
   const knownEntries = options.knownEntries ?? {};
-  const query = series.name;
   const candidates: ScoredCandidate[] = [];
   const searchedProviders: string[] = [];
   const errors: Record<string, string> = {};
@@ -406,7 +403,7 @@ export async function autoMatch(
     }
   };
 
-  await searchProviders(query);
+  await searchProviders(series.name);
   await addKnownEntry();
   const known = () => candidates.some((c) => c.match.idInKavita);
 
@@ -422,8 +419,8 @@ export async function autoMatch(
     const exitBar = options.searchAll
       ? CERTAIN_TITLE_SCORE
       : AUTO_MATCH_THRESHOLD;
-    for (const part of titleSearchParts(query)) {
-      if (part === query) continue;
+    for (const part of titleSearchParts(series.name)) {
+      if (part === series.name) continue;
       await searchProviders(part);
       if (bestScore() >= exitBar) break;
     }
@@ -432,7 +429,7 @@ export async function autoMatch(
   // Titles that still tie as written are broken by token overlap with the
   // query, so a title sharing more of it wins regardless of provider priority
   // or catalog merge order.
-  const queryTokens = new Set(canonicalTitle(query).split(" "));
+  const queryTokens = new Set(canonicalTitle(series.name).split(" "));
   const sharedTokenCount = new Map<string, number>();
   const sharedTokens = (c: CandidateMatch): number => {
     let n = sharedTokenCount.get(c.title);

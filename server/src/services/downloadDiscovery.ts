@@ -7,7 +7,6 @@ import {
   rememberTargets,
   throwIfJobCancelled,
 } from "../jobs/context.js";
-import { KavitaClient } from "../kavita/client.js";
 import {
   createPathTranslator,
   libraryContainingPath,
@@ -16,11 +15,13 @@ import { waitForScan } from "../kavita/scans.js";
 import { pathContains } from "../lib/paths.js";
 import { mapLimit, sleep } from "../lib/http.js";
 import { repairMissingCoverWithinLock } from "./coverRepairWithinLock.js";
-import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import {
-  currentMatchConnection,
-  scanMatchSuggestions,
-} from "./matchSuggestions.js";
+  getDownloaderSettings,
+  getKavitaConnection,
+  currentConnectionKey,
+} from "./settings.js";
+import { scanMatchSuggestions } from "./matchSuggestions.js";
+import { requireKavitaClient } from "./kavitaClient.js";
 
 /** Persist follow-up work; provider availability must never hold a download open. */
 export function queueDownloadedMatchDiscovery(
@@ -31,7 +32,7 @@ export function queueDownloadedMatchDiscovery(
   if (!connection.baseUrl || !connection.apiKey) return undefined;
   const command: DownloadDiscoveryCommand = {
     path: path.resolve(outputPath),
-    connectionKey: currentMatchConnection(),
+    connectionKey: currentConnectionKey(),
     ...(seriesName?.trim() ? { seriesName: seriesName.trim() } : {}),
   };
   // A completion during a running check needs a follow-up, but queued checks can coalesce.
@@ -61,16 +62,13 @@ export async function runDownloadedMatchDiscovery(
   const check = () => {
     throwIfJobCancelled(job.id);
     if (signal?.aborted) throw new JobCancelled();
-    if (currentMatchConnection() !== job.payload.connectionKey)
+    if (currentConnectionKey() !== job.payload.connectionKey)
       throw new Error(
         "Kavita connection changed after this download. Retry with the original connection."
       );
   };
   check();
-  const connection = getKavitaConnection();
-  if (!connection.baseUrl || !connection.apiKey)
-    throw new Error("Kavita is not configured");
-  const client = new KavitaClient(connection.baseUrl, connection.apiKey);
+  const client = requireKavitaClient();
   const dl = getDownloaderSettings();
   const paths = createPathTranslator(() => dl.libraryPathMappings);
   const libraries = await client.getLibraries();

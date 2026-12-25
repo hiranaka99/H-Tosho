@@ -1,12 +1,10 @@
 import { pathExists } from "../lib/paths.js";
-import { JobCancelled } from "../jobs/lifecycle.js";
-import type { Job, LogFn } from "../jobs/queue.js";
+import { jobQueue, type Job, type LogFn } from "../jobs/queue.js";
+import { getDownloaderSettings } from "../services/settings.js";
 import { persistMergeState } from "./stateStore.js";
 import type {
   MergeLibraryIndexPort,
   MergeDownloadPort,
-  MergeJobPort,
-  MergeSettingsPort,
   ResolvedMergeTiming,
 } from "./types.js";
 
@@ -14,18 +12,17 @@ import type {
 export async function stageMergeDownloads(
   deps: {
     downloads: MergeDownloadPort;
-    jobs: MergeJobPort;
-    settings: MergeSettingsPort;
     libraryIndex: MergeLibraryIndexPort;
   },
   timing: ResolvedMergeTiming,
   job: Job,
   log: LogFn,
+  checkCancelled: () => void,
   signal?: AbortSignal
 ): Promise<{ files: string[]; chapters: Record<string, string> }> {
   const plans = job.payload.downloads ?? [];
   if (!plans.length) return { files: [], chapters: {} };
-  if (!deps.settings.getDownloaderPaths().downloadDirectory.trim()) {
+  if (!getDownloaderSettings().downloadDirectory.trim()) {
     throw new Error(
       "Set an output folder in Downloader settings before starting merge downloads."
     );
@@ -36,10 +33,6 @@ export async function stageMergeDownloads(
     id: number;
     owned: boolean;
   }[] = [];
-  const checkCancelled = () => {
-    if (signal?.aborted || deps.jobs.isCancelRequested(job.id))
-      throw new JobCancelled();
-  };
   /** The task's CBZ output when it exists on disk. */
   const archivePath = async (
     task: ReturnType<typeof queue.get>
@@ -50,6 +43,26 @@ export async function stageMergeDownloads(
   };
   const archiveExists = async (task: ReturnType<typeof queue.get>) =>
     (await archivePath(task)) !== null;
+  const enqueue = (plan: (typeof plans)[number]) =>
+    queue.enqueueForMerge({
+      source: plan.source,
+      galleryId: plan.galleryId,
+      title: plan.title,
+      chapter: plan.chapter.trim() ? Number(plan.chapter) : undefined,
+      mergeJobId: job.id,
+      url: plan.url,
+    });
+  const refuseIfReserved = (
+    task: ReturnType<typeof queue.get>,
+    plan: (typeof plans)[number]
+  ) => {
+    if (task?.mergeJobId == null || task.mergeJobId === job.id) return;
+    const owner = jobQueue.get(task.mergeJobId);
+    if (owner?.status === "queued" || owner?.status === "running")
+      throw new Error(
+        `${plan.title} is already assigned to merge job #${owner.id}. Finish or cancel that merge in Jobs first.`
+      );
+  };
   const remember = (key: string, id: number) => {
     job.payload.mergeDownloadIds = {
       ...job.payload.mergeDownloadIds,
@@ -89,14 +102,7 @@ export async function stageMergeDownloads(
           queue.findActive(plan.source, plan.galleryId) ??
           (done && (await archiveExists(done)) ? done : null);
       }
-      if (task?.mergeJobId != null && task.mergeJobId !== job.id) {
-        const owner = deps.jobs.get(task.mergeJobId);
-        if (owner?.status === "queued" || owner?.status === "running") {
-          throw new Error(
-            `${plan.title} is already assigned to merge job #${owner.id}. Finish or cancel that merge in Jobs first.`
-          );
-        }
-      }
+      refuseIfReserved(task, plan);
       if (
         saved !== undefined &&
         task?.mergeJobId != null &&
@@ -170,14 +176,7 @@ export async function stageMergeDownloads(
           raced &&
           (raced.status !== "completed" || (await archiveExists(raced)))
         ) {
-          if (raced.mergeJobId != null && raced.mergeJobId !== job.id) {
-            const owner = deps.jobs.get(raced.mergeJobId);
-            if (owner?.status === "queued" || owner?.status === "running") {
-              throw new Error(
-                `${plan.title} is already assigned to merge job #${owner.id}.`
-              );
-            }
-          }
+          refuseIfReserved(raced, plan);
           tracked.push({
             plan,
             id: raced.id,
@@ -192,14 +191,7 @@ export async function stageMergeDownloads(
           );
         }
       }
-      const id = queue.enqueueForMerge({
-        source: plan.source,
-        galleryId: plan.galleryId,
-        title: plan.title,
-        chapter: plan.chapter.trim() ? Number(plan.chapter) : undefined,
-        mergeJobId: job.id,
-        url: plan.url,
-      });
+      const id = enqueue(plan);
       tracked.push({ plan, id, owned: true });
       remember(key, id);
       log("info", `Download queued: ${plan.title} (task #${id})`);
@@ -229,16 +221,7 @@ export async function stageMergeDownloads(
         const output = await archivePath(task);
         if (!output) {
           if (task.outputFormat === "folder") {
-            entry.id = queue.enqueueForMerge({
-              source: entry.plan.source,
-              galleryId: entry.plan.galleryId,
-              title: entry.plan.title,
-              chapter: entry.plan.chapter.trim()
-                ? Number(entry.plan.chapter)
-                : undefined,
-              mergeJobId: job.id,
-              url: entry.plan.url,
-            });
+            entry.id = enqueue(entry.plan);
             entry.owned = true;
             remember(`${entry.plan.source}:${entry.plan.galleryId}`, entry.id);
             log(
@@ -256,7 +239,7 @@ export async function stageMergeDownloads(
       }
       if (complete !== lastComplete) {
         lastComplete = complete;
-        deps.jobs.setProgress(job.id, complete, tracked.length);
+        jobQueue.setProgress(job.id, complete, tracked.length);
       }
       if (complete === tracked.length) break;
       const watchedIds = new Set(tracked.map((entry) => entry.id));

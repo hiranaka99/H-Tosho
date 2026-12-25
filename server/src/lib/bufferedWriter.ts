@@ -22,7 +22,7 @@ export class BufferedWriter {
     return this.flushed + this.used;
   }
 
-  private async writeAll(data: Buffer): Promise<void> {
+  private async writeAll(data: Uint8Array): Promise<void> {
     for (let written = 0; written < data.length;) {
       const { bytesWritten } = await this.file.write(
         data,
@@ -36,13 +36,13 @@ export class BufferedWriter {
     this.flushed += data.length;
   }
 
-  async write(data: Buffer): Promise<void> {
+  async write(data: Uint8Array): Promise<void> {
     this.hash?.update(data);
     if (this.used + data.length > this.buffer.length) await this.flush();
     if (data.length >= this.buffer.length) {
       await this.writeAll(data);
     } else {
-      data.copy(this.buffer, this.used);
+      this.buffer.set(data, this.used);
       this.used += data.length;
     }
   }

@@ -34,8 +34,8 @@ async function mockLibraries(page: Page) {
   await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({
       json: [
-        { id: 7, name: "Manga", seriesCount: 50, matchedCount: 0 },
-        { id: 8, name: "Other", seriesCount: 3, matchedCount: 0 },
+        { id: 7, name: "Manga", paths: [], seriesCount: 50, matchedCount: 0 },
+        { id: 8, name: "Other", paths: [], seriesCount: 3, matchedCount: 0 },
       ],
     })
   );

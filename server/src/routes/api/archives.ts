@@ -32,7 +32,8 @@ import { createPathTranslator } from "../../kavita/libraryPaths.js";
 import { parseComicInfo } from "../../downloader/comicinfo.js";
 
 import { errMsg } from "../../lib/errors.js";
-import { connectedClient, intParam } from "./helpers.js";
+import { connectedClient } from "../../services/kavitaClient.js";
+import { intParam } from "./helpers.js";
 export const api = new Hono();
 api.get("/cbz/roots", async (c) => {
   const roots: string[] = [];
@@ -44,7 +45,7 @@ api.get("/cbz/roots", async (c) => {
   if (client) {
     try {
       for (const lib of await client.getLibraries()) {
-        roots.push(...(lib.paths ?? (lib.path ? [lib.path] : [])));
+        roots.push(...lib.paths);
       }
     } catch {
       /* Kavita unreachable — the download directory is still a valid root */
@@ -98,18 +99,17 @@ api.get("/cbz/browse", async (c) => {
 
 /** Read and parse the ComicInfo.xml embedded in a .cbz (null entry when absent). */
 api.get("/cbz/comicinfo", async (c) => {
-  let archive: RequestedCbz | null = null;
+  let archive: OpenZipFile | null = null;
   let xml: string | null;
   try {
     archive = await openRequestedCbz(c.req.query("path"));
     if (!archive)
       return c.json({ error: "Path must point to an existing .cbz file" }, 400);
-    if (!archive.handle) throw archive.error;
     xml = await readComicInfo(archive);
   } catch (e) {
     return c.json({ error: errMsg(e) }, 500);
   } finally {
-    await archive?.handle?.close();
+    await archive?.handle.close();
   }
   if (!xml)
     return c.json<CbzComicInfoReply>({
@@ -131,18 +131,17 @@ api.get("/cbz/comicinfo", async (c) => {
 
 /** List the image entries (pages) of a .cbz in reading order. */
 api.get("/cbz/images", async (c) => {
-  let archive: RequestedCbz | null = null;
+  let archive: OpenZipFile | null = null;
   try {
     archive = await openRequestedCbz(c.req.query("path"));
     if (!archive)
       return c.json({ error: "Path must point to an existing .cbz file" }, 400);
-    if (!archive.handle) throw archive.error;
     const images = await listCbzImages(archive);
     return c.json<CbzImagesReply>({ path: archive.path, images });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 500);
   } finally {
-    await archive?.handle?.close();
+    await archive?.handle.close();
   }
 });
 
@@ -152,7 +151,7 @@ api.get("/cbz/page", async (c) => {
   if (!name) {
     return c.json({ error: "Path and entry name are required" }, 400);
   }
-  let archive: RequestedCbz | null = null;
+  let archive: OpenZipFile | null = null;
   try {
     archive = await openRequestedCbz(c.req.query("path"));
     if (!archive)
@@ -168,7 +167,6 @@ api.get("/cbz/page", async (c) => {
     };
     if (etagMatches(c.req.header("If-None-Match"), etag))
       return c.body(null, 304, headers);
-    if (!archive.handle) throw archive.error;
     const buf = await readZipEntryFromDisk(archive, name);
     return new Response(buf, {
       headers: { "Content-Type": mime, ...headers },
@@ -176,23 +174,14 @@ api.get("/cbz/page", async (c) => {
   } catch (e) {
     return c.json({ error: errMsg(e) }, 404);
   } finally {
-    await archive?.handle?.close();
+    await archive?.handle.close();
   }
 });
-
-type RequestedCbz =
-  | OpenZipFile
-  | {
-      path: string;
-      stat: fs.Stats;
-      handle?: undefined;
-      error: unknown;
-    };
 
 /** Validate the same open file whose metadata and ZIP contents the route uses. */
 async function openRequestedCbz(
   p: string | undefined
-): Promise<RequestedCbz | null> {
+): Promise<OpenZipFile | null> {
   if (!p || !path.isAbsolute(p)) return null;
   const full = path.resolve(p);
   if (!full.toLowerCase().endsWith(".cbz")) return null;
@@ -205,9 +194,9 @@ async function openRequestedCbz(
       fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
     );
   } catch (error) {
-    // Stat alone can still validate a page ETag for an unreadable file.
     const stat = await fs.promises.stat(full).catch(() => null);
-    return stat?.isFile() ? { path: full, stat, error } : null;
+    if (stat?.isFile()) throw error;
+    return null;
   }
 
   const stat = await handle.stat().catch(() => null);

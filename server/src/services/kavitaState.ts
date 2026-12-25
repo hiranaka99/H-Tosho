@@ -5,11 +5,10 @@ import {
   readStoredValue,
   writeStoredValue,
 } from "../db/keyValue.js";
+import { batches } from "../lib/collections.js";
 import { isTableRow } from "../db/tableInfo.js";
 import { parseJsonRecord } from "../contracts/guards.js";
 import { kavitaConnectionKey } from "../kavita/connectionKey.js";
-
-export { kavitaConnectionKey };
 
 export interface ConnectionState {
   /** The ID the server had reported; absent when it never did. */
@@ -55,13 +54,6 @@ function parseConnectionState(json: string): ConnectionState {
 
 const key = (url: string) => `kavita-state:${url}`;
 
-const insertChunks = <T extends Record<string, unknown>>(
-  rows: T[],
-  runBatch: (batch: T[]) => void
-) => {
-  for (let i = 0; i < rows.length; i += 200) runBatch(rows.slice(i, i + 200));
-};
-
 /** What was saved for the server at an address when H-Tosho last switched away from it. */
 export function savedConnectionState(
   connectionKey: string
@@ -84,21 +76,19 @@ export function deleteConnectionState(connectionKey: string): void {
 /** Add saved rows to the live tables; a live row wins over a saved one for the same thing. */
 export function restoreConnectionState(state: ConnectionState): void {
   const db = getDb();
-  insertChunks(state.matches, (batch) =>
-    db.insert(schema.seriesMatches).values(batch).onConflictDoNothing().run()
-  );
-  insertChunks(state.history, (batch) =>
-    db.insert(schema.syncHistory).values(batch).onConflictDoNothing().run()
-  );
-  insertChunks(state.overrides, (batch) =>
-    db.insert(schema.libraryOverrides).values(batch).onConflictDoNothing().run()
-  );
-  insertChunks(state.jobs, (batch) =>
-    db.insert(schema.jobs).values(batch).onConflictDoNothing().run()
-  );
-  insertChunks(state.logs, (batch) =>
-    db.insert(schema.jobLogs).values(batch).onConflictDoNothing().run()
-  );
+  for (const batch of batches(state.matches))
+    db.insert(schema.seriesMatches).values(batch).onConflictDoNothing().run();
+  for (const batch of batches(state.history))
+    db.insert(schema.syncHistory).values(batch).onConflictDoNothing().run();
+  for (const batch of batches(state.overrides))
+    db.insert(schema.libraryOverrides)
+      .values(batch)
+      .onConflictDoNothing()
+      .run();
+  for (const batch of batches(state.jobs))
+    db.insert(schema.jobs).values(batch).onConflictDoNothing().run();
+  for (const batch of batches(state.logs))
+    db.insert(schema.jobLogs).values(batch).onConflictDoNothing().run();
 }
 
 /** Preserve each server's local identities and history without mixing numeric IDs. */
@@ -130,22 +120,19 @@ export function stashKavitaState(previousServer: {
       history: db.select().from(schema.syncHistory).all(),
       overrides: db.select().from(schema.libraryOverrides).all(),
       jobs: scopedJobs,
-      logs: scopedJobs.length
-        ? db
-            .select()
-            .from(schema.jobLogs)
-            .where(inArray(schema.jobLogs.jobId, scopedJobIds))
-            .all()
-        : [],
+      logs: db
+        .select()
+        .from(schema.jobLogs)
+        .where(inArray(schema.jobLogs.jobId, scopedJobIds))
+        .all(),
     });
   }
   db.delete(schema.seriesMatches).run();
   db.delete(schema.syncHistory).run();
   db.delete(schema.libraryOverrides).run();
-  if (scopedJobs.length)
-    db.delete(schema.jobLogs)
-      .where(inArray(schema.jobLogs.jobId, scopedJobIds))
-      .run();
+  db.delete(schema.jobLogs)
+    .where(inArray(schema.jobLogs.jobId, scopedJobIds))
+    .run();
   db.delete(schema.jobs)
     .where(ne(schema.jobs.type, "check-watched-searches"))
     .run();

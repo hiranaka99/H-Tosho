@@ -30,6 +30,7 @@ import {
   FollowingError,
   updateWatchedSearch,
 } from "./watchedSearches.js";
+import { parseJson } from "../contracts/guards.js";
 
 /**
  * Suggested follows: artists behind several downloaded galleries (or liked
@@ -50,13 +51,8 @@ const PLACEHOLDER_ARTISTS = new Set([
 ]);
 
 function parseList(json: string | null | undefined): unknown[] {
-  if (!json) return [];
-  try {
-    const value: unknown = JSON.parse(json);
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
+  const value = parseJson(json);
+  return Array.isArray(value) ? value : [];
 }
 
 function dismissedArtists(): Set<string> {
@@ -298,10 +294,7 @@ export function followSuggestedArtist(
   artist: string,
   source: DoujinSource
 ): WatchedSearch {
-  const name =
-    typeof artist === "string"
-      ? artist.normalize("NFKC").trim().replace(/\s+/g, " ")
-      : "";
+  const name = artist.normalize("NFKC").trim().replace(/\s+/g, " ");
   if (!name || name.length > 120 || /[\u0000-\u001f"]/.test(name))
     throw new FollowingError(
       "Choose an artist name of 1–120 characters without quotes.",
@@ -321,7 +314,7 @@ export function setSuggestedFollowDismissed(
   artist: string,
   dismissed: boolean
 ): void {
-  const key = normalizeArtist(typeof artist === "string" ? artist : "");
+  const key = normalizeArtist(artist);
   if (!key || key.length > 120)
     throw new FollowingError("Choose an artist.", 400);
   const current = dismissedArtists();

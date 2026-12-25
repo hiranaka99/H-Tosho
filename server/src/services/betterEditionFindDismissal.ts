@@ -7,11 +7,9 @@ import { and, eq } from "drizzle-orm";
 import type { BetterEditionFindRef } from "../contracts/betterEditionSearch.js";
 import { getDb, schema } from "../db/index.js";
 import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
-import { getKavitaConnection } from "./settings.js";
+import { currentConnectionKey } from "./settings.js";
 
 const table = schema.betterEditionFinds;
-const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
 /**
  * Move stored finds between the two views. Dismissal is the time kept on the
@@ -35,7 +33,7 @@ function setDismissed(
         .from(table)
         .where(
           and(
-            eq(table.connectionKey, connection()),
+            eq(table.connectionKey, currentConnectionKey()),
             eq(table.source, find.source),
             eq(table.galleryId, find.galleryId)
           )

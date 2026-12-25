@@ -2,10 +2,9 @@ import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { isStringArray, parseJson } from "../contracts/guards.js";
 import { distinctNames } from "../contracts/metadata.js";
 import { getDb, schema } from "../db/index.js";
-import { boundedSet } from "../lib/collections.js";
+import { batches, boundedSet } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
-import { getKavitaConnection, onSettingChange } from "./settings.js";
+import { currentConnectionKey, onSettingChange } from "./settings.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 
@@ -136,26 +135,19 @@ function isNotFound(e: unknown): boolean {
   return e instanceof Error && e.message.includes("HTTP 404");
 }
 
-function currentConnectionKey(): string {
-  return kavitaConnectionKey(getKavitaConnection().baseUrl);
-}
-
-/** SQLite's bound-variable limit is far above this; it keeps statements small. */
-const ID_CHUNK = 400;
-
 /** Saved answers for the given series on one connection, as memory entries read at their save time. */
 function loadSaved(connectionKey: string, ids: number[]): Map<number, Entry> {
   const out = new Map<number, Entry>();
   const table = schema.seriesSearchMetadata;
   const db = getDb();
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+  for (const batch of batches(ids)) {
     const rows = db
       .select()
       .from(table)
       .where(
         and(
           eq(table.connectionKey, connectionKey),
-          inArray(table.seriesId, ids.slice(i, i + ID_CHUNK))
+          inArray(table.seriesId, batch)
         )
       )
       .all();
@@ -178,34 +170,34 @@ export interface SavedSignalMetadata {
   tags: string[];
   genres: string[];
   webLinks: string | null;
-  /** When it was read from Kavita (ms since the epoch). */
-  readAt: number;
 }
 
 /**
  * Saved series search metadata for the current connection, for recommendation
- * taste signals. Only rows read from Kavita within the refresh window count,
- * so a Kavita edit reaches the signals as soon as it reaches the library.
+ * taste signals. Only rows read from Kavita within the refresh window count
+ * unless `anyAge` is set, so a Kavita edit reaches the signals as soon as it
+ * reaches the library.
  * Rows saved before genres were kept are left out, as are malformed ones, so
  * those series are read from Kavita instead.
  */
 export function loadSavedSignalMetadata(
-  seriesIds: number[]
+  seriesIds: number[],
+  anyAge = false
 ): Map<number, SavedSignalMetadata> {
   const out = new Map<number, SavedSignalMetadata>();
   if (seriesIds.length === 0) return out;
   const table = schema.seriesSearchMetadata;
   const connectionKey = currentConnectionKey();
-  const freshSince = Date.now() - TTL_MS;
+  const freshSince = anyAge ? 0 : Date.now() - TTL_MS;
   const db = getDb();
-  for (let i = 0; i < seriesIds.length; i += ID_CHUNK) {
+  for (const batch of batches(seriesIds)) {
     const rows = db
       .select()
       .from(table)
       .where(
         and(
           eq(table.connectionKey, connectionKey),
-          inArray(table.seriesId, seriesIds.slice(i, i + ID_CHUNK)),
+          inArray(table.seriesId, batch),
           isNotNull(table.genresJson),
           gt(table.readAt, freshSince)
         )
@@ -225,7 +217,6 @@ export function loadSavedSignalMetadata(
           tags,
           genres,
           webLinks: row.webLinks,
-          readAt: row.readAt,
         });
     }
   }
@@ -307,7 +298,6 @@ export function beginSignalMetadataBatch(client: MetadataSource) {
         tags: summary.tags ?? [],
         genres,
         webLinks,
-        readAt: at,
       };
     },
     persist: () => persist(key, epoch, saves),

@@ -15,7 +15,7 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const settings = await import("../src/services/settings.js");
 const { saveEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
-const { kavitaConnectionKey } = await import("../src/services/kavitaState.js");
+const { kavitaConnectionKey } = await import("../src/kavita/connectionKey.js");
 const {
   buildUsageReport,
   reportUsage,

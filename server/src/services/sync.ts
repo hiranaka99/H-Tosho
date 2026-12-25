@@ -39,7 +39,6 @@ import { mapLimit } from "../lib/http.js";
 import { matchVolumeCovers } from "../contracts/volumeCovers.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap, titleLanguageFor } from "./settings.js";
-import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
 import {
   appliedTitleFrom,
@@ -53,9 +52,8 @@ import {
   rememberPlainTitleChoice,
 } from "./titlePreferences.js";
 
-/** Fields H-Tosho can push to a Kavita series. */
+/** What an apply wrote to a Kavita series. */
 export interface ApplyResult {
-  seriesId: number;
   pushed: string[];
   coverUpdated: boolean;
   /** Number of volume covers successfully pushed. */
@@ -95,7 +93,6 @@ export function buildSeriesPayload(
  * 1. Read/merge/write identity and metadata fields
  * 2. Stage, apply, and lock the cover image (if enabled + available)
  * 3. Push and lock per-volume covers on matching Kavita volumes (if enabled + available)
- * 4. Record sync history + fire notifications
  */
 export async function applyToKavita(
   client: KavitaClient,
@@ -105,7 +102,6 @@ export async function applyToKavita(
     /** Provider cover URL. Kavita is asked to fetch it server-side first; falls back to a local download + base64 apply. */
     coverUrl?: string;
     volumeCovers?: VolumeCover[];
-    title: string;
     /** Fields the user deselected in the identify dialog (EXCLUDABLE_FIELDS keys). */
     excludedFields?: string[];
     journal?: MetadataJournal;
@@ -125,8 +121,7 @@ export async function applyToKavita(
   let volumeCoverIds: number[] = [];
   let volumeCoversKept = 0;
 
-  const protectedFields =
-    opts.protectedFields ?? getFieldPolicy(seriesId).lockedFields;
+  const protectedFields = opts.protectedFields ?? [];
   const payload = selectMetadataFields(buildSeriesPayload(meta), [
     ...(opts.excludedFields ?? []),
     ...protectedFields,
@@ -189,33 +184,28 @@ export async function applyToKavita(
   // The series cover and volume covers are independent writes, so they run
   // together; results are reported series-first as before.
   const coversProtected = protectedFields.includes("cover");
-  const applySeriesCover = async (): Promise<
-    { updated: boolean; error?: undefined } | { error: string }
-  > => {
-    if (coversProtected || !opts.coverUrl) return { updated: false };
+  const applySeriesCover = async (url: string): Promise<string | null> => {
     try {
       await applyCover(
         client,
-        opts.coverUrl,
-        (url) =>
-          client.updateSeriesCoverFromUrl(seriesId, url, true, async () => {
-            opts.journal?.beginCoverWrite({ kind: "series" }, true);
-          }),
-        async (image) => {
+        url,
+        () => {
           opts.journal?.beginCoverWrite({ kind: "series" }, true);
-          await client.updateSeriesCover(seriesId, image, true);
-        }
+        },
+        (beforeWrite) =>
+          client.updateSeriesCoverFromUrl(seriesId, url, true, beforeWrite),
+        (image) => client.updateSeriesCover(seriesId, image, true)
       );
       opts.journal?.acknowledgeCoverWrite({ kind: "series" });
-      return { updated: true };
+      return null;
     } catch (err) {
-      return {
-        error: `cover: ${err instanceof Error ? err.message : String(err)}`,
-      };
+      return `cover: ${err instanceof Error ? err.message : String(err)}`;
     }
   };
   const [seriesCover, volResult] = await Promise.all([
-    applySeriesCover(),
+    opts.coverUrl && !coversProtected
+      ? applySeriesCover(opts.coverUrl)
+      : undefined,
     !coversProtected && opts.volumeCovers?.length
       ? applyVolumeCovers(
           client,
@@ -226,8 +216,8 @@ export async function applyToKavita(
         )
       : null,
   ]);
-  if (seriesCover.error !== undefined) errors.push(seriesCover.error);
-  else if (seriesCover.updated) {
+  if (seriesCover) errors.push(seriesCover);
+  else if (seriesCover === null) {
     coverUpdated = true;
     pushed.push("cover");
   }
@@ -242,7 +232,6 @@ export async function applyToKavita(
 
   invalidateSeriesArtists(seriesId);
   return {
-    seriesId,
     pushed,
     coverUpdated,
     volumeCoversUpdated,
@@ -258,9 +247,8 @@ export async function applyToKavita(
  */
 async function fetchCover(
   client: KavitaClient,
-  url?: string
+  url: string
 ): Promise<Buffer | null> {
-  if (!url) return null;
   try {
     const buf = await client.downloadImage(url);
     return buf.length > 0 ? buf : null;
@@ -275,16 +263,17 @@ async function fetchCover(
  * works for provider CDNs that block H-Tosho's host. The fallback to a local
  * download + base64 apply must stay: some provider CDNs require a Referer
  * header Kavita cannot send, so only H-Tosho's own fetch can retrieve them.
+ * `beforeWrite` runs right before whichever upload is made.
  */
 async function applyCover(
   client: KavitaClient,
   url: string,
-  applyFromUrl: (url: string) => Promise<void>,
+  beforeWrite: () => void,
+  applyFromUrl: (beforeWrite: () => void) => Promise<void>,
   applyBuffer: (image: Buffer) => Promise<void>
 ): Promise<void> {
   try {
-    await applyFromUrl(url);
-    return;
+    await applyFromUrl(beforeWrite);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     const image = await fetchCover(client, url);
@@ -294,6 +283,7 @@ async function applyCover(
         { cause: err }
       );
     }
+    beforeWrite();
     await applyBuffer(image);
   }
 }
@@ -335,33 +325,26 @@ export async function applyVolumeCovers(
     3,
     async (assignment) => {
       try {
+        const target = {
+          kind: "volume",
+          volumeId: assignment.volumeId,
+        } as const;
         await applyCover(
           client,
           assignment.url,
-          (url) =>
+          () => {
+            journal?.beginCoverWrite(target, true);
+          },
+          (beforeWrite) =>
             client.updateVolumeCoverFromUrl(
-              assignment.volumeId,
-              url,
+              target.volumeId,
+              assignment.url,
               true,
-              async () => {
-                journal?.beginCoverWrite(
-                  { kind: "volume", volumeId: assignment.volumeId },
-                  true
-                );
-              }
+              beforeWrite
             ),
-          async (image) => {
-            journal?.beginCoverWrite(
-              { kind: "volume", volumeId: assignment.volumeId },
-              true
-            );
-            await client.updateVolumeCover(assignment.volumeId, image, true);
-          }
+          (image) => client.updateVolumeCover(target.volumeId, image, true)
         );
-        journal?.acknowledgeCoverWrite({
-          kind: "volume",
-          volumeId: assignment.volumeId,
-        });
+        journal?.acknowledgeCoverWrite(target);
         return assignment.volumeId;
       } catch (err) {
         return `vol ${assignment.number}: ${err instanceof Error ? err.message : String(err)}`;
@@ -399,8 +382,6 @@ export interface ApplySeriesOptions {
   /** Retry sync is finishing an attempted write of the recorded match. */
   retryRecordedMatch?: boolean;
   historyAction?: "matched" | "updated";
-  /** Job cancellation probe. */
-  isCancelled?: () => boolean;
   signal?: AbortSignal;
   /** Preserve the authoritative target before any title or file mutation. */
   onSeriesResolved?: (series: KavitaSeries) => void | Promise<void>;
@@ -470,15 +451,13 @@ export async function applySeriesMatch(
   opts: ApplySeriesOptions
 ): Promise<ApplySeriesResult> {
   const seriesId = opts.seriesId;
-  if (opts.signal?.aborted || opts.isCancelled?.())
-    throw opts.signal?.reason ?? new JobCancelled();
+  opts.signal?.throwIfAborted();
   // The live Kavita series and the Metadata Provider metadata are independent:
   // read both at once. The Kavita read is also the history's before-capture.
   const live = captureMetadataHistoryBefore(client, seriesId).then(
     async (before) => {
-      const series = kavitaSeriesFromDto(before.series);
-      await opts.onSeriesResolved?.(series);
-      return { before, series };
+      await opts.onSeriesResolved?.(kavitaSeriesFromDto(before.series));
+      return before;
     }
   );
   const { credentials } = getCredentialMap();
@@ -492,13 +471,7 @@ export async function applySeriesMatch(
   const [read, fetched] = await Promise.allSettled([live, provider]);
   if (read.status === "rejected") throw read.reason;
   if (fetched.status === "rejected") throw fetched.reason;
-  return applyResolvedSeriesMatch(
-    client,
-    opts,
-    fetched.value,
-    read.value.series,
-    read.value.before
-  );
+  return applyResolvedSeriesMatch(client, opts, fetched.value, read.value);
 }
 
 /** Every matching path applies the same archive/title and metadata policy. */
@@ -506,17 +479,15 @@ export async function applyResolvedSeriesMatch(
   client: KavitaClient,
   opts: ApplySeriesOptions,
   meta: SeriesMetadata,
-  resolvedSeries?: KavitaSeries,
   /** The live Kavita series and metadata the caller already read for this apply. */
   liveRead?: MetadataHistoryBefore
 ): Promise<ApplySeriesResult> {
-  if (opts.signal?.aborted || opts.isCancelled?.())
-    throw opts.signal?.reason ?? new JobCancelled();
+  opts.signal?.throwIfAborted();
   await protectedMerge.recoverSeriesWithinLock(opts.seriesId);
   // One Kavita read serves title choices, the metadata write and history.
   const before =
     liveRead ?? (await captureMetadataHistoryBefore(client, opts.seriesId));
-  const series = resolvedSeries ?? kavitaSeriesFromDto(before.series);
+  const series = kavitaSeriesFromDto(before.series);
   // The one selected-title check: the title must be one of this series' title
   // choices; without a selection the default choice is written (labelled
   // unless the curator last chose the plain title).
@@ -596,7 +567,7 @@ async function prepareTitleArchives(
   client: KavitaClient,
   series: KavitaSeries,
   journal: MetadataJournal,
-  opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
+  signal?: AbortSignal
 ): Promise<{ files: string[]; unlisted: string[] } | { reason: string }> {
   const { dir, files, unlisted, reason } = await resolveOwnSeriesArchives(
     client,
@@ -604,11 +575,7 @@ async function prepareTitleArchives(
     series,
     "recursive"
   );
-  const checkCancelled = () => {
-    if (opts.signal?.aborted || opts.isCancelled?.())
-      throw opts.signal?.reason ?? new JobCancelled();
-  };
-  checkCancelled();
+  signal?.throwIfAborted();
   if (dir === null) return { reason };
   if (files.length === 0)
     return {
@@ -620,12 +587,12 @@ async function prepareTitleArchives(
     await journal.captureArchives(files);
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;
-    checkCancelled();
+    signal?.throwIfAborted();
     return {
       reason: `Check that H-Tosho can read every CBZ in "${dir}" and that the library folder is mounted and accessible.`,
     };
   }
-  checkCancelled();
+  signal?.throwIfAborted();
   return { files, unlisted };
 }
 
@@ -640,8 +607,7 @@ async function applyResolvedSeriesMatchRecorded(
   lockedVolumes?: UserLocks["volumeCovers"]
 ): Promise<ApplySeriesResult> {
   const seriesId = opts.seriesId;
-  if (opts.signal?.aborted || opts.isCancelled?.())
-    throw opts.signal?.reason ?? new JobCancelled();
+  opts.signal?.throwIfAborted();
   let titleFilesUpdated = 0;
   let titleFilesVerified = 0;
   let titleFilesKept = 0;
@@ -669,7 +635,12 @@ async function applyResolvedSeriesMatchRecorded(
     !excludedFields.includes("title") &&
     newTitle !== series.name.trim()
   ) {
-    const preflight = await prepareTitleArchives(client, series, journal, opts);
+    const preflight = await prepareTitleArchives(
+      client,
+      series,
+      journal,
+      opts.signal
+    );
     if ("reason" in preflight) {
       excludedFields.push("title");
       journal.skipFieldVerification("title");
@@ -690,8 +661,7 @@ async function applyResolvedSeriesMatchRecorded(
   // CBZ files are inaccessible, preventing Kavita's next scan from splitting
   // the series while still allowing the match and all other fields to apply.
   // Once file titles are committed, finish the paired Kavita update at this checkpoint.
-  if (!titleFilesUpdated && (opts.signal?.aborted || opts.isCancelled?.()))
-    throw opts.signal?.reason ?? new JobCancelled();
+  if (!titleFilesUpdated) opts.signal?.throwIfAborted();
   const pushCovers = opts.cover !== false && !protectedFields.includes("cover");
   const replaced = getDb()
     .select({ metadataJson: schema.seriesMatches.metadataJson })
@@ -705,7 +675,6 @@ async function applyResolvedSeriesMatchRecorded(
     journal,
     protectedFields,
     lockedVolumes,
-    title: meta.title,
     replacedLink: parseStoredSeriesMetadata(replaced?.metadataJson)?.url,
   });
   if (result.volumeCoversKept > 0) keptProtected.push("cover");

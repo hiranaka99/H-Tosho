@@ -47,9 +47,7 @@ const metadata: SeriesMetadata = {
 describe("applyToKavita tag merging", () => {
   it("pushes existing + provider tags with duplicates dropped", async () => {
     const { client, captured } = stubClient(["Found Family", "User tag"]);
-    await applyToKavita(client, 1, metadata, {
-      title: "Test Series",
-    });
+    await applyToKavita(client, 1, metadata, {});
 
     assert.deepEqual(captured.patch?.tags, [
       "Found Family",
@@ -63,9 +61,7 @@ describe("applyToKavita tag merging", () => {
     client.getSeriesMetadata = async () => {
       throw new Error("Kavita unavailable");
     };
-    const result = await applyToKavita(client, 2, metadata, {
-      title: "Test Series",
-    });
+    const result = await applyToKavita(client, 2, metadata, {});
 
     assert.equal(captured.patch, undefined);
     assert.deepEqual(result.pushed, []);
@@ -81,7 +77,6 @@ describe("applyToKavita field exclusions", () => {
       3,
       { ...metadata, summary: "A test." },
       {
-        title: "Test Series",
         excludedFields: ["title", "tags"],
       }
     );
@@ -95,9 +90,7 @@ describe("applyToKavita field exclusions", () => {
 describe("applyToKavita name verification", () => {
   it("drops name from pushed and warns when Kavita ignored the rename", async () => {
     const { client, captured } = stubClient([], "A Fifth of Romance");
-    const result = await applyToKavita(client, 1, metadata, {
-      title: "Test Series",
-    });
+    const result = await applyToKavita(client, 1, metadata, {});
 
     // The rename was still sent (recent builds apply it); the report must not claim it landed.
     assert.equal(captured.patch?.name, "Test Series");
@@ -107,9 +100,7 @@ describe("applyToKavita name verification", () => {
 
   it("keeps name in pushed when Kavita applied the rename", async () => {
     const { client } = stubClient([], "Test Series");
-    const result = await applyToKavita(client, 2, metadata, {
-      title: "Test Series",
-    });
+    const result = await applyToKavita(client, 2, metadata, {});
 
     assert.ok(result.pushed.includes("name"));
     assert.deepEqual(result.warnings, []);
@@ -120,9 +111,7 @@ describe("applyToKavita name verification", () => {
     client.getSeriesById = async () => {
       throw new Error("Kavita unavailable");
     };
-    const result = await applyToKavita(client, 2, metadata, {
-      title: "Test Series",
-    });
+    const result = await applyToKavita(client, 2, metadata, {});
     assert.ok(!result.pushed.includes("name"));
     assert.match(
       result.warnings[0],
@@ -171,7 +160,6 @@ describe("cover locking", () => {
 
     const result = await applyToKavita(client, 5, metadata, {
       coverUrl: "https://cdn.example/cover.jpg",
-      title: "Test Series",
     });
 
     assert.equal(result.coverUpdated, true);
@@ -220,7 +208,6 @@ describe("cover locking", () => {
     const result = await applyToKavita(client, 5, metadata, {
       coverUrl: "https://cdn.example/cover.jpg",
       volumeCovers: [{ number: 1, url: "https://cdn.example/vol-1.jpg" }],
-      title: "Test Series",
     });
 
     assert.deepEqual(result.errors, []);

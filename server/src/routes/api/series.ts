@@ -45,14 +45,12 @@ import { titleScore } from "../../match/normalize.js";
 import { parseManualProviderUrl } from "../../match/manualMatch.js";
 import {
   getCredentialMap,
-  getKavitaConnection,
   matchingLibrary,
   providerOrderFor,
   titleLanguageFor,
+  currentConnectionKey,
 } from "../../services/settings.js";
-import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { kavitaEntries } from "../../services/kavitaEntries.js";
-import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
@@ -74,8 +72,8 @@ import {
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
+import { connectedClient } from "../../services/kavitaClient.js";
 import {
-  connectedClient,
   enqueueWithContext,
   resolveJobContext,
   intParam,
@@ -376,7 +374,6 @@ api.get("/series/:id/volume-covers", async (c) => {
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   try {
     const volumes = await client.getVolumes(seriesId);
-    for (const v of volumes) rememberVolumeSeries(v.id, seriesId);
     const db = getDb();
     const row = db
       .select({
@@ -395,10 +392,7 @@ api.get("/series/:id/volume-covers", async (c) => {
       .where(
         and(
           eq(schema.metadataOperations.seriesId, seriesId),
-          eq(
-            schema.metadataOperations.connectionKey,
-            kavitaConnectionKey(getKavitaConnection().baseUrl)
-          )
+          eq(schema.metadataOperations.connectionKey, currentConnectionKey())
         )
       )
       .orderBy(desc(schema.metadataOperations.sequence))
@@ -454,7 +448,6 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
       type: library.type,
       knownEntries: kavitaEntries(series),
       credentials,
-      enabledProviders,
       searchAll: true,
     });
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync

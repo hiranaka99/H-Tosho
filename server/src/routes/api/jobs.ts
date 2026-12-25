@@ -24,14 +24,15 @@ import { jobQueue, type AttentionRefusal } from "../../jobs/queue.js";
 import {
   doujinFeaturesOn,
   DOUJIN_FEATURES_OFF,
+  currentConnectionKey,
 } from "../../services/settings.js";
 import { errMsg } from "../../lib/errors.js";
-import { connectedClient, enqueueWithContext, intParam } from "./helpers.js";
+import { connectedClient } from "../../services/kavitaClient.js";
+import { enqueueWithContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
 import { isUndoApproval, type TaskUndoPage } from "../../contracts/taskUndo.js";
-import { currentMatchConnection } from "../../services/matchSuggestions.js";
 import {
   canPreviewUndo,
   previewTaskUndo,
@@ -181,7 +182,7 @@ api.post("/jobs/:id/undo", async (c) => {
     {
       id: jobQueue.enqueue("undo-task", {
         sourceJobId: id,
-        connectionKey: currentMatchConnection(),
+        connectionKey: currentConnectionKey(),
         reviews: body.reviews,
       }),
     },

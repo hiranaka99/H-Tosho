@@ -216,7 +216,7 @@ export interface KavitaLibrary {
   id: number;
   name: string;
   path?: string;
-  paths?: string[];
+  paths: string[];
   mediaFormat: MediaFormat;
   lastModified?: string;
 }

@@ -225,7 +225,7 @@ test("series search metadata saved before genres were kept is read from Kavita a
     const fromScratch = buildProfile(await buildKavitaSignals());
     const { getDb, schema } = await import("../src/db/index.js");
     const { kavitaConnectionKey } =
-      await import("../src/services/kavitaState.js");
+      await import("../src/kavita/connectionKey.js");
     for (const id of [1, 2, 3]) invalidateRecommendationSeries(id);
     for (const seriesId of [1, 2, 3])
       getDb()

@@ -602,11 +602,6 @@ test("metadata history browses observed values, archive changes and older pages"
             },
           ],
           restoreAvailability: { before: [], after: [] },
-          availability: {
-            metadata: "captured",
-            archives: "captured files only",
-            restore: "not enabled",
-          },
         } satisfies MetadataHistoryDetail,
       })
   );
@@ -748,11 +743,6 @@ test("metadata restore requires preview review, preserves locks by default and q
               available: false,
               reason: "After was not verified",
             })),
-          },
-          availability: {
-            metadata: "captured",
-            archives: "none",
-            restore: "selective",
           },
         } satisfies MetadataHistoryDetail,
       })
@@ -966,11 +956,6 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
             },
           ],
           restoreAvailability: { before: availability, after: availability },
-          availability: {
-            metadata: "captured",
-            archives: "captured",
-            restore: "selective",
-          },
         } satisfies MetadataHistoryDetail,
       })
   );
@@ -1173,11 +1158,6 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
                 nativeLockAvailable: true,
               },
             ],
-          },
-          availability: {
-            metadata: "captured",
-            archives: "none",
-            restore: "selective",
           },
         } satisfies MetadataHistoryDetail,
       })

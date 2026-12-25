@@ -6,7 +6,11 @@ import type { KavitaLibrary } from "../../src/kavita/types.js";
 export function kavitaLibrary(
   fields: Pick<KavitaLibrary, "id" | "name"> & Partial<KavitaLibrary>
 ): KavitaLibrary {
-  return { mediaFormat: "manga", ...fields };
+  return {
+    mediaFormat: "manga",
+    paths: fields.path ? [fields.path] : [],
+    ...fields,
+  };
 }
 
 /**

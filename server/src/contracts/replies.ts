@@ -124,7 +124,7 @@ export interface KavitaLibrary {
   id: number;
   name: string;
   path?: string;
-  paths?: string[];
+  paths: string[];
 }
 
 /** Match fields common to the shelf projection and local match record. */

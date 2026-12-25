@@ -457,34 +457,6 @@ test("CBZ readers reject invalid paths and distinguish malformed archives", asyn
   }
 });
 
-test("/cbz/page can revalidate an archive whose metadata is accessible but whose contents are unreadable", async (t) => {
-  const archive = path.join(root, "unreadable-page.cbz");
-  fs.writeFileSync(
-    archive,
-    buildZip([{ name: "001.jpg", data: Buffer.from("page") }])
-  );
-  const url = `/cbz/page?path=${encodeURIComponent(archive)}&name=001.jpg`;
-  const initial = await api.request(url);
-  const etag = initial.headers.get("etag");
-  assert.ok(etag);
-  const { open } = fs.promises;
-  t.mock.method(fs.promises, "open", (...args: Parameters<typeof open>) => {
-    if (args[0] === archive) {
-      return Promise.reject(
-        Object.assign(new Error("Permission denied"), { code: "EACCES" })
-      );
-    }
-    return open(...args);
-  });
-
-  const matched = await api.request(url, {
-    headers: { "If-None-Match": etag },
-  });
-  assert.equal(matched.status, 304);
-  assert.equal(matched.headers.get("etag"), etag);
-  assert.equal((await api.request(url)).status, 404);
-});
-
 async function stubSeriesCover(
   t: TestContext,
   cover: () => Response | Promise<Response>
@@ -533,31 +505,35 @@ test("unversioned Kavita covers revalidate until a cover change", async (t) => {
   assert.equal(await changed.text(), image);
 });
 
-test("a late Kavita response cannot restore an invalidated series cover", async (t) => {
-  const { invalidateSeriesArtists } =
-    await import("../src/services/seriesArtists.js");
-  const started = Promise.withResolvers<void>();
-  const pending = Promise.withResolvers<Response>();
-  let latest = false;
-  await stubSeriesCover(t, () => {
-    if (latest) return new Response("new");
-    started.resolve();
-    return pending.promise;
+for (const [kind, id] of [
+  ["series", 80],
+  ["volumes", 81],
+] as const)
+  test(`a late Kavita response cannot restore an invalidated ${kind} cover`, async (t) => {
+    const { invalidateSeriesArtists } =
+      await import("../src/services/seriesArtists.js");
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<Response>();
+    let latest = false;
+    await stubSeriesCover(t, () => {
+      if (latest) return new Response("new");
+      started.resolve();
+      return pending.promise;
+    });
+    const url = `/kavita/${kind}/${id}/cover`;
+    const old = api.request(url);
+    await started.promise;
+    latest = true;
+    invalidateSeriesArtists(80);
+    const fresh = await api.request(url);
+    assert.equal(await fresh.text(), "new");
+    pending.resolve(new Response("old"));
+    await old;
+    const revalidated = await api.request(url, {
+      headers: { "If-None-Match": fresh.headers.get("etag")! },
+    });
+    assert.equal(revalidated.status, 304);
   });
-  const url = "/kavita/series/80/cover";
-  const old = api.request(url);
-  await started.promise;
-  latest = true;
-  invalidateSeriesArtists(80);
-  const fresh = await api.request(url);
-  assert.equal(await fresh.text(), "new");
-  pending.resolve(new Response("old"));
-  await old;
-  const revalidated = await api.request(url, {
-    headers: { "If-None-Match": fresh.headers.get("etag")! },
-  });
-  assert.equal(revalidated.status, 304);
-});
 
 test("Kavita series covers reject declared or streamed bodies over 20 MiB without caching them", async (t) => {
   const limit = 20 * 1024 * 1024;

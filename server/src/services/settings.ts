@@ -1,5 +1,4 @@
 import { and, eq } from "drizzle-orm";
-import { kavitaConnectionKey } from "./kavitaState.js";
 import { moveKavitaServer, switchKavitaState } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
 import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
@@ -28,6 +27,7 @@ import {
   parseJsonRecord,
   readField,
 } from "../contracts/guards.js";
+import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
 export interface KavitaConnection {
   baseUrl: string;
@@ -165,6 +165,10 @@ export function getKavitaConnection(): KavitaConnection {
 function storeKavitaConnection(conn: KavitaConnection): void {
   writeStoredValue("kavita", JSON.stringify(conn));
 }
+
+/** The key that rows of the connected Kavita server are stored under. */
+export const currentConnectionKey = (): string =>
+  kavitaConnectionKey(getKavitaConnection().baseUrl);
 
 /**
  * Save the connection. At a new address, `sameServer` decides whether the
@@ -358,10 +362,7 @@ function discardSuggestionsOnTypeChange(
     .delete(table)
     .where(
       and(
-        eq(
-          table.connectionKey,
-          kavitaConnectionKey(getKavitaConnection().baseUrl)
-        ),
+        eq(table.connectionKey, currentConnectionKey()),
         eq(table.libraryId, libraryId)
       )
     )

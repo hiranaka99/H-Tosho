@@ -99,31 +99,23 @@ export function upsertMatch(r: {
       existing.providerId === r.providerId &&
       existing.providerSeriesId === r.providerSeriesId
     );
+  const values = {
+    kavitaSeriesId: r.kavitaSeriesId,
+    status: r.status,
+    providerId: r.providerId,
+    providerSeriesId: r.providerSeriesId,
+    matchScore: r.matchScore,
+    confirmed,
+    metadataJson: r.metadataJson,
+    errorMessage: r.errorMessage,
+    lastSyncedAt: new Date().toISOString(),
+  };
   getDb()
     .insert(schema.seriesMatches)
-    .values({
-      kavitaSeriesId: r.kavitaSeriesId,
-      status: r.status,
-      providerId: r.providerId,
-      providerSeriesId: r.providerSeriesId,
-      matchScore: r.matchScore,
-      confirmed,
-      metadataJson: r.metadataJson,
-      errorMessage: r.errorMessage,
-      lastSyncedAt: new Date().toISOString(),
-    })
+    .values(values)
     .onConflictDoUpdate({
       target: schema.seriesMatches.kavitaSeriesId,
-      set: {
-        status: r.status,
-        providerId: r.providerId,
-        providerSeriesId: r.providerSeriesId,
-        matchScore: r.matchScore,
-        confirmed,
-        metadataJson: r.metadataJson,
-        errorMessage: r.errorMessage,
-        lastSyncedAt: new Date().toISOString(),
-      },
+      set: values,
     })
     .run();
   invalidateLibrarySeriesListings([r.kavitaSeriesId]);

@@ -422,7 +422,6 @@ describe("autoMatch candidate dedup", () => {
       {
         providerOrder: ["mangadex"],
         credentials: {},
-        enabledProviders: ["mangadex"],
       }
     );
 
@@ -474,7 +473,6 @@ describe("autoMatch candidate dedup", () => {
       {
         providerOrder: ["mangadex"],
         credentials: {},
-        enabledProviders: ["mangadex"],
       }
     );
 
@@ -535,7 +533,6 @@ describe("autoMatch fallback search for compound names", () => {
       {
         providerOrder: ["mangadex"],
         credentials: {},
-        enabledProviders: ["mangadex"],
       }
     );
 
@@ -609,7 +606,6 @@ describe("autoMatch fallback search for compound names", () => {
       {
         providerOrder: ["mangadex"],
         credentials: {},
-        enabledProviders: ["mangadex"],
       }
     );
     assert.equal(outcome.matched, true);
@@ -654,7 +650,6 @@ describe("autoMatch fallback search for compound names", () => {
       {
         providerOrder: ["mangadex"],
         credentials: {},
-        enabledProviders: ["mangadex"],
         searchAll: true,
       }
     );
@@ -702,7 +697,6 @@ describe("autoMatch fallback search for compound names", () => {
       {
         providerOrder: ["mangadex"],
         credentials: {},
-        enabledProviders: ["mangadex"],
         searchAll: true,
       }
     );
@@ -728,7 +722,6 @@ const matchOnMangaDex = (name: string) =>
     {
       providerOrder: ["mangadex"],
       credentials: {},
-      enabledProviders: ["mangadex"],
     }
   );
 

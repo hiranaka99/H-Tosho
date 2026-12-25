@@ -1,8 +1,7 @@
-import path from "node:path";
 import { inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { JobCancelled } from "../jobs/lifecycle.js";
-import type { LogFn } from "../jobs/queue.js";
+import { jobQueue, type LogFn } from "../jobs/queue.js";
 import { kavitaNormalizeName } from "../kavita/client.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { waitForScan } from "../kavita/scans.js";
@@ -10,31 +9,12 @@ import type { KavitaChapterDto } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
 import { onceEach } from "../lib/onceEach.js";
-import {
-  lastSegment,
-  pathContains,
-  pathExists,
-  realpathJs,
-} from "../lib/paths.js";
-import type {
-  KavitaMergeClient,
-  MergeJobPort,
-  MergeSettingsPort,
-  ResolvedMergeTiming,
-} from "./types.js";
-
-async function safeRealpathAsync(targetPath: string): Promise<string> {
-  try {
-    return await realpathJs(targetPath);
-  } catch {
-    return path.resolve(targetPath);
-  }
-}
+import { lastSegment, pathContains, pathExists } from "../lib/paths.js";
+import type { KavitaMergeClient, ResolvedMergeTiming } from "./types.js";
 
 /** Delete only the source series records resolved before their folders were moved. */
 export async function removeVacantSourceSeries(
   client: KavitaMergeClient,
-  settings: MergeSettingsPort,
   seriesIds: number[],
   log: LogFn,
   targetDir: string,
@@ -42,9 +22,7 @@ export async function removeVacantSourceSeries(
 ): Promise<void> {
   if (seriesIds.length === 0) return;
   const deleted: number[] = [];
-  const paths = createPathTranslator(
-    () => settings.getDownloaderPaths().libraryPathMappings
-  );
+  const paths = createPathTranslator();
   const targetKey = await archiveResourceAsync(targetDir);
   for (const id of seriesIds) {
     if (!(await beforeDelete(id))) continue;
@@ -105,8 +83,6 @@ export async function removeVacantSourceSeries(
  */
 export async function rescanAndVerifyMerge(
   client: KavitaMergeClient,
-  settings: MergeSettingsPort,
-  jobs: MergeJobPort,
   timing: ResolvedMergeTiming,
   targetDir: string,
   movedFiles: string[],
@@ -121,32 +97,13 @@ export async function rescanAndVerifyMerge(
   }
 ): Promise<{ id: number; libraryId: number; name: string } | undefined> {
   const checkCancelled = () => {
-    if (opts.signal?.aborted || jobs.isCancelRequested(opts.jobId))
+    if (opts.signal?.aborted || jobQueue.isCancelRequested(opts.jobId))
       throw new JobCancelled();
   };
   try {
     const libraries = await client.getLibraries();
-    const paths = createPathTranslator(
-      () => settings.getDownloaderPaths().libraryPathMappings
-    );
-    let lib =
-      opts.libraryId != null
-        ? libraries.find((l) => l.id === opts.libraryId)
-        : undefined;
-    if (!lib) {
-      const realTarget = await safeRealpathAsync(targetDir);
-      for (const candidate of libraries) {
-        const rootPaths = await Promise.all(
-          (candidate.paths ?? (candidate.path ? [candidate.path] : [])).map(
-            (root) => safeRealpathAsync(paths.toHost(root))
-          )
-        );
-        if (rootPaths.some((root) => pathContains(root, realTarget))) {
-          lib = candidate;
-          break;
-        }
-      }
-    }
+    const paths = createPathTranslator();
+    const lib = libraries.find((l) => l.id === opts.libraryId);
     if (!lib) {
       log(
         "warn",
@@ -155,7 +112,7 @@ export async function rescanAndVerifyMerge(
       return undefined;
     }
     const library = lib;
-    jobs.updateContext(opts.jobId, {
+    jobQueue.updateContext(opts.jobId, {
       series: [],
       libraryId: library.id,
       libraryName: library.name,
@@ -177,7 +134,7 @@ export async function rescanAndVerifyMerge(
       }
       series.name = observed.name;
       renamedIds.add(series.id);
-      jobs.updateContext(opts.jobId, {
+      jobQueue.updateContext(opts.jobId, {
         series: [{ id: series.id, name: series.name }],
         libraryId: library.id,
       });
@@ -220,7 +177,7 @@ export async function rescanAndVerifyMerge(
       if (opts.seriesId != null) {
         try {
           const s = await client.getSeriesById(opts.seriesId);
-          jobs.updateContext(opts.jobId, {
+          jobQueue.updateContext(opts.jobId, {
             series: [{ id: s.id, name: s.name }],
             libraryId: library.id,
           });
@@ -281,7 +238,7 @@ export async function rescanAndVerifyMerge(
         throw new Error("Moved archives are indexed under multiple series");
       const found = candidates[0];
       if (found)
-        jobs.updateContext(opts.jobId, {
+        jobQueue.updateContext(opts.jobId, {
           series: [{ id: found.id, name: found.name }],
           libraryId: library.id,
         });

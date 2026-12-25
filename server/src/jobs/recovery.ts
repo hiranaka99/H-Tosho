@@ -12,14 +12,7 @@ export function jobRecovery(job: {
   errorMessage: string | null;
   errorCode?: JobErrorCode | null;
 }): JobRecovery | undefined {
-  if (
-    job.status !== "failed" ||
-    !job.errorMessage ||
-    !job.payload ||
-    typeof job.payload !== "object" ||
-    Array.isArray(job.payload)
-  )
-    return undefined;
+  if (job.status !== "failed" || !job.errorMessage) return undefined;
   const message = job.errorMessage;
   const classified = classifyJobError(message);
   // Older jobs can have stored misleading mount/path classifications.

@@ -3,8 +3,7 @@ import { getDb, schema } from "../db/index.js";
 import { parseJson, readField } from "../contracts/guards.js";
 import type { KavitaSeries } from "../kavita/types.js";
 import { parseManualProviderUrl } from "../match/manualMatch.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
-import { getKavitaConnection } from "./settings.js";
+import { currentConnectionKey } from "./settings.js";
 
 /**
  * The Metadata Provider entries Kavita stores for a series, as evidence for
@@ -23,10 +22,7 @@ export function kavitaEntries(
     .from(ops)
     .where(
       and(
-        eq(
-          ops.connectionKey,
-          kavitaConnectionKey(getKavitaConnection().baseUrl)
-        ),
+        eq(ops.connectionKey, currentConnectionKey()),
         eq(ops.seriesId, series.id),
         inArray(ops.origin, ["provider-apply", "automatic-sync"])
       )

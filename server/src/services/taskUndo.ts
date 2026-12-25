@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { providerName } from "../notify/dispatcher.js";
-import { getKavitaConnection } from "./settings.js";
+import { getKavitaConnection, currentConnectionKey } from "./settings.js";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { TaskUndoPage, UndoCommand } from "../contracts/taskUndo.js";
@@ -28,7 +28,6 @@ import {
 } from "../contracts/metadataRestore.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { captureMetadataSnapshotWithRaw } from "./metadataHistory.js";
-import { currentMatchConnection } from "./matchSuggestions.js";
 
 import { matchSnapshot, previousMatch } from "./matchRecords.js";
 
@@ -38,7 +37,7 @@ const PAGE_SIZE = 20;
 function applied(id: number) {
   return and(
     eq(matches.jobId, id),
-    eq(matches.connectionKey, currentMatchConnection())
+    eq(matches.connectionKey, currentConnectionKey())
   );
 }
 export function canPreviewUndo(job: Job) {
@@ -138,7 +137,7 @@ export async function previewTaskUndo(
   cursor: number,
   execution?: UndoExecution
 ): Promise<TaskUndoPage | null> {
-  const key = currentMatchConnection();
+  const key = currentConnectionKey();
   const installationId =
     execution?.installationId ??
     (await client.fetchServerInfo().catch(() => null))?.installId;
@@ -299,7 +298,7 @@ export async function previewTaskUndo(
       }
     }
   );
-  return currentMatchConnection() === key
+  return currentConnectionKey() === key
     ? {
         items,
         nextCursor:

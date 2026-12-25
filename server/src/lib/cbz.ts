@@ -3,7 +3,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { archiveMutations, archiveResourceAsync } from "./mutations.js";
 import { pathExists } from "./paths.js";
 import { mapLimit } from "./http.js";
-import { crc32, deflateRaw, inflateRaw } from "node:zlib";
+import { inflateRaw } from "node:zlib";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,17 +11,16 @@ import { BufferedWriter } from "./bufferedWriter.js";
 import {
   CENTRAL_SIG,
   dosDateTime,
-  encodeHeaders,
   endOfCentralDirectory,
   EOCD_SIG,
   LOCAL_SIG,
 } from "./zipRecords.js";
 import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
 import { fitFilename } from "../downloader/util.js";
-import { xmlSafeSeriesTitle, xmlSafeText } from "./xmlChar.js";
+import { encodeEntryAsync } from "../downloader/zip.js";
+import { xmlSafeSeriesTitle } from "./xmlChar.js";
 import { boundedSet } from "./collections.js";
 
-const deflateRawAsync = promisify(deflateRaw);
 const inflateRawAsync = promisify(inflateRaw);
 
 const archiveListeners = new Set<(file: string) => void>();
@@ -394,19 +393,26 @@ interface RewriteVerifyResult {
   afterStat: fs.Stats;
 }
 
+/** Whether two looks at a file found the same file, unchanged. */
+export function sameFile(
+  a: Pick<fs.Stats, "dev" | "ino" | "size" | "mtimeMs">,
+  b: Pick<fs.Stats, "dev" | "ino" | "size" | "mtimeMs"> | ArchiveSnapshot
+): boolean {
+  const other = "device" in b ? { ...b, dev: b.device, ino: b.inode } : b;
+  return (
+    a.dev === other.dev &&
+    a.ino === other.ino &&
+    a.size === other.size &&
+    a.mtimeMs === other.mtimeMs
+  );
+}
+
 async function rewriteZipEntryUnlocked(
   srcPath: string,
   entryName: string,
   data: Buffer | null,
-  verifySource?: { expected: ArchiveSnapshot }
+  expected?: ArchiveSnapshot
 ): Promise<RewriteVerifyResult | undefined> {
-  // Encode the replacement entry up front (deflate only when it saves space).
-  const compressed =
-    data === null ? Buffer.alloc(0) : await deflateRawAsync(data);
-  const useDeflate = data !== null && compressed.length < data.length;
-  const repMethod = useDeflate ? 8 : 0;
-  const repCrc = data === null ? 0 : crc32(data);
-
   // A valid archive name can already use the filesystem's entire component
   // limit. Keep staging names independent of it, on the same filesystem for
   // atomic replacement.
@@ -421,32 +427,25 @@ async function rewriteZipEntryUnlocked(
   let written = false;
   let stat!: fs.Stats;
   let expectedOutSize = 0;
-  const srcHash = verifySource ? createHash("sha256") : undefined;
-  const outHash = verifySource ? createHash("sha256") : undefined;
+  const srcHash = expected ? createHash("sha256") : undefined;
+  const outHash = expected ? createHash("sha256") : undefined;
   try {
     stat = await src.stat();
-    if (verifySource) {
-      const { expected } = verifySource;
-      if (
-        !stat.isFile() ||
-        stat.dev !== expected.device ||
-        stat.ino !== expected.inode ||
-        stat.size !== expected.size ||
-        stat.mtimeMs !== expected.mtimeMs
-      ) {
-        throw new Error("Archive changed after preview; review required");
-      }
-    }
+    if (expected && !(stat.isFile() && sameFile(stat, expected)))
+      throw new Error("Archive changed after preview; review required");
     const { entries, comment } = await readZipDirectoryFromDisk(
       src,
       stat.size,
       true
     );
-    if (verifySource) {
+    if (expected) {
       if (entries.filter((entry) => entry.name === "ComicInfo.xml").length > 1)
         throw new Error("Duplicate ComicInfo.xml ZIP entries are ambiguous");
-      const currentXml = await readComicInfoFromHandle(src, entries);
-      if (currentXml !== verifySource.expected.xml)
+      const currentXml = await readComicInfoFromHandle(
+        { path: srcPath, handle: src, stat },
+        entries
+      );
+      if (currentXml !== expected.xml)
         throw new Error("Archive changed after preview; review required");
     }
     // Entries are visited in archive order, so the read-ahead window and the
@@ -501,20 +500,17 @@ async function rewriteZipEntryUnlocked(
     // Replacement entry appended last — consumers (Kavita et al.) order pages
     // by file name, so position is cosmetic.
     if (data !== null) {
-      const { local: repLocal, central: repCentral } = encodeHeaders({
-        name: entryName,
-        method: repMethod,
-        crc: repCrc,
-        compressedSize: (useDeflate ? compressed : data).length,
-        uncompressedSize: data.length,
-        offset: writer.offset,
-        ...dosDateTime(new Date()),
-      });
-      const repPayload = useDeflate ? compressed : data;
-      await writer.write(repLocal);
-      await writer.write(repPayload);
-      centrals.push(repCentral);
-      centralSize += repCentral.length;
+      const added = await encodeEntryAsync(
+        entryName,
+        data,
+        writer.offset,
+        dosDateTime(new Date()),
+        true
+      );
+      await writer.write(added.local);
+      await writer.write(added.payload);
+      centrals.push(added.central);
+      centralSize += added.central.length;
     }
 
     const centralStart = writer.offset;
@@ -527,9 +523,9 @@ async function rewriteZipEntryUnlocked(
     await writer.write(Buffer.concat([...centrals, end, comment]));
     await writer.flush();
     expectedOutSize = writer.offset;
-    if (verifySource && srcHash) {
+    if (expected && srcHash) {
       await reader.finishHash();
-      if (srcHash.digest("hex") !== verifySource.expected.fileHash) {
+      if (srcHash.digest("hex") !== expected.fileHash) {
         throw new Error("Archive changed after preview; review required");
       }
     }
@@ -541,22 +537,14 @@ async function rewriteZipEntryUnlocked(
   }
 
   try {
-    if (verifySource) {
+    if (expected) {
       const preRename = await fs.promises.stat(srcPath);
-      const { expected } = verifySource;
-      if (
-        !preRename.isFile() ||
-        preRename.dev !== expected.device ||
-        preRename.ino !== expected.inode ||
-        preRename.size !== expected.size ||
-        preRename.mtimeMs !== expected.mtimeMs
-      ) {
+      if (!preRename.isFile() || !sameFile(preRename, expected))
         throw new Error("Archive changed after preview; review required");
-      }
     }
     await fs.promises.rename(tmpPath, srcPath);
     archiveChanged(srcPath);
-    if (verifySource && outHash) {
+    if (expected && outHash) {
       const afterStat = await fs.promises.stat(srcPath);
       if (afterStat.size !== expectedOutSize) {
         throw new Error(
@@ -584,32 +572,17 @@ export interface ArchiveSnapshot {
   inode: number;
 }
 
+const COMIC_INFO_MAX_BYTES = 16 * 1024 * 1024;
+
 async function readComicInfoFromHandle(
-  fh: fs.promises.FileHandle,
+  file: OpenZipFile,
   entries: ZipEntryInfo[]
 ): Promise<string | null> {
   const e = entries.find((x) => x.name === "ComicInfo.xml");
   if (!e) return null;
-  if (
-    e.compressedSize > 16 * 1024 * 1024 ||
-    e.uncompressedSize > 16 * 1024 * 1024
-  )
-    throw new Error("ComicInfo.xml exceeds the 16 MiB snapshot limit");
-  const start = await payloadStartFromDisk(fh, e);
-  const raw = Buffer.allocUnsafe(e.compressedSize);
-  await readFull(fh, raw, start);
-  switch (e.method) {
-    case 0:
-      return raw.toString("utf8");
-    case 8:
-      return (
-        await inflateRawAsync(raw, { maxOutputLength: 16 * 1024 * 1024 })
-      ).toString("utf8");
-    default:
-      throw new Error(
-        `Unsupported compression method ${e.method} for entry "ComicInfo.xml"`
-      );
-  }
+  return (await readEntryPayload(file, e, COMIC_INFO_MAX_BYTES)).toString(
+    "utf8"
+  );
 }
 
 /**
@@ -649,14 +622,12 @@ export async function captureArchiveSnapshot(
       });
     }
     await reader.finishHash();
-    const xml = await readComicInfoFromHandle(fh, entries);
+    const xml = await readComicInfoFromHandle(
+      { path: file, handle: fh, stat: before },
+      entries
+    );
     const after = await fs.promises.stat(file);
-    if (
-      before.dev !== after.dev ||
-      before.ino !== after.ino ||
-      before.size !== after.size ||
-      before.mtimeMs !== after.mtimeMs
-    ) {
+    if (!sameFile(before, after)) {
       throw new Error(
         "Archive changed while its fingerprint was being read; review required"
       );
@@ -706,15 +677,9 @@ export async function verifyArchiveSnapshot(
   try {
     const before = await fh.stat();
     if (!before.isFile()) throw new Error("Archive is not a regular file");
-    if (
-      before.dev !== expected.device ||
-      before.ino !== expected.inode ||
-      before.size !== expected.size ||
-      before.mtimeMs !== expected.mtimeMs
-    )
-      return false;
+    if (!sameFile(before, expected)) return false;
     const xml = await readComicInfoFromHandle(
-      fh,
+      { path: file, handle: fh, stat: before },
       await readZipEntriesFromDisk(fh, before.size)
     );
     if (xml !== expected.xml) return false;
@@ -723,12 +688,7 @@ export async function verifyArchiveSnapshot(
     await reader.finishHash();
     if (hash.digest("hex") !== expected.fileHash) return false;
     const after = await fs.promises.stat(file);
-    if (
-      before.dev !== after.dev ||
-      before.ino !== after.ino ||
-      before.size !== after.size ||
-      before.mtimeMs !== after.mtimeMs
-    ) {
+    if (!sameFile(before, after)) {
       throw new Error(
         "Archive changed while its fingerprint was being read; review required"
       );
@@ -750,17 +710,13 @@ export async function restoreComicInfoArchive(
     const after = await captureArchiveSnapshot(file);
     if (!sameArchiveSnapshot(expected, after))
       throw new Error("Archive changed after preview; review required");
-    if (after.contentHash !== expected.contentHash)
-      throw new Error(
-        "ComicInfo exact restoration or unrelated archive content could not be verified"
-      );
     return after;
   }
   const verified = await rewriteZipEntryUnlocked(
     file,
     "ComicInfo.xml",
     xml === null ? null : Buffer.from(xml, "utf8"),
-    { expected }
+    expected
   );
   if (!verified)
     throw new Error(
@@ -790,7 +746,7 @@ export async function readComicInfo(
 ): Promise<string | null> {
   return withOpenZip(source, async (file) => {
     const entries = await readCachedZipEntriesFromDisk(file);
-    return readComicInfoFromHandle(file.handle, entries);
+    return readComicInfoFromHandle(file, entries);
   });
 }
 
@@ -798,21 +754,12 @@ export async function readComicInfo(
 export async function readComicInfoAndImageCount(
   p: string
 ): Promise<{ xml: string | null; imageCount: number }> {
-  const fh = await fs.promises.open(p, "r");
-  try {
-    const stat = await fh.stat();
-    const entries = await readCachedZipEntriesFromDisk({
-      path: p,
-      handle: fh,
-      stat,
-    });
-    const xml = await readComicInfoFromHandle(fh, entries);
-    let imageCount = 0;
-    for (const e of entries) if (pageMime(e.name) !== null) imageCount++;
-    return { xml, imageCount };
-  } finally {
-    await fh.close();
-  }
+  return withOpenZip(p, async (file) => {
+    const entries = await readCachedZipEntriesFromDisk(file);
+    const xml = await readComicInfoFromHandle(file, entries);
+    const pages = entries.filter((e) => pageMime(e.name) !== null);
+    return { xml, imageCount: pages.length };
+  });
 }
 
 /**
@@ -1020,11 +967,8 @@ export async function readCoverImage(
     const st = await fh.stat();
     if (st.isDirectory()) return await readFolderCover(outputPath);
     if (!st.isFile()) return null;
-    const entries = await readCachedZipEntriesFromDisk({
-      path: outputPath,
-      handle: fh,
-      stat: st,
-    });
+    const file = { path: outputPath, handle: fh, stat: st };
+    const entries = await readCachedZipEntriesFromDisk(file);
     const imageEntries = entries
       .flatMap((e) => {
         const mime = pageMime(e.name);
@@ -1039,15 +983,7 @@ export async function readCoverImage(
     for (const { e, mime } of imageEntries) {
       let data: Buffer;
       try {
-        const start = await payloadStartFromDisk(fh, e);
-        checkPayloadBounds(e, start, st.size, COVER_MAX_BYTES);
-        const raw = Buffer.allocUnsafe(e.compressedSize);
-        await readFull(fh, raw, start);
-        // The declared size is untrusted; cap what inflate may produce.
-        data =
-          e.method === 0
-            ? raw
-            : await inflateRawAsync(raw, { maxOutputLength: COVER_MAX_BYTES });
+        data = await readEntryPayload(file, e, COVER_MAX_BYTES);
       } catch {
         continue; // one bad entry must not hide a later valid cover
       }
@@ -1294,13 +1230,13 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
     try {
       await fs.promises.copyFile(src, staging);
       await fs.promises.rename(staging, dest);
-      archiveChanged(dest);
-      await fs.promises.unlink(src);
-      archiveChanged(src);
     } catch (error) {
       await fs.promises.rm(staging, { force: true }).catch(() => {});
       throw error;
     }
+    archiveChanged(dest);
+    await fs.promises.unlink(src);
+    archiveChanged(src);
   }
 }
 
@@ -1323,28 +1259,13 @@ async function setComicInfoFieldsUnlocked(
 ): Promise<void> {
   const existing =
     existingXml !== undefined ? existingXml : await readComicInfo(file);
-  let xml: string;
-  if (existing) {
-    const doc = parseComicInfo(existing);
-    xml = renderComicInfoXml({
-      values: { ...doc.fields, ...fields },
-      order: doc.order,
-      rawInner: doc.rawInner,
-      edited: Object.keys(fields),
-    });
-  } else {
-    // No metadata yet — create a minimal document so Kavita can group and order the chapter.
-    const body = Object.entries(fields)
-      .map(
-        ([k, v]) =>
-          `  <${k}>${xmlSafeText(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</${k}>`
-      )
-      .join("\n");
-    xml =
-      '<?xml version="1.0" encoding="UTF-8"?>\n<ComicInfo>\n' +
-      body +
-      "\n</ComicInfo>\n";
-  }
+  const doc = parseComicInfo(existing ?? "");
+  const xml = renderComicInfoXml({
+    values: { ...doc.fields, ...fields },
+    order: doc.order,
+    rawInner: doc.rawInner,
+    edited: Object.keys(fields),
+  });
   await rewriteZipEntryUnlocked(
     file,
     "ComicInfo.xml",
@@ -1434,9 +1355,7 @@ export async function editComicInfo(
     [await archiveResourceAsync(file)],
     async () => {
       const existing = await readComicInfo(file);
-      const doc = existing
-        ? parseComicInfo(existing)
-        : { order: [], fields: {}, rawInner: {} };
+      const doc = parseComicInfo(existing ?? "");
       const xml = edit.xml?.trim()
         ? edit.xml
         : renderComicInfoXml({

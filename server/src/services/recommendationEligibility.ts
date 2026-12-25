@@ -248,8 +248,6 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
       !doujinProviderDescriptors[item.source]?.capabilities.recommend ||
       !item.galleryId ||
       !item.title ||
-      !Array.isArray(item.tags) ||
-      !Array.isArray(item.artists) ||
       excluded(galleryKey(item.source, item.galleryId))
     )
       return false;

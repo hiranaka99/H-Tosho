@@ -41,7 +41,6 @@ import {
   thumbnailMayStillArrive,
 } from "../../downloader/thumbnails.js";
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
-import { BoundedTtlCache } from "../../lib/boundedTtlCache.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import { galleryFolderCandidates } from "../../downloader/util.js";
 import { mapLimit } from "../../lib/http.js";
@@ -713,27 +712,15 @@ api.get("/downloads/:id/cover", async (c) => {
 
 type CoverImage = NonNullable<Awaited<ReturnType<typeof readCoverImage>>>;
 
-/** Raw first pages are large; repeat thumbnail requests are served from memory. */
-const COVER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-const coverCache = new BoundedTtlCache<CoverImage>({
-  maxWeight: COVER_CACHE_MAX_BYTES,
-  weight: (cover) => cover.data.length,
-});
+/** Requests for one archive's first page that arrive together share one read. */
 const archiveCoverReads = new Map<string, Promise<CoverImage | null>>();
 
 function readArchiveCover(outputPath: string, etag: string) {
-  const cached = coverCache.get(etag);
-  if (cached) return cached;
   const pending = archiveCoverReads.get(etag);
   if (pending) return pending;
-
-  const read = readCoverImage(outputPath)
-    .then((cover) => {
-      if (cover && cover.data.length <= COVER_CACHE_MAX_BYTES / 4)
-        coverCache.set(etag, cover);
-      return cover;
-    })
-    .finally(() => archiveCoverReads.delete(etag));
+  const read = readCoverImage(outputPath).finally(() =>
+    archiveCoverReads.delete(etag)
+  );
   archiveCoverReads.set(etag, read);
   return read;
 }

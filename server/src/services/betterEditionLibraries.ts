@@ -11,11 +11,9 @@ import {
 } from "../contracts/betterEditionSearch.js";
 import { parseJson } from "../contracts/guards.js";
 import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
-import { kavitaConnectionKey } from "./kavitaState.js";
-import { getKavitaConnection } from "./settings.js";
+import { currentConnectionKey } from "./settings.js";
 
-const key = () =>
-  `better-edition-libraries:${kavitaConnectionKey(getKavitaConnection().baseUrl)}`;
+const key = () => `better-edition-libraries:${currentConnectionKey()}`;
 
 /** The ticked libraries on the current Kavita server; none until some are saved. */
 export function getTickedLibraries(): BetterEditionLibraries {

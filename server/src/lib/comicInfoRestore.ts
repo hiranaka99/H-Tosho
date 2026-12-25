@@ -1,5 +1,4 @@
 import { isXmlCharCode } from "./xmlChar.js";
-import { deleteOldest } from "./collections.js";
 import { isOneOf } from "../contracts/guards.js";
 
 /** Lossless edits: keep the current document, replacing only selected top-level elements. */
@@ -63,35 +62,13 @@ const TAG_TOKEN_RE =
   /<(\/?)([A-Za-z_][\w.:-]*)((?:[^<>"']|"[^"]*"|'[^']*')*)>/y;
 const ATTR_TOKEN_RE = /\s+([A-Za-z_][\w.:-]*)\s*=\s*("[^"<]*"|'[^'<]*')/y;
 
-/**
- * Previews ask the same few documents for many fields; parse each once. Spans
- * are read-only and a pure function of the text, so sharing them is exact.
- * Bounded by count and document size; failed parses are never cached.
- */
-const SPAN_CACHE_ENTRIES = 32;
-const SPAN_CACHE_MAX_LENGTH = 256 * 1024;
-const spanCache = new Map<string, DocumentSpans>();
-function spans(xml: string): DocumentSpans {
-  if (xml.length > SPAN_CACHE_MAX_LENGTH) return parseSpans(xml);
-  const hit = spanCache.get(xml);
-  if (hit) {
-    spanCache.delete(xml);
-    spanCache.set(xml, hit);
-    return hit;
-  }
-  const parsed = parseSpans(xml);
-  spanCache.set(xml, parsed);
-  if (spanCache.size > SPAN_CACHE_ENTRIES) deleteOldest(spanCache);
-  return parsed;
-}
-
 function invalid(): never {
   throw new Error(
     "ComicInfo XML is malformed or ambiguous; exact selective restoration is unavailable"
   );
 }
 
-function parseSpans(xml: string): DocumentSpans {
+function spans(xml: string): DocumentSpans {
   const fields = new Map<string, ElementSpan>();
   const stack: { name: string; start: number }[] = [];
   let position = 0,
@@ -225,15 +202,17 @@ function fieldValueFromSpans(
   return value;
 }
 
-export function comicInfoFieldValue(
+/** The value of each named field, in order; null where the document lacks it. */
+export function comicInfoFieldValues(
   xml: string | null,
-  name: string
-): string | null {
-  if (xml === null) return null;
-  return fieldValueFromSpans(xml, spans(xml), name);
+  names: readonly string[]
+): (string | null)[] {
+  if (xml === null) return names.map(() => null);
+  const doc = spans(xml);
+  return names.map((name) => fieldValueFromSpans(xml, doc, name));
 }
 export const comicInfoSeries = (xml: string | null) =>
-  comicInfoFieldValue(xml, "Series");
+  comicInfoFieldValues(xml, ["Series"])[0];
 
 export function restoreComicInfoFields(
   current: string | null,

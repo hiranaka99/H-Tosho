@@ -1,79 +1,86 @@
+import { createHash } from "node:crypto";
+import type { KavitaCoverImage } from "../kavita/types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { boundedSet } from "../lib/collections.js";
 import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
 import { onSettingChange } from "./settings.js";
 
-const VOLUME_SERIES_MAP_MAX = 20_000;
-
-/** A cover of one series or one volume. */
 export interface CachedCover {
-  id: number;
+  /** The series or volume the cover belongs to. */
+  ownerId: number;
   data: Buffer;
   contentType: string;
   etag: string;
 }
 
-const COVER_CACHE_LIMITS = {
-  maxEntries: 200,
-  maxWeight: 32 * 1024 * 1024,
-  weight: (cover: CachedCover) => cover.data.length,
-};
-export const seriesCoverCache = new BoundedTtlCache<CachedCover>(
-  COVER_CACHE_LIMITS
-);
-export const seriesCoverInflight = new Map<string, Promise<CachedCover>>();
+function createCoverCache() {
+  const entries = new BoundedTtlCache<CachedCover>({
+    maxEntries: 200,
+    maxWeight: 32 * 1024 * 1024,
+    weight: (cover) => cover.data.length,
+  });
+  const inflight = new Map<
+    string,
+    { ownerId: number; cover: Promise<CachedCover | null> }
+  >();
 
-export const volumeCoverCache = new BoundedTtlCache<CachedCover>(
-  COVER_CACHE_LIMITS
-);
-export const volumeCoverInflight = new Map<
-  string,
-  Promise<CachedCover | null>
->();
-const volumeSeriesById = new Map<number, number>();
-
-export function rememberVolumeSeries(volumeId: number, seriesId: number): void {
-  boundedSet(volumeSeriesById, VOLUME_SERIES_MAP_MAX, volumeId, seriesId);
+  return {
+    /** The cached cover, or the shared answer of `fetch`. An answer whose key
+     *  was cleared while it loaded is returned but not kept. */
+    async load(
+      key: string,
+      ownerId: number,
+      fetch: () => Promise<KavitaCoverImage | null>
+    ): Promise<CachedCover | null> {
+      const hit = entries.get(key);
+      if (hit) return hit;
+      const running = inflight.get(key);
+      if (running) return running.cover;
+      const pending = {
+        ownerId,
+        cover: fetch()
+          .then((cover) => {
+            if (!cover) return null;
+            const { data, contentType } = cover;
+            const etag = `W/"${data.length.toString(36)}-${createHash("sha1").update(data).digest("base64url").slice(0, 22)}"`;
+            const entry = { ownerId, data, contentType, etag };
+            if (inflight.get(key) === pending) entries.set(key, entry);
+            return entry;
+          })
+          .finally(() => {
+            if (inflight.get(key) === pending) inflight.delete(key);
+          }),
+      };
+      inflight.set(key, pending);
+      return pending.cover;
+    },
+    /** Forget the covers of one owner, or every cover. */
+    clear(ownerId?: number): void {
+      entries.deleteWhere(
+        (cover) => ownerId === undefined || cover.ownerId === ownerId
+      );
+      for (const [key, entry] of inflight)
+        if (ownerId === undefined || entry.ownerId === ownerId)
+          inflight.delete(key);
+    },
+  };
 }
 
-function clearCoverCaches(): void {
-  seriesCoverCache.clear();
-  seriesCoverInflight.clear();
-  volumeCoverCache.clear();
-  volumeCoverInflight.clear();
-  volumeSeriesById.clear();
-}
+export const seriesCovers = createCoverCache();
+export const volumeCovers = createCoverCache();
 
 // Another Kavita's covers; the listings clear themselves on the same change.
-onSettingChange("kavita-connection", clearCoverCaches);
+onSettingChange("kavita-connection", () => {
+  seriesCovers.clear();
+  volumeCovers.clear();
+});
 
 /** Forget a series' cover (every cover when no id is given), along with the
- *  cached library listings whose cover links point at it. */
+ *  cached library listings whose cover links point at it. A volume's series is
+ *  not known here, so every volume cover goes too. */
 export function invalidateSeriesCoverCache(seriesId?: number): void {
   invalidateLibrarySeriesListings(
     seriesId === undefined ? undefined : [seriesId]
   );
-  if (seriesId === undefined) {
-    clearCoverCaches();
-    return;
-  }
-  seriesCoverCache.deleteWhere((cover) => cover.id === seriesId);
-  const marker = `\0${seriesId}\0`;
-  for (const key of Array.from(seriesCoverInflight.keys())) {
-    if (key.includes(marker)) seriesCoverInflight.delete(key);
-  }
-  // Evict cached volume covers belonging to this series (or whose series is unknown).
-  volumeCoverCache.deleteWhere(({ id }) => {
-    const owner = volumeSeriesById.get(id);
-    return owner === undefined || owner === seriesId;
-  });
-  for (const key of Array.from(volumeCoverInflight.keys())) {
-    const parts = key.split("\0");
-    const volId = Number(parts[1]);
-    const owner = Number.isFinite(volId)
-      ? volumeSeriesById.get(volId)
-      : undefined;
-    if (owner === undefined || owner === seriesId)
-      volumeCoverInflight.delete(key);
-  }
+  seriesCovers.clear(seriesId);
+  volumeCovers.clear();
 }

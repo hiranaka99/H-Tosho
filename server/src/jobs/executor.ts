@@ -60,6 +60,7 @@ import {
   matchingLibrary,
   providerOrderFor,
   rememberKavitaInstallId,
+  currentConnectionKey,
 } from "../services/settings.js";
 import {
   autoMatch,
@@ -84,7 +85,6 @@ import {
   seriesScope,
 } from "../services/betterEditionSearch.js";
 import {
-  currentMatchConnection,
   hasRejectedCandidate,
   pendingMatchSuggestionSeriesIds,
   saveMatchSuggestion,
@@ -107,6 +107,11 @@ import {
 import { mapLimit } from "../lib/http.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import type { KavitaSeries } from "../kavita/types.js";
+import { batches } from "../lib/collections.js";
+import {
+  connectedClient,
+  requireKavitaClient,
+} from "../services/kavitaClient.js";
 
 type JobFor<T extends JobType> = Omit<Job, "type" | "payload"> & {
   type: T;
@@ -192,7 +197,7 @@ function suggestMatch(
     return;
   }
   saveMatchSuggestion(
-    currentMatchConnection(),
+    currentConnectionKey(),
     { ...series, libraryName },
     outcome
   );
@@ -279,7 +284,6 @@ async function matchAndApply(
       type: library.type,
       knownEntries: kavitaEntries(series),
       credentials,
-      enabledProviders,
       signal,
     });
     if (matchingLibrary(sourceLibrary).type !== library.type) {
@@ -406,12 +410,6 @@ function describeKept({
   ];
 }
 
-function connectedClientOrNull(): KavitaClient | null {
-  const conn = getKavitaConnection();
-  if (!conn.baseUrl || !conn.apiKey) return null;
-  return new KavitaClient(conn.baseUrl, conn.apiKey);
-}
-
 /**
  * An install from before H-Tosho kept Kavita's installation ID may run
  * unattended until Kavita moves, so its regular scans ask for the ID too.
@@ -420,7 +418,7 @@ async function learnKavitaInstallId(): Promise<void> {
   const { baseUrl, installId } = getKavitaConnection();
   if (installId) return;
   try {
-    const info = await connectedClientOrNull()?.getServerInfo();
+    const info = await connectedClient()?.getServerInfo();
     rememberKavitaInstallId(baseUrl, info?.installId);
   } catch {
     // The scan itself does not need the ID; the next one asks again.
@@ -451,7 +449,6 @@ async function runApplySeries(
     excludedFields: p.excludedFields,
     cover: p.cover,
     score: p.score ?? null,
-    isCancelled: () => jobQueue.isCancelRequested(job.id),
     signal,
     onSeriesResolved: (series) => rememberSeriesLibrary(job, client, series),
   });
@@ -573,7 +570,7 @@ async function executeTypedJob(
     case "find-better-editions":
       return runBetterEditionSearchJob(typed, log, signal);
     case "edit-comicinfo": {
-      const client = connectedClientOrNull();
+      const client = connectedClient();
       if (client) await requireOwnArchive(client, typed);
       return typed.payload.seriesId && client
         ? withMetadataHistory(
@@ -595,8 +592,7 @@ async function executeTypedJob(
     case "delete-archive":
       return runDeleteArchiveJob(typed, log, signal);
     case "undo-task": {
-      const client = connectedClientOrNull();
-      if (!client) throw new Error("Kavita is not configured");
+      const client = requireKavitaClient();
       return executeTaskUndo(
         client,
         typed.id,
@@ -607,16 +603,14 @@ async function executeTypedJob(
       );
     }
     case "restore-metadata": {
-      const client = connectedClientOrNull();
-      if (!client) throw new Error("Kavita is not configured");
+      const client = requireKavitaClient();
       return executeMetadataRestore(client, typed.payload, typed.id, () => {
         if (signal?.aborted) throw new JobCancelled();
         throwIfJobCancelled(typed.id);
       });
     }
     case "apply-series": {
-      const client = connectedClientOrNull();
-      if (!client) throw new Error("Kavita is not configured");
+      const client = requireKavitaClient();
       await learnKavitaInstallId();
       return runApplySeries(client, typed, log, signal);
     }
@@ -633,8 +627,7 @@ async function runMatchingJob(
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
-  const client = connectedClientOrNull();
-  if (!client) throw new Error("Kavita is not configured");
+  const client = requireKavitaClient();
 
   const summary: Record<string, number> = {
     processed: 0,
@@ -738,15 +731,10 @@ async function runMatchingJob(
         const orphans = [...known].filter((id) => !liveIds.has(id));
         if (orphans.length > 0) {
           getDb().transaction(() => {
-            for (let i = 0; i < orphans.length; i += 500) {
+            for (const batch of batches(orphans)) {
               getDb()
                 .delete(schema.seriesMatches)
-                .where(
-                  inArray(
-                    schema.seriesMatches.kavitaSeriesId,
-                    orphans.slice(i, i + 500)
-                  )
-                )
+                .where(inArray(schema.seriesMatches.kavitaSeriesId, batch))
                 .run();
             }
           });
@@ -911,7 +899,7 @@ async function runEditComicInfoJob(
   if (!file) throw new Error(`File not found: ${p}`);
   throwIfJobCancelled(job.id);
   const editClient =
-    job.payload.seriesId !== undefined ? connectedClientOrNull() : null;
+    job.payload.seriesId !== undefined ? connectedClient() : null;
   let originalSeries: KavitaSeries | undefined;
   if (editClient && job.payload.seriesId !== undefined) {
     try {
@@ -975,8 +963,7 @@ async function resolveDeletion(
 ) {
   const seriesId = job.payload.seriesId;
   if (seriesId == null) throw new Error("seriesId required");
-  const client = connectedClientOrNull();
-  if (!client) throw new Error("Kavita is not configured");
+  const client = requireKavitaClient();
   let series: KavitaSeries;
   try {
     series = await client.getSeriesById(seriesId);
