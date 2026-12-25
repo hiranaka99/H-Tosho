@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before the module under test
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,7 +6,7 @@ import { onceVisible } from "../src/lib/onceVisible.ts";
 const nextFrame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-void test("acts on the target on the first frame it is rendered and not hidden", async () => {
+test("acts on the target on the first frame it is rendered and not hidden", async () => {
   document.body.innerHTML = `<div id="panel" hidden><section id="target"></section></div>`;
   const reached: string[] = [];
   onceVisible(
@@ -26,7 +25,7 @@ void test("acts on the target on the first frame it is rendered and not hidden",
   assert.deepEqual(reached, ["target"]);
 });
 
-void test("waits for a target that is not rendered yet, and can be cancelled", async () => {
+test("waits for a target that is not rendered yet, and can be cancelled", async () => {
   document.body.innerHTML = "";
   const reached: string[] = [];
   const cancel = onceVisible(

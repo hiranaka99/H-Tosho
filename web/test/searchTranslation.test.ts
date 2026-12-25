@@ -1,10 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { DoujinSource } from "../src/lib/api/doujin.js";
 import {
   switchProviderSearch,
   translateSearch,
 } from "../src/lib/searchTranslation.js";
 import { buildTagSearchFragment } from "../src/lib/utils.js";
+
+/** The search carries over exactly, with nothing to review. */
+function translatesCleanly(
+  from: DoujinSource,
+  to: DoujinSource,
+  input: string,
+  query: string
+) {
+  assert.deepEqual(translateSearch(input, from, to), {
+    query,
+    sort: "default",
+    issues: [],
+  });
+}
 
 test("E-Hentai artist and tag links preserve quoted values", () => {
   assert.equal(
@@ -24,29 +39,21 @@ test("E-Hentai artist and tag links preserve quoted values", () => {
 });
 
 test("switching to E-Hentai quotes artist names and multi-word shared filters", () => {
-  assert.deepEqual(
-    translateSearch("artist:mana -group:other_circle", "hitomi", "ehentai"),
-    {
-      query: 'artist:"mana$" -group:"other circle$"',
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "hitomi",
+    "ehentai",
+    "artist:mana -group:other_circle",
+    'artist:"mana$" -group:"other circle$"'
   );
 });
 
 test("language filters and exclusions stay single Hitomi terms", () => {
   for (const from of ["nhentai", "ehentai"] as const) {
-    assert.deepEqual(
-      translateSearch(
-        'language:"brazilian portuguese" -language:"chinese traditional"',
-        from,
-        "hitomi"
-      ),
-      {
-        query: "language:brazilian_portuguese -language:chinese_traditional",
-        sort: "default",
-        issues: [],
-      }
+    translatesCleanly(
+      from,
+      "hitomi",
+      'language:"brazilian portuguese" -language:"chinese traditional"',
+      "language:brazilian_portuguese -language:chinese_traditional"
     );
   }
 });
@@ -79,18 +86,11 @@ test("Hitomi shared fields translate to quoted nHentai fields without quoting or
 });
 
 test("nHentai plural namespaces, spaces and exclusions become valid Hitomi terms", () => {
-  assert.deepEqual(
-    translateSearch(
-      'artists:"Sample Name" -groups:"Other Group" parodies:Example characters:"A B" languages:english categories:manga',
-      "nhentai",
-      "hitomi"
-    ),
-    {
-      query:
-        "artist:sample_name -group:other_group series:example character:a_b language:english type:manga",
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "nhentai",
+    "hitomi",
+    'artists:"Sample Name" -groups:"Other Group" parodies:Example characters:"A B" languages:english categories:manga',
+    "artist:sample_name -group:other_group series:example character:a_b language:english type:manga"
   );
 });
 
@@ -263,11 +263,7 @@ test("E-Hentai, which has no popularity order, resets a popularity sort", () => 
 });
 
 test("empty input stays empty and implicit English remains a provider default", () => {
-  assert.deepEqual(translateSearch("  ", "hitomi", "nhentai"), {
-    query: "",
-    sort: "default",
-    issues: [],
-  });
+  translatesCleanly("hitomi", "nhentai", "  ", "");
   assert.equal(
     translateSearch("artist:sample", "hitomi", "nhentai").query,
     'artist:"sample"'
@@ -355,67 +351,49 @@ test("a lossy translation waits for review, and switching back translates what i
 });
 
 test("Hitomi files a parody under series, which is the shared parody filter", () => {
-  assert.deepEqual(
-    translateSearch("series:clockfin -series:amber_post", "hitomi", "nhentai"),
-    {
-      query: 'parody:"clockfin" -parody:"amber post"',
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "hitomi",
+    "nhentai",
+    "series:clockfin -series:amber_post",
+    'parody:"clockfin" -parody:"amber post"'
   );
-  assert.deepEqual(
-    translateSearch('parody:"Amber Post"', "nhentai", "hitomi"),
-    {
-      query: "series:amber_post",
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "nhentai",
+    "hitomi",
+    'parody:"Amber Post"',
+    "series:amber_post"
   );
-  assert.deepEqual(translateSearch("series:clockfin", "hitomi", "ehentai"), {
-    query: 'parody:"clockfin$"',
-    sort: "default",
-    issues: [],
-  });
+  translatesCleanly(
+    "hitomi",
+    "ehentai",
+    "series:clockfin",
+    'parody:"clockfin$"'
+  );
   // E-Hentai reads `series` as another name for its parody tags.
-  assert.deepEqual(translateSearch("series:clockfin", "ehentai", "hitomi"), {
-    query: "series:clockfin",
-    sort: "default",
-    issues: [],
-  });
-  assert.deepEqual(translateSearch('parody:"clockfin"', "ehentai", "nhentai"), {
-    query: 'parody:"clockfin"',
-    sort: "default",
-    issues: [],
-  });
+  translatesCleanly("ehentai", "hitomi", "series:clockfin", "series:clockfin");
+  translatesCleanly(
+    "ehentai",
+    "nhentai",
+    'parody:"clockfin"',
+    'parody:"clockfin"'
+  );
 });
 
 test("a gender tag of several words stays one E-Hentai tag", () => {
-  assert.deepEqual(
-    translateSearch(
-      "female:big_breasts -male:dark_skin female:catgirl",
-      "hitomi",
-      "ehentai"
-    ),
-    {
-      query: 'female:"big breasts$" -male:"dark skin$" female:"catgirl$"',
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "hitomi",
+    "ehentai",
+    "female:big_breasts -male:dark_skin female:catgirl",
+    'female:"big breasts$" -male:"dark skin$" female:"catgirl$"'
   );
 });
 
 test("E-Hentai's exact-tag mark is not copied into another Doujin Provider's query", () => {
-  assert.deepEqual(
-    translateSearch(
-      'artist:"some one$" character:sakura$ group:"a circle"$',
-      "ehentai",
-      "hitomi"
-    ),
-    {
-      query: "artist:some_one character:sakura group:a_circle",
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "ehentai",
+    "hitomi",
+    'artist:"some one$" character:sakura$ group:"a circle"$',
+    "artist:some_one character:sakura group:a_circle"
   );
   assert.equal(
     translateSearch(
@@ -462,11 +440,7 @@ test("E-Hentai marks alternatives with a tilde, and reads the word or as a keywo
   assert.equal(toHitomi.issues.length, 1);
   assert.match(toHitomi.issues[0], /OR/);
 
-  assert.deepEqual(translateSearch("cat or dog", "ehentai", "nhentai"), {
-    query: "cat or dog",
-    sort: "default",
-    issues: [],
-  });
+  translatesCleanly("ehentai", "nhentai", "cat or dog", "cat or dog");
   const literal = translateSearch("cat or dog", "ehentai", "hitomi");
   assert.equal(literal.query, "cat dog");
   assert.equal(literal.issues.length, 1);
@@ -487,20 +461,16 @@ test("a note about what the target lacks names the destination Doujin Provider",
 });
 
 test("an exact phrase stays exact between Doujin Providers that both have one", () => {
-  assert.deepEqual(
-    translateSearch('"exact phrase" -"left out" other', "nhentai", "ehentai"),
-    {
-      query: '"exact phrase" -"left out" other',
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "nhentai",
+    "ehentai",
+    '"exact phrase" -"left out" other',
+    '"exact phrase" -"left out" other'
   );
-  assert.deepEqual(
-    translateSearch('"exact phrase" "single" other', "ehentai", "nhentai"),
-    {
-      query: '"exact phrase" single other',
-      sort: "default",
-      issues: [],
-    }
+  translatesCleanly(
+    "ehentai",
+    "nhentai",
+    '"exact phrase" "single" other',
+    '"exact phrase" single other'
   );
 });

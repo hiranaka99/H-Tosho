@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
@@ -37,7 +36,7 @@ function renderSearchInput(value: string) {
   return { input, lookups };
 }
 
-void test("autocomplete looks up the term under a caret moved by code", async () => {
+test("autocomplete looks up the term under a caret moved by code", async () => {
   const { input, lookups } = renderSearchInput("mi tag:landscape");
   await act(async () => {
     input.focus();

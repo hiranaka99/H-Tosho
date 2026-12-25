@@ -1,5 +1,5 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import * as React from "react";
@@ -10,108 +10,52 @@ import { queryKeys } from "../src/lib/queryKeys.ts";
 import { IdentifyModal } from "../src/components/IdentifyModal.tsx";
 import { MatchesSection } from "../src/pages/home/MatchesSection.tsx";
 import type { MatchSuggestion } from "../src/lib/api/home.ts";
+import type { SeriesMatch } from "../src/lib/api/series.ts";
+import { candidatePreview } from "./e2e/fixtures.ts";
 
-const originalFetch = globalThis.fetch;
-
-let activeClient: QueryClient | null = null;
-
+const { serve } = mockPageApi();
+const clients: QueryClient[] = [];
 afterEach(() => {
-  activeClient?.clear();
-  activeClient = null;
-  globalThis.fetch = originalFetch;
+  for (const client of clients.splice(0)) client.clear();
 });
 
-function renderWithProviders(ui: React.ReactElement) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+function queryClient() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
   });
-  activeClient = qc;
-  return render(
-    <MemoryRouter>
-      <QueryClientProvider client={qc}>{ui}</QueryClientProvider>
-    </MemoryRouter>
-  );
+  clients.push(client);
+  return client;
 }
 
-void test("Identify shows each candidate's type and names skipped providers", async (t) => {
-  // happy-dom keeps the request timeout alive after a stubbed fetch resolves.
-  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
-  globalThis.fetch = async (input) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url.endsWith("/api/series/20/field-locks"))
-      return Response.json({
-        seriesId: 20,
-        lockedFields: [],
-        revision: 1,
-        updatedAt: null,
-      });
-    if (url.endsWith("/api/series/low-confidence"))
-      return Response.json({ count: 0, threshold: 0.8 });
-    if (url.endsWith("/api/series/20/identify"))
-      return Response.json({
-        matched: true,
-        best: {
-          providerId: "anilist",
-          providerSeriesId: "al-novel",
-          title: "Autumn Letters",
-          type: "NOVEL",
-          score: 1,
-        },
-        candidates: [
-          {
-            providerId: "anilist",
-            providerSeriesId: "al-novel",
-            title: "Autumn Letters",
-            type: "NOVEL",
-            score: 1,
-          },
-          {
-            providerId: "myanimelist",
-            providerSeriesId: "mal-manga",
-            title: "Autumn Letters",
-            type: "MANGA",
-            score: 1,
-          },
-        ],
-        searchedProviders: ["anilist", "myanimelist"],
-        skippedProviders: { mangadex: "does not list light novels" },
-        errors: {},
-      });
-    if (url.endsWith("/api/series/20/applied-cover"))
-      return Response.json({ coverUrl: null, volumeCoverUrls: null });
-    if (url.endsWith("/api/series/20/candidates/anilist/al-novel"))
-      return Response.json({
-        providerId: "anilist",
-        providerSeriesId: "al-novel",
-        title: "Autumn Letters",
-        type: "NOVEL",
-        summary: "Light novel summary",
-        genres: [],
-        tags: [],
-        writers: [],
-        artists: [],
-        titleChoices: {
-          options: ["Autumn Letters"],
-          defaultTitle: "Autumn Letters",
-          editionLabel: null,
-          notice: null,
-          plainTitleChosen: false,
-        },
-      });
-    if (url.endsWith("/api/series/20"))
-      return Response.json({
-        series: {
-          id: 20,
-          libraryId: 2,
-          name: "Autumn Letters",
-        },
-        match: null,
-        metadata: null,
-        kavita: { summary: "" },
-      });
-    throw new Error(`Unexpected fetch: ${url}`);
-  };
+const renderWithProviders = (ui: React.ReactElement, client = queryClient()) =>
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    </MemoryRouter>
+  );
 
+/** Identify for series 20, whose search answers with `identified`. */
+function openIdentify(
+  identified: object,
+  match: SeriesMatch | null = null,
+  client = queryClient()
+) {
+  serve("POST /api/series/20/identify", () => ({
+    matched: true,
+    errors: {},
+    ...identified,
+  }));
+  serve("GET /api/series/20/field-locks", () => ({
+    seriesId: 20,
+    lockedFields: [],
+    revision: 1,
+    updatedAt: null,
+  }));
+  serve("GET /api/series/low-confidence", () => ({ count: 0, threshold: 0.8 }));
+  serve("GET /api/series/20/applied-cover", () => ({
+    coverUrl: null,
+    volumeCoverUrls: null,
+  }));
   renderWithProviders(
     <IdentifyModal
       seriesId={20}
@@ -123,10 +67,44 @@ void test("Identify shows each candidate's type and names skipped providers", as
       currentLoading={false}
       currentError={null}
       onRetryCurrent={() => {}}
-      match={null}
+      match={match}
       onClose={() => {}}
-    />
+    />,
+    client
   );
+}
+
+test("Identify shows each candidate's type and names skipped providers", async () => {
+  const novel = {
+    providerId: "anilist",
+    providerSeriesId: "al-novel",
+    title: "Autumn Letters",
+    type: "NOVEL",
+    score: 1,
+  };
+  serve("GET /api/series/20/candidates/anilist/al-novel", () =>
+    candidatePreview({ ...novel, summary: "Light novel summary" })
+  );
+  serve("GET /api/series/20", () => ({
+    series: { id: 20, libraryId: 2, name: "Autumn Letters" },
+    match: null,
+    metadata: null,
+    kavita: { summary: "" },
+  }));
+  openIdentify({
+    best: novel,
+    candidates: [
+      novel,
+      {
+        ...novel,
+        providerId: "myanimelist",
+        providerSeriesId: "mal-manga",
+        type: "MANGA",
+      },
+    ],
+    searchedProviders: ["anilist", "myanimelist"],
+    skippedProviders: { mangadex: "does not list light novels" },
+  });
 
   // Each candidate row shows its type.
   const novelRow = await screen.findByRole("button", {
@@ -149,7 +127,7 @@ void test("Identify shows each candidate's type and names skipped providers", as
   assert.ok(screen.getByText("Light novel"));
 });
 
-void test("Home shows Manga and Light novel badges on match suggestions", () => {
+test("Home shows Manga and Light novel badges on match suggestions", () => {
   const items: MatchSuggestion[] = [
     {
       seriesId: 10,
@@ -220,8 +198,7 @@ void test("Home shows Manga and Light novel badges on match suggestions", () => 
   assert.ok(screen.getByText("Manga"));
 });
 
-test("a new Identify score leaves the existing match in Needs review on the cached shelf", async (t) => {
-  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
+test("a new Identify score leaves the existing match in Needs review on the cached shelf", async () => {
   const match = {
     kavitaSeriesId: 20,
     status: "matched" as const,
@@ -237,56 +214,22 @@ test("a new Identify score leaves the existing match in Needs review on the cach
     type: "MANGA",
     score: 1,
   };
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  activeClient = client;
   const shelf = queryKeys.librarySeries("review");
   const rows = [{ id: 20, ...match }];
+  const client = queryClient();
   client.setQueryData(shelf, rows);
   client.setQueryData(queryKeys.series(20), { match });
-  globalThis.fetch = async (input) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url.endsWith("/identify"))
-      return Response.json({
-        matched: true,
-        best: candidate,
-        candidates: [
-          candidate,
-          { ...candidate, providerSeriesId: "11", title: "Autumn Letter" },
-        ],
-        searchedProviders: ["anilist"],
-        errors: {},
-      });
-    if (url.endsWith("/field-locks"))
-      return Response.json({
-        seriesId: 20,
-        lockedFields: [],
-        revision: 1,
-        updatedAt: null,
-      });
-    if (url.endsWith("/low-confidence"))
-      return Response.json({ count: 1, threshold: 0.8 });
-    return Response.json({ coverUrl: null, volumeCoverUrls: null });
-  };
-  render(
-    <MemoryRouter>
-      <QueryClientProvider client={client}>
-        <IdentifyModal
-          seriesId={20}
-          current={{
-            name: "Autumn Letters",
-            metadata: { summary: "" },
-            hasCover: false,
-          }}
-          currentLoading={false}
-          currentError={null}
-          onRetryCurrent={() => {}}
-          match={match}
-          onClose={() => {}}
-        />
-      </QueryClientProvider>
-    </MemoryRouter>
+  openIdentify(
+    {
+      best: candidate,
+      candidates: [
+        candidate,
+        { ...candidate, providerSeriesId: "11", title: "Autumn Letter" },
+      ],
+      searchedProviders: ["anilist"],
+    },
+    match,
+    client
   );
   await screen.findByRole("button", { name: /AniList.*Manga.*Autumn Letter/i });
   assert.deepEqual(client.getQueryData(shelf), rows);

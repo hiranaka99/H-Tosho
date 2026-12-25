@@ -8,6 +8,7 @@ import {
   queuedTask,
 } from "../src/pages/home/helpers.js";
 import type { Job } from "../src/lib/api/jobs.js";
+import { jobFixture } from "./e2e/fixtures.js";
 
 test("friendlyActivityError translates technical sync failures into plain language", () => {
   assert.equal(
@@ -118,18 +119,8 @@ const task = (
   status: Job["status"],
   type = "scan-matchable",
   progressCurrent = 0
-): Job => ({
-  id,
-  type,
-  payload: {},
-  status,
-  progressCurrent,
-  progressTotal: 10,
-  result: null,
-  errorMessage: null,
-  createdAt: "2026-11-15T09:00:00Z",
-  dismissedAt: null,
-});
+) => jobFixture({ id, type, status, progressCurrent, progressTotal: 10 });
+
 const scanTypes = ["scan-matchable", "scan-downloaded"] as const;
 
 test("liveTask follows the polled Task list for progress, and settles once either source has", () => {

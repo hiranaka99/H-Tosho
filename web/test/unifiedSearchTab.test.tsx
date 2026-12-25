@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
@@ -13,7 +12,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { UnifiedSearchPage } from "../../server/src/contracts/doujin.ts";
+import { unifiedPage } from "./e2e/fixtures.ts";
 import { isRecord } from "../../server/src/contracts/guards.ts";
 import { UnifiedSearchTab } from "../src/pages/downloader/UnifiedSearchTab.tsx";
 import { useUnifiedSearch } from "../src/pages/downloader/useUnifiedSearch.ts";
@@ -23,31 +22,7 @@ afterEach(cleanup);
 const { serve } = mockPageApi();
 
 /** The last page of a search, with one card. */
-const lastPage: UnifiedSearchPage = {
-  items: [
-    {
-      entryId: "e-1",
-      primary: {
-        source: "hitomi",
-        galleryId: "g-1",
-        title: "Card",
-        coverUrl: null,
-        tags: [],
-        artists: [],
-        language: "english",
-        pageCount: 1,
-        url: null,
-        uploadedAt: null,
-      },
-      variants: [],
-    },
-  ],
-  updates: [],
-  nextCursor: null,
-  hasMore: false,
-  loadedUniqueCount: 1,
-  providers: [],
-};
+const lastPage = unifiedPage(null);
 
 const nothing = () => undefined;
 
@@ -110,7 +85,7 @@ async function renderTab(query: string) {
 const NOTE =
   "nHentai doesn't separate male and female tags, so this matches both.";
 
-void test("a source that ran shows its note beside its name, without Retry or an alert", async () => {
+test("a source that ran shows its note beside its name, without Retry or an alert", async () => {
   serve("POST /api/doujin/search/unified", () => ({
     ...lastPage,
     providers: [
@@ -135,7 +110,7 @@ void test("a source that ran shows its note beside its name, without Retry or an
   assert.equal(screen.queryByRole("alert"), null);
 });
 
-void test("a page without matches still offers Load more, and says why a source was skipped", async () => {
+test("a page without matches still offers Load more, and says why a source was skipped", async () => {
   serve("POST /api/doujin/search/unified", ({ body }) => {
     assert.ok(isRecord(body));
     return body.cursor === undefined

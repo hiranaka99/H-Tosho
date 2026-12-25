@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -71,14 +70,14 @@ function manageWatches() {
   return { reads, first };
 }
 
-void test("expanding finds leaves sibling watches alone", () => {
+test("expanding finds leaves sibling watches alone", () => {
   const { reads } = manageWatches();
   fireEvent.click(screen.getByRole("button", { name: /Show 1 latest finds/ }));
   assert.ok(screen.getByText("Latest find").closest(".cv-row"));
   assert.deepEqual(reads, []);
 });
 
-void test("an idle watch manager does not poll the listing", (t) => {
+test("an idle watch manager does not poll the listing", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const fetch = t.mock.method(globalThis, "fetch", async () =>
     Response.json([])
@@ -88,7 +87,7 @@ void test("an idle watch manager does not poll the listing", (t) => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-void test("pause, resume and rollback only update the affected watch", async (t) => {
+test("pause, resume and rollback only update the affected watch", async (t) => {
   const { reads, first } = manageWatches();
   const replies = [
     Response.json({ ...first, pausedAt: "2026-11-02T00:00:00Z", revision: 1 }),
@@ -116,7 +115,7 @@ void test("pause, resume and rollback only update the affected watch", async (t)
   );
 });
 
-void test("opening and closing a watch editor leaves other watches alone", () => {
+test("opening and closing a watch editor leaves other watches alone", () => {
   const { reads } = manageWatches();
   const edit = screen.getByRole("button", {
     name: "Edit watch artist:watch-10",
@@ -129,7 +128,7 @@ void test("opening and closing a watch editor leaves other watches alone", () =>
   assert.deepEqual(reads, []);
 });
 
-void test("saving a watch restores focus and keeps the watch expanded", async (t) => {
+test("saving a watch restores focus and keeps the watch expanded", async (t) => {
   const { first } = manageWatches();
   // Happy DOM's request deadline otherwise keeps the test process alive for 30s.
   t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);

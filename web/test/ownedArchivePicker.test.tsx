@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
@@ -6,7 +5,6 @@ import { afterEach, test } from "node:test";
 import * as React from "react";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -32,7 +30,6 @@ import { recommendationSet } from "./e2e/fixtures";
 const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
 afterEach(() => {
-  cleanup();
   for (const client of clients.splice(0)) client.clear();
 });
 
@@ -56,25 +53,41 @@ const pick = (id: string): RecommendationItem => ({
 
 const set = (ids: string[], dismissed: string[] = []): RecommendationSet =>
   recommendationSet({
-    date: "2026-12-22",
-    generatedAt: "2026-12-22T08:00:00Z",
     mode: "library",
     items: ids.map(pick),
     dismissedKeys: dismissed.map((id) => `hitomi:${id}`),
   });
 
-function withQueryClient(node: React.ReactNode) {
+function queryWrapper() {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   clients.push(qc);
-  return {
-    qc,
-    ...render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>),
-  };
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+  return { qc, wrapper };
 }
 
-void test("clicking Already have it lets the user pick a local archive or hide without linking", async () => {
+/** The feedback dialog of one gallery, with the dismissals it sends. */
+function openFeedbackDialog() {
+  const calls: { reason: string; archivePath?: string }[] = [];
+  render(
+    <GalleryFeedbackDialog
+      item={item}
+      feedback={{ liked: [], mutedArtists: [], mutedTags: [] }}
+      pending={false}
+      onClose={() => {}}
+      onAction={() => {}}
+      onDismiss={(reason, archivePath) => calls.push({ reason, archivePath })}
+    />,
+    { wrapper: queryWrapper().wrapper }
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Already have it" }));
+  return calls;
+}
+
+test("clicking Already have it lets the user pick a local archive or hide without linking", async () => {
   serve("GET /api/recommendations/library-archives", async () => ({
     archives: [
       {
@@ -91,19 +104,7 @@ void test("clicking Already have it lets the user pick a local archive or hide w
     suggestedCount: 1,
   }));
 
-  const calls: { reason: string; archivePath?: string }[] = [];
-  withQueryClient(
-    <GalleryFeedbackDialog
-      item={item}
-      feedback={{ liked: [], mutedArtists: [], mutedTags: [] }}
-      pending={false}
-      onClose={() => {}}
-      onAction={() => {}}
-      onDismiss={(reason, archivePath) => calls.push({ reason, archivePath })}
-    />
-  );
-
-  fireEvent.click(screen.getByRole("button", { name: "Already have it" }));
+  const calls = openFeedbackDialog();
 
   const option = await screen.findByRole("option", {
     name: /The Lantern Keeper\.cbz/i,
@@ -125,7 +126,7 @@ void test("clicking Already have it lets the user pick a local archive or hide w
   assert.deepEqual(calls[1], { reason: "owned", archivePath: undefined });
 });
 
-void test("Browse folders mode lets the user navigate and select a local .cbz archive", async () => {
+test("Browse folders mode lets the user navigate and select a local .cbz archive", async () => {
   serve("GET /api/recommendations/library-archives", async () => ({
     archives: [],
     total: 0,
@@ -152,19 +153,7 @@ void test("Browse folders mode lets the user navigate and select a local .cbz ar
     };
   });
 
-  const calls: { reason: string; archivePath?: string }[] = [];
-  withQueryClient(
-    <GalleryFeedbackDialog
-      item={item}
-      feedback={{ liked: [], mutedArtists: [], mutedTags: [] }}
-      pending={false}
-      onClose={() => {}}
-      onAction={() => {}}
-      onDismiss={(reason, archivePath) => calls.push({ reason, archivePath })}
-    />
-  );
-
-  fireEvent.click(screen.getByRole("button", { name: "Already have it" }));
+  const calls = openFeedbackDialog();
   fireEvent.click(screen.getByRole("radio", { name: "Browse folders" }));
 
   const folder = await screen.findByRole("button", {
@@ -185,7 +174,7 @@ void test("Browse folders mode lets the user navigate and select a local .cbz ar
   );
 });
 
-void test("dismissing with an archivePath sends it and shows a confirmation toast", async () => {
+test("dismissing with an archivePath sends it and shows a confirmation toast", async () => {
   const received: unknown[] = [];
   serve("POST /api/recommendations/dismiss", async ({ body }) => {
     assert.ok(isRecord(body));
@@ -205,14 +194,8 @@ void test("dismissing with an archivePath sends it and shows a confirmation toas
     mutedTags: [],
   }));
 
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  clients.push(qc);
+  const { qc, wrapper } = queryWrapper();
   qc.setQueryData(["recommendations"], set(["a", "b", "c"]));
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
   const { result } = renderHook(() => useRecommendations("search"), {
     wrapper,
   });
@@ -232,7 +215,7 @@ void test("dismissing with an archivePath sends it and shows a confirmation toas
   assert.ok(screen.getByText(/Linked to “Gallery A\.cbz”/));
 });
 
-void test("invalidateLibraryMatches forces a mounted search view to re-check a linked gallery", async () => {
+test("invalidateLibraryMatches forces a mounted search view to re-check a linked gallery", async () => {
   let linked = false;
   serve("POST /api/downloads/library-matches", async () => ({
     reports: [

@@ -51,111 +51,52 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 }
 
 test("shouldEnableIdentify gates autoReview and initialCandidate flows until candidates are requested", () => {
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: true,
-      selected: false,
-      hasInitialCandidate: false,
-      autoReview: false,
-      hasMatch: false,
-      currentError: false,
-      autoReviewDone: false,
-    }),
-    false
-  );
-
-  // initialCandidate from Home stays gated while reviewing that candidate, then enables on Back to matches.
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: true,
-      hasInitialCandidate: true,
-      autoReview: false,
-      hasMatch: false,
-      currentError: false,
-      autoReviewDone: false,
-    }),
-    false
-  );
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: false,
-      hasInitialCandidate: true,
-      autoReview: false,
-      hasMatch: false,
-      currentError: false,
-      autoReviewDone: false,
-    }),
-    true
-  );
-
-  // autoReview + hasMatch avoids an initial /identify call before series metadata arrives,
-  // stays disabled while viewing the matched candidate, and fetches once user goes back to matches.
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: false,
-      hasInitialCandidate: false,
-      autoReview: true,
-      hasMatch: true,
-      currentError: false,
-      autoReviewDone: false,
-    }),
-    false
-  );
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: true,
-      hasInitialCandidate: false,
-      autoReview: true,
-      hasMatch: true,
-      currentError: false,
-      autoReviewDone: true,
-    }),
-    false
-  );
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: false,
-      hasInitialCandidate: false,
-      autoReview: true,
-      hasMatch: true,
-      currentError: false,
-      autoReviewDone: true,
-    }),
-    true
-  );
-
-  // If current series metadata failed to load, do not block /identify indefinitely.
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: false,
-      hasInitialCandidate: false,
-      autoReview: true,
-      hasMatch: true,
-      currentError: true,
-      autoReviewDone: false,
-    }),
-    true
-  );
-
-  // Unmatched series with autoReview still fetches candidates immediately.
-  assert.equal(
-    shouldEnableIdentify({
-      browseArtists: false,
-      selected: false,
-      hasInitialCandidate: false,
-      autoReview: true,
-      hasMatch: false,
-      currentError: false,
-      autoReviewDone: false,
-    }),
-    true
-  );
+  const nothing = {
+    browseArtists: false,
+    selected: false,
+    hasInitialCandidate: false,
+    autoReview: false,
+    hasMatch: false,
+    currentError: false,
+    autoReviewDone: false,
+  };
+  const matched = { autoReview: true, hasMatch: true };
+  const cases: [string, Partial<typeof nothing>, boolean][] = [
+    ["browsing artists", { browseArtists: true }, false],
+    [
+      "reviewing the candidate from Home",
+      { hasInitialCandidate: true, selected: true },
+      false,
+    ],
+    [
+      "back to matches from that candidate",
+      { hasInitialCandidate: true },
+      true,
+    ],
+    ["matched, before the series metadata arrives", matched, false],
+    [
+      "viewing the matched candidate",
+      { ...matched, autoReviewDone: true, selected: true },
+      false,
+    ],
+    [
+      "back to matches from the matched candidate",
+      { ...matched, autoReviewDone: true },
+      true,
+    ],
+    [
+      "the current metadata failed to load",
+      { ...matched, currentError: true },
+      true,
+    ],
+    ["an unmatched series", { autoReview: true }, true],
+  ];
+  for (const [reason, flags, expected] of cases)
+    assert.equal(
+      shouldEnableIdentify({ ...nothing, ...flags }),
+      expected,
+      reason
+    );
 });
 
 test("isIdentifyCurrentLoading stays false during background refetch with data, but true on initial load or retry after error", () => {

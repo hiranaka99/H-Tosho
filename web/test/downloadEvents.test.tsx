@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
@@ -83,7 +82,7 @@ function renderStream() {
   );
 }
 
-void test("a download stream the browser gave up on is opened again", () => {
+test("a download stream the browser gave up on is opened again", () => {
   const hook = renderStream();
   assert.equal(FakeStream.opened.length, 1);
   assert.equal(FakeStream.opened[0].url, "/api/downloads/events");
@@ -109,7 +108,7 @@ void test("a download stream the browser gave up on is opened again", () => {
   assert.equal(FakeStream.opened.length, 3, "Opened beside a live stream");
 });
 
-void test("a dropped download stream the browser is reconnecting is left to it", () => {
+test("a dropped download stream the browser is reconnecting is left to it", () => {
   const hook = renderStream();
   act(() => FakeStream.opened[0].snapshot());
   act(() => FakeStream.opened[0].drop());
@@ -120,7 +119,7 @@ void test("a dropped download stream the browser is reconnecting is left to it",
   assert.equal(hook.result.current, "live");
 });
 
-void test("leaving the app stops a download stream that was waiting to open again", () => {
+test("leaving the app stops a download stream that was waiting to open again", () => {
   const hook = renderStream();
   act(() => FakeStream.opened[0].fail());
   hook.unmount();

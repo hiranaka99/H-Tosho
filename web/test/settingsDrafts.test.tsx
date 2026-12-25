@@ -1,4 +1,3 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
 import { deferred, type Deferred } from "./deferred.ts";
 import assert from "node:assert/strict";
@@ -82,7 +81,7 @@ function renderSections(
   return { drafts, navigation, edit, saveAll };
 }
 
-void test("Save all starts independent sections without waiting for each other", async () => {
+test("Save all starts independent sections without waiting for each other", async () => {
   const poll = deferredSave();
   const refresh = deferredSave();
   const page = renderSections([
@@ -104,7 +103,7 @@ void test("Save all starts independent sections without waiting for each other",
   assert.equal(page.navigation.current?.dirty, false);
 });
 
-void test("Save all reports which sections saved and keeps a failed section's changes to retry", async () => {
+test("Save all reports which sections saved and keeps a failed section's changes to retry", async () => {
   const poll = deferredSave();
   const refresh = deferredSave();
   const page = renderSections([
@@ -145,7 +144,7 @@ void test("Save all reports which sections saved and keeps a failed section's ch
   assert.equal(page.navigation.current?.dirty, false);
 });
 
-void test("Save all saves valid sections and leaves an invalid one to fix", async () => {
+test("Save all saves valid sections and leaves an invalid one to fix", async () => {
   const poll = deferredSave();
   const refresh = deferredSave();
   const page = renderSections([
@@ -179,7 +178,7 @@ void test("Save all saves valid sections and leaves an invalid one to fix", asyn
   assert.deepEqual(page.navigation.current?.labels, ["Background scans"]);
 });
 
-void test("discarding every change clears a section's message about its edited values", () => {
+test("discarding every change clears a section's message about its edited values", () => {
   const navigation: { current: Navigation | null } = { current: null };
   const draft: { current: Draft | null } = { current: null };
   function Section() {

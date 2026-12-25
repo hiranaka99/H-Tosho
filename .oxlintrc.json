@@ -69,6 +69,10 @@
     "typescript/switch-exhaustiveness-check": "error",
     "eqeqeq": ["error", "always", { "null": "ignore" }],
     "import/no-cycle": "error",
+    "import/no-unassigned-import": [
+      "warn",
+      { "allow": ["**/dom.ts", "**/*.css"] }
+    ],
     "import/no-duplicates": "error",
     "no-var": "error",
     "prefer-const": "error",

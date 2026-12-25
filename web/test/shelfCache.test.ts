@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { jobFixture } from "./e2e/fixtures.js";
 import { test } from "node:test";
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Job } from "../src/lib/api/jobs.js";
@@ -126,20 +127,7 @@ const job = (
   type: string,
   status: Job["status"],
   payload: Record<string, unknown>
-): Job => ({
-  id,
-  type,
-  payload,
-  status,
-  progressCurrent: 0,
-  progressTotal: 1,
-  result: null,
-  errorMessage: null,
-  createdAt: "2026-12-02T00:00:00.000Z",
-  startedAt: null,
-  finishedAt: null,
-  dismissedAt: null,
-});
+) => jobFixture({ id, type, status, payload });
 
 test("an unsettled apply or sync shows the series it names Syncing", () => {
   const jobs = [

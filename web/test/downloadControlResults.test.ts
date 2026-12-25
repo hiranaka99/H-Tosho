@@ -10,33 +10,22 @@ import type {
   DownloadTask,
   DownloadedGallery,
 } from "../src/lib/api/downloads.js";
+import { downloadTask } from "./e2e/fixtures.js";
 
 const task = (id: number, overrides: Partial<DownloadTask> = {}) =>
-  ({
+  downloadTask({
     id,
-    source: "hitomi",
     galleryId: String(id),
     title: `Gallery ${id}`,
-    attempt: 1,
-    revision: 1,
-    status: "downloading",
     phase: "downloading",
-    state: { type: "downloading" },
-    priority: 0,
     progressCurrent: 1,
     progressTotal: 10,
     bytesCurrent: 100,
     bytesTotal: 1000,
     speed: 5,
     currentFile: "1.webp",
-    errorMessage: null,
-    errorCode: null,
-    retryAt: null,
-    retryCount: 0,
-    startedAt: "2026-10-01T10:00:00Z",
-    finishedAt: null,
     ...overrides,
-  }) as DownloadTask;
+  });
 
 const completed = (id: number, finishedAt = "2026-10-01T12:00:00Z") =>
   task(id, {

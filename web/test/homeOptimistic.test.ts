@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { watchedFind } from "./e2e/fixtures.js";
 import { test } from "node:test";
 import {
   feedWith,
@@ -101,18 +102,8 @@ test("a dismissed provider update leaves the list and returns newest first", () 
   ]);
 });
 
-const find = (galleryId: string, foundAt: string): WatchedNewGallery => ({
-  source: "hitomi",
-  galleryId,
-  title: `Find ${galleryId}`,
-  query: "artist:x",
-  watchLabel: "X",
-  watchRemoved: false,
-  foundAt,
-  searchId: 1,
-  artists: [],
-  reviewedAt: null,
-});
+const find = (galleryId: string, foundAt: string) =>
+  watchedFind({ galleryId, foundAt });
 const feed = (items: WatchedNewGallery[], inboxCount: number) =>
   ({
     items,

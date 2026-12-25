@@ -1,12 +1,12 @@
-// oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
-import { deferred } from "./deferred.ts";
+import { deferred, type Deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import * as React from "react";
 import { act, renderHook, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isRecord } from "../../server/src/contracts/guards.ts";
 import type {
   RecommendationFeedback,
   RecommendationItem,
@@ -35,12 +35,14 @@ const pick = (
   reasons: [],
 });
 
-const set = (items: RecommendationItem[]): RecommendationSet =>
+const set = (
+  items: (string | RecommendationItem)[],
+  dismissed: string[] = []
+): RecommendationSet =>
   recommendationSet({
-    date: "2026-12-06",
-    generatedAt: "2026-12-06T08:00:00Z",
     mode: "library",
-    items,
+    items: items.map((item) => (typeof item === "string" ? pick(item) : item)),
+    dismissedKeys: dismissed.map((id) => `nhentai:${id}`),
   });
 
 const noFeedback: RecommendationFeedback = {
@@ -84,9 +86,30 @@ function renderRecommendations({
   return { qc, hook, ids, settingsReads };
 }
 
+/** Each dismissal waits until the test settles it by gallery ID. */
+function dismissalsByHand() {
+  const requests = new Map<string, Deferred<RecommendationSet>>();
+  serve("POST /api/recommendations/dismiss", ({ body }) => {
+    assert.ok(
+      body &&
+        typeof body === "object" &&
+        "galleryId" in body &&
+        typeof body.galleryId === "string"
+    );
+    const request = deferred<RecommendationSet>();
+    requests.set(body.galleryId, request);
+    return request.promise;
+  });
+  return (galleryId: string) => {
+    const request = requests.get(galleryId);
+    assert.ok(request, `${galleryId} was dismissed`);
+    return request;
+  };
+}
+
 const library = { id: 7, name: "Manga" };
 
-void test("a library toggle shows at once and keeps the saved settings without reading them again", async () => {
+test("a library toggle shows at once and keeps the saved settings without reading them again", async () => {
   const save = deferred<RecommendationSettings>();
   serve("POST /api/recommendations/settings", () => save.promise);
   const { hook, settingsReads } = renderRecommendations();
@@ -106,7 +129,7 @@ void test("a library toggle shows at once and keeps the saved settings without r
   assert.equal(settingsReads.mock.callCount(), readsBefore);
 });
 
-void test("a failed library toggle restores the settings and shows the error", async () => {
+test("a failed library toggle restores the settings and shows the error", async () => {
   const save = deferred<RecommendationSettings>();
   serve("POST /api/recommendations/settings", () => save.promise);
   const { hook } = renderRecommendations({
@@ -128,7 +151,7 @@ type FeedbackReply = {
   recommendations: RecommendationSet;
 };
 
-void test("liking a pick saves it and closes the dialog before the server answers", async () => {
+test("liking a pick saves it and closes the dialog before the server answers", async () => {
   const reply = deferred<FeedbackReply>();
   serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a"),
@@ -165,7 +188,7 @@ void test("liking a pick saves it and closes the dialog before the server answer
   assert.equal(hook.result.current.pendingKeys.size, 0);
 });
 
-void test("unliking removes the saved preference before the server answers", async () => {
+test("unliking removes the saved preference before the server answers", async () => {
   const reply = deferred<FeedbackReply>();
   serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a");
@@ -190,7 +213,7 @@ void test("unliking removes the saved preference before the server answers", asy
   assert.deepEqual(hook.result.current.feedbackQuery.data?.liked, []);
 });
 
-void test("muting an artist hides their picks at once and the server fills the gaps", async () => {
+test("muting an artist hides their picks at once and the server fills the gaps", async () => {
   const reply = deferred<FeedbackReply>();
   serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a", { artists: ["Mizu_Iro"] }),
@@ -223,7 +246,7 @@ void test("muting an artist hides their picks at once and the server fills the g
   assert.deepEqual(ids(), ["c", "d", "e"]);
 });
 
-void test("muting a tag hides the picks that carry it at once", async () => {
+test("muting a tag hides the picks that carry it at once", async () => {
   const reply = deferred<FeedbackReply>();
   serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a", { tags: ["female:big_breasts"] }),
@@ -253,7 +276,7 @@ void test("muting a tag hides the picks that carry it at once", async () => {
   );
 });
 
-void test("a failed mute brings back the picks and the feedback and shows the error", async () => {
+test("a failed mute brings back the picks and the feedback and shows the error", async () => {
   const reply = deferred<FeedbackReply>();
   serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a", { artists: ["Mizu"] }),
@@ -284,7 +307,7 @@ void test("a failed mute brings back the picks and the feedback and shows the er
   assert.ok(screen.getByText("Database is locked"));
 });
 
-void test("unmuting from the feedback manager marks no pick as pending", async () => {
+test("unmuting from the feedback manager marks no pick as pending", async () => {
   const reply = deferred<FeedbackReply>();
   serve("POST /api/recommendations/feedback", () => reply.promise);
   const { hook } = renderRecommendations({
@@ -308,4 +331,125 @@ void test("unmuting from the feedback manager marks no pick as pending", async (
   await act(async () =>
     reply.resolve({ feedback: noFeedback, recommendations: set([pick("a")]) })
   );
+});
+
+test("cards dismissed back to back are each replaced when their response arrives", async () => {
+  const dismissal = dismissalsByHand();
+  const { hook, ids } = renderRecommendations({ picks: set(["a", "b", "c"]) });
+
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
+  act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
+  assert.deepEqual(ids(), ["c"]);
+  assert.deepEqual(
+    hook.result.current.pendingKeys,
+    new Set(["nhentai:a", "nhentai:b"])
+  );
+
+  // The server answered the first dismissal before it saw the second one.
+  await act(async () => dismissal("a").resolve(set(["b", "c", "d"], ["a"])));
+  assert.deepEqual(ids(), ["c", "d"], "b stays hidden while it is dismissed");
+  assert.deepEqual([...hook.result.current.pendingKeys], ["nhentai:b"]);
+
+  await act(async () =>
+    dismissal("b").resolve(set(["c", "d", "e"], ["a", "b"]))
+  );
+  assert.deepEqual(ids(), ["c", "d", "e"]);
+  assert.equal(hook.result.current.pendingKeys.size, 0);
+  assert.deepEqual(
+    hook.result.current.dismissedGalleries.map((item) => item.galleryId),
+    ["a", "b"]
+  );
+});
+
+test("an earlier dismissal answered last does not undo a later response", async () => {
+  const dismissal = dismissalsByHand();
+  const { hook, ids } = renderRecommendations({ picks: set(["a", "b", "c"]) });
+
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
+  act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
+  await act(async () =>
+    dismissal("b").resolve(set(["c", "d", "e"], ["a", "b"]))
+  );
+  await act(async () => dismissal("a").resolve(set(["b", "c", "d"], ["a"])));
+
+  assert.deepEqual(ids(), ["c", "d", "e"]);
+  assert.equal(hook.result.current.pendingKeys.size, 0);
+});
+
+test("a failed dismissal brings back only its own card", async () => {
+  const dismissal = dismissalsByHand();
+  const { hook, ids } = renderRecommendations({ picks: set(["a", "b", "c"]) });
+
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
+  act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
+  await act(async () => dismissal("a").reject(new Error("offline")));
+
+  assert.ok(screen.getByText("Could not dismiss gallery"));
+  assert.deepEqual(ids(), ["a", "c"], "a returns to its place; b stays hidden");
+  assert.deepEqual(
+    hook.result.current.dismissedGalleries.map((item) => item.galleryId),
+    ["b"]
+  );
+  await act(async () => dismissal("b").resolve(set(["a", "c", "d"], ["b"])));
+  assert.deepEqual(ids(), ["a", "c", "d"]);
+});
+
+async function dismissedA() {
+  serve("POST /api/recommendations/dismiss", async () =>
+    set(["b", "c", "d"], ["a"])
+  );
+  const rendered = renderRecommendations({ picks: set(["a", "b", "c"]) });
+  await act(() =>
+    rendered.hook.result.current.doDismissGallery(pick("a"), "disliked")
+  );
+  assert.deepEqual(rendered.ids(), ["b", "c", "d"]);
+  return rendered;
+}
+
+test("undo puts the card back before the server answers", async () => {
+  const { hook, ids } = await dismissedA();
+  const request = deferred<RecommendationSet>();
+  serve("POST /api/recommendations/undo-dismiss", () => request.promise);
+
+  act(() => void hook.result.current.undoDismissGallery(pick("a")));
+
+  assert.deepEqual(ids(), ["a", "b", "c"]);
+  assert.equal(hook.result.current.dismissedGalleries.length, 0);
+  assert.deepEqual([...hook.result.current.pendingKeys], ["nhentai:a"]);
+  await act(async () => request.resolve(set(["a", "b", "d"])));
+  assert.deepEqual(
+    ids(),
+    ["a", "b", "d"],
+    "the server decides the final picks"
+  );
+  assert.equal(hook.result.current.pendingKeys.size, 0);
+});
+
+test("a failed undo hides the card again and keeps it undoable", async () => {
+  const { hook, ids } = await dismissedA();
+  const request = deferred<RecommendationSet>();
+  serve("POST /api/recommendations/undo-dismiss", () => request.promise);
+
+  act(() => void hook.result.current.undoDismissGallery(pick("a")));
+  await act(async () => request.reject(new Error("offline")));
+
+  assert.deepEqual(ids(), ["b", "c", "d"]);
+  assert.deepEqual(
+    hook.result.current.dismissedGalleries.map((item) => item.galleryId),
+    ["a"]
+  );
+  assert.equal(hook.result.current.pendingKeys.size, 0);
+});
+
+test("an already owned pick names the closest copy H-Tosho found", async () => {
+  const reasons: unknown[] = [];
+  serve("POST /api/recommendations/dismiss", async ({ body }) => {
+    assert.ok(isRecord(body));
+    reasons.push(body.reason);
+    return { ...set(["b", "c"], ["a"]), closestCopy: "Gallery A (Digital)" };
+  });
+  const { hook } = renderRecommendations({ picks: set(["a", "b", "c"]) });
+  await act(() => hook.result.current.doDismissGallery(pick("a"), "owned"));
+  assert.deepEqual(reasons, ["owned"]);
+  assert.ok(screen.getByText(/Gallery A \(Digital\)/));
 });

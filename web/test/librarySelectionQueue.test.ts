@@ -35,23 +35,8 @@ function harness(initial: number[]) {
 const sorted = (ids: number[] | undefined) =>
   (ids ?? []).toSorted((a, b) => a - b);
 
-test("a tick shows at once and is saved", async () => {
-  const { queue, saves, answer, selection, errors } = harness([]);
-
-  queue.toggle(1);
-
-  assert.deepEqual(selection(), [1]);
-  assert.deepEqual(
-    saves.map((save) => save.libraryIds),
-    [[1]]
-  );
-  await answer(0, "saved");
-  assert.deepEqual(selection(), [1]);
-  assert.deepEqual(errors, []);
-});
-
 test("ticks made while a save is pending show at once and are saved together, one save at a time", async () => {
-  const { queue, saves, answer, selection } = harness([]);
+  const { queue, saves, answer, selection, errors } = harness([]);
 
   queue.toggle(1);
   queue.toggle(2);
@@ -70,6 +55,7 @@ test("ticks made while a save is pending show at once and are saved together, on
   await answer(1, "saved");
   assert.deepEqual(sorted(selection()), [1, 2, 3]);
   assert.equal(saves.length, 2);
+  assert.deepEqual(errors, []);
 });
 
 test("repeated ticks of one library keep the latest choice", async () => {

@@ -2,24 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Job } from "../src/lib/api/jobs.js";
 import { createSeriesCovers } from "../src/lib/jobSeries.js";
+import { jobFixture } from "./e2e/fixtures.js";
 
-function makeJob(overrides: Partial<Job>): Job {
-  return {
+const makeJob = (overrides: Partial<Job>) =>
+  jobFixture({
     id: 1,
     type: "scan-downloaded",
-    payload: {},
-    status: "completed",
-    progressCurrent: 0,
-    progressTotal: 0,
-    result: null,
-    errorMessage: null,
-    createdAt: "2026-11-28 08:00:00",
     startedAt: "2026-11-28 08:00:00",
     finishedAt: "2026-11-28 08:05:00",
-    dismissedAt: null,
     ...overrides,
-  };
-}
+  });
 
 const evening = { id: 12, name: "Evening collection" };
 const anthology = { id: 11, name: "Summer anthology" };
