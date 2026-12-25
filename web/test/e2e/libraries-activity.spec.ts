@@ -239,18 +239,19 @@ test("a settled match run summarises its outcome, flashes changed cards, jumps t
   // and the shelf rewritten by it.
   let runPolls = 0;
   const server: Server = {
-    shelf: SHELF,
+    shelf: [...SHELF],
     polls: 0,
     jobs: () => {
       if (!server.queued) return [];
       runPolls++;
       if (runPolls === 2)
-        server.shelf = [
+        server.shelf.splice(
+          0,
+          3,
           { ...SHELF[0], status: "matched", matchScore: 0.95, providerId: "x" },
           { ...SHELF[1], status: "matched", matchScore: 0.5, providerId: "x" },
-          { ...SHELF[2], status: "failed", errorMessage: "No provider" },
-          SHELF[3],
-        ];
+          { ...SHELF[2], status: "failed", errorMessage: "No provider" }
+        );
       const done = runPolls >= 2;
       return [
         jobFixture({

@@ -2193,17 +2193,20 @@ test.describe("Home answers before the server does", () => {
     ).toHaveCount(0);
 
     // A Following find comes back when the server refuses its dismissal.
-    // The toasts so far sit over the Following column; clear them first.
-    for (const title of [
+    // Toasts sit over the Following column; clear them first.
+    const clearToasts = async (toasts: string[]) => {
+      for (const title of toasts)
+        for (const close of await page
+          .getByRole("button", { name: `Dismiss ${title}`, exact: true })
+          .all())
+          await close.click();
+    };
+    await clearToasts([
       "Marked as not a match",
       "Could not save your decision",
       "Update dismissed",
       "Could not undo",
-    ])
-      for (const close of await page
-        .getByRole("button", { name: `Dismiss ${title}`, exact: true })
-        .all())
-        await close.click();
+    ]);
     failures.review = true;
     await page
       .getByRole("button", { name: "Dismiss A new chapter", exact: true })
@@ -2220,23 +2223,23 @@ test.describe("Home answers before the server does", () => {
     // Clearing both sections says so, and a dismissed find can be taken back.
     failures.review = false;
     failures.reject = false;
+    for (const name of ["Summer anthology", "Evening collection"])
+      await notAMatch(name).click();
+    await expect(
+      matchesCard.getByText(/No candidates waiting\./)
+    ).toBeVisible();
+    await clearToasts(["Marked as not a match", "Could not dismiss"]);
     await dismissFind.click();
     const caughtUp = page.getByRole("heading", {
       name: "You’re all caught up",
     });
     await expect(caughtUp).toBeVisible();
     await page
-      .getByRole("status")
-      .filter({ hasText: "A new chapter" })
       .getByRole("button", { name: "Undo", exact: true })
+      .last()
       .click();
     await expect(dismissFind).toBeVisible();
     await expect(caughtUp).toHaveCount(0);
-    for (const name of ["Summer anthology", "Evening collection"])
-      await notAMatch(name).click();
-    await expect(
-      matchesCard.getByText(/No candidates waiting\./)
-    ).toBeVisible();
   });
 
   test("closing a candidate or update review without changes refetches nothing on Home", async ({
