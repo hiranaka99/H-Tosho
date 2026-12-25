@@ -117,7 +117,7 @@ function useShelfTasks(
       libraryJobs: all.filter(
         (job) =>
           job.payload.libraryId === libraryId ||
-          (typeof job.payload.seriesId === "number" &&
+          (job.payload.seriesId !== undefined &&
             shelfIds.has(job.payload.seriesId))
       ),
       lastJob:
@@ -137,7 +137,7 @@ function useShelfTasks(
     lastQueuedJob !== null && lastQueuedJobId !== null
       ? {
           ...lastQueuedJob,
-          payload: { libraryId },
+          payload: { libraryId: lastQueuedJob.libraryId },
           status: "queued",
           progressCurrent: 0,
           progressTotal: 0,

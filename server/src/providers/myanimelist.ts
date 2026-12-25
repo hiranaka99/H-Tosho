@@ -102,7 +102,6 @@ class MyAnimeListProvider extends BaseProvider {
   }
   id = "myanimelist";
   name = "MyAnimeList";
-  color = "#2e51a2";
   helpUrl = "https://myanimelist.net/devs/api_client_id";
   supportedTypes: MediaType[] = ["MANGA", "NOVEL", "COMIC", "WEBTOON"];
   requiresCredentials = true;

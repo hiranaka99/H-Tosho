@@ -396,7 +396,6 @@ async function buildLibrarySeriesListing(
         providerSeriesId: m?.providerSeriesId ?? null,
         matchScore: m?.matchScore ?? null,
         confirmed: m?.confirmed ?? false,
-        lastSyncedAt: m?.lastSyncedAt ?? null,
         errorMessage: m?.errorMessage ?? null,
         artists:
           matchArtists.length > 0 ? matchArtists : (liveMeta?.artists ?? []),

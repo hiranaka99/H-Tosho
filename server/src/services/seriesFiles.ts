@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { KavitaClient } from "../kavita/client.js";
+import type { LibraryPathMapping } from "../contracts/replies.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync } from "../lib/cbz.js";
 import { errMsg } from "../lib/errors.js";
@@ -10,7 +11,6 @@ import {
   exactSeriesHostDirectory,
   kavitaRelativePath,
   libraryRootFor,
-  type LibraryPathMapping,
   type PathTranslator,
 } from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";

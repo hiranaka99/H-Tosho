@@ -83,7 +83,6 @@ function standIn(source: DoujinSource): DoujinProvider {
   return {
     id: source,
     name: source,
-    color: "#000",
     async search() {
       return structuredClone(items);
     },

@@ -16,23 +16,11 @@ export function jobSeriesCount(job: Job): number {
 export function jobSeries(job: Job): readonly SeriesTarget[] {
   const targets = job.context?.series ?? [];
   if (isSampledContext(job.context)) return targets;
-  const ids = [
-    job.payload.seriesId,
-    ...(Array.isArray(job.payload.seriesIds)
-      ? (job.payload.seriesIds as unknown[])
-      : []),
-  ];
+  const { seriesId, seriesIds = [] } = job.payload;
   const series = new Map(targets.map((target) => [target.id, target]));
-  for (const id of ids) {
-    if (
-      typeof id === "number" &&
-      Number.isSafeInteger(id) &&
-      id > 0 &&
-      !series.has(id)
-    ) {
+  for (const id of [seriesId, ...seriesIds])
+    if (id !== undefined && !series.has(id))
       series.set(id, { id, name: `Series #${id}` });
-    }
-  }
   return [...series.values()];
 }
 

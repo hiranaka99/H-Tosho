@@ -1,7 +1,8 @@
 import { and, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
-import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
+import { getDownloaderSettings } from "./settings.js";
+import type { DownloaderSettings } from "../contracts/replies.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import {
   doujinProviderDescriptors,

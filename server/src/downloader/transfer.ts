@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DoujinGallery } from "./types.js";
-import type { DownloaderSettings } from "../services/settings.js";
+import type { DownloaderSettings } from "../contracts/replies.js";
 import { mapLimit, sleep } from "../lib/http.js";
 import { extFromUrl, padPage } from "./util.js";
 import { createPageTransfer } from "./pageTransfer.js";

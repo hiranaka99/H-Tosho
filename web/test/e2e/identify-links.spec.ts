@@ -33,7 +33,7 @@ test("Identify proposes the new match's link beside the series' other links", as
       kavita: {
         webLinks: "https://provider.test/old,https://shop.test/courier",
       },
-      match: { kavitaSeriesId: 95, ...match },
+      match,
       metadata,
     }),
     "series/95/field-locks": { lockedFields: [], revision: 1 },

@@ -91,7 +91,6 @@ test("Identify leaves Title unchecked under Keep current title, and still lets t
           series: { id: 95, libraryId: 7, name: "Frieren at the Funeral" },
           kavita: { summary: "Old summary", language: "en" },
           match: {
-            kavitaSeriesId: 95,
             status: "matched",
             providerId: "anilist",
             providerSeriesId: "al-95",

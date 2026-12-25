@@ -43,7 +43,6 @@ test("Identify offers a reload when its files are gone, and works after it", asy
     route.fulfill({
       json: {
         matched: false,
-        searchedProviders: ["anilist"],
         candidates: [],
         best: null,
         errors: {},

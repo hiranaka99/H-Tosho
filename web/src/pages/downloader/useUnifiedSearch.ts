@@ -16,6 +16,8 @@ import {
   type UnifiedSearchEntry,
   type UnifiedSort,
   type UnifiedSearchDetails,
+  type UnifiedSearchPage,
+  type UnifiedSearchProgress,
   unifiedSearch,
 } from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
@@ -24,23 +26,10 @@ import { errorMessage } from "../../lib/utils";
 import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
 /** Map the server's public DTO onto the web result type the cards consume. */
-function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
-  return {
-    source: pub.source,
-    galleryId: pub.galleryId,
-    title: pub.title,
-    titleAlt: pub.titleAlt,
-    groups: pub.groups,
-    coverUrl: pub.coverUrl,
-    tags: pub.tags,
-    artists: pub.artists,
-    language: pub.language,
-    pageCount: pub.pageCount,
-    uploadedAt: pub.uploadedAt,
-    url: pub.url ?? undefined,
-    ...(pub.detailsPending ? { detailsPending: true } : {}),
-  };
-}
+const toWebResult = (pub: PublicDoujinSearchResult): DoujinSearchResult => ({
+  ...pub,
+  url: pub.url ?? undefined,
+});
 
 function mapEdition(entry: UnifiedSearchEntry) {
   const primary = toWebResult(entry.primary);
@@ -113,23 +102,8 @@ type Action =
   | { type: "sort"; sort: UnifiedSort }
   | { type: "start"; query: string }
   | { type: "busy-more" }
-  | {
-      type: "progress";
-      items: UnifiedSearchEntry[];
-      updates: UnifiedSearchEntry[];
-      loadedUniqueCount: number;
-      providers: ProviderSearchStatus[];
-    }
-  | {
-      type: "page";
-      items: UnifiedSearchEntry[];
-      updates: UnifiedSearchEntry[];
-      cursor: string | null;
-      hasMore: boolean;
-      loadedUniqueCount: number;
-      totalUnique: number | null;
-      providers: ProviderSearchStatus[];
-    }
+  | ({ type: "progress" } & UnifiedSearchProgress)
+  | { type: "page"; page: UnifiedSearchPage }
   | ({ type: "details" } & UnifiedSearchDetails)
   | { type: "details-ended"; entryIds: ReadonlySet<string> }
   | { type: "retry"; source: string }
@@ -189,7 +163,6 @@ export function reducer(state: UnifiedState, action: Action): UnifiedState {
         sort: state.sort,
         committed: action.query,
         status: "searching",
-        totalUnique: null,
       };
     case "busy-more":
       return { ...state, status: "loading-more" };
@@ -203,14 +176,15 @@ export function reducer(state: UnifiedState, action: Action): UnifiedState {
         providers: action.providers,
       };
     case "page": {
+      const { page } = action;
       return {
         ...state,
-        entries: applyEntries(state.entries, action.items, action.updates),
-        cursor: action.cursor,
-        hasMore: action.hasMore,
-        loadedUniqueCount: action.loadedUniqueCount,
-        totalUnique: action.totalUnique ?? null,
-        providers: action.providers,
+        entries: applyEntries(state.entries, page.items, page.updates),
+        cursor: page.nextCursor,
+        hasMore: page.hasMore,
+        loadedUniqueCount: page.loadedUniqueCount,
+        totalUnique: page.totalUnique ?? null,
+        providers: page.providers,
         status: "idle",
         error: null,
         retrying: null,
@@ -449,16 +423,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       .then(({ page, details }) => {
         if (seq !== seqRef.current) return undefined;
         if (busy === "start") page1ArrivedRef.current = true;
-        dispatch({
-          type: "page",
-          items: page.items,
-          updates: page.updates,
-          cursor: page.nextCursor,
-          hasMore: page.hasMore,
-          loadedUniqueCount: page.loadedUniqueCount,
-          totalUnique: page.totalUnique ?? null,
-          providers: page.providers,
-        });
+        dispatch({ type: "page", page });
         void takeDetails(page.items, details, controller.signal, dispatch).then(
           () => requestsRef.current.delete(controller)
         );

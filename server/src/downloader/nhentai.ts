@@ -26,11 +26,11 @@ import {
   type DoujinSearchPageOptions,
   type DoujinSearchResult,
   type DoujinSort,
-  type DoujinSuggestion,
   type DoujinSuggestOptions,
   type ImageLimit,
   type SmallPage,
 } from "./types.js";
+import type { DoujinSuggestion } from "../contracts/replies.js";
 import { pageSizeOf } from "../contracts/pageSize.js";
 import { awaitWithSignal } from "../lib/abort.js";
 import { boundedSet, deleteOldest } from "../lib/collections.js";

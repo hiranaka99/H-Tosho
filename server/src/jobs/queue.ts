@@ -20,7 +20,7 @@ import { createEmitter } from "../lib/emitter.js";
 import { errMsg } from "../lib/errors.js";
 import { topicRevision } from "../db/revisions.js";
 import { onTaskRowChange } from "./revision.js";
-
+import type { JobLog } from "../contracts/replies.js";
 import {
   JOB_LOG_LIMIT,
   JOB_TYPES,
@@ -57,14 +57,6 @@ export interface Job {
   recovery?: JobRecovery;
   context?: JobContext;
   validationError?: string;
-}
-
-export interface JobLog {
-  id: number;
-  jobId: number;
-  level: string;
-  message: string;
-  createdAt: string;
 }
 
 export type LogFn = (

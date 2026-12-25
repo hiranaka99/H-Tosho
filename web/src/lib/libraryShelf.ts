@@ -82,8 +82,8 @@ export function indexLibraryRows(rows: readonly SeriesRow[]): LibraryIndex {
       position,
       bucket,
       name: row.name.toLowerCase(),
-      artists: (row.artists ?? []).map((artist) => artist.toLowerCase()),
-      tags: (row.tags ?? []).map((tag) => tag.toLowerCase()),
+      artists: row.artists.map((artist) => artist.toLowerCase()),
+      tags: row.tags.map((tag) => tag.toLowerCase()),
       dateAdded: Date.parse(row.dateAdded ?? "") || 0,
     };
     byId.set(row.id, entry);
@@ -146,7 +146,7 @@ export function filterLibraryRows(
       result.push({ row, bucket, matchingTags: NO_MATCHING_TAGS });
       continue;
     }
-    const matching = (row.tags ?? []).filter((_, i) => tags[i]?.includes(q));
+    const matching = row.tags.filter((_, i) => tags[i]?.includes(q));
     if (
       matching.length ||
       (!tagsOnly &&

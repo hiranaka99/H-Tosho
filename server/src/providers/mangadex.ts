@@ -325,7 +325,6 @@ class MangaDexProvider extends BaseProvider {
   }
   id = "mangadex";
   name = "MangaDex";
-  color = "#0066ff";
   helpUrl = "https://api.mangadex.org/docs";
   supportedTypes: MediaType[] = ["MANGA", "WEBTOON"];
   requiresCredentials = false;

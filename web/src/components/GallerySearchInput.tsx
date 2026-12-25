@@ -83,18 +83,8 @@ function useSuggestions(termKey: SuggestionKey | null, active: boolean) {
 
   const query = useQuery({
     queryKey: lookupKey ?? queryKeys.doujinSuggestions("unified", "", null),
-    queryFn: async ({
-      queryKey: [, keySource, keyLookup, keyContext],
-      signal,
-    }) => {
-      const result = await doujinSuggestions(
-        keySource,
-        keyLookup,
-        keyContext ?? undefined,
-        signal
-      );
-      return Array.isArray(result) ? result : NO_SUGGESTIONS;
-    },
+    queryFn: ({ queryKey: [, keySource, keyLookup, keyContext], signal }) =>
+      doujinSuggestions(keySource, keyLookup, keyContext ?? undefined, signal),
     enabled: active && lookupKey !== null,
     staleTime: QUERY_STALE_TIME.DOUJIN_PROVIDER,
     retry: false,

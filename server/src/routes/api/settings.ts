@@ -106,7 +106,6 @@ function providerView(id: string, s: ProviderSetting): ProviderInfo {
   return {
     id,
     name: p?.name ?? id,
-    color: p?.color ?? "#888888",
     helpUrl: p?.helpUrl ?? null,
     requiresCredentials: p?.requiresCredentials ?? false,
     credentialFields: CREDENTIAL_FIELDS[id] ?? [],

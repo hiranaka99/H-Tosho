@@ -16,10 +16,7 @@ export type {
   HomeActivity,
 } from "../../../../server/src/contracts/replies";
 
-export type {
-  MatchUpdate,
-  MatchUpdateChange,
-} from "../../../../server/src/contracts/matchUpdates";
+export type { MatchUpdate } from "../../../../server/src/contracts/matchUpdates";
 
 export const homeMatches = (options?: GetRequestOptions) =>
   requestGet<HomeMatches>("/home/matches", options);

@@ -60,7 +60,6 @@ export const isKavitaLibraryDto = objectOf({
   /** Absent on some replies; such a library reads as media format "other". */
   type: optional(isNumber),
   folders: maybe(arrayOf(isString)),
-  lastScanned: optional(isString),
 });
 
 export const isKavitaSeriesDto = objectOf({
@@ -75,8 +74,6 @@ export const isKavitaSeriesDto = objectOf({
   pagesRead: optional(isNumber),
   coverImage: maybe(isString),
   coverImageLocked: optional(isBoolean),
-  lastChapterAdded: optional(isString),
-  lastChapterAddedUtc: optional(isString),
   /** When the series was added to Kavita (series creation date). */
   created: optional(isString),
   totalReads: optional(isNumber),
@@ -239,7 +236,6 @@ export interface KavitaLibrary {
   path?: string;
   paths: string[];
   mediaFormat: MediaFormat;
-  lastModified?: string;
 }
 
 export interface KavitaSeries {
@@ -252,7 +248,6 @@ export interface KavitaSeries {
   totalReads?: number;
   userRating?: number;
   hasUserRated?: boolean;
-  lastAdded?: string;
   /** When the series was added to Kavita (series creation date). */
   created?: string;
   cover?: string;

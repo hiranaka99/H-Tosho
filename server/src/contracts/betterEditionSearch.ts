@@ -21,6 +21,7 @@ import {
   objectOf,
   optional,
   type Guard,
+  type Guarded,
 } from "./guards.js";
 import { isPageSize, pixels, type PageSize } from "./pageSize.js";
 
@@ -242,88 +243,72 @@ export const LANE_STOP_REASONS = {
 } as const;
 
 /** A lane that stopped before it had sent all its queries. */
-export interface BetterEditionSearchLaneStop {
+const isLaneStop = objectOf({
   /** Why: one of `LANE_STOP_REASONS`. */
-  reason: string;
+  reason: isString,
   /** Artists with no completed query on this Doujin Provider when it stopped; the next search picks them up. */
-  artistsLeft: number;
-}
+  artistsLeft: isNonNegativeInteger,
+});
+export type BetterEditionSearchLaneStop = Guarded<typeof isLaneStop>;
 
 /** What one Doujin Provider's lane covered. */
-export interface BetterEditionSearchProviderSummary {
-  source: DoujinSource;
+const isProviderSummary = objectOf({
+  source: isDoujinSource,
   /** Artists with at least one completed query on this Doujin Provider. */
-  artistsSearched: number;
+  artistsSearched: isNonNegativeInteger,
   /**
    * Artists skipped because every Owned Copy of theirs was searched on this
    * Doujin Provider in the last 30 days. Left out when there are none.
    */
-  artistsRecentlySearched?: number;
+  artistsRecentlySearched: optional(isNonNegativeInteger),
   /** Artists whose results were cut at the result limit, as the Owned Copies name them. */
-  limitReached: string[];
+  limitReached: isStringArray,
   /**
    * Queries that failed on this Doujin Provider, when any did. Each is a
    * warning: the key is one the Tasks page reads as Needs attention.
    */
-  failed?: number;
+  failed: optional(isNonNegativeInteger),
   /** Set when the lane stopped early. A stop always follows a failed query, so `failed` is set too. */
-  stopped?: BetterEditionSearchLaneStop;
-}
+  stopped: optional(isLaneStop),
+});
+export type BetterEditionSearchProviderSummary = Guarded<
+  typeof isProviderSummary
+>;
 
 /** A Doujin Provider a search left out. That is information, never a warning. */
-export interface BetterEditionSearchSkip {
-  source: DoujinSource;
+const isSkip = objectOf({
+  source: isDoujinSource,
   /** Why: one of `LANE_SKIP_REASONS`. */
-  reason: string;
-}
+  reason: isString,
+});
+export type BetterEditionSearchSkip = Guarded<typeof isSkip>;
 
-export interface BetterEditionSearchSummary {
+const isSummary = objectOf({
   /** One entry per Doujin Provider searched, in a fixed order. */
-  providers: BetterEditionSearchProviderSummary[];
+  providers: arrayOf(isProviderSummary),
   /**
    * The Doujin Providers left out of the search, when any were. The key is
    * one the Tasks page does not read as Needs attention.
    */
-  skipped?: BetterEditionSearchSkip[];
+  skipped: optional(arrayOf(isSkip)),
   /**
    * Set when the image decoder could not be loaded, so every match rests on
    * metadata alone. Not a key the Tasks page reads as Needs attention.
    */
-  imagesNotCompared?: boolean;
+  imagesNotCompared: optional(isBoolean),
   /**
    * Galleries that could not be compared with every Owned Copy because images
    * failed, each counted once. Left out when there are none, as in summaries
    * from before they were counted. Not a key the Tasks page reads as Needs
    * attention.
    */
-  galleriesNotCompared?: number;
-  /** Galleries stored as finds for the first time by this search. */
-  newFinds: number;
-  /** Owned Copies in scope that were not searched for lack of title or artist metadata. */
-  missingMetadata: number;
-}
-
-const isSummary: Guard<BetterEditionSearchSummary> = objectOf({
-  providers: arrayOf(
-    objectOf({
-      source: isDoujinSource,
-      artistsSearched: isNonNegativeInteger,
-      artistsRecentlySearched: optional(isNonNegativeInteger),
-      limitReached: isStringArray,
-      failed: optional(isNonNegativeInteger),
-      stopped: optional(
-        objectOf({ reason: isString, artistsLeft: isNonNegativeInteger })
-      ),
-    })
-  ),
-  skipped: optional(
-    arrayOf(objectOf({ source: isDoujinSource, reason: isString }))
-  ),
-  imagesNotCompared: optional(isBoolean),
   galleriesNotCompared: optional(isNonNegativeInteger),
+  /** Galleries stored as finds for the first time by this search. */
   newFinds: isNonNegativeInteger,
+  /** Owned Copies in scope that were not searched for lack of title or artist metadata. */
   missingMetadata: isNonNegativeInteger,
 });
+export type BetterEditionSearchSummary = Guarded<typeof isSummary>;
 
 /** A Task's recorded result as a Better Edition Search summary, or null when it is not one. */
 export function readBetterEditionSearchSummary(

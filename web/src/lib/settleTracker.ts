@@ -46,12 +46,10 @@ export interface SettleTracker {
   subscribe: (listener: () => void) => () => void;
 }
 
-export type DownloadOutcome = SettledPhase;
-
 /** A download that settled since the previous report. */
 export interface DownloadSettle {
   task: DownloadTask;
-  outcome: DownloadOutcome;
+  outcome: SettledPhase;
 }
 
 /**
@@ -168,37 +166,22 @@ interface TaskSettle extends Omit<TaskMemory, "status"> {
 }
 
 /** The series a Task's payload names: its target and any sources. */
-function namedSeries(job: Job): number[] {
-  const ids: number[] = [];
-  const add = (value: unknown) => {
-    if (typeof value === "number" && Number.isSafeInteger(value))
-      ids.push(value);
-  };
-  add(job.payload.seriesId);
-  if (job.type === "undo-task" && Array.isArray(job.payload.reviews))
-    for (const review of job.payload.reviews)
-      add(readField(review, "seriesId"));
-  for (const field of ["seriesIds", "sourceSeriesIds"]) {
-    const values = job.payload[field];
-    if (Array.isArray(values)) values.forEach(add);
-  }
-  return ids;
-}
-
-/** The library a Task's context or payload names, or null when neither does. */
-function namedLibrary(job: Job): number | null {
-  for (const value of [job.context?.libraryId, job.payload.libraryId])
-    if (typeof value === "number" && Number.isSafeInteger(value)) return value;
-  return null;
-}
+const namedSeries = ({
+  payload: { seriesId, reviews = [], seriesIds = [], sourceSeriesIds = [] },
+}: Job): number[] => [
+  ...(seriesId === undefined ? [] : [seriesId]),
+  ...reviews.map((review) => review.seriesId),
+  ...seriesIds,
+  ...sourceSeriesIds,
+];
 
 /** What the tracker remembers about a Task until it next looks. */
 const remember = (job: Job): TaskMemory => ({
   status: job.status,
   type: job.type,
   seriesIds: namedSeries(job),
-  libraryId: namedLibrary(job),
-  path: typeof job.payload.path === "string" ? job.payload.path : null,
+  libraryId: job.context?.libraryId ?? job.payload.libraryId ?? null,
+  path: job.payload.path ?? null,
 });
 
 /**

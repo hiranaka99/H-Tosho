@@ -8,24 +8,12 @@ import type {
   DoujinProviderDescriptor,
   DoujinSort,
 } from "../contracts/doujinProviders/index.js";
+import type { DoujinSuggestion } from "../contracts/replies.js";
 import type { PageSize } from "../contracts/pageSize.js";
 import type { EhentaiListGallery } from "./ehentai.js";
 
 /** A search's result order. Adapters ignore sorts their descriptor lacks. */
 export type { DoujinSort };
-
-/** A tag/artist/group autocomplete suggestion (as shown by the source's own search box). */
-export interface DoujinSuggestion {
-  source: DoujinSource;
-  /** Tag category, e.g. artist, group, character, series, tag, language… */
-  type: string;
-  name: string;
-  /** Gallery count for this tag (when the source exposes it). */
-  count?: number;
-  /** Query fragment that filters to this tag on the source, e.g. `artist:konboi`. */
-  filter?: string;
-  url?: string;
-}
 
 /** How a caller with a deadline (unified autocomplete) asks for suggestions. */
 export interface DoujinSuggestOptions {
@@ -227,20 +215,18 @@ export interface DoujinDateEstimateOptions {
   waitBudgetMs?: number;
 }
 
-/** An adapter's identity (id, display name, colour), taken from its descriptor. */
+/** An adapter's identity (id, display name), taken from its descriptor. */
 export function descriptorIdentity({
   id,
   name,
-  color,
-}: DoujinProviderDescriptor): Pick<DoujinProvider, "id" | "name" | "color"> {
-  return { id, name, color };
+}: DoujinProviderDescriptor): Pick<DoujinProvider, "id" | "name"> {
+  return { id, name };
 }
 
 /** The contract each Doujin Provider's adapter implements. */
 export interface DoujinProvider {
   id: DoujinSource;
   name: string;
-  color: string;
   getGallery(idOrUrl: string): Promise<DoujinGallery>;
   /** Optional lookup for duplicate checks without resolving the image list. */
   getGalleryMetadata?(idOrUrl: string): Promise<DoujinSearchResult>;

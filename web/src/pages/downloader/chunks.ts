@@ -1,8 +1,5 @@
-import {
-  memoImport,
-  preloadChunk,
-  scheduleIdlePreload,
-} from "../../lib/chunkPreload";
+import { preloadChunk, scheduleIdlePreload } from "../../lib/chunkPreload";
+import { memoImport } from "../../lib/memoImport";
 
 /**
  * Discover's heavier lazy chunks. `React.lazy` and the intent preloads share

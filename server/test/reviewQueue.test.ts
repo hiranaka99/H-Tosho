@@ -279,7 +279,6 @@ describe("review queue", () => {
       providerSeriesId: null,
       matchScore: 0.62,
       confirmed: false,
-      lastSyncedAt: null,
       artists: [],
       tags: ["Drama"],
     });

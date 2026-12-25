@@ -23,7 +23,6 @@ function mockSeriesIdentify(
           series: { id: seriesId, libraryId: 7, name: "Policy Test Series" },
           kavita: { summary: "Current summary", language: "en" },
           match: {
-            kavitaSeriesId: seriesId,
             status: "matched",
             providerId: "anilist",
             providerSeriesId: "al-90",

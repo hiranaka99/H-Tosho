@@ -3,8 +3,6 @@
  * that `React.lazy` and a preload can both call, and an idle-time pump.
  */
 
-export { memoImport } from "./memoImport";
-
 /** Start a chunk download without waiting; `React.lazy` surfaces any failure on render. */
 export function preloadChunk(load: () => Promise<unknown>): void {
   void load().catch(() => {

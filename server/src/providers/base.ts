@@ -28,7 +28,6 @@ export function distinctTitles(
 export abstract class BaseProvider implements MetadataProvider {
   abstract id: string;
   abstract name: string;
-  abstract color: string;
   helpUrl?: string;
   abstract supportedTypes: MediaType[];
   abstract requiresCredentials: boolean;

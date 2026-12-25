@@ -20,6 +20,7 @@ import {
   retryFailedDownloads,
   startDownload,
   type DownloadTask,
+  type StartDownloadInput,
 } from "./api/downloads";
 import {
   useDownloadEvents,
@@ -56,24 +57,14 @@ import { countOf } from "../../../server/src/contracts/counts";
 import type {
   BulkDownloadActionReply,
   ClearDownloadsReply,
+  StartDownloadReply,
 } from "../../../server/src/contracts/replies";
-
-export interface StartDownloadInput {
-  source: DoujinSource;
-  galleryId: string;
-  /** Canonical gallery URL; frozen as the queued task's origin. */
-  url?: string;
-  title?: string;
-  allowDuplicate?: boolean;
-}
-
-type StartResult = { id: number; status: string };
 
 /** Stable surface: mutations only. Never changes after mount, so components
  * that only *start* downloads (and memoized gallery cards) don't re-render on
  * progress ticks or SSE reconnects. */
 export interface DownloadActionsApi {
-  startDownload: (input: StartDownloadInput) => Promise<StartResult>;
+  startDownload: (input: StartDownloadInput) => Promise<StartDownloadReply>;
   pause: (id: number) => void;
   resume: (id: number) => void;
   cancel: (id: number) => void;
@@ -243,7 +234,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   ];
 
   const start = useMutation({
-    mutationFn: (input: StartDownloadInput) => startDownload(input),
+    mutationFn: startDownload,
     onSuccess: ({ id }, { source, galleryId }) => {
       // SSE may have already delivered this download, including a Settled phase.
       const tasks = qc.getQueryData<DownloadTask[]>(["downloads"]);

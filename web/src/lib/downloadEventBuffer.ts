@@ -34,7 +34,7 @@ export function applyTaskUpdates(
   updates: Iterable<DownloadTask>,
   progressOnly: ReadonlySet<number> = new Set()
 ): DownloadTask[] | undefined {
-  const base: readonly DownloadTask[] = Array.isArray(list) ? list : [];
+  const base: readonly DownloadTask[] = list ?? [];
   const indexById = new Map<number, number>();
   for (let i = 0; i < base.length; i++) {
     indexById.set(base[i].id, i);

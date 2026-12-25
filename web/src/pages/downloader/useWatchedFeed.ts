@@ -143,7 +143,7 @@ export function useWatchedFeed(
         coverUrl: g.coverUrl ?? undefined,
         pageCount: g.pageCount,
         tags: [],
-        artists: g.artists ?? [],
+        artists: g.artists,
         language: g.language,
       })),
     [galleryFeed]

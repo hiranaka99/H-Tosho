@@ -30,11 +30,11 @@ import type {
   DoujinSearchOptions,
   DoujinSearchPageOptions,
   DoujinSearchResult,
-  DoujinSuggestion,
   DoujinSort,
   SmallPage,
 } from "./types.js";
 import { descriptorIdentity, ImagesGoneError } from "./types.js";
+import type { DoujinSuggestion } from "../contracts/replies.js";
 import { awaitWithSignal } from "../lib/abort.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
 import {

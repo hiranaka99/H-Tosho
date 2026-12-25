@@ -3,11 +3,12 @@
  * these types to `c.json` and `web/src/lib/api` reads the replies as them, so
  * the compiler checks both ends. Types only: nothing here reaches the web bundle.
  */
-import type { DownloadTask } from "./downloads.js";
+import type { DownloadOutputFormat, DownloadTask } from "./downloads.js";
 import type { DoujinFeatures } from "./doujinFeatures.js";
 import type { DoujinSource } from "./doujin.js";
 import type { EhentaiSiteAccess } from "./ehentai.js";
 import type { SuggestedFollow } from "./following.js";
+import type { JobContext, JobPayload } from "./jobs.js";
 import type { JobStatus } from "./jobStatus.js";
 import type { LibraryContentType } from "./libraryContentType.js";
 import type { MatchUpdate } from "./matchUpdates.js";
@@ -58,15 +59,8 @@ export interface Job {
   canPreviewUndo?: boolean;
   id: number;
   type: string;
-  payload: Record<string, unknown>;
-  context?: {
-    /** The affected series, or a sample of them when `seriesCount` is larger. */
-    series: { id: number; name: string }[];
-    /** How many series the Task affects, sent when `series` is only a sample. */
-    seriesCount?: number;
-    libraryId?: number;
-    libraryName?: string;
-  };
+  payload: JobPayload;
+  context?: JobContext;
   status: JobStatus;
   progressCurrent: number;
   progressTotal: number;
@@ -127,19 +121,18 @@ export interface KavitaLibrary {
   paths: string[];
 }
 
-/** Match fields common to the shelf projection and local match record. */
-interface SeriesMatchFields {
+/** Local match of a Kavita series (server `series_matches` table). */
+export interface SeriesMatch {
   status: string;
   providerId?: string | null;
   providerSeriesId?: string | null;
   matchScore?: number | null;
   /** A user explicitly accepted this candidate. */
   confirmed?: boolean;
-  lastSyncedAt?: string | null;
   errorMessage?: string | null;
 }
 
-export interface SeriesRow extends SeriesMatchFields {
+export interface SeriesRow extends SeriesMatch {
   id: number;
   libraryId?: number;
   libraryName?: string;
@@ -150,9 +143,9 @@ export interface SeriesRow extends SeriesMatchFields {
   /** When the series was added to Kavita (Kavita's series creation date). */
   dateAdded?: string | null;
   /** Provider artist names from the stored match metadata (empty when unmatched or unknown). */
-  artists?: string[];
+  artists: string[];
   /** Saved Kavita tags, with stored match tags as a fallback if metadata is unavailable. */
-  tags?: string[];
+  tags: string[];
 }
 
 export interface KavitaStatus {
@@ -203,13 +196,6 @@ export interface LowConfidenceReply {
 
 // ----------------------------------------------------------------- Series
 
-/** Local match row for a Kavita series (server `series_matches` table). */
-export interface SeriesMatch extends SeriesMatchFields {
-  id?: number;
-  kavitaSeriesId: number;
-  metadataJson?: string | null;
-}
-
 export interface KavitaTag {
   id: number;
   title: string | null;
@@ -227,7 +213,6 @@ export interface KavitaSeriesMetadata {
   tags?: KavitaTag[] | null;
   writers?: KavitaPerson[] | null;
   coverArtists?: KavitaPerson[] | null;
-  publishers?: KavitaPerson[] | null;
   /** H-Tosho writes provider "artists" into Kavita's penciller role. */
   pencillers?: KavitaPerson[] | null;
   ageRating?: number;
@@ -266,8 +251,6 @@ export interface MatchOutcome {
   /** The top candidate; null when no provider found one. */
   best?: MatchCandidate | null;
   candidates: MatchCandidate[];
-  /** Providers that were actually consulted, in evaluation order. */
-  searchedProviders: string[];
   /** Enabled providers skipped for this search (providerId -> reason). */
   skippedProviders?: Record<string, string>;
   /** Per-provider search failures (providerId -> message), when a provider was enabled but errored. */
@@ -338,7 +321,6 @@ export interface CountReply {
 export interface ProviderInfo {
   id: string;
   name: string;
-  color: string;
   helpUrl?: string | null;
   requiresCredentials: boolean;
   credentialFields: { key: string; label: string }[];
@@ -362,12 +344,19 @@ export interface Settings {
 }
 
 export interface DownloaderSettings {
+  /** Directory galleries are written to (absolute path). */
   downloadDirectory: string;
+  /** Kavita library roots mapped to folders accessible by H-Tosho. */
   libraryPathMappings?: LibraryPathMapping[];
-  format: "cbz" | "folder";
+  /** Save as compressed .cbz archive or a raw image folder. */
+  format: DownloadOutputFormat;
+  /** Max number of galleries downloaded in parallel. */
   maxConcurrentDownloads: number;
+  /** Max concurrent image requests within a single gallery. */
   maxImageConcurrency: number;
+  /** Delay (ms) between individual image requests to avoid rate limits. */
   requestDelayMs: number;
+  /** Optional nhentai.net API key for higher rate limits. Falls back to the NHENTAI_API_KEY env var when empty. */
   nhentaiApiKey: string;
   /** Tag names to exclude from all nHentai searches (e.g. "loli", "big breasts"). */
   nhentaiBannedTags: string[];
@@ -377,8 +366,11 @@ export interface DownloaderSettings {
   ehentaiBannedTags: string[];
 }
 
+/** One Library Path Mapping: a library folder as Kavita and H-Tosho each see it. */
 export interface LibraryPathMapping {
+  /** Absolute folder path as seen by Kavita. */
   kavitaPath: string;
+  /** The same folder as mounted into H-Tosho. */
   localPath: string;
 }
 
@@ -434,11 +426,15 @@ export interface DoujinSearchResult {
   detailsPending?: boolean;
 }
 
+/** A tag/artist/group autocomplete suggestion (as shown by the source's own search box). */
 export interface DoujinSuggestion {
   source: DoujinSource;
+  /** Tag category, e.g. artist, group, character, series, tag, language… */
   type: string;
   name: string;
+  /** Gallery count for this tag (when the source exposes it). */
   count?: number;
+  /** Query fragment that filters to this tag on the source, e.g. `artist:konboi`. */
   filter?: string;
   url?: string;
 }
@@ -571,7 +567,6 @@ export interface RecommendationItem extends DoujinSearchResult {
 /** The day's recommendation set (cached server-side per local date). */
 export interface RecommendationSet {
   date: string;
-  generatedAt: string;
   /** Whether picks came from taste matches, popularity, or both. */
   mode: "library" | "mixed" | "popular";
   profile: {
@@ -581,8 +576,6 @@ export interface RecommendationSet {
     language: string | null;
   };
   items: RecommendationItem[];
-  /** Number of least-recently-shown picks reused to keep the panel full. */
-  repeatedCount: number;
   degradedReason: "same-day-pool-exhausted" | "insufficient-eligible" | null;
   /** Keys (`source:galleryId`) of every owned gallery — drives the owned badges. */
   ownedKeys: string[];
@@ -598,7 +591,7 @@ export interface RecommendationSettings {
 export interface RecommendationFeedback {
   liked: DoujinSearchResult[];
   mutedArtists: string[];
-  mutedTags?: string[];
+  mutedTags: string[];
 }
 
 /** One local .cbz archive the user can link an owned pick to. */

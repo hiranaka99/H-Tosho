@@ -93,7 +93,6 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
   doujinProviders.hitomi = {
     id: "hitomi",
     name: "Hitomi",
-    color: "#000",
     search: async () => [],
     async searchPage() {
       return { items: [item()], total: 1 };
@@ -280,7 +279,6 @@ test("more-like-this adds query signals even for a cold-start profile without re
   doujinProviders.hitomi = {
     id: "hitomi",
     name: "Hitomi",
-    color: "#000",
     searchPage: async () => ({ items: [], total: 0 }),
     async search(query) {
       queries.push(query);

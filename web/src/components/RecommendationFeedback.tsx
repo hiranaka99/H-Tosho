@@ -12,14 +12,17 @@ import {
   ThumbsUp,
   VolumeX,
 } from "lucide-react";
-import type { DismissReason } from "../../../server/src/contracts/recommendationFeedback";
+import {
+  normalizeArtist,
+  normalizeTag,
+  type DismissReason,
+} from "../../../server/src/contracts/recommendationFeedback";
 import type { DoujinSearchResult } from "../lib/api/doujin";
 import {
   recommendationLibraryArchives,
   type FeedbackRequest,
   type RecommendationFeedback,
 } from "../lib/api/recommendations";
-import { artistKey, tagKey } from "../lib/recommendationFeedback";
 import { cn, errorMessage } from "../lib/utils";
 import { ArchiveFolderBrowser } from "./ArchiveFolderBrowser";
 import { Badge, Button, Input, Loading, SegmentedControl } from "./ui";
@@ -295,19 +298,19 @@ export function GalleryFeedbackDialog({
   pending: boolean;
   onClose: () => void;
   onAction: (request: FeedbackRequest) => void;
-  onDismiss?: (reason: DismissReason, archivePath?: string) => void;
+  onDismiss: (reason: DismissReason, archivePath?: string) => void;
 }) {
   const [step, setStep] = useState<"menu" | "pick-archive">("menu");
   const liked = feedback?.liked.some(
     (g) => g.source === item.source && g.galleryId === item.galleryId
   );
   const target = { source: item.source, galleryId: item.galleryId };
-  const mutedTagKeys = new Set((feedback?.mutedTags ?? []).map(tagKey));
+  const mutedTagKeys = new Set((feedback?.mutedTags ?? []).map(normalizeTag));
   const mutedArtistKeys = new Set(
-    (feedback?.mutedArtists ?? []).map(artistKey)
+    (feedback?.mutedArtists ?? []).map(normalizeArtist)
   );
   const visibleTags = [...new Set(item.tags)]
-    .filter((t) => !BOILERPLATE_UI_TAGS.has(tagKey(t)))
+    .filter((t) => !BOILERPLATE_UI_TAGS.has(normalizeTag(t)))
     .slice(0, 12);
   const fallbackTags = visibleTags.length
     ? visibleTags
@@ -323,7 +326,7 @@ export function GalleryFeedbackDialog({
         className={step === "pick-archive" ? "max-w-lg" : "max-w-md"}
       >
         <div className="max-h-[calc(100dvh-2rem)] space-y-4 overflow-y-auto p-4 pr-12 sm:p-5 sm:pr-12">
-          {step === "pick-archive" && onDismiss ? (
+          {step === "pick-archive" ? (
             <OwnedArchivePicker
               item={item}
               pending={pending}
@@ -350,41 +353,39 @@ export function GalleryFeedbackDialog({
                 <ThumbsUp className="h-4 w-4" />
                 {liked ? "Undo more like this" : "More like this"}
               </Button>
-              {onDismiss && (
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted">
-                    Hide this gallery
-                  </p>
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    disabled={pending}
-                    onClick={() => setStep("pick-archive")}
-                  >
-                    <LibraryBig className="h-4 w-4 shrink-0" />
-                    Already have it
-                  </Button>
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    disabled={pending}
-                    onClick={() => onDismiss("disliked")}
-                  >
-                    <ThumbsDown className="h-4 w-4 shrink-0" />
-                    Not interested
-                  </Button>
-                  <p className="text-xs text-muted">
-                    Only “Not interested” makes similar galleries less likely.
-                  </p>
-                </div>
-              )}
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-muted">
+                  Hide this gallery
+                </p>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  disabled={pending}
+                  onClick={() => setStep("pick-archive")}
+                >
+                  <LibraryBig className="h-4 w-4 shrink-0" />
+                  Already have it
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start"
+                  disabled={pending}
+                  onClick={() => onDismiss("disliked")}
+                >
+                  <ThumbsDown className="h-4 w-4 shrink-0" />
+                  Not interested
+                </Button>
+                <p className="text-xs text-muted">
+                  Only “Not interested” makes similar galleries less likely.
+                </p>
+              </div>
               {item.artists.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-medium text-muted">
                     Hide all recommendations by an artist
                   </p>
                   {[...new Set(item.artists)].map((artist) => {
-                    const muted = mutedArtistKeys.has(artistKey(artist));
+                    const muted = mutedArtistKeys.has(normalizeArtist(artist));
                     return (
                       <Button
                         variant="outline"
@@ -415,7 +416,7 @@ export function GalleryFeedbackDialog({
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {fallbackTags.map((tag) => {
-                      const muted = mutedTagKeys.has(tagKey(tag));
+                      const muted = mutedTagKeys.has(normalizeTag(tag));
                       return (
                         <Button
                           variant={muted ? "secondary" : "outline"}
@@ -460,9 +461,8 @@ export function RecommendationFeedbackManager({
 }) {
   const [open, setOpen] = useState(false);
   if (!feedback) return null;
-  const mutedTags = feedback.mutedTags ?? [];
-  const count =
-    feedback.liked.length + feedback.mutedArtists.length + mutedTags.length;
+  const { liked, mutedArtists, mutedTags } = feedback;
+  const count = liked.length + mutedArtists.length + mutedTags.length;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -491,12 +491,12 @@ export function RecommendationFeedbackManager({
               more like it, or mute an artist or tag.
             </p>
           )}
-          {feedback.liked.length > 0 && (
+          {liked.length > 0 && (
             <section>
               <h3 className="mb-1 text-xs font-medium text-muted">
                 More like this
               </h3>
-              {feedback.liked.map((item) => (
+              {liked.map((item) => (
                 <div
                   className="flex min-w-0 items-center gap-2 py-1"
                   key={`${item.source}:${item.galleryId}`}
@@ -526,12 +526,12 @@ export function RecommendationFeedbackManager({
               ))}
             </section>
           )}
-          {feedback.mutedArtists.length > 0 && (
+          {mutedArtists.length > 0 && (
             <section>
               <h3 className="mb-1 text-xs font-medium text-muted">
                 Muted artists
               </h3>
-              {feedback.mutedArtists.map((artist) => (
+              {mutedArtists.map((artist) => (
                 <div
                   className="flex min-w-0 items-center gap-2 py-1"
                   key={artist}

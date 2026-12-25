@@ -49,7 +49,6 @@ async function mockLibraries(page: Page) {
         providerId: `p-${row.id}`,
         artists: ["Sample Artist"],
         tags: [],
-        bookCount: 1,
       })),
     });
   });

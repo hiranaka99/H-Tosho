@@ -111,7 +111,6 @@ beforeEach((context) => {
   doujinProviders.hitomi = {
     id: "hitomi",
     name: "Hitomi.la",
-    color: "#ff5722",
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
@@ -655,7 +654,6 @@ test("Hitomi watches check up to three at a time while other providers stay seri
   doujinProviders.nhentai = {
     id: "nhentai",
     name: "nhentai",
-    color: "#000",
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },

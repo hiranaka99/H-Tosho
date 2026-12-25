@@ -31,11 +31,12 @@ const rows: SeriesRow[] = [
   {
     id: 3,
     name: "Quiet Days",
+    artists: [],
     tags: ["ROMANTIC COMEDY"],
     status: "failed",
     dateAdded: "2026-10-03",
   },
-  { id: 4, name: "Legacy entry", status: "unmatched" },
+  { id: 4, name: "Bare entry", artists: [], tags: [], status: "unmatched" },
 ];
 /** Index a shelf, then sort it, as the Libraries page does. */
 const prepare = (shelfRows: readonly SeriesRow[], sortBy: LibrarySort) =>
@@ -79,26 +80,28 @@ test("tag filters combine with match status and preserve ordering and totals", (
   });
 });
 
-test("empty input and legacy rows without tags remain usable", () => {
+test("empty input and rows without tags remain usable", () => {
   assert.deepEqual(ids(" "), [3, 2, 1, 4]);
   assert.deepEqual(ids("tag:"), [3, 2, 1, 4]);
-  assert.deepEqual(ids("legacy"), [4]);
+  assert.deepEqual(ids("bare"), [4]);
 });
 
-const triage: SeriesRow[] = [
-  { id: 10, name: "Confident", status: "matched", matchScore: 0.95 },
-  { id: 11, name: "Shaky", status: "matched", matchScore: 0.62 },
-  {
-    id: 12,
-    name: "Accepted",
-    status: "matched",
-    matchScore: 0.5,
-    confirmed: true,
-  },
-  { id: 13, name: "Missing", status: "unmatched" },
-  { id: 14, name: "Broken", status: "failed" },
-  { id: 15, name: "Borderline", status: "matched", matchScore: 0.8 },
-];
+const triage: SeriesRow[] = (
+  [
+    { id: 10, name: "Confident", status: "matched", matchScore: 0.95 },
+    { id: 11, name: "Shaky", status: "matched", matchScore: 0.62 },
+    {
+      id: 12,
+      name: "Accepted",
+      status: "matched",
+      matchScore: 0.5,
+      confirmed: true,
+    },
+    { id: 13, name: "Missing", status: "unmatched" },
+    { id: 14, name: "Broken", status: "failed" },
+    { id: 15, name: "Borderline", status: "matched", matchScore: 0.8 },
+  ] satisfies Omit<SeriesRow, "artists" | "tags">[]
+).map((row) => ({ ...row, artists: [], tags: [] }));
 
 test("statuses are mutually exclusive: shaky matches count as needs review, not matched", () => {
   const index = prepare(triage, "name");

@@ -108,7 +108,7 @@ const AppUpdatesCard = React.memo(
     }))
   )
 );
-import { cn, timeAgo, errorMessage } from "../lib/utils";
+import { cn, timeAgo, errorMessage, PROVIDER_COLORS } from "../lib/utils";
 import { toast, notifyError } from "../lib/toast";
 import { applyKavitaConnectionSave } from "../lib/kavitaConnectionSave";
 import { useDepsChanged } from "../lib/useDepsChanged";
@@ -1906,7 +1906,7 @@ function ProviderRow({
         <span
           aria-hidden="true"
           className="h-2.5 w-2.5 shrink-0 rounded-full"
-          style={{ backgroundColor: provider.color }}
+          style={{ backgroundColor: PROVIDER_COLORS[provider.id] }}
         />
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 truncate text-sm font-medium">

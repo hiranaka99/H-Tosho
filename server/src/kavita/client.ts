@@ -163,7 +163,6 @@ export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
     totalReads: series.totalReads ?? undefined,
     userRating: series.userRating ?? undefined,
     hasUserRated: series.hasUserRated ?? undefined,
-    lastAdded: series.lastChapterAddedUtc ?? series.lastChapterAdded,
     created: series.created ?? undefined,
     // The filename is not a public URL; its presence enables our proxy.
     cover: series.coverImage ?? undefined,
@@ -597,7 +596,6 @@ export class KavitaClient {
         library.type === undefined
           ? "other"
           : (LIBRARY_MEDIA_FORMATS[library.type] ?? "other"),
-      lastModified: library.lastScanned,
     }));
   }
 

@@ -44,7 +44,6 @@ export type {
 } from "../../../../server/src/contracts/replies";
 
 export type {
-  DownloadStatus,
   DownloadTask,
   DownloadLibraryState,
   DownloadHistoryPage,
@@ -89,13 +88,17 @@ export function duplicateCheckOf(error: unknown): DuplicateCheck | null {
     : null;
 }
 
-export const startDownload = (body: {
+export interface StartDownloadInput {
   source: DoujinSource;
   galleryId: string;
+  /** Canonical gallery URL; frozen as the queued task's origin. */
   url?: string;
   title?: string;
   allowDuplicate?: boolean;
-}) => send<StartDownloadReply>("POST", "/downloads", body);
+}
+
+export const startDownload = (body: StartDownloadInput) =>
+  send<StartDownloadReply>("POST", "/downloads", body);
 
 export const startMergedDownloads = (body: {
   mergeFolder: string;

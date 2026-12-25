@@ -15,13 +15,8 @@ import {
   toPosix,
   toPosixRoot,
 } from "../contracts/remoteRoots.js";
+import type { LibraryPathMapping } from "../contracts/replies.js";
 import type { KavitaLibrary } from "./types.js";
-
-/** One Library Path Mapping: a library folder as Kavita and H-Tosho each see it. */
-export interface LibraryPathMapping {
-  kavitaPath: string;
-  localPath: string;
-}
 
 /** Where a translator reads its Library Path Mappings from, once. */
 export type LibraryPathMappingSource = () =>

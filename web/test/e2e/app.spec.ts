@@ -1898,10 +1898,8 @@ test("daily recommendations stay fixed and returning from Libraries restores For
   const titles = new Map<string, string>();
   const picks = () => ({
     date: day,
-    generatedAt: `${day}T12:00:00Z`,
     mode: "popular",
     profile: { artists: [], tags: [], series: [], language: null },
-    repeatedCount: 0,
     degradedReason: null,
     ownedKeys: [],
     dismissedKeys: [],

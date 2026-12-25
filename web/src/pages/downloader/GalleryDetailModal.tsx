@@ -44,7 +44,6 @@ import {
 
 import { SOURCE_LABELS, type DownloadSetup } from "./state";
 import { DownloadDestination, DownloadFailure } from "./DownloadSetup";
-import { readField } from "../../../../server/src/contracts/guards";
 import { doujinProviderDescriptors } from "../../../../server/src/contracts/doujinProviders/index";
 import {
   galleryDetailQuery,
@@ -304,7 +303,8 @@ function GalleryDetailModalView({
   selectedVariantKey,
   onSelectVariant,
 }: {
-  item: DoujinSearchResult;
+  /** A recommended pick also says why it was picked. */
+  item: DoujinSearchResult & { reasons?: string[] };
   onClose: () => void;
   onDownload: () => void;
   checking: boolean;
@@ -339,12 +339,7 @@ function GalleryDetailModalView({
   const compact = !isPending && !hasPreview;
   const sourceLabel = SOURCE_LABELS[item.source];
   const title = g?.title ?? item.title;
-  const rawReasons = readField(item, "reasons");
-  const reasons = Array.isArray(rawReasons)
-    ? (rawReasons as unknown[])
-        .filter((r): r is string => typeof r === "string" && !!r.trim())
-        .slice(0, 5)
-    : [];
+  const reasons = (item.reasons ?? []).slice(0, 5);
   const pageCount = g?.pageCount ?? item.pageCount;
   const language = g?.language ?? item.language;
   const uploaded = formatDate(g?.uploadedAt ?? item.uploadedAt);

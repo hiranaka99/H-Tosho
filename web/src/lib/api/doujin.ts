@@ -26,9 +26,7 @@ export type {
   DoujinSource,
   EhentaiSite,
   PublicDoujinSearchResult,
-  GalleryVariant,
   ProviderSearchStatus,
-  ProviderLaneStatus,
   UnifiedSearchDetails,
   UnifiedSearchEntry,
   UnifiedSearchPage,
@@ -36,10 +34,9 @@ export type {
 } from "../../../../server/src/contracts/doujin";
 
 // DoujinSort is the result ordering for a source search; each descriptor lists
-// the ones it offers (DoujinSortOption). UnifiedSort is the All sources menu.
+// the ones it offers. UnifiedSort is the All sources menu.
 export type {
   DoujinSort,
-  DoujinSortOption,
   UnifiedSort,
 } from "../../../../server/src/contracts/doujinProviders/index";
 

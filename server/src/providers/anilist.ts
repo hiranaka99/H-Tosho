@@ -118,7 +118,6 @@ export class AniListProvider extends BaseProvider {
   }
   id = "anilist";
   name = "AniList";
-  color = "#02b304";
   helpUrl = "https://docs.anilist.co/guide/http/";
   supportedTypes: MediaType[] = ["MANGA", "NOVEL"];
   requiresCredentials = false;
