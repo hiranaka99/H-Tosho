@@ -146,20 +146,6 @@ async function* detailsIn(
 export const doujinProviders = (options?: RequestSignalOption) =>
   requestGet<DoujinProvider[]>("/doujin/providers", options);
 
-export const doujinSearch = (
-  source: DoujinSource,
-  query: string,
-  sort?: DoujinSort
-) =>
-  request<DoujinSearchResult[]>("/doujin/search", {
-    method: "POST",
-    body: JSON.stringify({
-      source,
-      query,
-      ...(sort && sort !== "default" ? { sort } : {}),
-    }),
-  });
-
 export const doujinSearchPage = (
   source: DoujinSource,
   query: string,

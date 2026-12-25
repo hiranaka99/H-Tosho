@@ -445,7 +445,7 @@ export const jobs = sqliteTable(
   "jobs",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    /** scan-new | match-unmatched | match-library | match-series | sync-series | apply-series | clear-overrides | check-watched-searches | edit-comicinfo | merge-series (see src/jobs/queue.ts JOB_TYPES) */
+    /** scan-new | match-unmatched | match-series | sync-series | apply-series | check-watched-searches | edit-comicinfo | merge-series (see src/jobs/queue.ts JOB_TYPES) */
     type: text("type").notNull(),
     payloadJson: text("payload_json").notNull().default("{}"),
     stateJson: text("state_json").notNull().default("{}"),
@@ -874,8 +874,7 @@ export const imageFingerprints = sqliteTable(
 
 /**
  * Tag/artist profile data for downloaded galleries, powering the daily
- * recommendations. Written when a download resolves its gallery metadata and
- * lazily backfilled for pre-existing downloads, so the recommendation engine
+ * recommendations. Written when a download resolves its gallery metadata, so the recommendation engine
  * never has to re-fetch source metadata it already knows.
  */
 export const galleryTags = sqliteTable(

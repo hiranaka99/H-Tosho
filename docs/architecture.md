@@ -28,7 +28,7 @@ behaviour is documented in the [README](../README.md) and the
   History recorded before the sample stays readable as it was.
 - `jobs/executor.ts` dispatches validated commands to focused handlers.
   Read-only jobs (`scan-matchable`, `refresh-matched`, `check-watched-searches`,
-  `clear-overrides`, `find-better-editions`) take no library ownership and do
+  `find-better-editions`) take no library ownership and do
   not invalidate the duplicate-library cache.
 - `db/schema.ts` is the schema authoring source, including defaults and indexes.
   `db/migrations.ts` bootstraps from those declarations and runs all pending
@@ -39,8 +39,7 @@ behaviour is documented in the [README](../README.md) and the
   upgrades change nothing, restarts that retry one can't push the original
   data out of the two copies kept. Add an explicit new migration for changes to
   existing installations; never rely on bootstrap to alter an existing table or
-  edit an already-applied migration. Legacy filename imports retain ownership,
-  approvals and job checkpoints.
+  edit an already-applied migration.
 - `services/auth.ts` owns the account and its sessions. The `auth_sessions`
   table keeps a SHA-256 hash of each session token and its expiry, 30 days
   after sign-in, so sessions outlive a restart. Credentials and sessions are
@@ -295,8 +294,8 @@ behaviour is documented in the [README](../README.md) and the
   library without a row records one and applies nothing there. It waits for the
   next scan when Kavita's own scan did not complete, since a partial listing
   would make the rest of the library look new. Turning **Auto-match new series**
-  on (`PUT /libraries/:id/override`, or `clear-overrides` on a library where it
-  was off) replaces the Baseline from a live Kavita listing.
+  on where it was off (`PUT /libraries/:id/override`) replaces the Baseline from
+  a live Kavita listing.
   `match-unmatched` ignores Baselines.
   On upgrade, `db/upgradeBaselines.ts` reads the retained completed `scan-new`
   Tasks of the current and every saved server. A scan of one library gives that
@@ -979,13 +978,12 @@ behaviour is documented in the [README](../README.md) and the
 - Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
   downloaded galleries' tag profiles (title, artists and language from
   `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
-  `persistGalleryTags` in `services/recommendations.ts` (behind both
-  `recordGalleryTags` and the tag backfill), which updates the
+  `recordGalleryTags` in `services/recommendations.ts`, which updates the
   in-memory copies through `noteGalleryTagsRecorded()` after its writes commit.
   Profiles keep the table's row order, so matches are reported in the same
   order as a fresh read. The copies belong to the open database handle: a
-  reopen (`closeDb()`, then the next `getDb()`) drops them, so tests and
-  legacy-database migration start clean. Any other write to these tables must
+  reopen (`closeDb()`, then the next `getDb()`) drops them, so tests
+  start clean. Any other write to these tables must
   go through that writer or a reopen. A profile also takes the edition kept in
   `gallery_editions`, whose one writer, `noteFullTagList()`, refreshes it the
   same way. Download tasks (completed and unsettled
@@ -1074,16 +1072,14 @@ behaviour is documented in the [README](../README.md) and the
     seconds apart, and nHentai's go through its throttle. nHentai's page checks
     and these share one slot. A failure ends the
     source's part of the pass, and that gallery waits an hour, doubling up to
-    a week (`lib/backoff.ts`, also behind the tag backfill). The tag backfill
-    doesn't fit here: it runs only when recommendations are generated, and only
-    for downloads without a `gallery_tags` row.
+    a week (`lib/backoff.ts`).
   - Answers go to `gallery_editions` (migration 51), one row per gallery, with
     a NULL edition when it states none, or both, or is gone. A gallery with a
     row is never asked for again. `noteFullTagList()` gives a stated edition to
     each copy that states none itself: archives by `cutOffFrom`, stored gallery
     identities, and the held tag profiles, which join the table. An archive read
     again looks its gallery up by what it holds then, so a replaced archive
-    never keeps the old one's edition. `persistGalleryTags` notes a
+    never keeps the old one's edition. `recordGalleryTags` notes a
     gallery with 40 tags or more the same way, so new downloads aren't asked
     about.
   - Archives, ComicInfo, Kavita and `gallery_tags` are never written, so
@@ -1619,20 +1615,17 @@ behaviour is documented in the [README](../README.md) and the
     first time. A search writes every column of a stored find except
     `found_at` and `dismissed_at`, so a dismissed find stays dismissed however
     often it is found again, and it is not counted as a new find. Nothing else
-    records a dismissal: once maintenance deletes a dismissed find's row (its
-    gallery was downloaded, or the archives it improves on were all deleted),
+    records a dismissal: once maintenance deletes a dismissed find's row (the
+    archives it improves on were all deleted),
     a later search that finds the gallery again stores it as a new, waiting
     find.
   - Maintenance: `pruneBetterEditionSearch()` is the module's share of the
     daily database maintenance, for the memory (above), the finds and the
     fingerprints (`pruneStoredFingerprints()`). It
-    deletes the finds no list needs any more, on any Kavita server
-    address: those whose gallery is owned or downloaded, and those with no
-    archive left to improve on, each one deleted (an Owned Copy without an
-    archive does not keep the row). An owned or downloaded find is kept while
-    another find on the same address, not itself owned or downloaded, names one
-    of its archives: its row is what hides that find. This is decided after the
-    storage lookups, from the rows as they are then. An
+    deletes the finds with no archive left to improve on, on any Kavita
+    server address (an Owned Copy without an archive does not keep the row).
+    An owned or downloaded find stays until then: its row hides other finds
+    for the same archives, and removing the download lists it again. An
     archive counts as deleted only when it is missing and the nearest folder
     that remains is readable and not empty, so the finds of a library on an
     unmounted share are kept. The fingerprints of an archive are deleted by the
@@ -1724,12 +1717,6 @@ behaviour is documented in the [README](../README.md) and the
   tag names and how each like, unlike, mute or unmute changes saved feedback
   (`applyFeedback`). The server saves feedback with it, and the web shows the
   same change before the server answers.
-- Completed Hitomi and nHentai downloads without `gallery_tags` rows (legacy
-  downloads, failed captures) get their tags backfilled in the background:
-  generation starts the backfill and never awaits it, so a roll uses the tags
-  that exist and later rolls pick up what it finds. At most one backfill runs
-  at a time, each pass scrapes at most 25 galleries, unreachable galleries
-  back off, and its failures are logged without reaching generation.
 - Dismiss, undo and feedback do not check Doujin Provider names. Dismiss,
   "more like this" and mutes accept only a gallery served in a recommendation
   set: on today's displayed cards or in serve history (`recommendation_history`,

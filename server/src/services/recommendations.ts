@@ -4,13 +4,11 @@ import {
   localProfileTags,
   isBoilerplateTag,
   keyOfTerm,
-  startTagBackfill,
   tagKeyFor,
   termKey,
   type ProfileTerm,
   type TasteProfile,
 } from "./recommendationProfile.js";
-export { tagBackfillIdle } from "./recommendationProfile.js";
 import { MutationCoordinator } from "../lib/mutations.js";
 const recommendationMutations = new MutationCoordinator();
 import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
@@ -81,8 +79,7 @@ import { isOneOf } from "../contracts/guards.js";
  * Daily doujinshi recommendations based on the user's downloaded library.
  *
  * Signal: the tag/artist profile of downloaded galleries (the `gallery_tags`
- * table — written after a successful download, lazily backfilled for
- * pre-existing downloads), plus the user's existing Kavita library: each series'
+ * table, written after a successful download), plus the user's existing Kavita library: each series'
  * title feeds parody/series searches, and the genres/tags/writers Kavita has
  * already indexed from the archives join the artist/tag profile. The engine
  * builds a handful of artist/tag/series queries from the profile terms and
@@ -231,11 +228,9 @@ function invalidateTasteInputs(): void {
 }
 
 /** Persist metadata already resolved for a successfully downloaded gallery. */
-function persistGalleryTags(
+export function recordGalleryTags(
   source: DoujinSource,
-  gallery: DoujinGallery,
-  invalidate: boolean,
-  downloadedAt?: string | null
+  gallery: DoujinGallery
 ): void {
   const tags: GalleryTagEntry[] = (gallery.tags ?? [])
     .map((name, i) => ({
@@ -255,8 +250,7 @@ function persistGalleryTags(
     .map((ch) => ch.trim())
     .filter(Boolean);
   const groups = (gallery.groups ?? []).map((g) => g.trim()).filter(Boolean);
-  // Backfilled tags keep the download's own date, so old tastes don't look new.
-  const fetchedAt = downloadedAt ?? new Date().toISOString();
+  const fetchedAt = new Date().toISOString();
   let tagged = false;
   try {
     getDb()
@@ -298,19 +292,12 @@ function persistGalleryTags(
     // the gallery may have lost it, and this one needs no check.
     if (isCutOffSource(source) && tags.length >= GALLERY_TAG_LIMIT)
       noteFullTagList({ source, galleryId: gallery.galleryId }, gallery.tags);
-    if (invalidate) invalidateTasteInputs();
+    invalidateTasteInputs();
   } catch (err) {
     if (tagged)
       noteGalleryTagsRecorded(source, gallery.galleryId, { owned: false });
     console.warn("[h-tosho] failed to record gallery tags:", err);
   }
-}
-
-export function recordGalleryTags(
-  source: DoujinSource,
-  gallery: DoujinGallery
-): void {
-  persistGalleryTags(source, gallery, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1185,9 +1172,6 @@ async function doGenerate(
   signal?: AbortSignal
 ): Promise<CachedRecommendationSet> {
   const rng = mulberry32(hashSeed(`${date}:${nonce}`));
-  // Legacy downloads without tags are scraped in the background; this roll
-  // uses the tags that exist now and later rolls pick up what it finds.
-  startTagBackfill(persistGalleryTags);
   // The recommending Doujin Providers; swapping one invalidates the pool.
   const providers = SOURCES.map((source) => getDoujinProvider(source));
   const tagProvider = providers.find((p) => p?.resolveTagInfo !== undefined);

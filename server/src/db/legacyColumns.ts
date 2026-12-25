@@ -89,7 +89,7 @@ export function migrateRecommendationHistoryColumns(
   );
 }
 
-export function recoverLegacyConfirmations(sqlite: Database.Database): void {
+function recoverLegacyConfirmations(sqlite: Database.Database): void {
   // Recover explicit approvals from retained apply jobs. History alone is
   // ambiguous: automatic re-syncs also use the "updated" action. Require the
   // exact candidate and the current row's sync timestamp within that job.

@@ -14,15 +14,6 @@ export function createBackoff({
   return {
     waiting: (key: string): boolean =>
       (entries.get(key)?.retryAt ?? 0) > Date.now(),
-    /** The keys to leave alone for now. */
-    keysWaiting(): Set<string> {
-      const now = Date.now();
-      return new Set(
-        [...entries].flatMap(([key, { retryAt }]) =>
-          retryAt > now ? [key] : []
-        )
-      );
-    },
     failed(key: string): void {
       const failures = (entries.get(key)?.failures ?? 0) + 1;
       const delay = Math.min(maxMs, baseMs * 2 ** (failures - 1));

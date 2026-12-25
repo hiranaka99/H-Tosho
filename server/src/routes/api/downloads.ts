@@ -38,7 +38,6 @@ import { getDoujinProvider } from "../../downloader/providers.js";
 import {
   coverTag,
   getDownloadThumbnail,
-  getDownloadThumbnailEtag,
   thumbnailMayStillArrive,
 } from "../../downloader/thumbnails.js";
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
@@ -736,14 +735,6 @@ api.get("/downloads/events", (c) => {
   });
 });
 
-api.get("/downloads/:id", (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null) return c.json({ error: "Invalid download id" }, 400);
-  const task = downloadQueue.get(id);
-  if (!task) return c.json({ error: "Download not found" }, 404);
-  return c.json(task);
-});
-
 /**
  * Cover thumbnail for a completed download: the Doujin Provider's cover saved
  * at completion when there is one, otherwise the first image of its .cbz (or
@@ -759,11 +750,6 @@ api.get("/downloads/:id/cover", async (c) => {
   if (!task || task.status !== "completed" || !task.outputPath)
     return c.json({ error: "No cover available" }, 404);
   const validator = c.req.header("If-None-Match");
-  if (validator) {
-    const cachedTag = getDownloadThumbnailEtag(id);
-    if (cachedTag && ifNoneMatch(validator, cachedTag))
-      return coverNotModified(cachedTag);
-  }
   const thumbnail = getDownloadThumbnail(id);
   if (thumbnail) {
     const { etag, data } = thumbnail;

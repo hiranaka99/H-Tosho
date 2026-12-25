@@ -56,7 +56,6 @@ import {
   doujinFeaturesOn,
   getCredentialMap,
   getKavitaConnection,
-  clearLibraryOverrides,
   getLibraryOverride,
   matchingLibrary,
   providerOrderFor,
@@ -115,12 +114,7 @@ type JobFor<T extends JobType> = Omit<Job, "type" | "payload"> & {
 };
 type ExecutableJob = { [T in JobType]: JobFor<T> }[JobType];
 type MatchingJobType =
-  | "scan-new"
-  | "match-unmatched"
-  | "match-library"
-  | "match-series"
-  | "sync-series"
-  | "clear-overrides";
+  "scan-new" | "match-unmatched" | "match-series" | "sync-series";
 type MatchingJob = Omit<Job, "type"> & { type: MatchingJobType };
 
 interface MatchResult {
@@ -507,7 +501,6 @@ export function runJob(
     job.type === "check-watched-searches" ||
     job.type === "scan-matchable" ||
     job.type === "refresh-matched" ||
-    job.type === "clear-overrides" ||
     job.type === "find-better-editions"
   )
     return executeJob(job, log, signal);
@@ -637,10 +630,8 @@ async function executeTypedJob(
     }
     case "scan-new":
     case "match-unmatched":
-    case "match-library":
     case "match-series":
     case "sync-series":
-    case "clear-overrides":
       return runMatchingJob(typed, log, signal);
   }
 }
@@ -659,8 +650,7 @@ async function runMatchingJob(
     failed: 0,
   };
   const targets: MatchTarget[] = [];
-  if (job.type !== "clear-overrides" && job.type !== "scan-new")
-    await learnKavitaInstallId();
+  if (job.type !== "scan-new") await learnKavitaInstallId();
 
   const resolveIds = async (ids: number[]): Promise<MatchTarget[]> => {
     // Keep successful identities in the Task context even if a sibling fails.
@@ -717,7 +707,7 @@ async function runMatchingJob(
       const liveIds = new Set<number>();
       for (const { lib, series } of listings) {
         // Libraries with auto-matching disabled are skipped by the scan; their
-        // series can still be matched manually via match-library / match-series.
+        // series can still be matched manually via match-series.
         const autoMatchEnabled =
           getLibraryOverride(lib.id)?.autoMatch !== false;
         let baseline = libraryBaseline(lib.id);
@@ -809,14 +799,6 @@ async function runMatchingJob(
       }
       break;
     }
-    case "match-library": {
-      const libraryId = job.payload.libraryId;
-      if (libraryId === undefined) throw new Error("libraryId required");
-      await rememberAvailableLibraries(job, client);
-      for (const s of await client.getSeries(libraryId))
-        targets.push(toTarget({ ...s, libraryId }));
-      break;
-    }
     case "match-series": {
       const ids = job.payload.seriesIds?.length
         ? job.payload.seriesIds
@@ -827,45 +809,9 @@ async function runMatchingJob(
       targets.push(...(await resolveIds(ids)));
       break;
     }
-    case "sync-series": {
-      const ids = job.payload.seriesIds?.length ? job.payload.seriesIds : [];
-      if (ids.length) {
-        targets.push(...(await resolveIds(ids)));
-      } else {
-        const libraryId = job.payload.libraryId;
-        if (libraryId === undefined)
-          throw new Error("seriesIds or libraryId required");
-        await rememberAvailableLibraries(job, client);
-        const rows = getDb()
-          .select({ kavitaSeriesId: schema.seriesMatches.kavitaSeriesId })
-          .from(schema.seriesMatches)
-          .where(eq(schema.seriesMatches.status, "matched"))
-          .all();
-        const matchedIds = new Set(rows.map((r) => r.kavitaSeriesId));
-        for (const s of await client.getSeries(libraryId)) {
-          if (matchedIds.has(s.id)) targets.push(toTarget({ ...s, libraryId }));
-        }
-      }
+    case "sync-series":
+      targets.push(...(await resolveIds(job.payload.seriesIds ?? [])));
       break;
-    }
-    case "clear-overrides": {
-      const libIds =
-        job.payload.libraryId !== undefined ? [job.payload.libraryId] : [];
-      await rememberAvailableLibraries(job, client);
-      // Matching is on without an override, so this can turn it on: take the
-      // fresh baseline that the switch would.
-      for (const id of libIds)
-        if (getLibraryOverride(id)?.autoMatch === false)
-          recordLibraryBaseline(
-            id,
-            (await client.getSeries(id)).map((s) => s.id)
-          );
-      // Route through settings so its library-override cache is invalidated —
-      // settings.ts is the module that caches reads of this table.
-      clearLibraryOverrides(libIds);
-      summary.cleared = libIds.length;
-      return summary;
-    }
   }
 
   rememberTargets(job, targets);

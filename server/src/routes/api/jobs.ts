@@ -3,7 +3,6 @@ import type {
   DismissJobReply,
   Job,
   JobDetailReply,
-  JobLog,
   OkReply,
   RemovedCountReply,
   RetryJobReply,
@@ -18,7 +17,7 @@ import {
   findDuplicateReports,
 } from "../../services/galleryDuplicates.js";
 import { Hono, type Context } from "hono";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import {
   jobQueue,
@@ -255,25 +254,4 @@ api.post("/jobs/:id/retry", (c) => {
   const newId = jobQueue.retryJob(id);
   if (newId === null) return c.json({ error: "Job is not retryable" }, 409);
   return c.json<RetryJobReply>({ ok: true, id: newId });
-});
-
-api.get("/logs", (c) => c.json<JobLog[]>(jobQueue.recentLogs(300)));
-
-api.get("/history", (c) => {
-  const rows = getDb()
-    .select()
-    .from(schema.syncHistory)
-    .orderBy(desc(schema.syncHistory.id))
-    .limit(200)
-    .all();
-  return c.json(
-    rows.map((r) => ({
-      id: r.id,
-      kavitaSeriesId: r.kavitaSeriesId,
-      seriesTitle: r.seriesTitle,
-      action: r.action,
-      details: r.detailsJson,
-      createdAt: r.createdAt,
-    }))
-  );
 });

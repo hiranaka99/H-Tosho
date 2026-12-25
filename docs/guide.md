@@ -638,9 +638,7 @@ galleries and review history. Changing the source or query means adding a new
 watch.
 
 Use **Notification delivery** in each watch's editor to choose **In-app only**
-or **Immediate Discord**. Discord requires global enablement. Existing digest
-watches switch to immediate notifications for future finds when upgrading; old
-notification backlog is not replayed.
+or **Immediate Discord**. Discord requires global enablement.
 
 Each watch shows its last successful check, last failed attempt, effective
 cadence and next due time.

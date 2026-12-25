@@ -13,7 +13,6 @@ import {
 import {
   addWatchedSearch,
   followingRevision,
-  listNewGalleries,
   listWatchedSearches,
   listWatchedSearchSummaries,
   getWatchedSearch,
@@ -176,16 +175,6 @@ api.post("/watched-searches/review", async (c) => {
       404
     );
   return c.json({ ok: true });
-});
-
-/** Newest-first feed of galleries the watches reported as new ("Recently added"). */
-api.get("/watched-searches/new", (c) => {
-  const limitParam = Number(c.req.query("limit") ?? "100");
-  const limit =
-    Number.isFinite(limitParam) && limitParam > 0
-      ? Math.min(Math.floor(limitParam), 500)
-      : 100;
-  return followingResponse(c, () => listNewGalleries(limit).map(publicCover));
 });
 
 api.post("/watched-searches", async (c) => {

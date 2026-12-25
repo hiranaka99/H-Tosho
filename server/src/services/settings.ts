@@ -78,9 +78,7 @@ function parseCredentials(json: string): ProviderCredentials {
  * Write-invalidated read-through caches for the settings getters. Only
  * tables/keys this module exclusively writes are cached (grep-verified):
  * foreign key_value_store keys ('app-auth' in auth.ts, the recommendation
- * rows in recommendations.ts) stay uncached, and executor.ts deletes
- * library_overrides through clearLibraryOverrides below, so no writer
- * bypasses the invalidation.
+ * rows in recommendations.ts) stay uncached.
  *
  * Read-through: load on a miss, clone on a hit so a caller can never mutate
  * the cached value (every getter used to return a fresh parse per call).
@@ -426,17 +424,6 @@ export function providerOrderFor(
       ? (getLibraryOverride(libraryId)?.priority ?? getProviderPriorities())
       : getProviderPriorities();
   return base.filter((id) => enabled.includes(id));
-}
-
-export function clearLibraryOverrides(libraryIds: number[]): void {
-  const db = getDb();
-  for (const id of libraryIds) {
-    discardSuggestionsOnTypeChange(id, "automatic");
-    db.delete(schema.libraryOverrides)
-      .where(eq(schema.libraryOverrides.libraryId, id))
-      .run();
-    libraryOverrideSetting.clear(id);
-  }
 }
 
 export function getAllLibraryOverrides(): LibraryOverride[] {

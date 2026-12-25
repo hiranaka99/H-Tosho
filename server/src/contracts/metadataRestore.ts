@@ -100,16 +100,11 @@ export function getMetadataRestoreFieldAvailability(
     reason,
     nativeLockAvailable,
   });
-  if (field === "cover") return unavailable("Covers cannot be restored.");
   if (!mapping)
     return unavailable(
       "This field is not supported by selective metadata restoration."
     );
   if (!cell) return unavailable("The field was not captured in this snapshot.");
-  if (typeof cell.present !== "boolean")
-    return unavailable(
-      "The snapshot does not record whether this field was present."
-    );
   if (!cell.present)
     return unavailable(
       "Kavita cannot remove this DTO field; an absent field cannot be restored as empty or null."

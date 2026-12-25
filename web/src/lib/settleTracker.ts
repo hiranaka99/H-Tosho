@@ -131,7 +131,6 @@ const seriesScoped: Staleness = {
 const TASK_STALENESS: Record<JobType, Staleness> = {
   "scan-new": libraryScan,
   "match-unmatched": libraryMatch,
-  "match-library": libraryMatch,
   // Imports a download's folder through Kavita, which can add series.
   "scan-downloaded": libraryScan,
   "match-series": { ...seriesScoped, keys: MATCH_CHANGE },
@@ -147,16 +146,6 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "scan-matchable": { keys: [queryKeys.homeMatches()], series: "none" },
   // Writes only the latest provider state per matched series.
   "refresh-matched": { keys: [queryKeys.homeUpdates()], series: "none" },
-  "clear-overrides": {
-    keys: [
-      queryKeys.libraryOverride(),
-      queryKeys.homeMatches(),
-      queryKeys.identify(),
-      queryKeys.identifyPreview(),
-      queryKeys.homeUpdates(),
-    ],
-    series: "none",
-  },
   "check-watched-searches": {
     keys: [queryKeys.watchedGalleryFeed(), queryKeys.watchedSearches()],
     series: "none",

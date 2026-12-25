@@ -658,6 +658,7 @@ select {
       visibility 0s;
   }
 
+  /* Pseudo-elements inside :is() are ignored by browsers. */
   .app-nav-drawer:not(.app-nav-open) .progress-stripes::after,
   .app-nav-drawer:not(.app-nav-open)
     :is(

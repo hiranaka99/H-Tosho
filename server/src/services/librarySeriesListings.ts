@@ -60,14 +60,12 @@ onSettingChange("kavita-connection", () => invalidateLibrarySeriesListings());
 /**
  * Task types whose Settle cannot change what a listing shows: they write only
  * match suggestions (`scan-matchable`), the latest provider state of matched
- * series (`refresh-matched`), a library's auto-match settings
- * (`clear-overrides`), watched-search finds or Better Edition finds. The web
- * Settle tracker leaves the shelves alone for the same Tasks.
+ * series (`refresh-matched`), watched-search finds or Better Edition finds.
+ * The web Settle tracker leaves the shelves alone for the same Tasks.
  */
 const LISTING_NEUTRAL_TASKS: ReadonlySet<JobType> = new Set([
   "scan-matchable",
   "refresh-matched",
-  "clear-overrides",
   "check-watched-searches",
   "find-better-editions",
 ]);

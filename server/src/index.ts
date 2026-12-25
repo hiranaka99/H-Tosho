@@ -17,7 +17,6 @@ import {
   onSettingChange,
 } from "./services/settings.js";
 import {
-  backfillNewGalleries,
   initializeWatchedSchedule,
   rescheduleWatchedSearches,
   dueWatchedSearchIds,
@@ -111,13 +110,6 @@ function main(): void {
     });
   });
   interruptMetadataHistory();
-  // Replay "new since last check" finds that older builds never persisted to the
-  // "recently added" feed (no-op on databases already up to date).
-  const backfilled = backfillNewGalleries();
-  if (backfilled > 0)
-    console.log(
-      `[h-tosho] migrated ${backfilled} pre-existing watch find(s) into the recently added feed`
-    );
   // Orphaned 'running' jobs become failed; interrupted merges release their
   // downloads before the download queue restarts them.
   jobQueue.interruptRunningJobs();

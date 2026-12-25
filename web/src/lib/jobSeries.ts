@@ -52,7 +52,6 @@ function deriveJobSeries(job: Job): SeriesTarget[] {
 /** Task types whose work can replace a series' cover in Kavita. */
 const COVER_CHANGING = new Set([
   "apply-series",
-  "match-library",
   "match-series",
   "match-unmatched",
   "merge-series",
