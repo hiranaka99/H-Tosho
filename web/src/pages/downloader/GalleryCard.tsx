@@ -17,6 +17,7 @@ import { useGalleryDownloadPhase } from "../../lib/DownloadsContext";
 import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../../lib/downloadPhase";
 import type { CopyComparison } from "../../../../server/src/contracts/betterEditionSearch";
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
+import { splitReason } from "../../../../server/src/contracts/recommendationFeedback";
 import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
 import { Button, Badge, Skeleton } from "../../components/ui";
 import { Cover } from "../../components/Cover";
@@ -281,19 +282,9 @@ function summarizeRecommendationReasons(
 ): { summary: string; full: string } | null {
   if (!reasons?.length) return null;
   const parsed = reasons
-    .map((reason) => {
-      const sep = reason.indexOf(" ");
-      if (sep <= 0) return null;
-      const kind = reason.slice(0, sep);
-      const value = reason.slice(sep + 1).trim();
-      // Only the reason kinds the ranking produces; anything else would render an empty line.
-      return value && Object.hasOwn(REASON_LABELS, kind)
-        ? { kind, value }
-        : null;
-    })
-    .filter(
-      (entry): entry is { kind: string; value: string } => entry !== null
-    );
+    .map(splitReason)
+    // Only the reason kinds the ranking produces; anything else would render an empty line.
+    .filter(({ kind, value }) => value && Object.hasOwn(REASON_LABELS, kind));
   if (!parsed.length) return null;
   const kinds = Object.keys(REASON_LABELS);
   parsed.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));

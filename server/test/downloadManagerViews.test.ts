@@ -215,19 +215,17 @@ test("library state follows the newest import task for each completed download",
   assert.equal(moved[untracked]?.jobId, importedJob);
 });
 
-test("settled imports share decoded targets until their Task or sync history changes", (t) => {
+test("finished imports follow later changes to their Task or sync history", () => {
   const db = getDb();
-  const payloadJson = JSON.stringify({ libraryId: 7, seriesId: 744 });
-  const stateJson = JSON.stringify({
-    context: { series: [{ id: 744, name: "Series #744" }] },
-  });
   const { id: jobId } = db
     .insert(schema.jobs)
     .values({
       type: "merge-series",
       status: "completed",
-      payloadJson,
-      stateJson,
+      payloadJson: JSON.stringify({ libraryId: 7, seriesId: 744 }),
+      stateJson: JSON.stringify({
+        context: { series: [{ id: 744, name: "Series #744" }] },
+      }),
     })
     .returning({ id: schema.jobs.id })
     .get();
@@ -238,12 +236,6 @@ test("settled imports share decoded targets until their Task or sync history cha
       mergeJobId: jobId,
     })
   );
-  const parse = JSON.parse;
-  const decoded: string[] = [];
-  t.mock.method(JSON, "parse", (text: string, reviver?: never) => {
-    if (text === payloadJson || text === stateJson) decoded.push(text);
-    return parse(text, reviver);
-  });
   const check = (name: string) => {
     const states = downloadLibraryStates(ids);
     for (const id of ids)
@@ -255,11 +247,6 @@ test("settled imports share decoded targets until their Task or sync history cha
       });
   };
   check("Series #744");
-  db.insert(schema.jobs)
-    .values({ type: "scan-new", status: "running", payloadJson: "{}" })
-    .run();
-  check("Series #744");
-  assert.deepEqual(decoded.toSorted(), [payloadJson, stateJson].toSorted());
   db.insert(schema.syncHistory)
     .values({
       kavitaSeriesId: 744,

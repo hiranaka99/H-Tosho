@@ -7,23 +7,17 @@ import { mapLimit } from "../lib/http.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { getKavitaConnection, onSettingChange } from "./settings.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
-import {
-  clearCachedSeriesMetadataForSignals,
-  getCachedSeriesMetadataForSignals,
-  setCachedSeriesMetadataForSignals,
-  signalGenres,
-  type CachedKavitaMetadata,
-} from "./seriesMetadataCache.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
+
+type KavitaMetadata = Pick<
+  KavitaSeriesMetadataDto,
+  "pencillers" | "inkers" | "writers"
+> &
+  Partial<Pick<KavitaSeriesMetadataDto, "tags" | "genres" | "webLinks">>;
 
 /** Minimal client surface the cache needs — satisfied by KavitaClient. */
 export interface MetadataSource {
-  getSeriesMetadata(
-    seriesId: number
-  ): Promise<
-    Pick<KavitaSeriesMetadataDto, "pencillers" | "inkers" | "writers"> &
-      Partial<Pick<KavitaSeriesMetadataDto, "tags" | "genres" | "webLinks">>
-  >;
+  getSeriesMetadata(seriesId: number): Promise<KavitaMetadata>;
 }
 
 /**
@@ -109,7 +103,6 @@ export function invalidateSeriesArtists(seriesId: number): void {
     )
     .run();
   cache.delete(seriesId);
-  clearCachedSeriesMetadataForSignals(seriesId);
   inflight.delete(seriesId);
   generations.set(seriesId, (generations.get(seriesId) ?? 0) + 1);
   for (const listener of invalidationListeners) listener(seriesId);
@@ -117,9 +110,7 @@ export function invalidateSeriesArtists(seriesId: number): void {
   invalidateSeriesCoverCache(seriesId);
 }
 
-function summarizeSeriesMetadata(
-  meta: CachedKavitaMetadata
-): SeriesSearchMetadata {
+function summarizeSeriesMetadata(meta: KavitaMetadata): SeriesSearchMetadata {
   return {
     // Roles treated as "artist" for search purposes, in display priority order.
     artists: distinctNames(
@@ -132,6 +123,13 @@ function summarizeSeriesMetadata(
         ? null
         : distinctNames((meta.tags ?? []).map((tag) => tag.title)),
   };
+}
+
+/** Genre titles as recommendation taste signals read them. */
+function signalGenres(meta: KavitaMetadata | undefined): string[] {
+  return (meta?.genres ?? [])
+    .map((genre) => genre.title?.trim() ?? "")
+    .filter(Boolean);
 }
 
 function isNotFound(e: unknown): boolean {
@@ -284,17 +282,15 @@ function persist(connectionKey: string, epoch: number, saves: Save[]): void {
 }
 
 /** Stage metadata read for recommendations under the same invalidation
- * rules and transaction as a library load. Never refresh a saved row's age
- * merely because a signal reused an in-memory result. */
+ * rules and transaction as a library load. */
 export function beginSignalMetadataBatch(client: MetadataSource) {
   const epoch = connectionEpoch;
   const key = currentConnectionKey();
   const saves: Save[] = [];
   return {
-    async read(id: number, preloaded: CachedKavitaMetadata | null) {
+    async read(id: number): Promise<SavedSignalMetadata | null> {
       const generation = generations.get(id) ?? 0;
-      const meta: CachedKavitaMetadata =
-        preloaded ?? (await client.getSeriesMetadata(id));
+      const meta = await client.getSeriesMetadata(id);
       if (
         epoch !== connectionEpoch ||
         generation !== (generations.get(id) ?? 0)
@@ -304,17 +300,13 @@ export function beginSignalMetadataBatch(client: MetadataSource) {
       const genres = signalGenres(meta);
       const webLinks = meta.webLinks ?? null;
       const at = Date.now();
-      if (!preloaded) {
-        setCachedSeriesMetadataForSignals(id, meta, at);
-        boundedSet(cache, MAX_CACHE_ENTRIES, id, { ...summary, at });
-        saves.push({ ...summary, id, generation, at, genres, webLinks });
-      }
+      boundedSet(cache, MAX_CACHE_ENTRIES, id, { ...summary, at });
+      saves.push({ ...summary, id, generation, at, genres, webLinks });
       return {
         artists: summary.artists,
         tags: summary.tags ?? [],
         genres,
         webLinks,
-        language: meta.language ?? null,
         readAt: at,
       };
     },
@@ -333,17 +325,13 @@ async function readOne(
   saves: Save[]
 ): Promise<SeriesSearchMetadata> {
   const generation = generations.get(id) ?? 0;
-  const remember = (
-    entry: SeriesSearchMetadata,
-    rawMeta?: CachedKavitaMetadata
-  ) => {
+  const remember = (entry: SeriesSearchMetadata, rawMeta?: KavitaMetadata) => {
     if (
       epoch === connectionEpoch &&
       generation === (generations.get(id) ?? 0)
     ) {
       const now = Date.now();
       boundedSet(cache, MAX_CACHE_ENTRIES, id, { ...entry, at: now });
-      if (rawMeta) setCachedSeriesMetadataForSignals(id, rawMeta, now);
       saves.push({
         ...entry,
         at: now,
@@ -405,13 +393,6 @@ export async function kavitaSeriesSearchMetadata(
       boundedSet(cache, MAX_CACHE_ENTRIES, id, hit);
       out.set(id, { artists: hit.artists, tags: hit.tags });
       if (now - hit.at >= TTL_MS && !refreshing.has(id)) stale.push(id);
-      continue;
-    }
-    const signalMeta = getCachedSeriesMetadataForSignals(id, TTL_MS);
-    if (signalMeta) {
-      const entry = { ...summarizeSeriesMetadata(signalMeta), at: now };
-      boundedSet(cache, MAX_CACHE_ENTRIES, id, entry);
-      out.set(id, { artists: entry.artists, tags: entry.tags });
       continue;
     }
     unremembered.push(id);

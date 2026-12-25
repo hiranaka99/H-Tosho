@@ -13,6 +13,7 @@ import { MutationCoordinator } from "../lib/mutations.js";
 const recommendationMutations = new MutationCoordinator();
 import { and, asc, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type {
   DoujinGallery,
@@ -56,6 +57,7 @@ import {
   type EligibilityOptions,
 } from "./recommendationEligibility.js";
 import {
+  drawIndex,
   rankCandidates,
   selectBalancedRecommendations,
   selectionExclusions,
@@ -73,7 +75,8 @@ import {
   type FeedbackAction,
   type RecommendationFeedback,
 } from "./recommendationFeedback.js";
-import { isOneOf, parseJson } from "../contracts/guards.js";
+import { splitReason } from "../contracts/recommendationFeedback.js";
+import { isOneOf, parseJson, textList } from "../contracts/guards.js";
 
 /**
  * Daily doujinshi recommendations based on the user's downloaded library.
@@ -233,47 +236,26 @@ export function recordGalleryTags(
       ns: gallery.tagNamespaces?.[i] ?? null,
     }))
     .filter((t) => t.name);
-  const artists = (gallery.artists ?? []).map((a) => a.trim()).filter(Boolean);
-  const parodies = [
-    ...new Set(
-      [...(gallery.parodies ?? []), ...(gallery.series ? [gallery.series] : [])]
-        .map((p) => p.trim())
-        .filter(Boolean)
-    ),
-  ];
-  const characters = (gallery.characters ?? [])
-    .map((ch) => ch.trim())
-    .filter(Boolean);
-  const groups = (gallery.groups ?? []).map((g) => g.trim()).filter(Boolean);
-  const fetchedAt = new Date().toISOString();
+  const saved = {
+    title: gallery.title,
+    tagsJson: JSON.stringify(tags),
+    artistsJson: JSON.stringify(textList(gallery.artists)),
+    parodiesJson: JSON.stringify([
+      ...new Set(textList([...(gallery.parodies ?? []), gallery.series])),
+    ]),
+    charactersJson: JSON.stringify(textList(gallery.characters)),
+    groupsJson: JSON.stringify(textList(gallery.groups)),
+    language: gallery.language ?? null,
+    fetchedAt: new Date().toISOString(),
+  };
   let tagged = false;
   try {
     getDb()
       .insert(schema.galleryTags)
-      .values({
-        source,
-        galleryId: gallery.galleryId,
-        title: gallery.title,
-        tagsJson: JSON.stringify(tags),
-        artistsJson: JSON.stringify(artists),
-        parodiesJson: JSON.stringify(parodies),
-        charactersJson: JSON.stringify(characters),
-        groupsJson: JSON.stringify(groups),
-        language: gallery.language ?? null,
-        fetchedAt,
-      })
+      .values({ source, galleryId: gallery.galleryId, ...saved })
       .onConflictDoUpdate({
         target: [schema.galleryTags.source, schema.galleryTags.galleryId],
-        set: {
-          title: gallery.title,
-          tagsJson: JSON.stringify(tags),
-          artistsJson: JSON.stringify(artists),
-          parodiesJson: JSON.stringify(parodies),
-          charactersJson: JSON.stringify(characters),
-          groupsJson: JSON.stringify(groups),
-          language: gallery.language ?? null,
-          fetchedAt,
-        },
+        set: saved,
       })
       .run();
     tagged = true;
@@ -312,8 +294,6 @@ const EXCLUDED_GALLERY_TYPES = ["imageset", "artistcg"];
 interface QuerySpec {
   source: DoujinSource;
   query: string;
-  /** Result cap for this query (hitomi hydrates one request per result; nhentai is a single API page). */
-  results: number;
   terms: ProfileTerm[];
   sort: DoujinSort;
   /** Leading ranking positions to skip this roll (seeded window rotation). */
@@ -328,7 +308,7 @@ interface ResolvedTagInfo {
 /** Hitomi search fragment for a profile term (null = not searchable). */
 function fragmentFor(
   term: ProfileTerm,
-  resolvedTags?: Map<string, ResolvedTagInfo>
+  resolvedTags: Map<string, ResolvedTagInfo>
 ): string | null {
   const name = term.name.trim();
   if (!name) return null;
@@ -340,7 +320,7 @@ function fragmentFor(
     // Fan works of a series are indexed under its name.
     return `series:${encoded}`;
   }
-  const resolved = resolvedTags?.get(keyOfTerm(term));
+  const resolved = resolvedTags.get(keyOfTerm(term));
   const ns =
     term.gender ??
     term.nsBySource.hitomi ??
@@ -351,26 +331,22 @@ function fragmentFor(
   return ns ? `${ns}:${encoded}` : encoded;
 }
 
-/** Each resolved tag key mapped to its info, or null when the Doujin Provider knows no such tag. */
-type TagResolutions = Map<string, ResolvedTagInfo | null>;
-
 /** Tag lookups in flight at once while resolving a profile's tags. */
 const TAG_RESOLVE_CONCURRENCY = 8;
 
 /**
  * Resolve Hitomi namespaces & catalog counts for top profile tags (especially
  * un-namespaced tags from Kavita, nHentai, and liked galleries). Cached in the
- * provider; gracefully no-ops when the provider stub lacks `resolveTagInfo`.
- * Tags already in `known` are not looked up again. A failed lookup is left
- * out, so a later call retries it.
+ * provider, so asking again costs nothing; gracefully no-ops when the provider
+ * stub lacks `resolveTagInfo`. Tags the Doujin Provider does not know are left
+ * out, as are failed lookups, which a later call retries.
  */
-async function resolveTagNames(
-  terms: ProfileTerm[],
+export async function resolveProfileTags(
+  { terms }: Pick<TasteProfile, "terms">,
   provider: DoujinProvider | null | undefined,
-  signal?: AbortSignal,
-  known: TagResolutions = new Map()
-): Promise<TagResolutions> {
-  const out: TagResolutions = new Map();
+  signal?: AbortSignal
+): Promise<Map<string, ResolvedTagInfo>> {
+  const out = new Map<string, ResolvedTagInfo>();
   const resolveTagInfo = provider?.resolveTagInfo?.bind(provider);
   if (!resolveTagInfo) return out;
   const tags = terms
@@ -381,43 +357,16 @@ async function resolveTagNames(
         !isBoilerplateTag(t.name)
     )
     .slice(0, TAG_RESOLVE_POOL);
-  const results = await mapLimit(
-    tags,
-    TAG_RESOLVE_CONCURRENCY,
-    async (term) => {
-      if (signal?.aborted) return null;
-      const key = keyOfTerm(term);
-      if (known.has(key)) return { key, info: known.get(key) ?? null };
-      try {
-        const info = await resolveTagInfo(term.name, term.gender ?? undefined);
-        return {
-          key,
-          info: info ? { ns: info.ns, count: info.count } : null,
-        };
-      } catch {
-        return null;
-      }
+  const infos = await mapLimit(tags, TAG_RESOLVE_CONCURRENCY, async (term) => {
+    if (signal?.aborted) return null;
+    try {
+      return await resolveTagInfo(term.name, term.gender ?? undefined);
+    } catch {
+      return null;
     }
-  );
-  for (const entry of results) if (entry) out.set(entry.key, entry.info);
-  return out;
-}
-
-/** The profile's resolved top tags; tags the Doujin Provider does not know are left out. */
-export async function resolveProfileTags(
-  profile: TasteProfile,
-  provider: DoujinProvider | null | undefined,
-  signal?: AbortSignal,
-  known?: TagResolutions
-): Promise<Map<string, ResolvedTagInfo>> {
-  const out = new Map<string, ResolvedTagInfo>();
-  for (const [key, info] of await resolveTagNames(
-    profile.terms,
-    provider,
-    signal,
-    known
-  ))
-    if (info) out.set(key, info);
+  });
+  for (const [i, info] of infos.entries())
+    if (info) out.set(keyOfTerm(tags[i]), info);
   return out;
 }
 
@@ -443,17 +392,7 @@ function sampleWeightedTerms<T extends { weight: number }>(
     const weights = remaining.map((item) =>
       Math.sqrt(Math.max(0.1, item.weight))
     );
-    const total = weights.reduce((sum, w) => sum + w, 0);
-    let draw = rng() * total;
-    let pick = remaining.length - 1;
-    for (let i = 0; i < remaining.length; i++) {
-      draw -= weights[i];
-      if (draw < 0) {
-        pick = i;
-        break;
-      }
-    }
-    selected.push(remaining.splice(pick, 1)[0]);
+    selected.push(remaining.splice(drawIndex(weights, rng), 1)[0]);
   }
   return selected;
 }
@@ -465,10 +404,10 @@ function sampleWeightedTerms<T extends { weight: number }>(
  */
 function queryTerms(
   profile: TasteProfile,
-  resolvedTags?: Map<string, ResolvedTagInfo>
+  resolvedTags: Map<string, ResolvedTagInfo>
 ): ProfileTerm[] {
   const counts = new Map(
-    [...(resolvedTags ?? [])].flatMap(([key, { count }]) =>
+    [...resolvedTags].flatMap(([key, { count }]) =>
       count > 0 ? [[key, count] as const] : []
     )
   );
@@ -506,15 +445,31 @@ function queryTerms(
 function buildQuerySpecs(
   profile: TasteProfile,
   rng: () => number,
-  resolvedTags?: Map<string, ResolvedTagInfo>
+  resolvedTags: Map<string, ResolvedTagInfo>
 ): QuerySpec[] {
   const terms = queryTerms(profile, resolvedTags);
+  /** The search for one or more terms on each source; none when a term is not searchable or they repeat. */
+  const specsFor = (
+    combined: ProfileTerm[],
+    sorts: DoujinSort[],
+    skipWindow: number
+  ): QuerySpec[] => {
+    const fragments = combined.map((term) => fragmentFor(term, resolvedTags));
+    if (fragments.includes(null) || new Set(fragments).size < fragments.length)
+      return [];
+    return SOURCES.map((source) => ({
+      source,
+      query: fragments.join(" "),
+      terms: combined,
+      sort: sorts[Math.floor(rng() * sorts.length)],
+      skip: Math.floor(rng() * skipWindow),
+    }));
+  };
   const artists = sampleWeightedTerms(
     terms.filter((t) => t.kind === "artist"),
     ARTIST_QUERIES,
     ARTIST_QUERY_POOL,
-    rng,
-    false
+    rng
   );
   // Once is chance: a circle or character has to recur to be worth a search.
   const affiliations = sampleWeightedTerms(
@@ -531,25 +486,11 @@ function buildQuerySpecs(
     profile.tagPairs.map((pair) => ({ ...pair, weight: pair.score })),
     PAIR_QUERIES,
     12,
-    rng,
-    false
+    rng
   );
-  const pairSpecs: QuerySpec[] = [];
-  for (const source of SOURCES) {
-    for (const pair of sampledPairs) {
-      const fragA = fragmentFor(pair.a, resolvedTags);
-      const fragB = fragmentFor(pair.b, resolvedTags);
-      if (!fragA || !fragB || fragA === fragB) continue;
-      pairSpecs.push({
-        source,
-        query: `${fragA} ${fragB}`,
-        results: HITOMI_RESULTS_PER_QUERY,
-        terms: [pair.a, pair.b],
-        sort: PAIR_SORTS[Math.floor(rng() * PAIR_SORTS.length)],
-        skip: Math.floor(rng() * PAIR_SKIP_WINDOW),
-      });
-    }
-  }
+  const pairSpecs = sampledPairs.flatMap((pair) =>
+    specsFor([pair.a, pair.b], PAIR_SORTS, PAIR_SKIP_WINDOW)
+  );
 
   const allNonLangTags = terms.filter(
     (t) => t.kind === "tag" && (t.nsBySource.hitomi ?? null) !== "language"
@@ -591,49 +532,16 @@ function buildQuerySpecs(
     confirmedSeries.length > 0 && rng() < 0.4
   );
 
-  const specs: QuerySpec[] = [];
-  for (const source of SOURCES) {
-    for (const term of [...artists, ...affiliations]) {
-      const frag = fragmentFor(term, resolvedTags);
-      if (!frag) continue;
-      specs.push({
-        source,
-        query: frag,
-        results: HITOMI_RESULTS_PER_QUERY,
-        terms: [term],
-        sort: ARTIST_SORTS[Math.floor(rng() * ARTIST_SORTS.length)],
-        skip: Math.floor(rng() * ROLL_SKIP_WINDOW),
-      });
-    }
-    for (const spec of pairSpecs) {
-      if (spec.source === source) specs.push(spec);
-    }
-    for (const term of tags) {
-      const frag = fragmentFor(term, resolvedTags);
-      if (!frag) continue;
-      specs.push({
-        source,
-        query: frag,
-        results: HITOMI_RESULTS_PER_QUERY,
-        terms: [term],
-        sort: TAG_SORTS[Math.floor(rng() * TAG_SORTS.length)],
-        skip: Math.floor(rng() * ROLL_SKIP_WINDOW),
-      });
-    }
-    for (const term of series) {
-      const frag = fragmentFor(term, resolvedTags);
-      if (!frag) continue;
-      specs.push({
-        source,
-        query: frag,
-        results: HITOMI_RESULTS_PER_QUERY,
-        terms: [term],
-        sort: SERIES_SORTS[Math.floor(rng() * SERIES_SORTS.length)],
-        skip: Math.floor(rng() * ROLL_SKIP_WINDOW),
-      });
-    }
-  }
-  return specs;
+  return [
+    ...[...artists, ...affiliations].flatMap((term) =>
+      specsFor([term], ARTIST_SORTS, ROLL_SKIP_WINDOW)
+    ),
+    ...pairSpecs,
+    ...tags.flatMap((term) => specsFor([term], TAG_SORTS, ROLL_SKIP_WINDOW)),
+    ...series.flatMap((term) =>
+      specsFor([term], SERIES_SORTS, ROLL_SKIP_WINDOW)
+    ),
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -642,6 +550,13 @@ function buildQuerySpecs(
 
 const keyOf = (r: { source: string; galleryId: string }) =>
   `${r.source}:${r.galleryId}`;
+
+const asCandidate = (item: RecommendationItem): Candidate => ({
+  result: item,
+  score: 1,
+  reasons: item.reasons,
+  matched: new Set(),
+});
 
 function credit(c: Candidate, key: string, reason: string): void {
   if (c.matched.has(key)) return;
@@ -700,14 +615,19 @@ async function gatherCandidates(
     const provider = getDoujinProvider(spec.source);
     if (!provider) return null;
     try {
-      return await provider.search(spec.query, spec.results, spec.sort, {
-        excludeTypes: EXCLUDED_GALLERY_TYPES,
-        skip: spec.skip,
-        wrapSkip: true,
-        excludeIds,
-        language: queryLanguage,
-        strictExclusions: true,
-      });
+      return await provider.search(
+        spec.query,
+        HITOMI_RESULTS_PER_QUERY,
+        spec.sort,
+        {
+          excludeTypes: EXCLUDED_GALLERY_TYPES,
+          skip: spec.skip,
+          wrapSkip: true,
+          excludeIds,
+          language: queryLanguage,
+          strictExclusions: true,
+        }
+      );
     } catch (err) {
       console.warn(
         `[h-tosho] recommendations query failed (${spec.source} “${spec.query}”):`,
@@ -719,30 +639,23 @@ async function gatherCandidates(
   // Fire up to ~9 searches per generation. Run them all at once and Hitomi's
   // CDN answers with 429s (these direct calls bypass the downloader's
   // requestDelayMs throttle) — cap concurrency at 4.
-  const bySource = Map.groupBy(specs, (spec) => spec.source);
-  const resultsBySpec = await Promise.all(
-    [...bySource.values()].map((group) => mapLimit(group, 4, runSpec))
-  );
+  const resultsBySpec = await mapLimit(specs, 4, runSpec);
   // Merge in spec order (not completion order): the candidate map's insertion
   // order feeds the weighted sampler, and a completion-order map would make
   // per-term cap outcomes nondeterministic across runs.
-  for (const [groupIndex, group] of [...bySource.values()].entries()) {
-    for (const [specIndex, spec] of group.entries()) {
-      const results = resultsBySpec[groupIndex]?.[specIndex];
-      if (!results) continue;
-      for (const r of results) {
-        const key = keyOf(r);
-        if (downloaded.has(key)) continue;
-        let c = out.get(key);
-        if (!c) {
-          c = { result: r, score: 0, reasons: [], matched: new Set() };
-          out.set(key, c);
-        }
-        for (const t of spec.terms)
-          credit(c, keyOfTerm(t), `${t.kind} ${t.name}`);
-        // Hitomi results carry their own metadata — credit every other profile term they share.
-        if (r.source === "hitomi") creditProfileTerms(c, termIndex);
+  for (const [specIndex, spec] of specs.entries()) {
+    for (const r of resultsBySpec[specIndex] ?? []) {
+      const key = keyOf(r);
+      if (downloaded.has(key)) continue;
+      let c = out.get(key);
+      if (!c) {
+        c = { result: r, score: 0, reasons: [], matched: new Set() };
+        out.set(key, c);
       }
+      for (const t of spec.terms)
+        credit(c, keyOfTerm(t), `${t.kind} ${t.name}`);
+      // Hitomi results carry their own metadata — credit every other profile term they share.
+      if (r.source === "hitomi") creditProfileTerms(c, termIndex);
     }
   }
   return out;
@@ -784,16 +697,9 @@ async function gatherPopular(
             strictExclusions: true,
           }
         );
-        const pool = results.filter((r) => !downloaded.has(keyOf(r)));
-        for (let i = pool.length - 1; i > 0; i--) {
-          const j = Math.floor(rng() * (i + 1));
-          [pool[i], pool[j]] = [pool[j], pool[i]];
-        }
-        out.push(
-          ...pool
-            .slice(0, TOTAL_PICKS + RESERVE_PICKS)
-            .map((r) => ({ ...r, reasons: [] as string[] }))
-        );
+        for (const result of results)
+          if (!downloaded.has(keyOf(result)))
+            out.push({ ...result, reasons: [] });
       } catch (err) {
         console.warn(
           `[h-tosho] recommendations popular fetch failed (${source}):`,
@@ -974,11 +880,9 @@ function termsFromPicks(items: RecommendationItem[]): {
     series: [],
   };
   for (const [reason, count] of counts) {
-    const separator = reason.indexOf(" ");
-    if (separator <= 0) continue;
-    const kind = reason.slice(0, separator);
+    const { kind, value } = splitReason(reason);
     if (kind === "artist" || kind === "tag" || kind === "series")
-      byKind[kind].push([reason.slice(separator + 1), count]);
+      byKind[kind].push([value, count]);
   }
   return {
     artists: top(byKind.artist),
@@ -1013,12 +917,16 @@ async function doGenerate(
     : buildKavitaSignals();
   const local = buildLocalProfile();
   // A cold pool always searches, so resolve the tags that need no Kavita
-  // signals (downloads, likes, watches) while those signals load. The full
-  // profile below reuses these and resolves only what Kavita adds.
-  const earlyTags: Promise<TagResolutions> =
+  // signals (downloads, likes, watches) while those signals load. The provider
+  // remembers them, so the full profile below looks up only what Kavita adds.
+  const earlyTags =
     tagProvider && candidatePoolExpired(providers)
-      ? resolveTagNames(localProfileTags(local), tagProvider, signal)
-      : Promise.resolve(new Map());
+      ? resolveProfileTags(
+          { terms: localProfileTags(local) },
+          tagProvider,
+          signal
+        )
+      : undefined;
   const kavitaSignals = await kavitaSignalsBuilt;
   signal?.throwIfAborted();
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are
@@ -1068,12 +976,6 @@ async function doGenerate(
     };
   }
   const pool = candidatePool;
-  const asCandidate = (item: RecommendationItem): Candidate => ({
-    result: item,
-    score: 1,
-    reasons: item.reasons,
-    matched: new Set(),
-  });
   // Recheck the retained pool once per roll. A fresh library result replaces
   // its old metadata and verdict; popular top-ups defer to library results.
   const eligibleKeys = new Set<string>();
@@ -1128,11 +1030,11 @@ async function doGenerate(
       profile.terms.length >= MIN_PROFILE_TERMS ||
       local.feedback.liked.length > 0
     ) {
+      await earlyTags;
       const resolvedTags = await resolveProfileTags(
         profile,
         tagProvider,
-        signal,
-        await earlyTags
+        signal
       );
       signal?.throwIfAborted();
       for (const [key, info] of resolvedTags)
@@ -1351,12 +1253,8 @@ function parseCachedSet(valueJson: string): CachedRecommendationSet | null {
 }
 
 function readCached(date: string): CachedRecommendationSet | null {
-  const row = getDb()
-    .select({ valueJson: schema.keyValueStore.valueJson })
-    .from(schema.keyValueStore)
-    .where(eq(schema.keyValueStore.key, cacheKey(date)))
-    .get();
-  return row ? parseCachedSet(row.valueJson) : null;
+  const stored = readStoredValue(cacheKey(date));
+  return stored ? parseCachedSet(stored) : null;
 }
 
 /** Feedback after midnight edits the displayed set, without starting a new day. */
@@ -1377,17 +1275,10 @@ function readDisplayedSet(): CachedRecommendationSet | null {
 }
 
 function writeCached(set: CachedRecommendationSet): void {
-  const db = getDb();
-  const valueJson = JSON.stringify(set);
-  db.insert(schema.keyValueStore)
-    .values({ key: cacheKey(set.date), valueJson })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson },
-    })
-    .run();
+  writeStoredValue(cacheKey(set.date), JSON.stringify(set));
   // Keep only today's cached set.
-  db.delete(schema.keyValueStore)
+  getDb()
+    .delete(schema.keyValueStore)
     .where(
       and(
         gte(schema.keyValueStore.key, "recommendations-v2:"),
@@ -1782,12 +1673,7 @@ async function reconcileDisplayedSet(
     items = [
       restore,
       ...selectRecommendations(
-        remaining.map((item) => ({
-          result: item,
-          score: 1,
-          reasons: item.reasons,
-          matched: new Set<string>(),
-        })),
+        remaining.map(asCandidate),
         TOTAL_PICKS - 1,
         () => 0,
         [restore]

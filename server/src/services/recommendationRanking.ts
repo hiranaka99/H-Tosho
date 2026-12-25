@@ -1,5 +1,6 @@
-import type { DoujinGallery, DoujinSearchResult } from "../downloader/types.js";
+import type { DoujinSearchResult } from "../downloader/types.js";
 import type { RecommendationItem } from "./recommendations.js";
+import { splitReason } from "../contracts/recommendationFeedback.js";
 import {
   isBoilerplateTag,
   tagKeyFor,
@@ -224,14 +225,12 @@ export function rankCandidates(
     candidate.score = score - Math.min(3, penalty);
     // The strongest reasons lead: cards show only the first ones.
     const strength = (reason: string) => {
-      const separator = reason.indexOf(" ");
-      const kind = reason.slice(0, separator);
+      const { kind, value } = splitReason(reason);
       if (kind !== "tag") return 10;
-      const name = reason.slice(separator + 1);
       return Math.max(
         -10,
         ...[...tagKeys[index]]
-          .filter((key) => tagNameOfKey(key) === normalized(name))
+          .filter((key) => tagNameOfKey(key) === normalized(value))
           .map((key) => affinities.get(key) ?? 0)
       );
     };
@@ -262,13 +261,7 @@ const EDITION_QUALIFIER =
  */
 export function workKey(result: DoujinSearchResult): string {
   const artists = artistKeys(result).toSorted();
-  if (
-    !artists.length ||
-    !result.pageCount ||
-    result.pageCount <= 0 ||
-    !Number.isFinite(result.pageCount)
-  )
-    return galleryKey(result);
+  if (!artists.length || !result.pageCount) return galleryKey(result);
   let stripped = result.title;
   while (EDITION_QUALIFIER.test(stripped))
     stripped = stripped.replace(EDITION_QUALIFIER, "");
@@ -280,30 +273,18 @@ export function workKey(result: DoujinSearchResult): string {
 
 function overlapTerms(
   result: DoujinSearchResult,
-  reasons: string[],
-  matched?: Set<string>
+  reasons: string[]
 ): Set<string> {
   const terms = new Set<string>();
   for (const tag of result.tags) {
     if (!isBoilerplateTag(tag)) terms.add(`tag:${normalized(tag)}`);
   }
-  for (const term of matched ?? []) {
-    if (term.startsWith("series:")) terms.add(term);
-    else if (term.startsWith("tag:") && !isBoilerplateTag(tagNameOfKey(term)))
-      terms.add(`tag:${tagNameOfKey(term)}`);
-  }
   for (const reason of reasons) {
-    if (reason.startsWith("tag ") || reason.startsWith("series ")) {
-      const separator = reason.indexOf(" ");
-      const kind = reason.slice(0, separator);
-      const val = normalized(reason.slice(separator + 1));
-      if (kind === "series" || !isBoilerplateTag(val))
-        terms.add(`${kind}:${val}`);
-    }
+    const { kind, value } = splitReason(reason);
+    if (kind === "series" || (kind === "tag" && !isBoilerplateTag(value)))
+      terms.add(`${kind}:${normalized(value)}`);
   }
-  const gallery = result as Partial<DoujinGallery>;
-  if (gallery.series) terms.add(`series:${normalized(gallery.series)}`);
-  for (const series of gallery.parodies ?? [])
+  for (const series of result.parodies ?? [])
     terms.add(`series:${normalized(series)}`);
   return terms;
 }
@@ -356,6 +337,16 @@ function spread(values: number[]): number {
   );
 }
 
+/** An index drawn with odds proportional to its weight. */
+export function drawIndex(weights: number[], rng: () => number): number {
+  let draw = rng() * weights.reduce((sum, weight) => sum + weight, 0);
+  for (const [i, weight] of weights.entries()) {
+    draw -= weight;
+    if (draw < 0) return i;
+  }
+  return weights.length - 1;
+}
+
 /**
  * Seeded weighted sampling without replacement, where the weight grows
  * exponentially with the score, so good matches clearly lead and the rest
@@ -383,7 +374,7 @@ export function selectRecommendations(
   const pool = candidates.map((candidate) => ({
     candidate,
     keys: selectionKeys(candidate.result),
-    terms: overlapTerms(candidate.result, candidate.reasons, candidate.matched),
+    terms: overlapTerms(candidate.result, candidate.reasons),
   }));
   // Equal scores still need a scale for overlap to matter.
   const scale = Math.max(0.5, spread(candidates.map(({ score }) => score)));
@@ -401,16 +392,7 @@ export function selectRecommendations(
     const weights = scores.map((score) =>
       Math.exp((score - top) / DRAW_TEMPERATURE)
     );
-    let draw = rng() * weights.reduce((sum, weight) => sum + weight, 0);
-    let chosenIndex = eligible.length - 1;
-    for (const [i, weight] of weights.entries()) {
-      draw -= weight;
-      if (draw < 0) {
-        chosenIndex = i;
-        break;
-      }
-    }
-    const chosen = eligible[chosenIndex];
+    const chosen = eligible[drawIndex(weights, rng)];
     exclusions.add(chosen.keys);
     countTerms(chosen.terms);
     out.push({
