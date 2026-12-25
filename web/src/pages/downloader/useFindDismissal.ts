@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usePendingSet } from "../../lib/usePendingSet";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   BetterEditionFind,
@@ -116,9 +117,7 @@ function putBack(
 export function useFindDismissal(cards: readonly { key: string }[]) {
   const qc = useQueryClient();
   /** Finds whose dismissal or restore is on its way. */
-  const [changing, setChanging] = React.useState<ReadonlySet<string>>(
-    () => new Set()
-  );
+  const [changing, markChanging] = usePendingSet<string>();
   const rootRef = React.useRef<HTMLDivElement>(null);
   /** The find whose Dismiss or Restore was used, until its card has left the list. */
   const refocusAfter = React.useRef<{ key: string; index: number } | null>(
@@ -185,7 +184,7 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
       const entry = { dismissed, sent };
       latest.current.set(key, entry);
       inFlight.current += 1;
-      setChanging((current) => new Set(current).add(key));
+      markChanging(key, true);
       try {
         // A read already on its way would put the card back when it lands.
         await qc.cancelQueries({
@@ -214,9 +213,7 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
       } finally {
         if (latest.current.get(key) === entry) {
           latest.current.delete(key);
-          setChanging(
-            (current) => new Set([...current].filter((other) => other !== key))
-          );
+          markChanging(key, false);
         }
         inFlight.current -= 1;
         // Read again only when every request is answered, so none of the

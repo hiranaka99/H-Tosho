@@ -24,7 +24,6 @@ import {
   ArrowRight,
   Link2,
   Unlink,
-  ChevronRight,
   Users,
   History,
   Info,
@@ -55,12 +54,16 @@ import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
 import {
   Button,
+  Disclosure,
   Input,
   Label,
   MediaTypeBadge,
   ProviderBadge,
+  Loading,
+  Notice,
   Spinner,
 } from "./ui";
+import { Cover } from "./Cover";
 import {
   Dialog,
   DialogContent,
@@ -347,7 +350,7 @@ const FieldRow = React.memo(function FieldRow({
               type="checkbox"
               checked={!!checked}
               onChange={() => onToggle(field)}
-              className="h-4 w-4 shrink-0 accent-[var(--color-primary)]"
+              className="h-4 w-4 shrink-0"
             />
             {row.label}
           </label>
@@ -373,7 +376,7 @@ const FieldRow = React.memo(function FieldRow({
                 aria-label={`Unlock ${row.label}`}
                 disabled={unlockDisabled}
                 onClick={() => onUnlock(field)}
-                className="min-h-9 gap-1 px-1.5 pointer-coarse:min-h-11"
+                className="min-h-9 gap-1 px-1.5"
               >
                 <LockOpen aria-hidden="true" className="h-3.5 w-3.5" />
                 Unlock
@@ -503,18 +506,12 @@ const ManualUrlForm = React.memo(function ManualUrlForm({
 }) {
   const [url, setUrl] = React.useState(initialUrl);
   return (
-    <details
-      className="group"
+    <Disclosure
+      inline
+      label="Use a provider URL"
       open={open}
       onToggle={(event) => onOpenChange(event.currentTarget.open)}
     >
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-sm text-muted sm:min-h-9 sm:py-2 [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          aria-hidden="true"
-          className="h-4 w-4 shrink-0 group-open:rotate-90"
-        />
-        Use a provider URL
-      </summary>
       <form
         className="pt-2"
         onSubmit={(event) => {
@@ -545,7 +542,7 @@ const ManualUrlForm = React.memo(function ManualUrlForm({
           </Button>
         </div>
       </form>
-    </details>
+    </Disclosure>
   );
 });
 
@@ -553,14 +550,10 @@ const ManualUrlForm = React.memo(function ManualUrlForm({
 function UnchangedFields({ entries }: { entries: RowEntry[] }) {
   if (entries.length === 0) return null;
   return (
-    <details className="group/unchanged min-w-0">
-      <summary className="flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-2 py-2 text-sm text-muted hover:bg-surface-2 hover:text-foreground sm:min-h-9 [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          aria-hidden="true"
-          className="h-4 w-4 shrink-0 group-open/unchanged:rotate-90"
-        />
-        {plural(entries.length, "field")} won’t change
-      </summary>
+    <Disclosure
+      inline
+      label={`${plural(entries.length, "field")} won’t change`}
+    >
       <dl className="mt-1 divide-y divide-border rounded-md border border-border text-sm">
         {entries.map(({ row, kind }) => (
           <div
@@ -583,75 +576,36 @@ function UnchangedFields({ entries }: { entries: RowEntry[] }) {
           </div>
         ))}
       </dl>
-    </details>
+    </Disclosure>
   );
 }
 
-/** Compact cover for the review summary; tap to enlarge. */
-function CoverThumb({
-  src,
-  alt,
-  onZoom,
-  priority = false,
-}: {
-  src?: string | null;
-  alt: string;
-  onZoom?: (src: string, alt: string) => void;
-  priority?: boolean;
-}) {
-  // Remember which URL failed, so a new cover gets its own chance to load.
-  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  const size = "aspect-[2/3] h-48 sm:h-72";
-  if (!src || failedSrc === src)
-    return (
-      <span
-        className={cn(
-          size,
-          "flex items-center justify-center rounded bg-surface-2 text-xs text-muted"
-        )}
-      >
-        No cover
-      </span>
-    );
-  const img = (
-    <img
-      src={src}
-      alt={alt}
-      loading={priority ? "eager" : "lazy"}
-      decoding="async"
-      fetchPriority={priority ? "high" : undefined}
-      onError={() => setFailedSrc(src)}
-      className={cn(size, "rounded object-cover")}
-    />
-  );
-  if (!onZoom) return img;
-  return (
-    <button
-      type="button"
-      aria-label={`Enlarge ${alt}`}
-      onClick={() => onZoom(src, alt)}
-      className="shrink-0 cursor-zoom-in rounded transition-opacity hover:opacity-90"
-    >
-      {img}
-    </button>
-  );
+const reviewCover = "aspect-[2/3] h-48 rounded sm:h-72";
+
+type ReviewOrigin = "existing" | "list" | "manual";
+
+/** The stored match as a candidate to review, when it names a provider entry. */
+function storedCandidate(
+  match:
+    | {
+        providerId?: string | null;
+        providerSeriesId?: string | null;
+        matchScore?: number | null;
+      }
+    | null
+    | undefined,
+  title: string
+): MatchCandidate | null {
+  if (!match?.providerId || !match.providerSeriesId) return null;
+  return {
+    providerId: match.providerId,
+    providerSeriesId: match.providerSeriesId,
+    title,
+    type: "unknown",
+    score: match.matchScore ?? 0,
+  };
 }
 
-/** Thumbnail for candidate rows: falls back to the search icon when the cover is missing or fails to load. */
-function CandidateCover({ src }: { src?: string }) {
-  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  if (!src || failedSrc === src) return <Search className="h-4 text-muted" />;
-  return (
-    <img
-      src={src}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailedSrc(src)}
-      className="h-full w-full object-cover"
-    />
-  );
-}
 export const IdentifyModal = React.memo(function IdentifyModal({
   seriesId,
   current,
@@ -669,18 +623,9 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   initialCandidate,
 }: IdentifyModalProps) {
   const qc = useQueryClient();
-  const autoInitialSelected: MatchCandidate | null =
-    !initialCandidate &&
-    autoReview &&
-    initialMatch?.providerId &&
-    initialMatch.providerSeriesId
-      ? {
-          providerId: initialMatch.providerId,
-          providerSeriesId: initialMatch.providerSeriesId,
-          title: current.name,
-          type: "unknown",
-          score: initialMatch.matchScore ?? 0,
-        }
+  const autoInitialSelected =
+    !initialCandidate && autoReview
+      ? storedCandidate(initialMatch, current.name)
       : null;
   const [browseArtists, setBrowseArtists] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
@@ -713,24 +658,13 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const savedListScroll = React.useRef(0);
   const savedDialogScroll = React.useRef(0);
   const savedCandidateKey = React.useRef<string | null>(null);
-  const savedReviewOrigin = React.useRef<"existing" | "list" | "manual">(
+  const savedReviewOrigin = React.useRef<ReviewOrigin>(
     autoInitialSelected ? "existing" : "list"
   );
   const returningToMatches = React.useRef(false);
   const backButton = React.useRef<HTMLButtonElement>(null);
   const existingReviewButton = React.useRef<HTMLButtonElement>(null);
   const manualLoadButton = React.useRef<HTMLButtonElement>(null);
-  // Remember what opened the dialog so closing it puts keyboard focus back there
-  // instead of on <body>. A remount between queue items finds focus inside the
-  // previous dialog and records nothing, which falls back to the default.
-  const opener = React.useRef<HTMLElement | null>(
-    typeof document !== "undefined" &&
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body &&
-      !document.activeElement.closest('[role="dialog"]')
-      ? document.activeElement
-      : null
-  );
   const [manualOpen, setManualOpen] = React.useState(false);
   const [manualCandidate, setManualCandidate] =
     React.useState<MatchCandidate | null>(null);
@@ -843,18 +777,15 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   }, [selectedId, browseArtists]);
 
   const reviewCandidate = React.useCallback(
-    (candidate: MatchCandidate, fromList = false, existing = false) => {
+    (candidate: MatchCandidate, origin: ReviewOrigin) => {
       savedListScroll.current = candidateList.current?.scrollTop ?? 0;
       savedDialogScroll.current = dialogScroll.current?.scrollTop ?? 0;
-      savedCandidateKey.current = fromList
-        ? `${candidate.providerId}:${candidate.providerSeriesId}`
-        : null;
-      savedReviewOrigin.current = existing
-        ? "existing"
-        : fromList
-          ? "list"
-          : "manual";
-      setReviewingExistingMatch(existing);
+      savedCandidateKey.current =
+        origin === "list"
+          ? `${candidate.providerId}:${candidate.providerSeriesId}`
+          : null;
+      savedReviewOrigin.current = origin;
+      setReviewingExistingMatch(origin === "existing");
       setSelected(candidate);
     },
     []
@@ -947,7 +878,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
         previewData
       );
       setManualCandidate(candidate);
-      reviewCandidate(candidate);
+      reviewCandidate(candidate, "manual");
     },
     onError: (e) =>
       toast({
@@ -1078,9 +1009,9 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   );
 
   // Only offer filters that have matches to show.
-  const tabProviders = React.useMemo(() => {
-    return [...new Set(alternatives.map((candidate) => candidate.providerId))];
-  }, [alternatives]);
+  const tabProviders = [
+    ...new Set(alternatives.map((candidate) => candidate.providerId)),
+  ];
   const manualKey = manualCandidate
     ? manualCandidate.providerId + ":" + manualCandidate.providerSeriesId
     : null;
@@ -1101,37 +1032,21 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   }, [alternatives, tab, manualKey]);
   const openedExisting = React.useRef(Boolean(autoInitialSelected));
   const hasExistingMatch = Boolean(match);
-  const matchScore = match?.matchScore;
+  const stored = React.useMemo(
+    () => storedCandidate(match, current.name),
+    [match, current.name]
+  );
   React.useEffect(() => {
     if (!autoReview || openedExisting.current) return;
-    if (matchProviderId && matchProviderSeriesId) {
+    if (stored) {
       openedExisting.current = true;
       // oxlint-disable-next-line react/set-state-in-effect -- reviewCandidate records the scroll positions and focus origin to restore, in refs that render must not write
       setAutoReviewDone(true);
-      reviewCandidate(
-        {
-          providerId: matchProviderId,
-          providerSeriesId: matchProviderSeriesId,
-          title: current.name,
-          type: "unknown",
-          score: matchScore ?? 0,
-        },
-        false,
-        true
-      );
+      reviewCandidate(stored, "existing");
     } else if (!currentLoading && !hasExistingMatch) {
       setAutoReviewDone(true);
     }
-  }, [
-    autoReview,
-    currentLoading,
-    hasExistingMatch,
-    matchProviderId,
-    matchProviderSeriesId,
-    current.name,
-    matchScore,
-    reviewCandidate,
-  ]);
+  }, [autoReview, currentLoading, hasExistingMatch, stored, reviewCandidate]);
 
   // Full aggregated metadata for the selected candidate — fetched through the
   // same path Apply & Sync uses, so the diff previews exactly what will push.
@@ -1173,26 +1088,23 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     enabled: Boolean(selected) || effectiveHasMatch,
     staleTime: QUERY_STALE_TIME.SHORT,
   });
-  const prefetchCandidate = React.useCallback(
-    (candidate: MatchCandidate) => {
-      void qc.prefetchQuery({
-        queryKey: queryKeys.identifyPreview(
+  const prefetchCandidate = (candidate: MatchCandidate) => {
+    void qc.prefetchQuery({
+      queryKey: queryKeys.identifyPreview(
+        seriesId,
+        candidate.providerId,
+        candidate.providerSeriesId
+      ),
+      queryFn: ({ signal }) =>
+        seriesCandidateMetadata(
           seriesId,
           candidate.providerId,
-          candidate.providerSeriesId
+          candidate.providerSeriesId,
+          { signal }
         ),
-        queryFn: ({ signal }) =>
-          seriesCandidateMetadata(
-            seriesId,
-            candidate.providerId,
-            candidate.providerSeriesId,
-            { signal }
-          ),
-        staleTime: QUERY_STALE_TIME.SHORT,
-      });
-    },
-    [qc, seriesId]
-  );
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+  };
   const resolvedTitle =
     selectedTitle ??
     preview.data?.titleChoices.defaultTitle ??
@@ -1315,16 +1227,10 @@ export const IdentifyModal = React.memo(function IdentifyModal({
 
   const keepCurrentTitle = Boolean(preview.data?.titleChoices.keepCurrentTitle);
   const titleIncluded = titleChoice ?? !keepCurrentTitle;
-  const userExcluded = React.useMemo(() => {
-    const next = new Set(excluded);
-    if (!titleIncluded) next.add("title");
-    else next.delete("title");
-    return next;
-  }, [excluded, titleIncluded]);
-  const effectiveExcluded = React.useMemo(
-    () => new Set([...userExcluded, ...protectedKeys]),
-    [userExcluded, protectedKeys]
-  );
+  const userExcluded = new Set(excluded);
+  if (!titleIncluded) userExcluded.add("title");
+  else userExcluded.delete("title");
+  const effectiveExcluded = new Set([...userExcluded, ...protectedKeys]);
 
   const doApply = (
     ids: { providerId: string; providerSeriesId: string },
@@ -1463,18 +1369,18 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const selectArtistWork = React.useCallback(
     (candidate: MatchCandidate) => {
       setManualCandidate(candidate);
-      reviewCandidate(candidate, true);
+      reviewCandidate(candidate, "list");
     },
     [reviewCandidate]
   );
-  const prefetchMetadataHistory = React.useCallback(() => {
+  const prefetchMetadataHistory = () => {
     void loadMetadataHistory();
     void qc.prefetchQuery({
       queryKey: queryKeys.metadataHistory(seriesId),
       queryFn: ({ signal }) => metadataHistory(seriesId, undefined, { signal }),
       staleTime: QUERY_STALE_TIME.SHORT,
     });
-  }, [qc, seriesId]);
+  };
 
   return (
     <>
@@ -1484,15 +1390,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
           if (!o && !apply.isPending) onClose();
         }}
       >
-        <DialogContent
-          className="flex max-h-[90dvh] max-w-[min(96vw,1440px)] flex-col overflow-hidden"
-          onCloseAutoFocus={(event) => {
-            if (opener.current?.isConnected) {
-              event.preventDefault();
-              opener.current.focus();
-            }
-          }}
-        >
+        <DialogContent className="flex max-h-[90dvh] max-w-[min(96vw,1440px)] flex-col overflow-hidden">
           {/* The title sits outside the scroll area so the close button never overlaps rows scrolling beneath it. */}
           <div className="flex shrink-0 items-start gap-2 px-3 pb-3 pr-14 pt-3 sm:px-5 sm:pt-5">
             <Sparkles
@@ -1583,12 +1481,9 @@ export const IdentifyModal = React.memo(function IdentifyModal({
               <React.Suspense
                 fallback={
                   historyOpen ? (
-                    <div
-                      role="status"
-                      className="flex items-center gap-2 py-2 text-sm text-muted"
-                    >
-                      <Spinner /> Loading metadata history…
-                    </div>
+                    <Loading className="py-2">
+                      Loading metadata history…
+                    </Loading>
                   ) : null
                 }
               >
@@ -1604,12 +1499,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
               <div ref={artistBrowser} id={artistBrowserId} hidden={!!selected}>
                 <React.Suspense
                   fallback={
-                    <div
-                      role="status"
-                      className="flex items-center gap-2 py-4 text-sm text-muted"
-                    >
-                      <Spinner /> Loading artist browser…
-                    </div>
+                    <Loading className="py-4">Loading artist browser…</Loading>
                   }
                 >
                   <ArtistWorksBrowser
@@ -1624,29 +1514,23 @@ export const IdentifyModal = React.memo(function IdentifyModal({
 
             {selected &&
               (currentLoading ? (
-                <div
-                  role="status"
-                  className="flex items-center gap-2 text-sm text-muted"
-                >
-                  <Spinner /> Loading current metadata…
-                </div>
+                <Loading>Loading current metadata…</Loading>
               ) : currentErrorMessage ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger/10 p-3"
+                <Notice
+                  tone="danger"
+                  title="Could not load current metadata."
+                  action={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={onRetryCurrent}
+                    >
+                      Retry current metadata
+                    </Button>
+                  }
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">
-                      Could not load current metadata
-                    </p>
-                    <p className="mt-1 break-words text-sm text-muted">
-                      {currentErrorMessage}
-                    </p>
-                  </div>
-                  <Button variant="outline" size="sm" onClick={onRetryCurrent}>
-                    Retry current metadata
-                  </Button>
-                </div>
+                  {currentErrorMessage}
+                </Notice>
               ) : null)}
 
             {!selected && !browseArtists && match?.providerId && (
@@ -1671,23 +1555,11 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {matchProviderId && matchProviderSeriesId && (
+                  {stored && (
                     <Button
                       ref={existingReviewButton}
                       size="sm"
-                      onClick={() =>
-                        reviewCandidate(
-                          {
-                            providerId: matchProviderId,
-                            providerSeriesId: matchProviderSeriesId,
-                            title: current.name,
-                            type: "unknown",
-                            score: match.matchScore ?? 0,
-                          },
-                          false,
-                          true
-                        )
-                      }
+                      onClick={() => reviewCandidate(stored, "existing")}
                       disabled={apply.isPending}
                     >
                       <ArrowRight className="h-3.5 w-3.5" /> Review changes
@@ -1706,12 +1578,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
             )}
 
             {!selected && !browseArtists && identify.isLoading && (
-              <div
-                role="status"
-                className="flex items-center gap-2 py-8 text-muted"
-              >
-                <Spinner /> Searching providers…
-              </div>
+              <Loading className="py-8">Searching providers…</Loading>
             )}
 
             {!selected && !browseArtists && identify.isError && (
@@ -1774,7 +1641,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                           aria-pressed={active}
                           onClick={() => setTab(id)}
                           className={cn(
-                            "min-h-9 rounded-full border px-3 text-xs transition-colors pointer-coarse:min-h-11",
+                            "min-h-9 rounded-full border px-3 text-xs transition-colors",
                             active
                               ? "border-primary bg-primary/15 font-medium text-primary"
                               : "border-border text-muted hover:bg-surface-2"
@@ -1809,13 +1676,18 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                         <button
                           key={key}
                           data-candidate-key={key}
-                          onClick={() => reviewCandidate(c, true)}
+                          onClick={() => reviewCandidate(c, "list")}
                           onPointerEnter={() => prefetchCandidate(c)}
                           onFocus={() => prefetchCandidate(c)}
                           className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left transition-colors hover:bg-surface-2"
                         >
                           <div className="flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2">
-                            <CandidateCover src={c.coverUrl} />
+                            <Cover
+                              url={c.coverUrl}
+                              title=""
+                              className="h-full w-full"
+                              fallback={<Search className="h-4" />}
+                            />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -1894,17 +1766,12 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                     )}
                     {outcome?.errors &&
                       Object.keys(outcome.errors).length > 0 && (
-                        <details className="group">
-                          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-sm text-muted sm:min-h-9 sm:py-2 [&::-webkit-details-marker]:hidden">
-                            <ChevronRight
-                              aria-hidden="true"
-                              className="h-4 w-4 shrink-0 group-open:rotate-90"
-                            />
-                            {Object.keys(outcome.errors)
-                              .map((id) => PROVIDER_NAMES[id] ?? id)
-                              .join(", ")}{" "}
-                            search unavailable
-                          </summary>
+                        <Disclosure
+                          inline
+                          label={`${Object.keys(outcome.errors)
+                            .map((id) => PROVIDER_NAMES[id] ?? id)
+                            .join(", ")} search unavailable`}
+                        >
                           <div className="space-y-2 pb-2 pt-1 text-xs text-muted">
                             {Object.entries(outcome.errors).map(
                               ([id, message]) => (
@@ -1923,7 +1790,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                               Check provider settings
                             </Link>
                           </div>
-                        </details>
+                        </Disclosure>
                       )}
                   </div>
                 )}
@@ -1950,36 +1817,26 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       )}
                     </div>
                     {preview.isPending && (
-                      <p
-                        role="status"
-                        className="flex items-center gap-2 text-sm text-muted"
-                      >
-                        <Spinner /> Loading proposed metadata…
-                      </p>
+                      <Loading>Loading proposed metadata…</Loading>
                     )}
                     {preview.isError && (
-                      <div
-                        role="alert"
-                        className="flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger/10 p-3"
+                      <Notice
+                        tone="danger"
+                        title="Could not load proposed metadata."
+                        action={
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void preview.refetch()}
+                          >
+                            Retry preview
+                          </Button>
+                        }
                       >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium">
-                            Could not load proposed metadata
-                          </p>
-                          <p className="mt-1 break-words text-sm text-muted">
-                            {preview.error instanceof Error
-                              ? preview.error.message
-                              : String(preview.error)}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void preview.refetch()}
-                        >
-                          Retry preview
-                        </Button>
-                      </div>
+                        {preview.error instanceof Error
+                          ? preview.error.message
+                          : String(preview.error)}
+                      </Notice>
                     )}
                     {metadataReady && !preview.isError && (
                       <>
@@ -1987,13 +1844,15 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
                           <div className="flex shrink-0 items-start gap-2.5">
                             <figure className="m-0 flex flex-col gap-1.5">
-                              <CoverThumb
-                                src={
+                              <Cover
+                                url={
                                   repairedCover ??
                                   currentCover ??
                                   `/api/kavita/series/${seriesId}/cover`
                                 }
-                                alt="Current cover"
+                                title="Current cover"
+                                className={reviewCover}
+                                fallback="No cover"
                                 priority
                                 onZoom={handleZoom}
                               />
@@ -2020,9 +1879,11 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                               className="mt-[5.5rem] h-4 w-4 shrink-0 text-muted sm:mt-[8.5rem]"
                             />
                             <figure className="m-0 flex flex-col gap-1.5">
-                              <CoverThumb
-                                src={diff.coverCandidate}
-                                alt="Proposed cover"
+                              <Cover
+                                url={diff.coverCandidate}
+                                title="Proposed cover"
+                                className={reviewCover}
+                                fallback="No cover"
                                 priority
                                 onZoom={handleZoom}
                               />
@@ -2095,7 +1956,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                     apply.isPending || !protection.isSuccess
                                   }
                                   onClick={() => toggleProtection("cover")}
-                                  className="min-h-9 px-2 pointer-coarse:min-h-11"
+                                  className="min-h-9 px-2"
                                 >
                                   <LockOpen
                                     aria-hidden="true"
@@ -2118,7 +1979,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                     onChange={(e) =>
                                       setCoverChoice(e.target.checked)
                                     }
-                                    className="h-4 w-4 shrink-0 accent-[var(--color-primary)]"
+                                    className="h-4 w-4 shrink-0"
                                   />
                                   {coverAlreadyApplied
                                     ? "Apply it again"
@@ -2198,7 +2059,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                           onChange={(e) =>
                                             setSelectedTitle(e.target.value)
                                           }
-                                          className="h-9 w-full min-w-0 rounded-md border border-border-2 bg-surface px-3 text-sm pointer-coarse:min-h-11"
+                                          className="h-9 w-full min-w-0 rounded-md border border-border-2 bg-surface px-3 text-sm"
                                         >
                                           {titleChoices.map((title) => (
                                             <option key={title} value={title}>
@@ -2263,17 +2124,10 @@ export const IdentifyModal = React.memo(function IdentifyModal({
 
                         <UnchangedFields entries={unchangedRows} />
 
-                        <details className="group/protection min-w-0">
-                          <summary className="flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-2 py-2 text-sm text-muted hover:bg-surface-2 hover:text-foreground sm:min-h-9 [&::-webkit-details-marker]:hidden">
-                            <ChevronRight
-                              aria-hidden="true"
-                              className="h-4 w-4 shrink-0 group-open/protection:rotate-90"
-                            />
-                            Protected from H-Tosho sync
-                            {protectedKeys.size
-                              ? ` (${protectedKeys.size})`
-                              : ""}
-                          </summary>
+                        <Disclosure
+                          inline
+                          label={`Protected from H-Tosho sync${protectedKeys.size ? ` (${protectedKeys.size})` : ""}`}
+                        >
                           <p className="mt-2 text-xs text-muted">
                             Checked fields are never overwritten, by this review
                             or by future syncs. Cover protection includes volume
@@ -2309,14 +2163,14 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                     checked={protectedKeys.has(field)}
                                     disabled={apply.isPending}
                                     onChange={() => toggleProtection(field)}
-                                    className="h-4 w-4 accent-primary"
+                                    className="h-4 w-4"
                                   />
                                   {PROTECT_LABELS[field]}
                                 </label>
                               ))}
                             </fieldset>
                           )}
-                        </details>
+                        </Disclosure>
                       </>
                     )}
                   </div>

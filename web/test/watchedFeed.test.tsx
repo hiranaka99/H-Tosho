@@ -96,7 +96,7 @@ function renderFeed() {
 }
 
 const titles = (feed: WatchedFeedValue) =>
-  feed.feedPageItems.map((item) => item.title);
+  feed.feedItems.map((item) => item.title);
 
 test("changing a filter keeps the current finds until the new ones arrive", async () => {
   const server = controlledFeed(30);

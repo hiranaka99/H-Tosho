@@ -5,55 +5,65 @@ import { X, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { cn, eventElement } from "../lib/utils";
 import { Button, Spinner } from "./ui";
 
-export function Dialog({
-  open,
-  onOpenChange,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      {children}
-    </DialogPrimitive.Root>
-  );
-}
+export const Dialog = DialogPrimitive.Root;
 
-export function DialogContent({
-  children,
-  className,
-  onPointerDownOutside,
-  ...props
-}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
+type DialogContentProps = React.ComponentProps<typeof DialogPrimitive.Content>;
+
+export function DialogContent(props: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-50 bg-black/50" />
-      <DialogPrimitive.Content
-        className={cn(
-          "dialog-content fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1rem)] max-w-5xl -translate-x-1/2 -translate-y-1/2 sm:w-[calc(100vw-1.5rem)]",
-          "max-h-[calc(100dvh-1rem)] overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl sm:max-h-[calc(100dvh-1.5rem)]",
-          className
-        )}
-        {...props}
-        onPointerDownOutside={(event) => {
-          if (eventElement(event.target)?.closest("[data-toast]")) {
-            event.preventDefault();
-            return;
-          }
-          onPointerDownOutside?.(event);
-        }}
-      >
-        {children}
-        <DialogPrimitive.Close
-          aria-label="Close dialog"
-          className="ui-button ui-button-icon absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
-        >
-          <X className="h-4 w-4" />
-        </DialogPrimitive.Close>
-      </DialogPrimitive.Content>
+      <DialogPanel {...props} />
     </DialogPrimitive.Portal>
+  );
+}
+
+/** Mounts anew on each opening, so it sees what had focus just before. */
+function DialogPanel({
+  children,
+  className,
+  onPointerDownOutside,
+  onCloseAutoFocus,
+  ...props
+}: DialogContentProps) {
+  // Radix hands focus back only to a DialogTrigger; most dialogs open without one.
+  const [opener] = React.useState(() =>
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement !== document.body
+      ? document.activeElement
+      : null
+  );
+  return (
+    <DialogPrimitive.Content
+      className={cn(
+        "dialog-content fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1rem)] max-w-5xl -translate-x-1/2 -translate-y-1/2 sm:w-[calc(100vw-1.5rem)]",
+        "max-h-[calc(100dvh-1rem)] overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl sm:max-h-[calc(100dvh-1.5rem)]",
+        className
+      )}
+      {...props}
+      onPointerDownOutside={(event) => {
+        if (eventElement(event.target)?.closest("[data-toast]")) {
+          event.preventDefault();
+          return;
+        }
+        onPointerDownOutside?.(event);
+      }}
+      onCloseAutoFocus={(event) => {
+        onCloseAutoFocus?.(event);
+        if (event.defaultPrevented || !opener?.isConnected) return;
+        event.preventDefault();
+        // The page may already have moved focus on, as after a dismissal.
+        if (document.activeElement === document.body) opener.focus();
+      }}
+    >
+      {children}
+      <DialogPrimitive.Close
+        aria-label="Close dialog"
+        className="ui-button ui-button-icon absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
+      >
+        <X className="h-4 w-4" />
+      </DialogPrimitive.Close>
+    </DialogPrimitive.Content>
   );
 }
 

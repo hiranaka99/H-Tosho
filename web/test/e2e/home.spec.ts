@@ -14,7 +14,7 @@ import {
   recommendationSet,
   seriesDetail,
 } from "./fixtures";
-import { navigate } from "./navigation";
+import { navigate, openNavigation } from "./navigation";
 import { authenticate } from "./auth";
 import { taskPanel } from "./tasksPage";
 import { expectNoSidewaysScroll } from "./overflow";
@@ -255,14 +255,7 @@ test("Home is first in navigation, shows four live sections, and shares recommen
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  if (
-    await page
-      .getByRole("button", { name: "Open navigation", exact: true })
-      .isVisible()
-  )
-    await page
-      .getByRole("button", { name: "Open navigation", exact: true })
-      .click();
+  await openNavigation(page);
   await expect(
     page
       .getByRole("navigation", { name: "Primary navigation" })

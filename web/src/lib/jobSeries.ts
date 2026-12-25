@@ -4,29 +4,16 @@ import { isActive } from "./jobStatus";
 
 export type SeriesTarget = { id: number; name: string };
 
-const seriesByJob = new WeakMap<Job, readonly SeriesTarget[]>();
-
-/**
- * The affected series to show: the recorded ones, plus unnamed command
- * targets. A sampled list stays a sample; `jobSeriesCount` has the total.
- * Derived once per Task object, so every row, cover, and summary reading it
- * shares one list.
- */
-export function jobSeries(job: Job): readonly SeriesTarget[] {
-  let cached = seriesByJob.get(job);
-  if (!cached) {
-    cached = deriveJobSeries(job);
-    seriesByJob.set(job, cached);
-  }
-  return cached;
-}
-
 /** How many series the Task affects, including those outside a sample. */
 export function jobSeriesCount(job: Job): number {
   return Math.max(job.context?.seriesCount ?? 0, jobSeries(job).length);
 }
 
-function deriveJobSeries(job: Job): SeriesTarget[] {
+/**
+ * The affected series to show: the recorded ones, plus unnamed command
+ * targets. A sampled list stays a sample; `jobSeriesCount` has the total.
+ */
+export function jobSeries(job: Job): readonly SeriesTarget[] {
   const targets = job.context?.series ?? [];
   if (isSampledContext(job.context)) return targets;
   const ids = [

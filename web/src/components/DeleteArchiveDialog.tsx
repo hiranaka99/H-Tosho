@@ -33,9 +33,8 @@ export function DeleteArchiveDialog({
   const [file, setFile] = React.useState<
     DeleteArchiveTarget["files"][number] | null
   >(null);
-  const files = React.useMemo(
-    () => target.files.toSorted((a, b) => readingOrder.compare(a.name, b.name)),
-    [target.files]
+  const files = target.files.toSorted((a, b) =>
+    readingOrder.compare(a.name, b.name)
   );
   const remove = useMutation({
     mutationFn: ({ path }: DeleteArchiveTarget["files"][number]) =>

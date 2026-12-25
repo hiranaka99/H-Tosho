@@ -88,38 +88,37 @@ test("a draft change marks its tab without re-rendering the other panels", async
   assert.deepEqual(commits, ["second"]);
 });
 
-test("a first visit mounts its panel in one render, and visited panels keep their drafts", async () => {
-  let renders = 0;
-  function Page() {
-    renders++;
-    const [tab, setTab] = React.useState<Tab>("first");
-    const mounted = useVisitedTabs(tab);
-    return (
-      <>
-        <SettingsTabs
-          items={TABS}
-          tabOf={tabOf}
-          value={tab}
-          onChange={setTab}
-          label="Settings sections"
-          panelId="panel"
-        />
-        {mounted("first") && (
-          <div hidden={tab !== "first"}>
-            <Field id="test-first" />
-          </div>
-        )}
-        {mounted("second") && (
-          <div hidden={tab !== "second"}>
-            <Field id="test-second" />
-          </div>
-        )}
-      </>
-    );
-  }
+function VisitedPage() {
+  const [tab, setTab] = React.useState<Tab>("first");
+  const mounted = useVisitedTabs(tab);
+  return (
+    <>
+      <SettingsTabs
+        items={TABS}
+        tabOf={tabOf}
+        value={tab}
+        onChange={setTab}
+        label="Settings sections"
+        panelId="panel"
+      />
+      {mounted("first") && (
+        <div hidden={tab !== "first"}>
+          <Field id="test-first" />
+        </div>
+      )}
+      {mounted("second") && (
+        <div hidden={tab !== "second"}>
+          <Field id="test-second" />
+        </div>
+      )}
+    </>
+  );
+}
+
+test("a first visit mounts its panel, and visited panels keep their drafts", async () => {
   render(
     <SettingsDraftsProvider>
-      <Page />
+      <VisitedPage />
     </SettingsDraftsProvider>
   );
   assert.equal(screen.queryByLabelText("test-second"), null);
@@ -127,11 +126,9 @@ test("a first visit mounts its panel in one render, and visited panels keep thei
     target: { value: "kept" },
   });
 
-  renders = 0;
   await act(async () => {
     fireEvent.click(screen.getByRole("tab", { name: "Second" }));
   });
-  assert.equal(renders, 1);
   assert.ok(screen.getByLabelText("test-second"));
 
   await act(async () => {

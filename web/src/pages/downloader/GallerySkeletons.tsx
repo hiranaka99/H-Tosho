@@ -1,4 +1,5 @@
 import { Skeleton } from "../../components/ui";
+import { GALLERY_GRID } from "./galleryGrid";
 
 /** One placeholder card, sized like a gallery card in the results grid. */
 export function GallerySkeletonCard() {
@@ -29,11 +30,7 @@ export function GallerySkeletonGrid({
   count?: number;
 }) {
   return (
-    <div
-      role="status"
-      aria-label={label}
-      className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
-    >
+    <div role="status" aria-label={label} className={GALLERY_GRID}>
       {Array.from({ length: count }, (_, i) => (
         <GallerySkeletonCard key={i} />
       ))}

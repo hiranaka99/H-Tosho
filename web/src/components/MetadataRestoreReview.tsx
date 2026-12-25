@@ -5,8 +5,8 @@ import { ApiError } from "../lib/api/core";
 import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { metadataRestorePreview, restoreMetadata } from "../lib/api/metadata";
 import { withUniqueKeys } from "../lib/utils";
-import { Button, Spinner } from "./ui";
-import { LazyDetails } from "./LazyDetails";
+import { ComparisonRow } from "./ComparisonRow";
+import { Button, Disclosure, Spinner } from "./ui";
 import type {
   MetadataHistoryDetail,
   RecordedValue,
@@ -67,6 +67,39 @@ function display(cell: RecordedValue): string {
   return formatScalar(cell.value);
 }
 
+const lockNote = (
+  preview: MetadataRestorePreview,
+  field: MetadataRestorePreview["fields"][number]["field"],
+  cell: RecordedValue
+) =>
+  preview.nativeLockFields.includes(field)
+    ? `Kavita lock: ${
+        cell.nativeLocked === undefined
+          ? "Not captured"
+          : cell.nativeLocked
+            ? "locked"
+            : "unlocked"
+      }`
+    : undefined;
+
+/** A whole-document change shows its XML as written. */
+const archiveValue = (
+  archive: NonNullable<MetadataRestorePreview["archives"]>[number],
+  label: string,
+  cell: RecordedValue
+) =>
+  archive.mode === "document" ? (
+    <pre
+      tabIndex={0}
+      aria-label={`${label} complete XML for ${archive.target}`}
+      className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
+    >
+      {display(cell)}
+    </pre>
+  ) : (
+    display(cell)
+  );
+
 export function MetadataRestoreReview({
   seriesId,
   detail,
@@ -102,13 +135,13 @@ export function MetadataRestoreReview({
   const previewHeading = React.useRef<HTMLHeadingElement>(null);
   const availability = detail.restoreAvailability?.[side] ?? [];
   const expired = !!preview && expiredPreview === preview;
-  const invalidate = React.useCallback(() => {
+  const invalidate = () => {
     generation.current++;
     setPreview(null);
     setReviewed(false);
     setError(null);
     setTaskId(null);
-  }, []);
+  };
   React.useEffect(() => {
     if (!preview) return undefined;
     previewHeading.current?.focus();
@@ -371,15 +404,13 @@ export function MetadataRestoreReview({
               ]);
             };
             return (
-              <LazyDetails
+              <Disclosure
                 key={file.id ?? file.target}
-                className="min-w-0 border-t border-border"
-                summary={
-                  <summary className="min-h-11 cursor-pointer py-3 text-sm [overflow-wrap:anywhere]">
-                    {file.target}
-                    {selected ? " · selected" : ""}
-                  </summary>
-                }
+                inline
+                lazy
+                className="border-t border-border"
+                summaryClassName="[overflow-wrap:anywhere]"
+                label={`${file.target}${selected ? " · selected" : ""}`}
               >
                 {!available && (
                   <p className="text-xs text-muted">
@@ -388,7 +419,6 @@ export function MetadataRestoreReview({
                 )}
                 <label className="flex min-h-11 items-center gap-2 text-sm">
                   <input
-                    className="accent-primary"
                     aria-label={`Replace complete ComicInfo.xml in ${file.target}`}
                     type="checkbox"
                     disabled={!available}
@@ -421,7 +451,6 @@ export function MetadataRestoreReview({
                       className="flex min-h-11 items-center gap-2 text-sm"
                     >
                       <input
-                        className="accent-primary"
                         aria-label={`Restore ${change.field} in ${file.target}`}
                         type="checkbox"
                         disabled={!available || replace}
@@ -444,7 +473,7 @@ export function MetadataRestoreReview({
                       Restore {change.field}
                     </label>
                   ))}
-              </LazyDetails>
+              </Disclosure>
             );
           })}
         </fieldset>
@@ -515,65 +544,52 @@ export function MetadataRestoreReview({
           </p>
           <dl className="divide-y divide-border">
             {preview.fields.map((row) => (
-              <div
+              <ComparisonRow
                 key={row.field}
-                className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
-              >
-                <dt className="text-xs font-medium">
-                  {labels[row.field] ?? row.field}
-                  {row.protected && (
-                    <span className="mt-1 block text-foreground dark:text-warning">
-                      H-Tosho protected · excluded
-                    </span>
-                  )}
-                  {!row.available && (
-                    <span className="mt-1 block text-muted">
-                      {row.reason ?? "Unavailable"}
-                    </span>
-                  )}
-                  {row.laterEdit && (
-                    <span className="mt-1 block text-foreground dark:text-warning">
-                      Later edit: restoring will replace newer values.
-                    </span>
-                  )}
-                  {row.protected && (
-                    <Button
-                      className="mt-2 min-h-11"
-                      size="sm"
-                      variant="outline"
-                      disabled={!!pending || !policy.data || taskId !== null}
-                      onClick={() => void unlock(row.field)}
-                    >
-                      Unlock {labels[row.field] ?? row.field}
-                    </Button>
-                  )}
-                </dt>
-                {(
-                  [
-                    ["Current", row.current],
-                    ["Restore to", row.restoreTo],
-                  ] as const
-                ).map(([label, cell]) => (
-                  <dd key={label} className="min-w-0">
-                    <span className="mb-1 block text-xs font-medium text-muted">
-                      {label}
-                    </span>
-                    <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
-                      {display(cell)}
-                    </p>
-                    {preview.nativeLockFields.includes(row.field) && (
-                      <p className="mt-1 text-xs text-muted">
-                        Kavita lock:{" "}
-                        {cell.nativeLocked === undefined
-                          ? "Not captured"
-                          : cell.nativeLocked
-                            ? "locked"
-                            : "unlocked"}
-                      </p>
+                label={
+                  <>
+                    {labels[row.field] ?? row.field}
+                    {row.protected && (
+                      <span className="mt-1 block text-foreground dark:text-warning">
+                        H-Tosho protected · excluded
+                      </span>
                     )}
-                  </dd>
-                ))}
-              </div>
+                    {!row.available && (
+                      <span className="mt-1 block text-muted">
+                        {row.reason ?? "Unavailable"}
+                      </span>
+                    )}
+                    {row.laterEdit && (
+                      <span className="mt-1 block text-foreground dark:text-warning">
+                        Later edit: restoring will replace newer values.
+                      </span>
+                    )}
+                    {row.protected && (
+                      <Button
+                        className="mt-2 min-h-11"
+                        size="sm"
+                        variant="outline"
+                        disabled={!!pending || !policy.data || taskId !== null}
+                        onClick={() => void unlock(row.field)}
+                      >
+                        Unlock {labels[row.field] ?? row.field}
+                      </Button>
+                    )}
+                  </>
+                }
+                cells={[
+                  {
+                    label: "Current",
+                    value: display(row.current),
+                    note: lockNote(preview, row.field, row.current),
+                  },
+                  {
+                    label: "Restore to",
+                    value: display(row.restoreTo),
+                    note: lockNote(preview, row.field, row.restoreTo),
+                  },
+                ]}
+              />
             ))}
           </dl>
           {!!preview.archives?.length && (
@@ -605,37 +621,28 @@ export function MetadataRestoreReview({
                   )}
                   <dl className="divide-y divide-border">
                     {archive.changes.map((row) => (
-                      <div
+                      <ComparisonRow
                         key={row.field}
-                        className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
-                      >
-                        <dt className="text-xs font-medium">{row.field}</dt>
-                        {(
-                          [
-                            ["Current", "Current", row.current],
-                            ["Restore to", "Saved", row.restoreTo],
-                          ] as const
-                        ).map(([label, xmlLabel, cell]) => (
-                          <dd key={label} className="min-w-0">
-                            <span className="mb-1 block text-xs font-medium text-muted">
-                              {label}
-                            </span>
-                            {archive.mode === "document" ? (
-                              <pre
-                                tabIndex={0}
-                                aria-label={`${xmlLabel} complete XML for ${archive.target}`}
-                                className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
-                              >
-                                {display(cell)}
-                              </pre>
-                            ) : (
-                              <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
-                                {display(cell)}
-                              </p>
-                            )}
-                          </dd>
-                        ))}
-                      </div>
+                        label={row.field}
+                        cells={[
+                          {
+                            label: "Current",
+                            value: archiveValue(
+                              archive,
+                              "Current",
+                              row.current
+                            ),
+                          },
+                          {
+                            label: "Restore to",
+                            value: archiveValue(
+                              archive,
+                              "Saved",
+                              row.restoreTo
+                            ),
+                          },
+                        ]}
+                      />
                     ))}
                   </dl>
                 </div>

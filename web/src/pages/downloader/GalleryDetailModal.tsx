@@ -30,7 +30,7 @@ import {
   useGalleryDownloadTask,
 } from "../../lib/DownloadsContext";
 import { buildTagSearchFragment, cn, withUniqueKeys } from "../../lib/utils";
-import { Button, Spinner, Disclosure, ProgressBar } from "../../components/ui";
+import { Button, Loading, Disclosure, ProgressBar } from "../../components/ui";
 import { Dialog, DialogContent, DialogTitle } from "../../components/dialog";
 import {
   PagePreview,
@@ -102,7 +102,7 @@ function TagChip({
       data-namespace={namespace ?? undefined}
       onClick={onClick}
       title={title}
-      className="gallery-tag-chip max-lg:min-h-11 pointer-coarse:min-h-11 cursor-pointer rounded-full px-2.5 py-1 text-xs transition-colors hover:[--tag-tint:26%]"
+      className="gallery-tag-chip cursor-pointer rounded-full px-2.5 py-1 text-xs transition-colors hover:[--tag-tint:26%]"
     >
       {value}
     </button>
@@ -221,7 +221,7 @@ function TagGroups({
         <Button
           variant="ghost"
           size="sm"
-          className="-ml-2.5 self-start max-lg:min-h-11 pointer-coarse:min-h-11"
+          className="-ml-2.5 self-start"
           aria-expanded={expanded}
           aria-controls={listId}
           onClick={() => setExpanded((open) => !open)}
@@ -371,13 +371,6 @@ function GalleryDetailModalView({
 
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const readerRef = React.useRef<PagePreviewHandle>(null);
-  // Opened programmatically, so Radix has no trigger to hand focus back to: remember the card.
-  const [returnFocusTo] = React.useState(() =>
-    document.activeElement instanceof HTMLElement &&
-    document.activeElement !== document.body
-      ? document.activeElement
-      : null
-  );
   // Details often arrive after the dialog opens; move to the reader then, unless the user has moved on.
   React.useEffect(() => {
     if (!hasPreview) return;
@@ -444,12 +437,6 @@ function GalleryDetailModalView({
         onEscapeKeyDown={(event) => {
           if (readerRef.current?.resetZoom()) event.preventDefault();
         }}
-        onCloseAutoFocus={(event) => {
-          if (returnFocusTo?.isConnected) {
-            event.preventDefault();
-            returnFocusTo.focus();
-          }
-        }}
       >
         <div
           ref={bodyRef}
@@ -496,7 +483,7 @@ function GalleryDetailModalView({
                           {reasons[0]} and {reasons.length - 1} more
                         </>
                       }
-                      summaryClassName="min-h-8 max-lg:min-h-11 pointer-coarse:min-h-11 justify-start px-0 py-1 text-xs font-normal [&>span]:flex-none"
+                      summaryClassName="min-h-8 justify-start px-0 py-1 text-xs font-normal [&>span]:flex-none"
                     >
                       <p className="pb-1 text-xs text-muted">
                         {reasons.join(" · ")}
@@ -541,9 +528,7 @@ function GalleryDetailModalView({
               )}
 
               {isPending && (
-                <div className="flex items-center gap-2 py-6 text-sm text-muted">
-                  <Spinner /> Loading gallery details…
-                </div>
+                <Loading className="py-6">Loading gallery details…</Loading>
               )}
 
               {isError && (

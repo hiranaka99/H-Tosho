@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
-import { navigate } from "./navigation";
+import { navigate, openNavigation } from "./navigation";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
 import { expectNoSidewaysScroll } from "./overflow";
@@ -502,11 +502,7 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   await expect(
     page.getByRole("tab", { name: "Downloads", exact: true })
   ).toHaveAttribute("aria-selected", "true");
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  if (await toggle.isVisible()) await toggle.click();
+  await openNavigation(page);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true })
@@ -530,6 +526,27 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
     await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
   ).toBe("1");
   expect(errors).toEqual([]);
+});
+
+test("with reduced motion the drawer takes focus, and Escape closes it", async ({
+  page,
+}, testInfo) => {
+  if (testInfo.project.name === "desktop")
+    await page.setViewportSize({ width: 768, height: 1024 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // Libraries replaces its own URL once loaded, which would close the drawer.
+  await page.goto("/settings");
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true })
+  ).toBeVisible();
+  await openNavigation(page);
+  const drawer = page.locator("#app-navigation");
+  await expect(drawer.locator('a[aria-current="page"]')).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Open navigation", exact: true })
+  ).toBeFocused();
 });
 
 test("mobile header places the navigation trigger on the left and brand on the right", async ({
@@ -1414,7 +1431,7 @@ test("a quickly typed single-source draft survives scope switches, submits and r
       page.evaluate(
         () =>
           JSON.parse(sessionStorage.getItem("h-tosho:downloader-state") ?? "{}")
-            .query
+            .searches?.hitomi?.query
       )
     )
     .toBe("artist:quick_typist language:english -tag:draft");
@@ -1727,7 +1744,7 @@ test("provider switching translates current queries and reports losses", async (
       page.evaluate(
         () =>
           JSON.parse(sessionStorage.getItem("h-tosho:downloader-state") ?? "{}")
-            .query
+            .searches?.hitomi?.query
       )
     )
     .toBe("artist:new_name -group:other_group");

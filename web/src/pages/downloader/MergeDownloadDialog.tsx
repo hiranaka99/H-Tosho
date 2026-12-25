@@ -100,15 +100,7 @@ export function MergeDownloadDialog({
         if (!open && !pending) onClose();
       }}
     >
-      <DialogContent
-        className="sm:max-w-lg"
-        onEscapeKeyDown={(event) => {
-          if (pending) event.preventDefault();
-        }}
-        onPointerDownOutside={(event) => {
-          if (pending) event.preventDefault();
-        }}
-      >
+      <DialogContent className="sm:max-w-lg">
         <div className="flex max-h-[calc(100vh-9rem)] flex-col gap-3 overflow-y-auto p-5 pr-12">
           <div>
             <DialogTitle>Merged download</DialogTitle>

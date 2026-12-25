@@ -6,6 +6,7 @@ import { authenticate } from "./auth";
 import { mockKavita } from "./libraryPage";
 import { captureJobs, mockMergeWorkspace } from "./mergePage";
 import { expectNoSidewaysScroll } from "./overflow";
+import { navigate } from "./navigation";
 
 test.beforeEach(async ({ page }) => {
   await mockMergeWorkspace(page);
@@ -467,9 +468,7 @@ test("unlocking a title saves the reviewed policy without reading it again", asy
       },
     })
   );
-  const navigation = page.getByRole("button", { name: "Open navigation" });
-  if (await navigation.isVisible()) await navigation.click();
-  await page.getByRole("link", { name: "Libraries", exact: true }).click();
+  await navigate(page, "Libraries");
   await page
     .getByRole("button", { name: "Actions for Garden Stories 01" })
     .click();

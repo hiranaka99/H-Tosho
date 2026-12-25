@@ -316,3 +316,23 @@ test("a Stop requested from the sidebar shows as pending on the Tasks page", asy
     row(page, 306).getByRole("button", { name: "Stop task", exact: true })
   ).toBeEnabled();
 });
+
+test("Escape closes the open Task and keeps the filter chosen meanwhile", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name === "mobile",
+    "Below 1280px Task details is a modal dialog over the filters."
+  );
+  await serveTasks(page);
+  await page.goto("/jobs?filter=all");
+  await page.locator('[data-task-open="303"]').first().click();
+  await expect(taskPanel(page)).toBeVisible();
+  const attention = page.getByRole("tab", { name: /^Needs attention/ });
+  await attention.click();
+  await expect(attention).toHaveAttribute("aria-selected", "true");
+
+  await page.keyboard.press("Escape");
+  await expect(taskPanel(page)).toHaveCount(0);
+  await expect(attention).toHaveAttribute("aria-selected", "true");
+});

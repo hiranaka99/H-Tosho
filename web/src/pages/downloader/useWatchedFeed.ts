@@ -30,8 +30,6 @@ import {
   type FollowingFeedFilters,
 } from "../../lib/queryKeys";
 
-const WATCH_PAGE_SIZE = FEED_PAGE_SIZE;
-
 /** The finds behind these cards, as the cached feeds last listed them. */
 function findsOf(
   items: readonly DoujinSearchResult[],
@@ -69,8 +67,8 @@ function feedPageQuery(filters: FollowingFeedFilters, page: number) {
       watchedGalleryFeed(
         {
           ...filters,
-          offset: (page - 1) * WATCH_PAGE_SIZE,
-          limit: WATCH_PAGE_SIZE,
+          offset: (page - 1) * FEED_PAGE_SIZE,
+          limit: FEED_PAGE_SIZE,
         },
         { signal }
       ),
@@ -167,7 +165,7 @@ export function useWatchedFeed(
   );
   const feedPageCount = Math.max(
     1,
-    Math.ceil((galleryFeed?.total ?? 0) / WATCH_PAGE_SIZE)
+    Math.ceil((galleryFeed?.total ?? 0) / FEED_PAGE_SIZE)
   );
   const feedCurPage = Math.min(feedPage, feedPageCount);
   // A previous view's page count says nothing about this one.
@@ -182,7 +180,6 @@ export function useWatchedFeed(
     if (hasNextPage)
       void qc.prefetchQuery(feedPageQuery(feedFilters, feedCurPage + 1));
   }, [qc, hasNextPage, feedFilters, feedCurPage, galleryFeed]);
-  const feedPageItems = feedItems;
 
   // ---------------- optimistic review ----------------
   // Dismiss and Restore change every cached feed at once (pages, Home, the
@@ -292,7 +289,6 @@ export function useWatchedFeed(
       setFeedSource,
       feedWatch,
       setFeedWatch,
-      feedPage,
       setFeedPage,
       galleryFeed,
       feedWatches,
@@ -305,7 +301,6 @@ export function useWatchedFeed(
       feedMetaByKey,
       feedPageCount,
       feedCurPage,
-      feedPageItems,
       reviewDiscoveries,
       reviewGallery,
     }),
@@ -313,13 +308,8 @@ export function useWatchedFeed(
       filtersActive,
       clearFilters,
       feedView,
-      setFeedView,
       feedSource,
-      setFeedSource,
       feedWatch,
-      setFeedWatch,
-      feedPage,
-      setFeedPage,
       galleryFeed,
       feedWatches,
       feedLoading,
@@ -331,7 +321,6 @@ export function useWatchedFeed(
       feedMetaByKey,
       feedPageCount,
       feedCurPage,
-      feedPageItems,
       reviewDiscoveries,
       reviewGallery,
     ]

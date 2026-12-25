@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usePendingSet } from "../../lib/usePendingSet";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
@@ -81,10 +82,7 @@ export function useGalleryDownload(enabled = true) {
       });
     return false;
   }, [status, navigate]);
-  const [pendingKeys, setPendingKeys] = React.useState<ReadonlySet<string>>(
-    new Set()
-  );
-  const inFlight = React.useRef(new Set<string>());
+  const [pendingKeys, markPending, isPending] = usePendingSet<string>();
   const doStartDownload = React.useCallback(
     async (
       item: DoujinSearchResult,
@@ -92,9 +90,8 @@ export function useGalleryDownload(enabled = true) {
       reviewDuplicate = reviewCheck
     ) => {
       const key = `${item.source}:${item.galleryId}`;
-      if (inFlight.current.has(key) || !ensureDownloadReady()) return;
-      inFlight.current.add(key);
-      setPendingKeys((current) => new Set(current).add(key));
+      if (isPending(key) || !ensureDownloadReady()) return;
+      markPending(key, true);
       try {
         const input = {
           source: item.source,
@@ -115,13 +112,14 @@ export function useGalleryDownload(enabled = true) {
       } catch (error) {
         showEnqueueError(error);
       } finally {
-        inFlight.current.delete(key);
-        setPendingKeys(
-          (current) => new Set([...current].filter((value) => value !== key))
-        );
+        markPending(key, false);
       }
     },
-    [startDownload, ensureDownloadReady, reviewCheck]
+    [startDownload, ensureDownloadReady, reviewCheck, markPending, isPending]
+  );
+  const startOne = React.useCallback(
+    (item: DoujinSearchResult) => void doStartDownload(item),
+    [doStartDownload]
   );
   const downloadingEach = React.useRef(false);
   const downloadEach = React.useCallback(
@@ -166,7 +164,7 @@ export function useGalleryDownload(enabled = true) {
     checkDuplicates,
     duplicateDialog,
     pendingKeys,
-    doStartDownload,
+    startOne,
     downloadEach,
   };
 }

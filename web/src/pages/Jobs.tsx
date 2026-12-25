@@ -1,4 +1,6 @@
 import * as React from "react";
+import { Cover } from "../components/Cover";
+import { useStableCallback } from "../lib/useStableCallback";
 import { countOf } from "../../../server/src/contracts/counts";
 import { needsDoujinFeatures } from "../../../server/src/contracts/jobs";
 import { useAuth } from "../lib/AuthContext";
@@ -58,6 +60,7 @@ import {
   SegmentedTabs,
   Select,
   Skeleton,
+  Loading,
   Spinner,
   Disclosure,
 } from "../components/ui";
@@ -89,7 +92,7 @@ import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes
 import { BETTER_EDITIONS_TAB } from "./downloader/state";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow } from "../lib/useNow";
-import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
+import { createdAgoIntervalMs } from "../lib/jobsPerf";
 import {
   jobSeries,
   jobSeriesCount,
@@ -153,7 +156,6 @@ const LOG_COLOR: Record<string, string> = {
   error: "text-danger",
   success: "text-success",
 };
-const controlClass = "max-lg:min-h-11 pointer-coarse:min-h-11";
 const INSPECTOR_QUERY = "(min-width: 1280px)";
 const EMPTY_JOBS: Job[] = [];
 
@@ -260,49 +262,22 @@ function jobTarget(job: Job): string {
     : "All libraries";
 }
 
-/** Reuse Kavita's authenticated image proxy; polling never remounts images. */
 function SeriesCover({
   series,
   coverUrl,
   className,
 }: {
-  series?: SeriesTarget;
+  series: SeriesTarget;
   coverUrl: SeriesCoverUrl;
-  className?: string;
+  className: string;
 }) {
-  const src = series ? coverUrl(series.id) : undefined;
-  const [failedSrc, setFailedSrc] = React.useState<string>();
-  // Skip leading brackets and punctuation so "[Circle (Artist)] Title" shows a letter, not "[".
-  const initial = series
-    ? (
-        series.name.replace(/^[^\p{L}\p{N}]+/u, "").charAt(0) ||
-        series.name.charAt(0)
-      ).toUpperCase()
-    : "";
   return (
-    <div
-      aria-hidden="true"
-      className={cn(
-        "aspect-[3/4] w-16 shrink-0 overflow-hidden rounded-md bg-surface-2 sm:w-24",
-        className
-      )}
-    >
-      {src && failedSrc !== src ? (
-        <img
-          src={src}
-          alt=""
-          width={96}
-          height={128}
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-cover"
-          onError={() => setFailedSrc(src)}
-        />
-      ) : (
-        <div className="flex h-full items-center justify-center text-sm font-semibold text-muted">
-          {series ? initial : <ListChecks className="h-5 w-5" />}
-        </div>
-      )}
+    <div aria-hidden="true" className="shrink-0">
+      <Cover
+        url={coverUrl(series.id)}
+        title={series.name}
+        className={cn("aspect-[3/4] rounded", className)}
+      />
     </div>
   );
 }
@@ -346,7 +321,7 @@ function JobCover({
       <SeriesCover
         series={series[0]}
         coverUrl={coverUrl}
-        className={cn("w-8 rounded sm:w-10", className)}
+        className={cn("w-8 sm:w-10", className)}
       />
       {count > 1 && (
         <span
@@ -383,7 +358,7 @@ function AffectedSeries({
             <SeriesCover
               series={target}
               coverUrl={coverUrl}
-              className="w-10 rounded sm:w-12"
+              className="w-10 sm:w-12"
             />
             <span className="min-w-0 break-words">
               {target.name}{" "}
@@ -901,7 +876,6 @@ function AttentionActions({
           </time>
         </p>
         <Button
-          className={controlClass}
           size="sm"
           variant="outline"
           disabled={restore.pending}
@@ -937,7 +911,6 @@ function DismissButton({
 }) {
   return (
     <Button
-      className={controlClass}
       size="sm"
       variant={variant}
       aria-label={label}
@@ -982,7 +955,6 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
           <div className="flex flex-wrap gap-2 pt-1">
             {retry && (
               <Button
-                className={controlClass}
                 variant={retryFirst ? "default" : "outline"}
                 disabled={retry.disabled || retry.pending}
                 onClick={retry.onClick}
@@ -999,7 +971,6 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
               <Button
                 asChild
                 variant={!retryFirst && index === 0 ? "default" : "outline"}
-                className={controlClass}
                 key={action.href}
               >
                 <Link to={action.href}>{action.label}</Link>
@@ -1018,7 +989,6 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
               <Button
                 variant="ghost"
                 size="sm"
-                className={controlClass}
                 onClick={() => copyText(job.errorMessage ?? "", "Error copied")}
               >
                 <Copy className="h-4 w-4" /> Copy error
@@ -1059,7 +1029,6 @@ function StopConfirm({
       onKeep={onKeep}
       onConfirm={onStop}
       className="mt-2 max-w-xl"
-      controlClassName={controlClass}
     >
       <span className="font-semibold">Stop this task?</span> {consequence}
     </InlineConfirm>
@@ -1135,16 +1104,6 @@ function RunningFacts({ job }: { job: Job }) {
 /** Rendered log lines are capped (newest kept); copy/download still include every entry. */
 const LOG_RENDER_LIMIT = 1000;
 
-const formattedLogTime = new WeakMap<JobLog, string>();
-function formatLogTime(log: JobLog): string {
-  let cached = formattedLogTime.get(log);
-  if (cached === undefined) {
-    cached = TIME_FORMAT.format(new Date(toIsoUtc(log.createdAt)));
-    formattedLogTime.set(log, cached);
-  }
-  return cached;
-}
-
 const LogRow = React.memo(function LogRow({ log }: { log: JobLog }) {
   const { level } = log;
   return (
@@ -1156,7 +1115,7 @@ const LogRow = React.memo(function LogRow({ log }: { log: JobLog }) {
       )}
     >
       <time className="shrink-0 text-muted" dateTime={toIsoUtc(log.createdAt)}>
-        {formatLogTime(log)}
+        {TIME_FORMAT.format(new Date(toIsoUtc(log.createdAt)))}
       </time>
       <span
         className={cn(
@@ -1236,7 +1195,7 @@ const LogConsole = React.memo(function LogConsole({
             aria-label="Severity"
             value={severity}
             onChange={(event) => setSeverity(event.target.value)}
-            className="max-lg:min-h-11 pointer-coarse:min-h-11 w-auto"
+            className="w-auto"
           >
             <option value="all">All levels</option>
             {levels.map((level) => (
@@ -1249,7 +1208,6 @@ const LogConsole = React.memo(function LogConsole({
             <Button
               variant="outline"
               size="sm"
-              className={controlClass}
               disabled={!visible.length}
               onClick={() => copyText(formatLogs(), "Logs copied")}
             >
@@ -1259,7 +1217,6 @@ const LogConsole = React.memo(function LogConsole({
           <Button
             variant="outline"
             size="sm"
-            className={controlClass}
             disabled={!visible.length}
             onClick={downloadLogs}
           >
@@ -1275,7 +1232,7 @@ const LogConsole = React.memo(function LogConsole({
             if (event.target.checked) jumpToLatest();
             else setFollow(false);
           }}
-          className="h-4 w-4 accent-primary"
+          className="h-4 w-4"
         />{" "}
         Follow logs
       </label>
@@ -1311,11 +1268,7 @@ const LogConsole = React.memo(function LogConsole({
         )}
       </div>
       {!follow && (
-        <Button
-          className={cn(controlClass, "w-full")}
-          variant="secondary"
-          onClick={jumpToLatest}
-        >
+        <Button className="w-full" variant="secondary" onClick={jumpToLatest}>
           <ArrowDown className="h-4 w-4" /> Jump to latest and follow
         </Button>
       )}
@@ -1410,7 +1363,6 @@ function AttentionBanner({
         <Button
           variant="ghost"
           size="sm"
-          className={controlClass}
           disabled={dismissAll.pending}
           onClick={dismissAll.onDismissAll}
         >
@@ -1425,7 +1377,6 @@ function AttentionBanner({
           <Button
             variant="ghost"
             size="sm"
-            className={controlClass}
             disabled={clearDisabled}
             onClick={onClearFailed}
           >
@@ -1570,7 +1521,6 @@ const JobListRow = React.memo(function JobListRow({
         </div>
         {retryable && (
           <Button
-            className={controlClass}
             size="sm"
             variant="outline"
             disabled={retryPending}
@@ -1588,7 +1538,7 @@ const JobListRow = React.memo(function JobListRow({
         />
         {isActive(job) && !confirmingStop && (
           <Button
-            className={cn(controlClass, "hover:bg-danger/10 hover:text-danger")}
+            className="hover:bg-danger/10 hover:text-danger"
             size="sm"
             variant="ghost"
             aria-label={`Stop task #${job.id}: ${target}`}
@@ -1741,14 +1691,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
             onRetry={actions.refetch}
           />
         )}
-        {detailPending && (
-          <div
-            role="status"
-            className="flex items-center gap-2 text-sm text-muted"
-          >
-            <Spinner /> Loading task details…
-          </div>
-        )}
+        {detailPending && <Loading>Loading task details…</Loading>}
         {job && (
           <>
             {active ? (
@@ -1927,7 +1870,6 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
               <Button
                 variant="ghost"
                 size="sm"
-                className={controlClass}
                 disabled={retryPending}
                 onClick={() => actions.requestClear(job.id)}
               >
@@ -1941,10 +1883,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className={cn(
-                    controlClass,
-                    "hover:bg-danger/10 hover:text-danger"
-                  )}
+                  className="hover:bg-danger/10 hover:text-danger"
                   onClick={() => actions.requestStop(job.id)}
                 >
                   Stop task
@@ -2036,23 +1975,25 @@ export function Jobs() {
     },
   });
   const selectedJob = detailQuery.data?.job ?? selectedListJob;
-  const updateUrl = (
-    updates: { filter?: JobFilter; job?: number | null },
-    replace = false
-  ) => {
-    setSearchParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        if (updates.filter !== undefined) next.set("filter", updates.filter);
-        if (updates.job !== undefined) {
-          if (updates.job === null) next.delete("job");
-          else next.set("job", String(updates.job));
-        }
-        return next;
-      },
-      { replace }
-    );
-  };
+  const updateUrl = useStableCallback(
+    (
+      updates: { filter?: JobFilter; job?: number | null },
+      replace: boolean = false
+    ) => {
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          if (updates.filter !== undefined) next.set("filter", updates.filter);
+          if (updates.job !== undefined) {
+            if (updates.job === null) next.delete("job");
+            else next.set("job", String(updates.job));
+          }
+          return next;
+        },
+        { replace }
+      );
+    }
+  );
   // Cancel and Retry finish with the request: the refetches run in the background.
   const cancelMutation = useMutation({
     mutationKey: CANCEL_JOB_KEY,
@@ -2101,10 +2042,10 @@ export function Jobs() {
     })
   );
   /** The Dismiss control disappears with the dismissal, so focus moves on first instead of falling to the page. */
-  const dismissTask = (id: number, moveFocus: () => void) => {
+  const dismissTask = useStableCallback((id: number, moveFocus: () => void) => {
     moveFocus();
     dismissMutation.mutate(id);
-  };
+  });
   const dismissAllMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: ["jobs", "dismiss-all"],
@@ -2143,13 +2084,13 @@ export function Jobs() {
   const pendingRetryIds = usePendingJobIds(RETRY_KEY);
   const pendingCancelIds = usePendingJobIds(CANCEL_JOB_KEY);
   // Repeat clicks on a Task's Retry or Stop while its request is in flight send nothing.
-  const retryTask = (id: number) => {
+  const retryTask = useStableCallback((id: number) => {
     if (!isJobMutationPending(qc, RETRY_KEY, id)) retryMutation.mutate(id);
-  };
-  const stopTask = (id: number) => {
+  });
+  const stopTask = useStableCallback((id: number) => {
     if (!isJobMutationPending(qc, CANCEL_JOB_KEY, id))
       cancelMutation.mutate(id);
-  };
+  });
   // Optimistic: the rows and the dialog go at once, and come back if the request fails.
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
@@ -2201,34 +2142,8 @@ export function Jobs() {
     },
   });
 
-  // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
-  React.useEffect(() => {
-    if (!inspector || selectedId === null || clearTarget !== null)
-      return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      const target = eventElement(event.target);
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        target?.closest(
-          'input, select, textarea, [role="dialog"], [role="alertdialog"]'
-        )
-      )
-        return;
-      updateUrl({ job: null });
-      document.getElementById(`task-open-${selectedId}`)?.focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inspector, selectedId, clearTarget]);
-
-  const types = React.useMemo(
-    () => Array.from(new Set(jobs.map((job) => job.type))).toSorted(),
-    [jobs]
-  );
-  // Typing stays responsive: the list filters against the deferred value, and
-  // each job's search text is built once per jobs update, not per keystroke.
+  const types = Array.from(new Set(jobs.map((job) => job.type))).toSorted();
+  // Typing stays responsive: the list filters against the deferred value.
   const deferredSearch = React.useDeferredValue(search);
   const query = deferredSearch.trim().toLowerCase();
   const searchActive = query !== "" || type !== "all";
@@ -2239,7 +2154,7 @@ export function Jobs() {
           return (
             matchesFilter(job, filter) &&
             (type === "all" || job.type === type) &&
-            (!query || getJobHaystack(job, buildJobHaystack).includes(query))
+            (!query || buildJobHaystack(job).toLowerCase().includes(query))
           );
         })
         .toSorted((a, b) => {
@@ -2249,7 +2164,7 @@ export function Jobs() {
   );
   // While the pointer is over the list, rows keep their place instead of
   // re-sorting under it; only a list with active Tasks can re-sort at all.
-  const anyActive = React.useMemo(() => jobs.some(isActive), [jobs]);
+  const anyActive = jobs.some(isActive);
   const heldOrder = useHeldOrder(sorted, jobId, anyActive);
   const visibleJobs = heldOrder.items;
   const coverUrl = React.useMemo(() => seriesCovers.observe(jobs), [jobs]);
@@ -2281,8 +2196,7 @@ export function Jobs() {
     !jobsQuery.isPending && !(jobsQuery.isError && !jobsQuery.data);
   const openJob = (id: number, replace = false) =>
     updateUrl({ job: id }, replace);
-  // Rows are memoized, so their callbacks must be stable; they read the latest render through a ref.
-  const dismissFromRow = (id: number) => {
+  const dismissFromRow = useStableCallback((id: number) => {
     const ids = visibleJobs.map((job) => job.id);
     const neighbour = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1];
     dismissTask(id, () =>
@@ -2291,32 +2205,18 @@ export function Jobs() {
         document.getElementById(`task-open-${neighbour}`)
       )?.focus()
     );
-  };
-  const latestRowHandlers = React.useRef({
-    openJob,
-    retry: retryTask,
-    dismiss: dismissFromRow,
-    stop: stopTask,
-  });
-  React.useLayoutEffect(() => {
-    latestRowHandlers.current = {
-      openJob,
-      retry: retryTask,
-      dismiss: dismissFromRow,
-      stop: stopTask,
-    };
   });
   const rowActions = React.useMemo<JobRowActions>(
     () => ({
-      open: (id) => latestRowHandlers.current.openJob(id),
+      open: (id) => updateUrl({ job: id }),
       prefetch: (job) => void prefetchJobDetails(qc, job),
-      retry: (id) => latestRowHandlers.current.retry(id),
-      dismiss: (id) => latestRowHandlers.current.dismiss(id),
-      requestStop: (id) => setStopConfirmId(id),
+      retry: retryTask,
+      dismiss: dismissFromRow,
+      requestStop: setStopConfirmId,
       keep: () => setStopConfirmId(null),
-      stop: (id) => latestRowHandlers.current.stop(id),
+      stop: stopTask,
     }),
-    [qc]
+    [qc, updateUrl, retryTask, dismissFromRow, stopTask]
   );
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -2336,48 +2236,61 @@ export function Jobs() {
       openJob(Number(next.dataset.taskOpen), true);
   };
 
-  // The panel is memoized, so its actions must be stable; they read the latest render through a ref.
-  const panelHandlers = {
-    dismissTask,
-    updateUrl,
-    restore: (id: number) => restoreMutation.mutate(id),
-    retry: retryTask,
-    stop: stopTask,
-    refetch: () => void detailQuery.refetch(),
-    selectedId,
-  };
-  const latestPanelHandlers = React.useRef(panelHandlers);
-  React.useLayoutEffect(() => {
-    latestPanelHandlers.current = panelHandlers;
+  const closeDetails = useStableCallback(() => {
+    updateUrl({ job: null });
+    document.getElementById(`task-open-${selectedId}`)?.focus();
+  });
+  const refetchDetails = useStableCallback(() => void detailQuery.refetch());
+  const restoreTask = useStableCallback((id: number) => {
+    // The Restore control is replaced by Dismiss, so keep focus on the task.
+    titleRef.current?.focus({ preventScroll: true });
+    restoreMutation.mutate(id);
   });
   const panelActions = React.useMemo<JobPanelActions>(
     () => ({
       dismiss: (id) =>
-        latestPanelHandlers.current.dismissTask(id, () =>
-          titleRef.current?.focus({ preventScroll: true })
-        ),
-      // The Restore control is replaced by Dismiss, so keep focus on the task.
-      restore: (id) => {
-        titleRef.current?.focus({ preventScroll: true });
-        latestPanelHandlers.current.restore(id);
-      },
-      close: () => {
-        const { selectedId: id, updateUrl: update } =
-          latestPanelHandlers.current;
-        update({ job: null });
-        document.getElementById(`task-open-${id}`)?.focus();
-      },
-      openUndo: (id) =>
-        latestPanelHandlers.current.updateUrl({ filter: "active", job: id }),
-      refetch: () => latestPanelHandlers.current.refetch(),
-      retry: (id) => latestPanelHandlers.current.retry(id),
-      requestStop: (id) => setStopConfirmId(id),
+        dismissTask(id, () => titleRef.current?.focus({ preventScroll: true })),
+      restore: restoreTask,
+      close: closeDetails,
+      openUndo: (id) => updateUrl({ filter: "active", job: id }),
+      refetch: refetchDetails,
+      retry: retryTask,
+      requestStop: setStopConfirmId,
       keepRunning: () => setStopConfirmId(null),
-      stop: (id) => latestPanelHandlers.current.stop(id),
-      requestClear: (id) => setClearTarget(id),
+      stop: stopTask,
+      requestClear: setClearTarget,
     }),
-    []
+    [
+      dismissTask,
+      restoreTask,
+      closeDetails,
+      updateUrl,
+      refetchDetails,
+      retryTask,
+      stopTask,
+    ]
   );
+
+  // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
+  React.useEffect(() => {
+    if (!inspector || selectedId === null || clearTarget !== null)
+      return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const target = eventElement(event.target);
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        target?.closest(
+          'input, select, textarea, [role="dialog"], [role="alertdialog"]'
+        )
+      )
+        return;
+      panelActions.close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inspector, selectedId, clearTarget, panelActions]);
+
   const renderDetails = (mode: PanelMode) =>
     selectedId !== null && (
       <JobDetailsPanel
@@ -2457,16 +2370,13 @@ export function Jobs() {
                 placeholder="Search tasks…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="max-lg:min-h-11 pointer-coarse:min-h-11 pl-9"
+                className="pl-9"
               />
             </div>
             <Button
               variant="outline"
               size="icon"
-              className={cn(
-                controlClass,
-                "relative max-lg:w-11 pointer-coarse:w-11"
-              )}
+              className="relative max-lg:w-11 pointer-coarse:w-11"
               aria-label="Filter by task type"
               aria-expanded={typeOpen}
               aria-controls="jobs-type-filter"
@@ -2487,7 +2397,7 @@ export function Jobs() {
                 aria-label="Task type"
                 value={type}
                 onChange={(event) => setType(event.target.value)}
-                className={cn(controlClass, "w-full sm:w-64")}
+                className="w-full sm:w-64"
               >
                 <option value="all">All task types</option>
                 {types.map((value) => (
@@ -2581,7 +2491,6 @@ export function Jobs() {
                   <div className="flex justify-center pb-6">
                     <Button
                       variant="outline"
-                      className={controlClass}
                       onClick={() => {
                         setSearch("");
                         setType("all");

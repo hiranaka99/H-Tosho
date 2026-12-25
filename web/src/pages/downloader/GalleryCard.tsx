@@ -19,6 +19,7 @@ import type { CopyComparison } from "../../../../server/src/contracts/betterEdit
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { splitReason } from "../../../../server/src/contracts/recommendationFeedback";
 import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
+import { sameProps } from "../../lib/sameProps";
 import { Button, Badge, Skeleton } from "../../components/ui";
 import { Cover } from "../../components/Cover";
 import { PageCountPill } from "../../components/PageCountPill";
@@ -199,73 +200,6 @@ export interface WatchOrigin {
 export function readableWatchLabel(label: string): string {
   const match = /^[a-z]+:(?:"([^"]+)"|([^\s"]+))$/i.exec(label.trim());
   return match ? (match[1] ?? match[2]).replace(/_/g, " ") : label;
-}
-
-function sameTitles(
-  prev: readonly string[] | undefined,
-  next: readonly string[] | undefined
-): boolean {
-  if (prev === next) return true;
-  if (!prev || !next || prev.length !== next.length) return false;
-  return prev.every((title, i) => title === next[i]);
-}
-
-function sameGalleryCardProps(
-  prev: GalleryCardProps,
-  next: GalleryCardProps
-): boolean {
-  if (
-    prev.item !== next.item ||
-    prev.downloadSetup !== next.downloadSetup ||
-    prev.starting !== next.starting ||
-    prev.display !== next.display ||
-    prev.quietAction !== next.quietAction ||
-    prev.compact !== next.compact ||
-    prev.priority !== next.priority ||
-    prev.ownership !== next.ownership ||
-    prev.selection?.mode !== next.selection?.mode ||
-    prev.selection?.selected !== next.selection?.selected ||
-    prev.review?.state !== next.review?.state ||
-    prev.feedback?.pending !== next.feedback?.pending ||
-    Boolean(prev.feedback) !== Boolean(next.feedback) ||
-    Boolean(prev.review) !== Boolean(next.review) ||
-    prev.onOpen !== next.onOpen ||
-    prev.onDownload !== next.onDownload ||
-    prev.selection?.onToggle !== next.selection?.onToggle ||
-    prev.review?.onChange !== next.review?.onChange ||
-    prev.review?.wording !== next.review?.wording ||
-    prev.feedback?.onOpen !== next.feedback?.onOpen ||
-    prev.onOriginSelect !== next.onOriginSelect ||
-    prev.origin?.searchId !== next.origin?.searchId ||
-    prev.origin?.label !== next.origin?.label ||
-    prev.origin?.foundAt !== next.origin?.foundAt ||
-    prev.origin?.removed !== next.origin?.removed
-  )
-    return false;
-  if (
-    prev.matchEvidence !== next.matchEvidence ||
-    prev.comparison !== next.comparison ||
-    !sameTitles(prev.improvesOn, next.improvesOn)
-  )
-    return false;
-  const prevReasons = prev.reasons;
-  const nextReasons = next.reasons;
-  if (prevReasons !== nextReasons) {
-    if (
-      !prevReasons ||
-      !nextReasons ||
-      prevReasons.length !== nextReasons.length
-    )
-      return false;
-    if (!prevReasons.every((reason, i) => reason === nextReasons[i]))
-      return false;
-  }
-  const prevExtra = prev.provenance?.extraSources;
-  const nextExtra = next.provenance?.extraSources;
-  if (prevExtra === nextExtra) return true;
-  if (!prevExtra || !nextExtra || prevExtra.length !== nextExtra.length)
-    return false;
-  return prevExtra.every((source, i) => source === nextExtra[i]);
 }
 
 /** The reason kinds the ranking produces, in the order a card prefers to show them. */
@@ -454,7 +388,7 @@ export const GalleryCard = React.memo(function GalleryCard({
           <Cover
             url={item.coverUrl}
             title={item.title}
-            className="downloader-cover aspect-[3/4] w-full"
+            className="cover-zoom aspect-[3/4] w-full"
             priority={priority}
           />
           <PageCountPill
@@ -481,7 +415,7 @@ export const GalleryCard = React.memo(function GalleryCard({
               aria-hidden="true"
             >
               {selected ? (
-                <Check className="downloader-selection-check h-5 w-5" />
+                <Check className="selection-check h-5 w-5" />
               ) : (
                 <span className="h-4 w-4 rounded-sm border-2 border-current" />
               )}
@@ -593,7 +527,7 @@ export const GalleryCard = React.memo(function GalleryCard({
           <button
             type="button"
             data-watch-origin
-            className="-my-1 flex min-h-8 min-w-0 items-center text-left text-xs text-muted underline-offset-4 hover:text-primary hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
+            className="-my-1 flex min-h-8 min-w-0 items-center text-left text-xs text-muted underline-offset-4 hover:text-primary hover:underline"
             onClick={() => onOriginSelect?.(origin.searchId)}
             aria-label={`${originText}. Show only finds from this watch`}
             title={`Show only finds from ${origin.label} · ${origin.query}`}
@@ -654,7 +588,7 @@ export const GalleryCard = React.memo(function GalleryCard({
             <Button
               size="sm"
               variant="outline"
-              className="max-lg:min-h-11 pointer-coarse:min-h-11 min-w-0 flex-1 px-2"
+              className="min-w-0 flex-1 px-2"
               onClick={openDetails}
               aria-label={`Open details for ${item.title}`}
             >
@@ -672,7 +606,7 @@ export const GalleryCard = React.memo(function GalleryCard({
                   : "default"
               }
               className={cn(
-                "max-lg:min-h-11 pointer-coarse:min-h-11 min-w-0 flex-1 px-2",
+                "min-w-0 flex-1 px-2",
                 triage && "h-auto min-h-11 basis-0 px-1.5"
               )}
               onClick={() => onDownload(item)}
@@ -766,7 +700,7 @@ export const GalleryCard = React.memo(function GalleryCard({
             <Button
               size="icon"
               variant="outline"
-              className="max-lg:min-h-11 max-lg:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 shrink-0 text-muted"
+              className="max-lg:min-w-11 pointer-coarse:min-w-11 shrink-0 text-muted"
               disabled={dismissing}
               onClick={() => onFeedback(item)}
               aria-label={`Tune recommendations for ${item.title}`}
@@ -779,4 +713,4 @@ export const GalleryCard = React.memo(function GalleryCard({
       </div>
     </article>
   );
-}, sameGalleryCardProps);
+}, sameProps);

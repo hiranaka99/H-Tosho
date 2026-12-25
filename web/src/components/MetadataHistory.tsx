@@ -5,14 +5,14 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
+import { ComparisonRow } from "./ComparisonRow";
 import { MetadataRestoreReview } from "./MetadataRestoreReview";
-import { LazyDetails } from "./LazyDetails";
 import { metadataHistoryDetail, metadataHistory } from "../lib/api/metadata";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
-import { Button, Spinner } from "./ui";
+import { Button, Disclosure, Loading } from "./ui";
+import type { RecordedValue } from "../../../server/src/contracts/metadataHistory";
 import { recordedValue as value } from "../lib/recordedValue";
 
 const HISTORY_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
@@ -51,6 +51,11 @@ const origins: Record<string, string> = {
   "cover-regenerated": "Kavita regenerated cover",
   "cover-first-page": "Cover generated from first page",
 };
+const lockNote = (cell: RecordedValue | undefined) =>
+  cell?.nativeLocked === undefined
+    ? undefined
+    : `Kavita lock: ${cell.nativeLocked ? "locked" : "unlocked"}`;
+
 export function MetadataHistory({
   seriesId,
   id,
@@ -82,28 +87,22 @@ export function MetadataHistory({
     enabled: open && !!selected,
     staleTime: QUERY_STALE_TIME.SHORT,
   });
-  const prefetchDetail = React.useCallback(
-    (operationId: string) => {
-      void qc.prefetchQuery({
-        queryKey: queryKeys.metadataHistoryDetail(seriesId, operationId),
-        queryFn: ({ signal }) =>
-          metadataHistoryDetail(seriesId, operationId, { signal }),
-        staleTime: QUERY_STALE_TIME.SHORT,
-      });
-    },
-    [qc, seriesId]
-  );
-  const prefetchPage = React.useCallback(
-    (nextCursor: number | undefined) => {
-      void qc.prefetchQuery({
-        queryKey: queryKeys.metadataHistory(seriesId, nextCursor),
-        queryFn: ({ signal }) =>
-          metadataHistory(seriesId, nextCursor, { signal }),
-        staleTime: QUERY_STALE_TIME.SHORT,
-      });
-    },
-    [qc, seriesId]
-  );
+  const prefetchDetail = (operationId: string) => {
+    void qc.prefetchQuery({
+      queryKey: queryKeys.metadataHistoryDetail(seriesId, operationId),
+      queryFn: ({ signal }) =>
+        metadataHistoryDetail(seriesId, operationId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+  };
+  const prefetchPage = (nextCursor: number | undefined) => {
+    void qc.prefetchQuery({
+      queryKey: queryKeys.metadataHistory(seriesId, nextCursor),
+      queryFn: ({ signal }) =>
+        metadataHistory(seriesId, nextCursor, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+  };
   return (
     <section
       id={id}
@@ -120,10 +119,7 @@ export function MetadataHistory({
             cannot be restored.
           </p>
           {list.isPending ? (
-            <p role="status" className="flex items-center gap-2 text-sm">
-              <Spinner />
-              Loading metadata history…
-            </p>
+            <Loading>Loading metadata history…</Loading>
           ) : list.isError ? (
             <div role="alert">
               <p className="text-sm text-danger">
@@ -244,40 +240,26 @@ export function MetadataHistory({
                         <dl className="divide-y divide-border">
                           {Object.entries(detail.data.before.fields).map(
                             ([field, before]) => (
-                              <div
+                              <ComparisonRow
                                 key={field}
-                                className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
-                              >
-                                <dt className="text-xs font-medium">
-                                  {names[field] ?? field}
-                                </dt>
-                                {(
-                                  [
-                                    ["Before", before],
-                                    [
-                                      "After (observed)",
-                                      detail.data.after?.fields[field],
-                                    ],
-                                  ] as const
-                                ).map(([label, cell]) => (
-                                  <dd key={label} className="min-w-0">
-                                    <span className="mb-1 block text-xs font-medium text-muted">
-                                      {label}
-                                    </span>
-                                    <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
-                                      {value(cell)}
-                                    </p>
-                                    {cell?.nativeLocked !== undefined && (
-                                      <p className="mt-1 text-xs text-muted">
-                                        Kavita lock:{" "}
-                                        {cell.nativeLocked
-                                          ? "locked"
-                                          : "unlocked"}
-                                      </p>
-                                    )}
-                                  </dd>
-                                ))}
-                              </div>
+                                label={names[field] ?? field}
+                                cells={[
+                                  {
+                                    label: "Before",
+                                    value: value(before),
+                                    note: lockNote(before),
+                                  },
+                                  {
+                                    label: "After (observed)",
+                                    value: value(
+                                      detail.data.after?.fields[field]
+                                    ),
+                                    note: lockNote(
+                                      detail.data.after?.fields[field]
+                                    ),
+                                  },
+                                ]}
+                              />
                             )
                           )}
                         </dl>
@@ -286,20 +268,13 @@ export function MetadataHistory({
                           Archive moves and deletions cannot be undone here.
                         </p>
                         {detail.data.archives.map((file) => (
-                          <LazyDetails
+                          <Disclosure
                             key={file.id}
-                            className="group/archive mt-2 border-t border-border pt-1"
-                            summary={
-                              <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 break-words py-3 text-xs font-medium [&::-webkit-details-marker]:hidden">
-                                <ChevronRight
-                                  aria-hidden="true"
-                                  className="h-4 w-4 shrink-0 group-open/archive:rotate-90"
-                                />
-                                <span className="min-w-0 [overflow-wrap:anywhere]">
-                                  {file.target} · {file.status}
-                                </span>
-                              </summary>
-                            }
+                            inline
+                            lazy
+                            className="mt-2 border-t border-border pt-1"
+                            summaryClassName="[overflow-wrap:anywhere]"
+                            label={`${file.target} · ${file.status}`}
                           >
                             <p className="text-xs text-muted">
                               ComicInfo.xml:{" "}
@@ -315,29 +290,20 @@ export function MetadataHistory({
                             {file.changes.length ? (
                               <dl className="divide-y divide-border">
                                 {file.changes.map((change) => (
-                                  <div
+                                  <ComparisonRow
                                     key={change.field}
-                                    className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
-                                  >
-                                    <dt className="text-xs font-medium">
-                                      {change.field}
-                                    </dt>
-                                    {(
-                                      [
-                                        ["Before", change.before],
-                                        ["After (observed)", change.after],
-                                      ] as const
-                                    ).map(([label, cell]) => (
-                                      <dd key={label} className="min-w-0">
-                                        <span className="mb-1 block text-xs font-medium text-muted">
-                                          {label}
-                                        </span>
-                                        <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
-                                          {value(cell)}
-                                        </p>
-                                      </dd>
-                                    ))}
-                                  </div>
+                                    label={change.field}
+                                    cells={[
+                                      {
+                                        label: "Before",
+                                        value: value(change.before),
+                                      },
+                                      {
+                                        label: "After (observed)",
+                                        value: value(change.after),
+                                      },
+                                    ]}
+                                  />
                                 ))}
                               </dl>
                             ) : (
@@ -346,7 +312,7 @@ export function MetadataHistory({
                                 with this operation.
                               </p>
                             )}
-                          </LazyDetails>
+                          </Disclosure>
                         ))}
                         <MetadataRestoreReview
                           key={`${seriesId}:${detail.data.id}`}

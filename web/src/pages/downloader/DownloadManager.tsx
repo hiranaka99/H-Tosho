@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Cover } from "../../components/Cover";
 import { Link, useSearchParams } from "react-router";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
@@ -63,7 +64,7 @@ import {
 import { DownloadFailure } from "./DownloadSetup";
 import { DownloadPhaseBadge, SourceBadge } from "./GalleryCard";
 import { SOURCE_LABELS } from "./state";
-import { useDownloaderTransitions } from "./motion";
+import { useListMotion } from "../../lib/listMotion";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useDownloadLibrary } from "./useDownloadLibrary";
 import { lazyDialog } from "../../lib/lazyPart";
@@ -79,10 +80,9 @@ const ComicInfoModal = lazyDialog(
 /** Completed rows shown before "Show all" in the combined view. */
 const HISTORY_PREVIEW = 5;
 const HISTORY_PAGE = 50;
-const touch = "max-lg:min-h-11 pointer-coarse:min-h-11";
 
 type Filter = "all" | "active" | "failed" | "completed";
-type RowAction = "pause" | "resume" | "cancel" | "retry" | "prioritize";
+type RowAction = "pause" | "resume" | "retry" | "prioritize";
 type Confirmable = "cancel" | "remove";
 type Confirmation = { id: number; action: Confirmable };
 
@@ -168,43 +168,6 @@ function fileName(outputPath: string): string {
   return outputPath.split(/[\\/]/).filter(Boolean).pop() ?? outputPath;
 }
 
-const coverClass =
-  "aspect-[3/4] w-12 shrink-0 self-start rounded-sm border border-border sm:w-14";
-
-/** A finished row always keeps its cover column, so titles in the list stay aligned. */
-function TaskCover({ id, folder }: { id: number; folder: boolean }) {
-  const [failed, setFailed] = React.useState(false);
-  if (failed) {
-    return (
-      <div
-        aria-hidden="true"
-        className={cn(
-          coverClass,
-          "flex items-center justify-center bg-surface-2 text-muted"
-        )}
-      >
-        {folder ? (
-          <FolderOpen className="h-4 w-4" />
-        ) : (
-          <ImageOff className="h-4 w-4" />
-        )}
-      </div>
-    );
-  }
-  return (
-    <img
-      src={`/api/downloads/${id}/cover`}
-      alt=""
-      width={56}
-      height={75}
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailed(true)}
-      className={cn(coverClass, "object-cover")}
-    />
-  );
-}
-
 /** Seconds tick on the shared second clock, so waiting retries don't own per-row timers. */
 function RetryCountdown({ at }: { at: string }) {
   const target = time(at);
@@ -229,10 +192,7 @@ function LibraryLine({ taskId }: { taskId: number }) {
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
         <Spinner /> Importing into Kavita…
         <Link
-          className={cn(
-            "inline-flex min-h-9 items-center text-primary underline underline-offset-4",
-            touch
-          )}
+          className="inline-flex min-h-9 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11"
           to={`/jobs?job=${state.jobId}`}
         >
           View task
@@ -251,10 +211,7 @@ function LibraryLine({ taskId }: { taskId: number }) {
           Kavita import didn’t finish.
         </span>
         <Link
-          className={cn(
-            "inline-flex min-h-9 items-center text-primary underline underline-offset-4",
-            touch
-          )}
+          className="inline-flex min-h-9 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11"
           to={`/jobs?job=${state.jobId}`}
         >
           View task
@@ -274,10 +231,7 @@ function LibraryLine({ taskId }: { taskId: number }) {
               ·
             </span>
             <Link
-              className={cn(
-                "inline-flex min-h-9 min-w-0 items-center truncate font-medium text-primary underline-offset-4 hover:underline",
-                touch
-              )}
+              className="inline-flex min-h-9 min-w-0 items-center truncate font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
               to={`/libraries?series=${series.id}`}
             >
               {series.name}
@@ -289,7 +243,7 @@ function LibraryLine({ taskId }: { taskId: number }) {
         )}
       </span>
       {state.review && series && (
-        <Button asChild size="sm" variant="outline" className={touch}>
+        <Button asChild size="sm" variant="outline">
           <Link to={`/libraries?series=${series.id}&action=identify`}>
             Review metadata
           </Link>
@@ -388,7 +342,18 @@ const DownloadRow = React.memo(function DownloadRow({
       )}
     >
       {completed && (
-        <TaskCover id={task.id} folder={task.outputFormat === "folder"} />
+        <Cover
+          url={`/api/downloads/${task.id}/cover`}
+          title=""
+          className="aspect-[3/4] w-12 shrink-0 self-start rounded-sm border border-border sm:w-14"
+          fallback={
+            task.outputFormat === "folder" ? (
+              <FolderOpen className="h-4 w-4" />
+            ) : (
+              <ImageOff className="h-4 w-4" />
+            )
+          }
+        />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -442,7 +407,6 @@ const DownloadRow = React.memo(function DownloadRow({
               <Button
                 size="sm"
                 variant="outline"
-                className={touch}
                 disabled={busy}
                 onClick={() => onAction(task.id, "retry")}
               >
@@ -452,7 +416,6 @@ const DownloadRow = React.memo(function DownloadRow({
             {failed && actions.retry && (
               <Button
                 size="sm"
-                className={touch}
                 aria-label={`Retry ${title}`}
                 disabled={busy}
                 onClick={() => onAction(task.id, "retry")}
@@ -464,7 +427,6 @@ const DownloadRow = React.memo(function DownloadRow({
               <Button
                 size="sm"
                 variant="ghost"
-                className={touch}
                 aria-label={`Edit ComicInfo for ${title}`}
                 title="Edit the ComicInfo.xml inside this archive"
                 onClick={() => onEditComicInfo(outputPath)}
@@ -643,7 +605,6 @@ function RowConfirm({
         icon={<XCircle className="h-4 w-4" />}
         onKeep={onKeep}
         onConfirm={() => onConfirm(task.id, "cancel")}
-        controlClassName={touch}
       >
         <span className="font-semibold">Cancel this download?</span>{" "}
         {kept
@@ -661,7 +622,6 @@ function RowConfirm({
       icon={<Trash2 className="h-4 w-4" />}
       onKeep={onKeep}
       onConfirm={() => onConfirm(task.id, "remove")}
-      controlClassName={touch}
     >
       <span className="font-semibold">Remove from history?</span>{" "}
       {completed
@@ -1048,22 +1008,12 @@ const ActiveSection = React.memo(function ActiveSection({
       description={activeSummary}
       actions={
         downloadingTasks.length > 0 || queued.length > 0 ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className={touch}
-            onClick={pauseAll}
-          >
+          <Button size="sm" variant="outline" onClick={pauseAll}>
             <Pause className="h-4 w-4" /> Pause all
           </Button>
         ) : (
           paused.length > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={touch}
-              onClick={resumeAll}
-            >
+            <Button size="sm" variant="outline" onClick={resumeAll}>
               <Play className="h-4 w-4" /> Resume all
             </Button>
           )
@@ -1093,17 +1043,7 @@ export function ManagerTab() {
     error: downloadsError,
     refetch: refetchDownloads,
   } = useDownloadsQuery(selectManagerTasks);
-  const {
-    pause,
-    resume,
-    cancel,
-    retry,
-    prioritize,
-    retryFailed,
-    removeTask,
-    clearCompleted,
-    clearCancelled,
-  } = useDownloadActions();
+  const actions = useDownloadActions();
   const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get("status");
   const filter: Filter =
@@ -1183,48 +1123,28 @@ export function ManagerTab() {
   );
   const moreToLoad = fullHistory && completed.length < completedTotal;
 
-  const queueMotionRef = useDownloaderTransitions(
-    `${filter}:${fullHistory}:${selectedTasks.motionKey}`
-  );
-
-  const act = React.useCallback(
-    (id: number, a: RowAction) => {
-      if (a === "pause") pause(id);
-      else if (a === "resume") resume(id);
-      else if (a === "cancel") cancel(id);
-      else if (a === "prioritize") prioritize(id);
-      else retry(id);
-    },
-    [pause, resume, cancel, retry, prioritize]
-  );
-  const request = React.useCallback((id: number, action: Confirmable) => {
-    setConfirmClear(false);
-    setConfirmClearCancelled(false);
-    setConfirm({ id, action });
-  }, []);
-  const keep = React.useCallback(() => setConfirm(null), []);
-  const confirmAction = React.useCallback(
-    (id: number, action: Confirmable) => {
-      setConfirm(null);
-      if (action === "cancel") cancel(id);
-      else removeTask(id);
-    },
-    [cancel, removeTask]
-  );
-  const openComicInfo = React.useCallback(
-    (path: string) => setComicInfo({ path }),
-    []
+  const queueMotionRef = useListMotion(
+    `${filter}:${fullHistory}:${selectedTasks.motionKey}`,
+    "[data-download-id]"
   );
 
   const controls = React.useMemo<RowControls>(
     () => ({
-      onAction: act,
-      onRequest: request,
-      onKeep: keep,
-      onConfirm: confirmAction,
-      onEditComicInfo: openComicInfo,
+      onAction: (id, action) => actions[action](id),
+      onRequest: (id, action) => {
+        setConfirmClear(false);
+        setConfirmClearCancelled(false);
+        setConfirm({ id, action });
+      },
+      onKeep: () => setConfirm(null),
+      onConfirm: (id, action) => {
+        setConfirm(null);
+        if (action === "cancel") actions.cancel(id);
+        else actions.removeTask(id);
+      },
+      onEditComicInfo: (path) => setComicInfo({ path }),
     }),
-    [act, request, keep, confirmAction, openComicInfo]
+    [actions]
   );
 
   const filters = [
@@ -1261,10 +1181,7 @@ export function ManagerTab() {
             onChange={setFilter}
             label="Show downloads"
             className="max-w-full"
-            itemClassName={cn(
-              "min-h-9 px-2.5 text-xs sm:px-3 sm:text-sm",
-              touch
-            )}
+            itemClassName="min-h-9 px-2.5 text-xs sm:px-3 sm:text-sm"
           />
           <span role="status" className="sr-only">
             {downloadsLoading ? "" : statusText}
@@ -1330,8 +1247,7 @@ export function ManagerTab() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className={touch}
-                        onClick={() => retryFailed()}
+                        onClick={() => actions.retryFailed()}
                       >
                         <RotateCcw className="h-4 w-4" /> Retry all{" "}
                         {attention.length}
@@ -1367,7 +1283,6 @@ export function ManagerTab() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        className={touch}
                         onClick={() => {
                           setConfirm(null);
                           setConfirmClearCancelled(false);
@@ -1387,10 +1302,9 @@ export function ManagerTab() {
                       icon={<Trash2 className="h-4 w-4" />}
                       onKeep={() => setConfirmClear(false)}
                       onConfirm={() => {
-                        clearCompleted();
+                        actions.clearCompleted();
                         setConfirmClear(false);
                       }}
-                      controlClassName={touch}
                     >
                       <span className="font-semibold">
                         Clear{" "}
@@ -1416,7 +1330,6 @@ export function ManagerTab() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            className={touch}
                             onClick={() => setShowAllHistory((value) => !value)}
                           >
                             {showAllHistory
@@ -1428,7 +1341,6 @@ export function ManagerTab() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className={touch}
                           disabled={older.isFetching}
                           onClick={() => {
                             if (!wantOlder) setWantOlder(true);
@@ -1460,7 +1372,6 @@ export function ManagerTab() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className={touch}
                       onClick={() => {
                         setConfirm(null);
                         setConfirmClear(false);
@@ -1480,10 +1391,9 @@ export function ManagerTab() {
                     icon={<Trash2 className="h-4 w-4" />}
                     onKeep={() => setConfirmClearCancelled(false)}
                     onConfirm={() => {
-                      clearCancelled();
+                      actions.clearCancelled();
                       setConfirmClearCancelled(false);
                     }}
-                    controlClassName={touch}
                   >
                     <span className="font-semibold">
                       Clear{" "}

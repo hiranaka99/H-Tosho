@@ -8,7 +8,7 @@ import type {
 import { saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { mergeProtectionPreview } from "../lib/api/mergeProtection";
 import { queryKeys } from "../lib/queryKeys";
-import { Button, Spinner } from "./ui";
+import { Button, Loading } from "./ui";
 
 /**
  * Checks which locked fields a merge affects. The merge can be queued once the
@@ -20,7 +20,7 @@ export function useMergeProtectionReview(
   enabled: boolean
 ) {
   const qc = useQueryClient();
-  const requestKey = React.useMemo(() => JSON.stringify(request), [request]);
+  const requestKey = JSON.stringify(request);
   const [debouncedKey, setDebouncedKey] = React.useState(requestKey);
   const wasEnabled = React.useRef(enabled);
   React.useEffect(() => {
@@ -118,9 +118,7 @@ export function useMergeProtectionReview(
       query.data.series.some((series) => series.lockedFields.length > 0));
   const checking = isDebouncing || query.isFetching;
   const status = (
-    <p role="status" className="flex items-center gap-2 text-sm text-muted">
-      <Spinner /> Checking current series and archive protection…
-    </p>
+    <Loading>Checking current series and archive protection…</Loading>
   );
   const needsReview = query.isError || relevant || reviewError !== null;
   const review = !enabled ? null : !needsReview ? (

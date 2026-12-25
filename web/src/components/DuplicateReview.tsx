@@ -22,21 +22,18 @@ export function useDuplicateReview() {
   const resolveRef = React.useRef<((keys: Set<string> | null) => void) | null>(
     null
   );
-  const finish = React.useCallback(
-    (approve: boolean) => {
-      const keys = approve
-        ? new Set(
-            review?.reports
-              .filter((report) => report.matches.length)
-              .map((report) => `${report.source}:${report.galleryId}`)
-          )
-        : null;
-      resolveRef.current?.(keys);
-      resolveRef.current = null;
-      setReview(null);
-    },
-    [review]
-  );
+  const finish = (approve: boolean) => {
+    const keys = approve
+      ? new Set(
+          review?.reports
+            .filter((report) => report.matches.length)
+            .map((report) => `${report.source}:${report.galleryId}`)
+        )
+      : null;
+    resolveRef.current?.(keys);
+    resolveRef.current = null;
+    setReview(null);
+  };
   React.useEffect(
     () => () => {
       resolveRef.current?.(null);

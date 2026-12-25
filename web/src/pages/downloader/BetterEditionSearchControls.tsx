@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import {
   BETTER_EDITION_EHENTAI_LIMIT_NOTE,
   BETTER_EDITION_MEMORY_DAYS,
@@ -21,8 +21,8 @@ import { createLibrarySelectionQueue } from "../../lib/librarySelectionQueue";
 import { queryKeys } from "../../lib/queryKeys";
 import { toast } from "../../lib/toast";
 import { useEhentaiAccount } from "../../lib/useEhentaiAccount";
-import { cn } from "../../lib/utils";
 import { Button, Card } from "../../components/ui";
+import { LibraryChip, LibraryChips } from "./LibraryChips";
 
 /**
  * The Kavita libraries ticked for a Better Edition Search, as the server saved
@@ -86,13 +86,9 @@ export function BetterEditionSearchControls({
   });
   const { ticked, saved } = useBetterEditionLibraries();
   // A library deleted from Kavita since it was ticked is not searched.
-  const tickedHere = React.useMemo(
-    () =>
-      (libraries.data ?? [])
-        .filter((library) => ticked?.includes(library.id))
-        .map((library) => library.id),
-    [libraries.data, ticked]
-  );
+  const tickedHere = (libraries.data ?? [])
+    .filter((library) => ticked?.includes(library.id))
+    .map((library) => library.id);
 
   // Each tick shows at once; saves go one at a time, carrying the latest
   // ticks, and a failed save undoes only the ticks it carried.
@@ -155,56 +151,29 @@ export function BetterEditionSearchControls({
   return (
     <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
       {libraries.data && libraries.data.length > 0 && (
-        <div
-          role="group"
-          aria-label="Libraries to search for better editions"
-          className="flex min-w-0 flex-wrap items-center gap-2"
+        <LibraryChips
+          label="Libraries to search for better editions"
+          caption="Search libraries"
         >
-          <span className="mr-1 text-xs font-medium text-muted">
-            Search libraries
-          </span>
           {libraries.data.map((library) => {
             const included = tickedHere.includes(library.id);
-            const saving = unsaved.has(library.id);
             return (
-              <Button
+              <LibraryChip
                 key={library.id}
-                size="sm"
-                variant="outline"
-                aria-pressed={included}
+                name={library.name}
+                on={included}
+                pending={unsaved.has(library.id)}
                 disabled={ticked === undefined}
-                onClick={() => selection.toggle(library.id)}
                 title={
                   included
                     ? `Leave ${library.name} out of the search`
                     : `Search ${library.name} for better editions`
                 }
-                className={cn(
-                  "min-h-9 max-w-full max-lg:min-h-11 pointer-coarse:min-h-11",
-                  included
-                    ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
-                    : "text-muted"
-                )}
-              >
-                {saving ? (
-                  <Loader2
-                    className="h-3.5 w-3.5 shrink-0 animate-spin"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <CheckCircle2
-                    className={cn(
-                      "h-3.5 w-3.5 shrink-0",
-                      !included && "opacity-0"
-                    )}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="truncate">{library.name}</span>
-              </Button>
+                onToggle={() => selection.toggle(library.id)}
+              />
             );
           })}
-        </div>
+        </LibraryChips>
       )}
       <div
         data-better-edition-search-actions
@@ -212,7 +181,6 @@ export function BetterEditionSearchControls({
       >
         <Button
           type="button"
-          className="max-lg:min-h-11 pointer-coarse:min-h-11"
           aria-describedby={describedBy}
           disabled={disabledReason !== null}
           onClick={() => search(false)}
@@ -222,7 +190,6 @@ export function BetterEditionSearchControls({
         <Button
           type="button"
           variant="outline"
-          className="max-lg:min-h-11 pointer-coarse:min-h-11"
           aria-describedby={describedBy}
           disabled={disabledReason !== null}
           onClick={() => search(true)}
@@ -233,7 +200,6 @@ export function BetterEditionSearchControls({
           <Button
             type="button"
             variant="ghost"
-            className="max-lg:min-h-11 pointer-coarse:min-h-11"
             onClick={() => {
               void libraries.refetch();
               void saved.refetch();

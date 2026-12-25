@@ -60,9 +60,8 @@ function mapEdition(entry: UnifiedSearchEntry) {
     position: variant.providerPosition,
   }));
   const items = variants.map(({ item }) => item);
-  const byKey = new Map(items.map((item) => [variantKey(item), item]));
-  const keys = [...new Set([variantKey(primary), ...byKey.keys()])];
-  return { primary, variants, items, byKey, keys, first: items[0] ?? primary };
+  const keys = [...new Set([primary, ...items].map(variantKey))];
+  return { primary, variants, items, keys, first: items[0] ?? primary };
 }
 
 // applyEntries preserves unchanged entries and replaces a group when a new

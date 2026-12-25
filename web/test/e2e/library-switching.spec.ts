@@ -7,6 +7,7 @@ import {
 } from "./libraryPage";
 import { sweepTargets } from "./prefetchIntent";
 import { authenticate } from "./auth";
+import { navigate } from "./navigation";
 
 /** Library 7 holds two shelf pages (50 series); library 8 holds three. */
 const SHELVES: Record<number, { id: number; name: string; cover: string }[]> = {
@@ -69,7 +70,6 @@ async function mockLibraries(page: Page) {
 
 test("new pages start at the top and history restores a scrolled library", async ({
   page,
-  isMobile,
 }) => {
   await page.clock.install();
   await mockLibraries(page);
@@ -81,12 +81,7 @@ test("new pages start at the top and history restores a scrolled library", async
   await expect(main).toHaveJSProperty("scrollTop", 1200);
 
   for (const name of ["Home", "Tasks", "Discover", "Settings"]) {
-    if (isMobile)
-      await page.getByRole("button", { name: "Open navigation" }).click();
-    await page
-      .getByRole("navigation", { name: "Primary navigation" })
-      .getByRole("link", { name, exact: true })
-      .click();
+    await navigate(page, name);
     const heading = name === "Discover" ? "Discover galleries" : name;
     await expect(
       main.getByRole("heading", { name: heading, exact: true })

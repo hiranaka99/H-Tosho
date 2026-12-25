@@ -5,13 +5,7 @@
  * the feedback dialog); this tab renders it.
  */
 import * as React from "react";
-import {
-  CheckCircle2,
-  CheckSquare,
-  Loader2,
-  RotateCcw,
-  Sparkles,
-} from "lucide-react";
+import { CheckSquare, Loader2, RotateCcw, Sparkles } from "lucide-react";
 import { cn } from "../../lib/utils";
 import {
   Badge,
@@ -23,9 +17,14 @@ import {
   Spinner,
 } from "../../components/ui";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
-import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
+import { GalleryCard } from "./GalleryCard";
+import { LibraryChip, LibraryChips } from "./LibraryChips";
 import type { RecommendationsValue } from "./useRecommendations";
-import type { GalleryGridProps } from "./galleryGrid";
+import {
+  GALLERY_GRID,
+  gridCardProps,
+  type GalleryGridProps,
+} from "./galleryGrid";
 import { lazyPart } from "../../lib/lazyPart";
 
 const RecommendationFeedbackManager = lazyPart(() =>
@@ -40,18 +39,15 @@ interface RecommendationsTabProps extends GalleryGridProps {
 
 export function RecommendationsTab({
   recommendations,
-  onOpen,
-  onDownload,
-  downloadStatus,
-  startingKeys,
-  ownershipFor,
-  selectMode,
-  onToggleSelectMode,
-  selectedKeys,
-  onToggleSelect,
-  selectionActions,
-  showSelection,
+  ...grid
 }: RecommendationsTabProps) {
+  const {
+    selectMode,
+    onToggleSelectMode,
+    selectedKeys,
+    selectionActions,
+    showSelection,
+  } = grid;
   const {
     recs,
     recsLoading,
@@ -83,56 +79,32 @@ export function RecommendationsTab({
       <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           {recLibs && recLibs.length > 0 && (
-            <div
-              role="group"
-              aria-label="Libraries used for recommendations"
-              className="flex min-w-0 flex-wrap items-center gap-2"
+            <LibraryChips
+              label="Libraries used for recommendations"
+              caption="Include libraries"
             >
-              <span className="mr-1 text-xs font-medium text-muted">
-                Include libraries
-              </span>
               {recLibs.map((lib) => {
-                const excluded = (
-                  recSettings?.excludedLibraryIds ?? []
-                ).includes(lib.id);
+                const included = !recSettings?.excludedLibraryIds.includes(
+                  lib.id
+                );
+                const pending = recLibraryPendingIds.has(lib.id);
                 return (
-                  <Button
+                  <LibraryChip
                     key={lib.id}
-                    size="sm"
-                    variant="outline"
-                    aria-pressed={!excluded}
-                    disabled={
-                      !recSettings || recLibraryPendingIds.has(lib.id) || busy
-                    }
-                    onClick={() => void toggleRecLibrary(lib)}
+                    name={lib.name}
+                    on={included}
+                    pending={pending}
+                    disabled={!recSettings || pending || busy}
                     title={
-                      excluded
-                        ? `Include ${lib.name} in your recommendations`
-                        : `Exclude ${lib.name} from your recommendations`
+                      included
+                        ? `Exclude ${lib.name} from your recommendations`
+                        : `Include ${lib.name} in your recommendations`
                     }
-                    className={cn(
-                      "min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 max-w-full",
-                      excluded
-                        ? "text-muted"
-                        : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
-                    )}
-                  >
-                    {recLibraryPendingIds.has(lib.id) ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                    ) : (
-                      <CheckCircle2
-                        className={cn(
-                          "h-3.5 w-3.5 shrink-0",
-                          excluded && "opacity-0"
-                        )}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="truncate">{lib.name}</span>
-                  </Button>
+                    onToggle={() => void toggleRecLibrary(lib)}
+                  />
                 );
               })}
-            </div>
+            </LibraryChips>
           )}
           <div className="grid grid-cols-2 items-center gap-2 sm:ml-auto sm:flex sm:shrink-0 sm:flex-wrap">
             {recs?.mode === "popular" && (
@@ -148,7 +120,7 @@ export function RecommendationsTab({
             <Button
               size="sm"
               variant={selectMode ? "default" : "outline"}
-              className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
+              className="min-h-9 w-full sm:w-auto"
               aria-pressed={selectMode}
               onClick={onToggleSelectMode}
               disabled={!visibleRecs.length && !selectedKeys.size}
@@ -168,7 +140,7 @@ export function RecommendationsTab({
             <Button
               size="sm"
               variant="outline"
-              className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
+              className="min-h-9 w-full sm:w-auto"
               onClick={() => void doRefreshRecs()}
               disabled={busy || saving}
               title="Get a fresh selection of recommendations"
@@ -273,7 +245,7 @@ export function RecommendationsTab({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0"
+                  className="shrink-0"
                   onClick={() => void undoDismissGallery(item)}
                   disabled={
                     recsRefreshing ||
@@ -315,39 +287,19 @@ export function RecommendationsTab({
       ) : visibleRecs.length > 0 ? (
         <>
           {showSelection && <GallerySelectionBar {...selectionActions} />}
-          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          <div className={GALLERY_GRID}>
             {visibleRecs.map((item, index) => (
-              <div
+              <GalleryCard
                 key={item.source + item.galleryId}
-                className="flex flex-col gap-1 [&>article]:flex-1"
-              >
-                <GalleryCard
-                  item={item}
-                  priority={index < PRIORITY_COVERS}
-                  onOpen={onOpen}
-                  starting={startingKeys.has(
-                    `${item.source}:${item.galleryId}`
-                  )}
-                  onDownload={onDownload}
-                  downloadSetup={downloadStatus}
-                  ownership={ownershipFor(item)}
-                  selection={{
-                    mode: selectMode ? "select" : "browse",
-                    selected: selectedKeys.has(
-                      `${item.source}:${item.galleryId}`
-                    ),
-                    onToggle: onToggleSelect,
-                  }}
-                  display="recommendation"
-                  reasons={item.reasons}
-                  feedback={{
-                    pending:
-                      busy ||
-                      pendingKeys.has(`${item.source}:${item.galleryId}`),
-                    onOpen: setFeedbackItem,
-                  }}
-                />
-              </div>
+                {...gridCardProps(grid, item, index)}
+                display="recommendation"
+                reasons={item.reasons}
+                feedback={{
+                  pending:
+                    busy || pendingKeys.has(`${item.source}:${item.galleryId}`),
+                  onOpen: setFeedbackItem,
+                }}
+              />
             ))}
           </div>
         </>

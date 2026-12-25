@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
+import { navigate } from "./navigation";
 
 // Unified-search surface over the harness's deterministic provider fixtures
 // (web/test/e2e-server.ts): `artist:e2e-unified` returns one cross-provider
@@ -256,15 +257,7 @@ test("a failed lane keeps the other lanes visible and retries once", async ({
 const UNIFIED_SEARCH_URL = "**/api/doujin/search/unified";
 
 async function leaveForHome(page: Page) {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  if (await toggle.isVisible()) await toggle.click();
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name: "Home", exact: true })
-    .click();
+  await navigate(page, "Home");
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
@@ -448,6 +441,45 @@ test("Load more checks only new galleries after a minute and keeps large grids w
   await expect(page.getByText("Back Fixture 150", { exact: true })).toHaveCount(
     0
   );
+});
+
+test("a tag only one source understands searches that source and closes the details", async ({
+  page,
+}) => {
+  await page.route("**/api/doujin/gallery", (route) =>
+    route.fulfill({
+      json: {
+        ...routedEntry("one").primary,
+        tags: ["full color"],
+        previewPages: [],
+      },
+    })
+  );
+  await page.route(UNIFIED_SEARCH_URL, (route) =>
+    route.fulfill({ json: routedPage(["one"], null) })
+  );
+  const searches: { source: string; query: string }[] = [];
+  await page.route("**/api/doujin/search", (route) => {
+    searches.push(route.request().postDataJSON());
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+  await openUnifiedTab(page);
+  await runUnifiedQuery(page, routedQuery);
+  await page
+    .getByRole("button", {
+      name: "View details for Back Fixture one",
+      exact: true,
+    })
+    .click();
+  const details = page.getByRole("dialog");
+  await details.getByRole("button", { name: /full color/ }).click();
+
+  await expect(details).toHaveCount(0);
+  await expect(
+    page.getByRole("radio", { name: "Hitomi.la", exact: true })
+  ).toBeChecked();
+  await expect.poll(() => searches.at(-1)?.source).toBe("hitomi");
+  expect(searches.at(-1)?.query).toContain("full");
 });
 
 test("a later edition joins the selected group and can replace its download target", async ({

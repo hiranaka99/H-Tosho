@@ -9,7 +9,7 @@ import { Combine, FolderInput } from "lucide-react";
 import { cbzRoots, cbzSeriesFiles } from "../lib/api/cbz";
 import { enqueue } from "../lib/api/jobs";
 import type { SeriesRow } from "../lib/api/libraries";
-import { Button, Input, Label, Spinner, EmptyState } from "./ui";
+import { Button, Input, Label, Loading, Spinner, EmptyState } from "./ui";
 import {
   Dialog,
   DialogContent,
@@ -179,15 +179,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
         if (!o && !save.isPending) onClose();
       }}
     >
-      <DialogContent
-        className="max-w-2xl"
-        onEscapeKeyDown={(event) => {
-          if (save.isPending) event.preventDefault();
-        }}
-        onPointerDownOutside={(event) => {
-          if (save.isPending) event.preventDefault();
-        }}
-      >
+      <DialogContent className="max-w-2xl">
         <div className="flex max-h-[85vh] flex-col gap-4 overflow-y-auto p-5">
           <div className="flex items-start gap-2 pr-10">
             <Combine className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -256,9 +248,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
             </div>
 
             {!mergedData ? (
-              <div className="flex items-center gap-2 py-4 text-sm text-muted">
-                <Spinner /> Collecting files…
-              </div>
+              <Loading className="py-4">Collecting files…</Loading>
             ) : files.length === 0 ? (
               <EmptyState
                 icon={<FolderInput className="h-8 w-8" />}

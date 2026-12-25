@@ -109,9 +109,7 @@ async function openComicInfoFromHome(page: Page) {
       },
     })
   );
-  const menu = page.getByRole("button", { name: "Open navigation" });
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole("link", { name: "Libraries", exact: true }).click();
+  await navigate(page, "Libraries");
   await page
     .getByRole("button", { name: "Actions for Garden Stories 01" })
     .click();

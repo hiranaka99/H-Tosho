@@ -136,9 +136,9 @@ export const MatchesSection = React.memo(function MatchesSection({
   const rowRefs = React.useRef<Map<number, HTMLLIElement>>(new Map());
   const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const visible = React.useMemo(
-    () => items.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
-    [items, currentPage]
+  const visible = items.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
   );
   const focusedIndex =
     focusedSeriesId === null
@@ -263,7 +263,7 @@ export const MatchesSection = React.memo(function MatchesSection({
             type="button"
             onClick={onScan}
             disabled={scanBusy}
-            className="font-medium underline underline-offset-4 disabled:opacity-50 max-lg:min-h-11 pointer-coarse:min-h-11"
+            className="font-medium underline underline-offset-4 disabled:opacity-50"
           >
             Retry
           </button>

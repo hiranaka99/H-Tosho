@@ -425,10 +425,10 @@ export function ArtistWorksBrowser({
   const [visited, setVisited] = React.useState<ReadonlySet<ArtistProviderId>>(
     () => new Set<ArtistProviderId>(["anilist"])
   );
-  const selectProvider = React.useCallback((next: ArtistProviderId) => {
+  const selectProvider = (next: ArtistProviderId) => {
     setProvider(next);
     setVisited((prev) => (prev.has(next) ? prev : new Set([...prev, next])));
-  }, []);
+  };
   const panelId = React.useId(),
     inputId = React.useId();
   // An empty browser starts from the series' first artist once one is known.

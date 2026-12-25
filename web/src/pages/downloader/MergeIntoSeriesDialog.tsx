@@ -1,4 +1,4 @@
-import { useDuplicateReview } from "./DuplicateReview";
+import { useDuplicateReview } from "../../components/DuplicateReview";
 import * as React from "react";
 import {
   useMutation,
@@ -12,37 +12,45 @@ import { Check, ImageOff, Merge, RotateCcw, Search } from "lucide-react";
 import {
   isSettled,
   type DownloadPhase,
-} from "../../../server/src/contracts/downloads";
-import { DOWNLOAD_PHASE_LOOK } from "../lib/downloadPhase";
+} from "../../../../server/src/contracts/downloads";
+import { DOWNLOAD_PHASE_LOOK } from "../../lib/downloadPhase";
 import { Link } from "react-router";
-import { countOf, notListedReason } from "../../../server/src/contracts/counts";
-import { cbzSeriesFiles } from "../lib/api/cbz";
-import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
+import {
+  countOf,
+  notListedReason,
+} from "../../../../server/src/contracts/counts";
+import { cbzSeriesFiles } from "../../lib/api/cbz";
+import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import {
   duplicateCheckOf,
   galleryFiles,
   type DownloadTask,
-} from "../lib/api/downloads";
-import { enqueue as enqueueJob } from "../lib/api/jobs";
+} from "../../lib/api/downloads";
+import { enqueue as enqueueJob } from "../../lib/api/jobs";
 import {
   libraries as getLibraries,
   type KavitaLibrary,
   type SeriesRow,
-} from "../lib/api/libraries";
-import { chapterErrors, chapterNumber } from "../lib/chapterNumbers";
-import { useDownloadsSelector } from "../lib/DownloadsContext";
-import { Button, Input, Label, Spinner } from "./ui";
+} from "../../lib/api/libraries";
+import { chapterErrors, chapterNumber } from "../../lib/chapterNumbers";
+import { useDownloadsSelector } from "../../lib/DownloadsContext";
+import { Button, Input, Label, Loading, Spinner } from "../../components/ui";
 import {
   Dialog,
   DialogContent,
   DialogTitle,
   DialogDescription,
-} from "./dialog";
-import { Switch } from "./switch";
-import { toast } from "../lib/toast";
-import { useMergeProtectionReview } from "./MergeProtectionReview";
-import { queryKeys } from "../lib/queryKeys";
-import { LIBRARY_STALE_TIME, librarySeriesQuery } from "../lib/libraryPrefetch";
+} from "../../components/dialog";
+import { Switch } from "../../components/switch";
+import { toast } from "../../lib/toast";
+import { useMergeProtectionReview } from "../../components/MergeProtectionReview";
+import { DownloadDestination } from "./DownloadSetup";
+import type { DownloadSetup } from "./state";
+import { queryKeys } from "../../lib/queryKeys";
+import {
+  LIBRARY_STALE_TIME,
+  librarySeriesQuery,
+} from "../../lib/libraryPrefetch";
 
 interface TargetOption {
   id: number;
@@ -58,11 +66,7 @@ interface MergeIntoSeriesDialogProps {
   onClose: () => void;
   /** Remove only galleries included in the queued merge from the shortlist. */
   onQueued: (keys: string[]) => void;
-  setup: {
-    status: "loading" | "error" | "missing" | "ready";
-    directory?: string;
-    onRetry: () => void;
-  };
+  setup: DownloadSetup;
 }
 
 interface MergeSubmission {
@@ -263,6 +267,53 @@ const TargetGrid = React.memo(function TargetGrid({
     </div>
   );
 });
+
+/** One archive or gallery with the chapter number it will get. */
+function ChapterRow({
+  label,
+  name,
+  value,
+  error,
+  helpId,
+  placeholder,
+  disabled,
+  onChange,
+}: {
+  label: React.ReactNode;
+  /** What the field's accessible name says the number is for. */
+  name: string;
+  value: string;
+  error?: string;
+  helpId: string;
+  placeholder: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const errorId = React.useId();
+  return (
+    <div>
+      <div className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2">
+        <span className="min-w-0 break-words text-xs">{label}</span>
+        <Input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          inputMode="decimal"
+          disabled={disabled}
+          className="w-full px-2 text-base sm:text-base lg:text-xs pointer-coarse:text-base"
+          aria-label={`Chapter number for ${name}`}
+          aria-invalid={!!error}
+          aria-describedby={error ? errorId : helpId}
+        />
+      </div>
+      {error && (
+        <p id={errorId} className="mt-1 text-xs text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** All chapter edits are drafts. One merge job commits incoming and existing changes. */
 export function MergeIntoSeriesDialog({
@@ -532,8 +583,7 @@ export function MergeIntoSeriesDialog({
       incomingKeys,
       sourceFileSet,
     ]);
-  const downloadReady =
-    !downloadEntries.length || (setup.status === "ready" && !!setup.directory);
+  const downloadReady = !downloadEntries.length || setup.status === "ready";
   const canQueue =
     targetReady &&
     items.length > 0 &&
@@ -542,15 +592,14 @@ export function MergeIntoSeriesDialog({
     downloadReady &&
     !hasErrors &&
     !nameError;
-  const protectionRequest = React.useMemo(
-    () => ({
+  const protection = useMergeProtectionReview(
+    {
       seriesId: targetId ?? undefined,
       sourceFiles,
       ...(rename && seriesName.trim() ? { seriesName: seriesName.trim() } : {}),
-    }),
-    [targetId, sourceFiles, rename, seriesName]
+    },
+    canQueue
   );
-  const protection = useMergeProtectionReview(protectionRequest, canQueue);
 
   const {
     checkDuplicates,
@@ -686,15 +735,7 @@ export function MergeIntoSeriesDialog({
           if (!open) dismiss();
         }}
       >
-        <DialogContent
-          className="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col"
-          onEscapeKeyDown={(event) => {
-            if (busy) event.preventDefault();
-          }}
-          onPointerDownOutside={(event) => {
-            if (busy) event.preventDefault();
-          }}
-        >
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col">
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
             <div className="flex items-start gap-2 pr-10">
               <Merge
@@ -713,9 +754,7 @@ export function MergeIntoSeriesDialog({
             <section className="flex min-w-0 flex-col gap-2">
               <Label htmlFor={`${id}-target`}>Target series</Label>
               {loading ? (
-                <p className="flex items-center gap-2 text-sm text-muted">
-                  <Spinner /> Loading Kavita series…
-                </p>
+                <Loading>Loading Kavita series…</Loading>
               ) : libraries.isError ? (
                 <div role="alert" className="space-y-2 text-sm">
                   <p className="text-danger">
@@ -858,12 +897,7 @@ export function MergeIntoSeriesDialog({
                 </div>
                 <h3 className="text-sm font-semibold">Existing chapters</h3>
                 {targetFiles.isFetching ? (
-                  <p
-                    role="status"
-                    className="flex items-center gap-2 text-sm text-muted"
-                  >
-                    <Spinner /> Inspecting target archives…
-                  </p>
+                  <Loading>Inspecting target archives…</Loading>
                 ) : targetFiles.isError ||
                   !targetFiles.data?.dir ||
                   targetFiles.data.reason ? (
@@ -912,43 +946,23 @@ export function MergeIntoSeriesDialog({
                       </p>
                     ) : (
                       <div className="max-h-48 overflow-y-auto pr-1">
-                        {existingFiles.map((file, index) => (
+                        {existingFiles.map((file) => (
                           <div
                             key={file}
                             className="border-b border-border py-2 last:border-b-0"
                           >
-                            <div className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2">
-                              <span className="min-w-0 break-words text-xs">
-                                {filename(file)}
-                              </span>
-                              <Input
-                                value={existingValue(file)}
-                                onChange={(event) =>
-                                  setChapter(file, event.target.value)
-                                }
-                                placeholder="—"
-                                inputMode="decimal"
-                                disabled={
-                                  busy || !targetReady || !ownFiles.has(file)
-                                }
-                                className="w-full px-2 text-base sm:text-base lg:text-xs pointer-coarse:text-base"
-                                aria-label={`Chapter number for ${filename(file)}`}
-                                aria-invalid={!!errors[file]}
-                                aria-describedby={
-                                  errors[file]
-                                    ? `${id}-existing-error-${index}`
-                                    : `${id}-existing-help`
-                                }
-                              />
-                            </div>
-                            {errors[file] && (
-                              <p
-                                id={`${id}-existing-error-${index}`}
-                                className="mt-1 text-xs text-danger"
-                              >
-                                {errors[file]}
-                              </p>
-                            )}
+                            <ChapterRow
+                              label={filename(file)}
+                              name={filename(file)}
+                              value={existingValue(file)}
+                              error={errors[file]}
+                              helpId={`${id}-existing-help`}
+                              placeholder="—"
+                              disabled={
+                                busy || !targetReady || !ownFiles.has(file)
+                              }
+                              onChange={(value) => setChapter(file, value)}
+                            />
                           </div>
                         ))}
                       </div>
@@ -970,7 +984,7 @@ export function MergeIntoSeriesDialog({
                 Positive numbers or decimals. Blank keeps the archive’s number.
               </p>
               <div className="max-h-[min(24rem,45dvh)] overflow-y-auto pr-1">
-                {entries.map((entry, index) => (
+                {entries.map((entry) => (
                   <div
                     key={entry.key}
                     className="min-w-0 space-y-2 border-b border-border py-3 last:border-b-0"
@@ -994,43 +1008,28 @@ export function MergeIntoSeriesDialog({
                     {(entry.files.length
                       ? entry.files
                       : [entry.chapterKey]
-                    ).map((file, fileIndex) => (
-                      <div key={file}>
-                        <div className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2">
-                          <span className="min-w-0 break-words text-xs text-muted">
+                    ).map((file) => (
+                      <ChapterRow
+                        key={file}
+                        label={
+                          <span className="text-muted">
                             {entry.files.length
                               ? filename(file)
                               : "Chapter number"}
                           </span>
-                          <Input
-                            value={incomingValue(file)}
-                            onChange={(event) =>
-                              setChapter(file, event.target.value)
-                            }
-                            placeholder={targetReady ? "—" : "Ch #"}
-                            inputMode="decimal"
-                            disabled={
-                              busy || !targetReady || entry.checkingFiles
-                            }
-                            className="w-full px-2 text-base sm:text-base lg:text-xs pointer-coarse:text-base"
-                            aria-label={`Chapter number for ${entry.files.length <= 1 ? entry.item.title : `${filename(file)} in ${entry.item.title}`}`}
-                            aria-invalid={!!errors[file]}
-                            aria-describedby={
-                              errors[file]
-                                ? `${id}-gallery-error-${index}-${fileIndex}`
-                                : `${id}-chapter-help`
-                            }
-                          />
-                        </div>
-                        {errors[file] && (
-                          <p
-                            id={`${id}-gallery-error-${index}-${fileIndex}`}
-                            className="mt-1 text-xs text-danger"
-                          >
-                            {errors[file]}
-                          </p>
-                        )}
-                      </div>
+                        }
+                        name={
+                          entry.files.length <= 1
+                            ? entry.item.title
+                            : `${filename(file)} in ${entry.item.title}`
+                        }
+                        value={incomingValue(file)}
+                        error={errors[file]}
+                        helpId={`${id}-chapter-help`}
+                        placeholder={targetReady ? "—" : "Ch #"}
+                        disabled={busy || !targetReady || entry.checkingFiles}
+                        onChange={(value) => setChapter(file, value)}
+                      />
                     ))}
                     {entry.lookupError && (
                       <Button
@@ -1077,35 +1076,7 @@ export function MergeIntoSeriesDialog({
                 Fix the chapter numbers above.
               </p>
             )}
-            {!downloadReady && (
-              <div
-                role="status"
-                className="flex flex-wrap items-center gap-2 text-xs text-muted"
-              >
-                {setup.status === "loading" ? (
-                  <>
-                    <Spinner /> Checking download settings…
-                  </>
-                ) : setup.status === "error" ? (
-                  <>
-                    <span>Could not check download settings.</span>
-                    <Button size="sm" variant="outline" onClick={setup.onRetry}>
-                      Retry settings
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <span>Set an output folder before queueing downloads.</span>
-                    <Link
-                      to="/settings?tab=downloads"
-                      className="inline-flex min-h-11 items-center text-primary underline underline-offset-4"
-                    >
-                      Download settings
-                    </Link>
-                  </>
-                )}
-              </div>
-            )}
+            {!downloadReady && <DownloadDestination setup={setup} />}
             <div className="flex flex-wrap justify-end gap-2">
               <Button
                 variant="outline"

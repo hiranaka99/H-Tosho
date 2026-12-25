@@ -26,7 +26,7 @@ import {
 } from "../../components/ui";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
 import { SOURCE_LABELS, writeFollowingScrollTop } from "./state";
-import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
+import { GalleryCard } from "./GalleryCard";
 import {
   FollowingCheckStatus,
   formatCheckTime,
@@ -37,7 +37,11 @@ import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { galleryKey } from "./ownership";
 import type { WatchedFeedValue } from "./useWatchedFeed";
-import type { GalleryGridProps } from "./galleryGrid";
+import {
+  GALLERY_GRID,
+  gridCardProps,
+  type GalleryGridProps,
+} from "./galleryGrid";
 import { lazyDialog, lazyPart } from "../../lib/lazyPart";
 
 const WatchedManagerDrawer = lazyDialog(
@@ -71,18 +75,15 @@ export function FollowingTab({
   followingEntry,
   followingScrollTop,
   onOpenSearch,
-  onOpen,
-  onDownload,
-  downloadStatus,
-  startingKeys,
-  ownershipFor,
-  selectMode,
-  onToggleSelectMode,
-  selectedKeys,
-  onToggleSelect,
-  selectionActions,
-  showSelection,
+  ...grid
 }: FollowingTabProps) {
+  const {
+    selectMode,
+    onToggleSelectMode,
+    selectedKeys,
+    selectionActions,
+    showSelection,
+  } = grid;
   const {
     filtersActive,
     clearFilters,
@@ -103,30 +104,21 @@ export function FollowingTab({
     feedMetaByKey,
     feedPageCount,
     feedCurPage,
-    feedPageItems,
     reviewGallery,
   } = feed;
 
   const [manageWatchesOpen, setManageWatchesOpen] = React.useState(false);
   const [manageWatchesMounted, setManageWatchesMounted] = React.useState(false);
-  const manageWatchesTrigger = React.useRef<HTMLElement | null>(null);
   const openManageWatches = () => {
-    manageWatchesTrigger.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
     setManageWatchesMounted(true);
     setManageWatchesOpen(true);
   };
 
   // Filters appear once there is something to choose between, and stay put while narrowing.
   const showWatchFilter = (watches?.length ?? 0) > 1 || feedWatch !== "";
-  const showSourceFilter = React.useMemo(
-    () =>
-      new Set((watches ?? []).map((watch) => watch.source)).size > 1 ||
-      feedSource !== "",
-    [watches, feedSource]
-  );
+  const showSourceFilter =
+    new Set((watches ?? []).map((watch) => watch.source)).size > 1 ||
+    feedSource !== "";
 
   // ---------------- Following triage ----------------
   // A dismissed card leaves Inbox at once, and focus moves to the next find's
@@ -164,7 +156,7 @@ export function FollowingTab({
       const leaves = reviewed && feedView === "inbox";
       if (leaves)
         refocusAfterDismiss.current = {
-          index: feedPageItems.findIndex((entry) => galleryKey(entry) === key),
+          index: feedItems.findIndex((entry) => galleryKey(entry) === key),
           key,
         };
       void (async () => {
@@ -180,10 +172,7 @@ export function FollowingTab({
   React.useLayoutEffect(() => {
     returnFocus();
     const pending = refocusAfterDismiss.current;
-    if (
-      !pending ||
-      feedPageItems.some((item) => galleryKey(item) === pending.key)
-    )
+    if (!pending || feedItems.some((item) => galleryKey(item) === pending.key))
       return;
     refocusAfterDismiss.current = null;
     // Respect a user who has already moved focus somewhere else.
@@ -237,10 +226,7 @@ export function FollowingTab({
       action.click();
     }
   };
-  const nextCheck = React.useMemo(
-    () => nextScheduledCheck(watches ?? []),
-    [watches]
-  );
+  const nextCheck = nextScheduledCheck(watches ?? []);
 
   return (
     <div className="flex flex-col gap-4">
@@ -362,9 +348,9 @@ export function FollowingTab({
             <div
               ref={feedGridRef}
               onKeyDown={onFeedKeyDown}
-              className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
+              className={GALLERY_GRID}
             >
-              {feedPageItems.map((item, index) => {
+              {feedItems.map((item, index) => {
                 const key = `${item.source}:${item.galleryId}`,
                   meta = feedMetaByKey.get(key);
                 return (
@@ -375,18 +361,7 @@ export function FollowingTab({
                     className="flex min-w-0 flex-col [&>article]:flex-1"
                   >
                     <GalleryCard
-                      item={item}
-                      priority={index < PRIORITY_COVERS}
-                      onOpen={onOpen}
-                      starting={startingKeys.has(key)}
-                      onDownload={onDownload}
-                      downloadSetup={downloadStatus}
-                      ownership={ownershipFor(item)}
-                      selection={{
-                        mode: selectMode ? "select" : "browse",
-                        selected: selectedKeys.has(key),
-                        onToggle: onToggleSelect,
-                      }}
+                      {...gridCardProps(grid, item, index)}
                       display="discovery"
                       review={{
                         state: meta?.reviewedAt ? "reviewed" : "unreviewed",
@@ -534,7 +509,6 @@ export function FollowingTab({
           <WatchedManagerDrawer
             open={manageWatchesOpen}
             onOpenChange={setManageWatchesOpen}
-            returnFocusTo={manageWatchesTrigger}
             onOpenSearch={onOpenSearch}
           />
         )}

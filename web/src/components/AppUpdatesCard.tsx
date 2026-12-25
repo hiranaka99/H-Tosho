@@ -12,7 +12,6 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
-  XCircle,
 } from "lucide-react";
 import { appUpdateStatus, checkAppUpdate } from "../lib/api/appUpdates";
 import { toast } from "../lib/toast";
@@ -25,6 +24,8 @@ import {
   CardHeader,
   CardTitle,
   Disclosure,
+  Loading,
+  Notice,
 } from "./ui";
 
 const INSTALL_MODE_LABELS: Record<InstallMode, string> = {
@@ -64,7 +65,7 @@ function CopyCommand({ label, command }: { label: string; command: string }) {
           variant="ghost"
           onClick={() => void onCopy()}
           aria-label={`Copy ${label.toLowerCase()} command`}
-          className="shrink-0 max-lg:min-h-11 pointer-coarse:min-h-11"
+          className="shrink-0"
         >
           {copied ? (
             <Check className="h-3.5 w-3.5 text-success" />
@@ -179,7 +180,7 @@ export function AppUpdatesCard() {
   ) : null;
 
   return (
-    <Card id="app-updates" className="animate-fade-up scroll-mt-16">
+    <Card id="app-updates" className="scroll-mt-16">
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle as="h2" className="flex min-w-0 items-center gap-2">
           <span aria-hidden="true" className="text-muted">
@@ -195,7 +196,6 @@ export function AppUpdatesCard() {
             variant="outline"
             disabled={checkMutation.isPending || statusQuery.isPending}
             onClick={() => checkMutation.mutate()}
-            className="max-lg:min-h-11 pointer-coarse:min-h-11"
           >
             {checkMutation.isPending ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -209,38 +209,25 @@ export function AppUpdatesCard() {
 
       <CardContent className="flex flex-col gap-4">
         {statusQuery.isPending ? (
-          <div
-            role="status"
-            className="flex items-center gap-2 text-sm text-muted"
-          >
-            <Loader2 className="h-4 w-4 animate-spin" /> Checking current
-            version…
-          </div>
+          <Loading>Checking current version…</Loading>
         ) : statusQuery.isError ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 p-3 text-sm"
+          <Notice
+            tone="danger"
+            title="Could not load update status."
+            action={
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void statusQuery.refetch()}
+              >
+                Retry
+              </Button>
+            }
           >
-            <span className="flex min-w-0 items-start gap-2">
-              <XCircle
-                aria-hidden="true"
-                className="mt-0.5 h-4 w-4 shrink-0 text-danger"
-              />
-              <span className="break-words">
-                Could not load update status.{" "}
-                {statusQuery.error instanceof Error
-                  ? statusQuery.error.message
-                  : String(statusQuery.error)}
-              </span>
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void statusQuery.refetch()}
-            >
-              Retry
-            </Button>
-          </div>
+            {statusQuery.error instanceof Error
+              ? statusQuery.error.message
+              : String(statusQuery.error)}
+          </Notice>
         ) : data ? (
           <>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
@@ -259,21 +246,9 @@ export function AppUpdatesCard() {
             </div>
 
             {data.checkError && (
-              <div
-                role="alert"
-                className="flex min-w-0 items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 p-3 text-sm"
-              >
-                <XCircle
-                  aria-hidden="true"
-                  className="mt-0.5 h-4 w-4 shrink-0 text-danger"
-                />
-                <span className="min-w-0 break-words">
-                  <span className="font-medium">
-                    Could not check for updates.
-                  </span>{" "}
-                  {data.checkError}
-                </span>
-              </div>
+              <Notice tone="danger" title="Could not check for updates.">
+                {data.checkError}
+              </Notice>
             )}
 
             {!data.checkError && !data.updateAvailable && (

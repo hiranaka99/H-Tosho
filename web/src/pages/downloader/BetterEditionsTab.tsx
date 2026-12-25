@@ -28,6 +28,7 @@ import {
   type ReviewWording,
 } from "./GalleryCard";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
+import { GALLERY_GRID } from "./galleryGrid";
 import { SearchFailure } from "./SearchFailure";
 import type { GalleryOwnership } from "./ownership";
 import type { DownloadSetup } from "./state";
@@ -194,7 +195,7 @@ export function BetterEditionsTab({
               ? `${total} dismissed`
               : `${total} better ${total === 1 ? "edition" : "editions"} waiting`}
           </h2>
-          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          <div className={GALLERY_GRID}>
             {cards.map(
               ({ key, item, improvesOn, matchEvidence, comparison }, index) => (
                 <div

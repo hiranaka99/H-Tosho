@@ -48,9 +48,6 @@ export interface DownloaderStateCache {
   tab?: DownloaderTab;
   scope?: SearchScope;
   source?: DoujinSource;
-  query?: string;
-  searchKey?: string | null;
-  sort?: DoujinSort;
   page?: number;
   searches?: Partial<
     Record<
@@ -113,8 +110,7 @@ export function readDownloaderState(): DownloaderStateCache {
     return {};
   }
   if (!stored) return {};
-  const { tab, scope, source, query, sort, page, searches } = stored;
-  const searchKey = textOrNull(stored.searchKey);
+  const { tab, scope, source, page, searches } = stored;
   const translationNotice = parseNotice(stored.translationNotice);
   const unifiedSearchKey = textOrNull(stored.unifiedSearchKey);
   const savedSearches: DownloaderStateCache["searches"] = {};
@@ -127,9 +123,6 @@ export function readDownloaderState(): DownloaderStateCache {
     ...(isOneOf(DOWNLOADER_TABS, tab) ? { tab } : {}),
     ...(scope === "all" || isDoujinSource(scope) ? { scope } : {}),
     ...(isDoujinSource(source) ? { source } : {}),
-    ...(typeof query === "string" ? { query } : {}),
-    ...(searchKey !== undefined ? { searchKey } : {}),
-    ...(isOneOf(DOUJIN_SORTS, sort) ? { sort } : {}),
     ...(typeof page === "number" ? { page } : {}),
     ...(isRecord(searches) ? { searches: savedSearches } : {}),
     ...(translationNotice ? { translationNotice } : {}),
