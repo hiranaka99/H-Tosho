@@ -1,8 +1,6 @@
-import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { eq, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { createBackoff } from "../lib/backoff.js";
-import { getDoujinProvider } from "../downloader/providers.js";
-import type { DoujinGallery, DoujinSearchResult } from "../downloader/types.js";
+import type { DoujinSearchResult } from "../downloader/types.js";
 import { type DoujinSource, parseDoujinSource } from "../contracts/doujin.js";
 import { galleryReferencesInText } from "../contracts/doujinProviders/index.js";
 import {
@@ -19,15 +17,7 @@ import {
   normalizeArtist,
   normalizeTag,
 } from "./recommendationFeedback.js";
-import { doujinFeaturesOn } from "./settings.js";
 import { readField } from "../contracts/guards.js";
-
-const BACKFILL_LIMIT = 25;
-/** Unreachable (deleted/404) galleries back off from one hour, doubling to a week. */
-const backfillFailures = createBackoff({
-  baseMs: 60 * 60_000,
-  maxMs: 7 * 24 * 60 * 60_000,
-});
 
 /**
  * Structural/meta Hitomi tags that appear on the majority of galleries and
@@ -940,120 +930,4 @@ export function buildProfile(
     multiLanguage: local.multiLanguage,
     preferredPageCount,
   };
-}
-
-type PersistGalleryTags = (
-  source: DoujinSource,
-  gallery: DoujinGallery,
-  invalidate: boolean,
-  downloadedAt?: string | null
-) => void;
-
-/** The running backfill; at most one scrapes at a time. */
-let tagBackfill: Promise<void> | null = null;
-
-/**
- * Start filling in missing tags in the background unless a backfill is
- * already running. Generation never waits on it: it uses the tags that exist
- * now, and backfilled tags shape later generations. A failure is logged and
- * never reaches the caller.
- */
-export function startTagBackfill(persistGalleryTags: PersistGalleryTags): void {
-  if (tagBackfill) return;
-  const run = backfillMissingTags(persistGalleryTags)
-    .catch((error: unknown) => {
-      console.warn("[recommendations] tag backfill failed:", error);
-    })
-    .finally(() => {
-      if (tagBackfill === run) tagBackfill = null;
-    });
-  tagBackfill = run;
-}
-
-/** Resolves once the running tag backfill (if any) has finished. */
-export async function tagBackfillIdle(): Promise<void> {
-  await tagBackfill;
-}
-
-/**
- * Fill in tag data for completed downloads that predate the gallery_tags table
- * (or whose capture failed). Capped per run so each pass stays bounded;
- * remaining galleries fill in on later passes.
- */
-async function backfillMissingTags(
-  persistGalleryTags: PersistGalleryTags
-): Promise<void> {
-  const db = getDb();
-  // Always inspect a bounded missing batch. A global row-count threshold would
-  // strand large legacy libraries forever once any ten galleries were tagged.
-  // Galleries in backoff are skipped, so the batch over-fetches by their count
-  // to keep them from occupying every slot.
-  const backingOff = backfillFailures.keysWaiting();
-  const completed = db
-    .select({
-      source: schema.downloadQueue.source,
-      galleryId: schema.downloadQueue.galleryId,
-      finishedAt: schema.downloadQueue.finishedAt,
-    })
-    .from(schema.downloadQueue)
-    .leftJoin(
-      schema.galleryTags,
-      and(
-        eq(schema.galleryTags.source, schema.downloadQueue.source),
-        eq(schema.galleryTags.galleryId, schema.downloadQueue.galleryId)
-      )
-    )
-    .where(
-      and(
-        eq(schema.downloadQueue.status, "completed"),
-        isNull(schema.galleryTags.galleryId)
-      )
-    )
-    .orderBy(desc(schema.downloadQueue.id))
-    .limit(BACKFILL_LIMIT + backingOff.size)
-    .all();
-  const seen = new Set<string>();
-  const missing = completed
-    .filter((r) => {
-      const key = `${r.source}:${r.galleryId}`;
-      if (backingOff.has(key) || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, BACKFILL_LIMIT);
-  if (!missing.length) return;
-
-  const bySource = new Map<DoujinSource, typeof missing>();
-  for (const row of missing) {
-    // Only Hitomi and nHentai downloads are re-fetched. E-Hentai downloads
-    // record their tags when they finish and are not re-fetched here, which
-    // keeps backfill off E-Hentai's gated request volume. Not a capability gate.
-    if (row.source !== "hitomi" && row.source !== "nhentai") continue;
-    const source = row.source;
-    const rows = bySource.get(source);
-    if (rows) rows.push(row);
-    else bySource.set(source, [row]);
-  }
-  for (const [source, rows] of bySource) {
-    const provider = getDoujinProvider(source);
-    if (!provider) continue;
-    for (let i = 0; i < rows.length; i += 8) {
-      // The user can turn the doujinshi features off while this runs.
-      if (!doujinFeaturesOn()) return;
-      await Promise.all(
-        rows.slice(i, i + 8).map(async (row) => {
-          const key = `${source}:${row.galleryId}`;
-          try {
-            const gallery = await provider.getGallery(row.galleryId);
-            persistGalleryTags(source, gallery, false, row.finishedAt);
-            backfillFailures.succeeded(key);
-          } catch {
-            // Unreachable galleries stay untagged and back off instead of being
-            // re-requested on every refresh.
-            backfillFailures.failed(key);
-          }
-        })
-      );
-    }
-  }
 }

@@ -1596,8 +1596,6 @@ test("getGallery reports unavailable galleries without substituting another revi
 // ---------------- paged search ----------------
 
 const searchPage = ehentaiProvider.searchPage;
-if (!searchPage)
-  throw new Error("ehentaiProvider must implement the searchPage seam");
 
 /** `count` English galleries with gids from `firstGid`, in site order. */
 function pagedFixtures(firstGid: number, count: number): FixtureGallery[] {

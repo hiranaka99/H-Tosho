@@ -20,13 +20,11 @@ export const JOB_TYPES = [
   "refresh-matched",
   "scan-downloaded",
   "match-unmatched",
-  "match-library",
   "match-series",
   "sync-series",
   "apply-series",
   "restore-metadata",
   "undo-task",
-  "clear-overrides",
   "check-watched-searches",
   "edit-comicinfo",
   "merge-series",
@@ -156,18 +154,14 @@ export interface JobPayloads {
   "scan-downloaded": DownloadDiscoveryCommand;
   "scan-new": Pick<SeriesTargets, "libraryId">;
   "match-unmatched": Pick<SeriesTargets, "libraryId">;
-  "match-library": { libraryId: number };
   "match-series": (
     | { seriesId: number; seriesIds?: number[] }
     | { seriesIds: number[]; seriesId?: number }
   ) & { libraryId?: number };
-  "sync-series":
-    | { libraryId: number; seriesIds?: number[] }
-    | { seriesIds: number[]; libraryId?: number };
+  "sync-series": { seriesIds: number[]; libraryId?: number };
   "apply-series": ApplySeriesCommand;
   "restore-metadata": RestoreMetadataCommand;
   "undo-task": UndoCommand;
-  "clear-overrides": Pick<SeriesTargets, "libraryId">;
   "check-watched-searches": CheckWatchedSearchesCommand;
   "edit-comicinfo": EditComicInfoCommand;
   "merge-series": MergeSeriesCommand;
@@ -194,7 +188,6 @@ const fieldsByType: Record<JobType, readonly string[]> = {
   "scan-downloaded": ["path", "connectionKey", "seriesName"],
   "scan-new": ["libraryId"],
   "match-unmatched": ["libraryId"],
-  "match-library": ["libraryId"],
   "match-series": ["seriesId", "seriesIds", "libraryId"],
   "sync-series": ["seriesIds", "libraryId"],
   "apply-series": [
@@ -208,7 +201,6 @@ const fieldsByType: Record<JobType, readonly string[]> = {
   ],
   "undo-task": ["sourceJobId", "connectionKey", "reviews"],
   "restore-metadata": ["seriesId", "connectionKey", "planId"],
-  "clear-overrides": ["libraryId"],
   "check-watched-searches": ["mode", "watchIds"],
   "edit-comicinfo": ["seriesId", "path", "xml", "fields"],
   "merge-series": [
@@ -391,8 +383,6 @@ function assertJobCommand(
     throw new Error("score must be between 0 and 1");
   if (payload.excludedFields !== undefined && !strings(payload.excludedFields))
     throw new Error("excludedFields must be a list of strings");
-  if (type === "match-library" && !id(payload.libraryId))
-    throw new Error("libraryId required");
   if (
     (type === "apply-series" ||
       type === "delete-series" ||
@@ -457,10 +447,9 @@ function assertJobCommand(
     throw new Error("seriesId or seriesIds required");
   if (
     type === "sync-series" &&
-    !id(payload.libraryId) &&
     !(Array.isArray(payload.seriesIds) && payload.seriesIds.length)
   )
-    throw new Error("seriesIds or libraryId required");
+    throw new Error("seriesIds required");
   if ((type === "edit-comicinfo" || type === "delete-archive") && !payload.path)
     throw new Error("path required");
   if (type === "scan-downloaded") {

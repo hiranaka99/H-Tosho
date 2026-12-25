@@ -561,13 +561,15 @@ test("a failed search's Task keeps the progress it reached and its count of new 
   // Not a failed query: this stand-in cannot be searched at all.
   doujinProviders.hitomi = {
     ...doujinProviders.hitomi,
-    searchPage: undefined,
+    get searchPage(): never {
+      throw new Error("This stand-in is broken");
+    },
   };
 
   const failed = await settled(await startedTaskId());
 
   assert.equal(failed.status, "failed");
-  assert.equal(failed.errorMessage, "Hitomi.la has no paged search");
+  assert.equal(failed.errorMessage, "This stand-in is broken");
   // nHentai stored what its three queries found before the fault stopped it.
   assert.deepEqual((await searchStatus()).progressDetail, {
     lanes: [

@@ -194,9 +194,6 @@ export const galleryFiles = (
     options
   );
 
-export const download = (id: number, options?: RequestSignalOption) =>
-  requestGet<DownloadTask>(`/downloads/${id}`, options);
-
 export const downloadAction = (
   id: number,
   action: "pause" | "resume" | "cancel" | "retry"

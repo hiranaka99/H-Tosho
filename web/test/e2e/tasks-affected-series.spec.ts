@@ -11,7 +11,7 @@ const taskPanel = (page: Page) =>
 /** A library match that affected 1234 series but recorded only a sample of 50. */
 const sampled = jobFixture({
   id: 520,
-  type: "match-library",
+  type: "match-unmatched",
   payload: { libraryId: 7 },
   status: "completed",
   progressCurrent: 1234,

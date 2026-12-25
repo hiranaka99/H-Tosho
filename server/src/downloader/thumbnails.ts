@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { trackTopic } from "../db/revisions.js";
 import { fetchCover, safeMediaType } from "./coverFetch.js";
 
 /**
@@ -15,41 +14,8 @@ import { fetchCover, safeMediaType } from "./coverFetch.js";
 export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
 const THUMBNAIL_TIMEOUT_MS = 30_000;
 
-const THUMBNAIL_ETAG_CACHE_MAX = 4096;
-const thumbnailEtags = new Map<number, string>();
-let thumbnailDb: ReturnType<typeof getDb> | undefined;
-trackTopic(
-  "module:download_thumbnails",
-  (
-    [
-      { event: "INSERT", rowId: "NEW.download_id" },
-      { event: "UPDATE", rowId: "NEW.download_id" },
-      {
-        event: "UPDATE",
-        rowId: "OLD.download_id",
-        when: "OLD.download_id != NEW.download_id",
-      },
-      { event: "DELETE", rowId: "OLD.download_id" },
-    ] as const
-  ).map((trigger) => ({ ...trigger, table: "download_thumbnails" })),
-  (id) => thumbnailEtags.delete(id)
-);
-
 export const coverTag = (input: string | Buffer) =>
   `"${createHash("sha1").update(input).digest("base64url")}"`;
-
-/** A warm validator needs neither the image bytes nor a new hash. */
-export function getDownloadThumbnailEtag(
-  downloadId: number
-): string | undefined {
-  const db = getDb();
-  if (db !== thumbnailDb) {
-    // The row triggers only observe writes on the open connection.
-    thumbnailEtags.clear();
-    thumbnailDb = db;
-  }
-  return thumbnailEtags.get(downloadId);
-}
 
 /**
  * Whether a completed download without a stored thumbnail may still get one:
@@ -117,14 +83,5 @@ export function getDownloadThumbnail(
     .where(eq(schema.downloadThumbnails.downloadId, downloadId))
     .get();
   if (!row) return null;
-  const cachedTag = getDownloadThumbnailEtag(downloadId);
-  if (cachedTag) return { ...row, etag: cachedTag };
-
-  const etag = coverTag(row.data);
-  thumbnailEtags.set(downloadId, etag);
-  if (thumbnailEtags.size > THUMBNAIL_ETAG_CACHE_MAX) {
-    const oldest = thumbnailEtags.keys().next();
-    if (!oldest.done) thumbnailEtags.delete(oldest.value);
-  }
-  return { ...row, etag };
+  return { ...row, etag: coverTag(row.data) };
 }

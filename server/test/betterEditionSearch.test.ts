@@ -1395,10 +1395,12 @@ test("a search that fails keeps the finds it has stored", async () => {
   // Not a failed query: this stand-in cannot be searched at all.
   doujinProviders.hitomi = {
     ...doujinProviders.hitomi,
-    searchPage: undefined,
+    get searchPage(): never {
+      throw new Error("This stand-in is broken");
+    },
   };
 
-  await assert.rejects(run(), /^Error: Hitomi.la has no paged search$/);
+  await assert.rejects(run(), /^Error: This stand-in is broken$/);
 
   // The three queries that were out; the fourth was never sent.
   assert.equal(received.nhentai.length, 3);

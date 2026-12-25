@@ -73,13 +73,13 @@ function makeEditJob(
 }
 
 test("job logs return the newest lines oldest-first, and active-type checks need no hydration", () => {
-  const id = jobQueue.enqueue("clear-overrides", {});
+  const id = jobQueue.enqueue("refresh-matched", {});
   getDb()
     .update(schema.jobs)
     .set({ status: "running" })
     .where(eq(schema.jobs.id, id))
     .run();
-  assert.equal(jobQueue.hasActiveType("clear-overrides"), true);
+  assert.equal(jobQueue.hasActiveType("refresh-matched"), true);
   assert.equal(jobQueue.hasActiveType("scan-matchable"), false);
   for (let index = 0; index < 2100; index++)
     jobQueue.log(id, "info", `line ${index}`);
@@ -101,7 +101,7 @@ test("job logs return the newest lines oldest-first, and active-type checks need
     .set({ status: "completed" })
     .where(eq(schema.jobs.id, id))
     .run();
-  assert.equal(jobQueue.hasActiveType("clear-overrides"), false);
+  assert.equal(jobQueue.hasActiveType("refresh-matched"), false);
 });
 
 test("isTaskRunning settles on the first running answer and remembers a legacy-only server", async () => {
@@ -497,7 +497,7 @@ test("edit-comicinfo settles a fast Kavita scan within seconds instead of the fu
 });
 
 test("a batched log write keeps its entries in order and commits all or none", () => {
-  const id = jobQueue.enqueue("clear-overrides", {});
+  const id = jobQueue.enqueue("refresh-matched", {});
   jobQueue.log(id, "info", "before");
   jobQueue.logBatch(id, [
     { level: "warn", message: "first" },
@@ -508,7 +508,7 @@ test("a batched log write keeps its entries in order and commits all or none", (
   assert.deepEqual(
     jobQueue.logs(id).map((log) => [log.level, log.message]),
     [
-      ["info", "Job enqueued: clear-overrides"],
+      ["info", "Job enqueued: refresh-matched"],
       ["info", "before"],
       ["warn", "first"],
       ["info", "second"],
@@ -529,7 +529,7 @@ test("a batched log write keeps its entries in order and commits all or none", (
 });
 
 test("a progress report stores the Task's counts and detail together, all or none", () => {
-  const id = jobQueue.enqueue("clear-overrides", {});
+  const id = jobQueue.enqueue("refresh-matched", {});
   const report = { lanes: [{ source: "hitomi", artistsDone: 1 }] };
   jobQueue.setProgressWithDetail(id, 1, 4, report);
   const stored = jobQueue.get(id)!;

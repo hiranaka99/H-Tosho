@@ -359,8 +359,8 @@ export interface DoujinProvider {
   getGalleryTags?(galleryId: string, signal?: AbortSignal): Promise<string[]>;
   /** Left out by a Doujin Provider whose images can be asked for as fast as they arrive. */
   imageLimit?: ImageLimit;
-  /** Optional full-count paging without hydrating the entire catalog match. */
-  searchPage?(
+  /** Full-count paging without hydrating the entire catalog match. */
+  searchPage(
     query: string,
     offset: number,
     limit: number,

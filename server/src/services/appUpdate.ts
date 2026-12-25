@@ -11,8 +11,7 @@ import { DATA_DIR } from "../db/index.js";
 import { isRecord, readField } from "../contracts/guards.js";
 import { errMsg } from "../lib/errors.js";
 
-const DEFAULT_REPO = "hiranaka99/H-Tosho";
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPO = "hiranaka99/H-Tosho";
 const CACHE_TTL_MS = 6 * 60 * 60_000;
 const FETCH_TIMEOUT_MS = 12_000;
 const MAX_RELEASE_NOTES_CHARS = 16_000;
@@ -44,7 +43,6 @@ export interface AppUpdateManagerOptions {
   nodeVersion?: string;
   env?: NodeJS.ProcessEnv;
   isDevelopment?: boolean;
-  repo?: string;
   fetchFn?: typeof fetch;
 }
 
@@ -93,7 +91,6 @@ export class AppUpdateManager {
   private readonly env: NodeJS.ProcessEnv;
   private readonly nodeVersion: string;
   private readonly isDevelopment: boolean;
-  private readonly repo: string;
   private readonly fetchFn: typeof fetch;
   private currentVersionOverride?: string;
 
@@ -111,12 +108,6 @@ export class AppUpdateManager {
     this.currentVersionOverride = options.currentVersion;
     this.nodeVersion = options.nodeVersion ?? process.versions.node;
     this.isDevelopment = options.isDevelopment ?? RUNNING_TS_SOURCE;
-    const rawRepo = (
-      options.repo ??
-      this.env.HTOSHO_UPDATE_REPO ??
-      DEFAULT_REPO
-    ).trim();
-    this.repo = REPO_PATTERN.test(rawRepo) ? rawRepo : DEFAULT_REPO;
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
@@ -138,7 +129,7 @@ export class AppUpdateManager {
   }
 
   private buildHeaders(): Record<string, string> {
-    const token = this.env.HTOSHO_GITHUB_TOKEN || this.env.GITHUB_TOKEN;
+    const token = this.env.HTOSHO_GITHUB_TOKEN;
     return {
       Accept: "application/vnd.github+json",
       "User-Agent": `H-Tosho/${this.getCurrentVersion()}`,
@@ -160,7 +151,7 @@ export class AppUpdateManager {
 
     try {
       const res = await this.fetchFn(
-        `https://api.github.com/repos/${this.repo}/releases/latest`,
+        `https://api.github.com/repos/${REPO}/releases/latest`,
         {
           headers: this.buildHeaders(),
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -204,7 +195,7 @@ export class AppUpdateManager {
           typeof data.html_url === "string" &&
           /^https:\/\//i.test(data.html_url)
             ? data.html_url
-            : `https://github.com/${this.repo}/releases/tag/${encodeURIComponent(tagName)}`,
+            : `https://github.com/${REPO}/releases/tag/${encodeURIComponent(tagName)}`,
         notes:
           rawNotes.length > MAX_RELEASE_NOTES_CHARS
             ? `${rawNotes.slice(0, MAX_RELEASE_NOTES_CHARS)}\n\n…`
@@ -256,7 +247,7 @@ export class AppUpdateManager {
       currentVersion,
       nodeVersion: this.nodeVersion,
       installMode: this.getInstallMode(),
-      repo: this.repo,
+      repo: REPO,
       checkedAt: check?.checkedAt ?? null,
       checkError: check?.error ?? null,
       updateAvailable: isNewerVersion(latestRelease?.version, currentVersion),

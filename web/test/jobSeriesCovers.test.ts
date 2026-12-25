@@ -108,7 +108,7 @@ test("a cover-changing Task with a sampled series list refreshes every series' c
   const covers = createSeriesCovers("session-a");
   const sampled = makeJob({
     id: 8,
-    type: "match-library",
+    type: "match-unmatched",
     status: "running",
     finishedAt: null,
     context: { series: [evening], seriesCount: 40 },
@@ -135,7 +135,7 @@ test("a later per-series refresh still wins over an earlier sampled one", () => 
   const library = covers.observe([
     makeJob({
       id: 9,
-      type: "match-library",
+      type: "match-unmatched",
       finishedAt: "2026-11-28 09:00:00",
       context: { series: [evening], seriesCount: 40 },
     }),

@@ -1637,10 +1637,6 @@ export function listGalleryFeed(
   return { ...listGalleryPage(options), watches: feedWatches(getDb()) };
 }
 
-export function listNewGalleries(limit = 100): WatchedNewGallery[] {
-  return pageItems(getDb(), { limit });
-}
-
 /** Review is shared by every watch that discovered this provider/gallery identity. */
 export function setGalleriesReviewed(
   items: { source: DoujinSource; galleryId: string }[],
@@ -1675,106 +1671,4 @@ export function setGalleriesReviewed(
         .run();
     return true;
   });
-}
-
-/**
- * One-shot migration for databases upgraded from a build without the "recently
- * added" feed: watches whose lastResultsJson was written by an older build never
- * had their finds persisted to watched_search_new. Replay those entries with
- * foundAt = the reporting finds timestamp (or legacy lastCheckedAt). Idempotent — the
- * unique index makes replays of already-persisted finds no-ops, so this is safe
- * to run on every startup; it returns how many rows were actually inserted.
- */
-/**
- * Set once a replay has completed. Current builds persist every reported find to
- * watched_search_new in the same transaction as lastResultsJson, so later boots
- * have nothing to replay.
- */
-const BACKFILL_DONE_KEY = "watched-new-backfill:v1";
-
-export function backfillNewGalleries(): number {
-  const db = getDb();
-  if (
-    db
-      .select({ key: schema.keyValueStore.key })
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, BACKFILL_DONE_KEY))
-      .get()
-  )
-    return 0;
-  return db.transaction((tx) => {
-    const inserted = replayLegacyLastResults(tx);
-    tx.insert(schema.keyValueStore)
-      .values({
-        key: BACKFILL_DONE_KEY,
-        valueJson: JSON.stringify({ completedAt: new Date().toISOString() }),
-      })
-      .onConflictDoNothing()
-      .run();
-    return inserted;
-  });
-}
-
-function replayLegacyLastResults(db: Transaction): number {
-  const rows = db
-    .select({
-      id: schema.watchedSearches.id,
-      source: schema.watchedSearches.source,
-      query: schema.watchedSearches.query,
-      displayName: schema.watchedSearches.displayName,
-      lastResultsJson: schema.watchedSearches.lastResultsJson,
-      lastFindsAt: schema.watchedSearches.lastFindsAt,
-      lastCheckedAt: schema.watchedSearches.lastCheckedAt,
-    })
-    .from(schema.watchedSearches)
-    .where(sql`${schema.watchedSearches.lastResultsJson} IS NOT NULL`)
-    .all();
-  let inserted = 0;
-  for (const row of rows) {
-    const items = decodeLastResults(row.lastResultsJson);
-    if (items.length === 0) continue;
-    const foundAt =
-      row.lastFindsAt ?? row.lastCheckedAt ?? new Date().toISOString();
-    // Review is shared per gallery identity: one lookup per watch, not per find.
-    const reviewed = new Map(
-      db
-        .select({
-          galleryId: schema.watchedSearchNew.galleryId,
-          reviewedAt: schema.watchedSearchNew.reviewedAt,
-        })
-        .from(schema.watchedSearchNew)
-        .where(
-          and(
-            eq(schema.watchedSearchNew.source, row.source),
-            inArray(schema.watchedSearchNew.galleryId, [
-              ...new Set(items.map((item) => item.galleryId)),
-            ]),
-            sql`${schema.watchedSearchNew.reviewedAt} IS NOT NULL`
-          )
-        )
-        .all()
-        .map((found) => [found.galleryId, found.reviewedAt] as const)
-    );
-    const res = db
-      .insert(schema.watchedSearchNew)
-      .values(
-        items.map((r) => ({
-          searchId: row.id,
-          source: row.source,
-          query: row.query,
-          watchLabel: row.displayName ?? row.query,
-          galleryId: r.galleryId,
-          title: r.title,
-          ...(r.url ? { url: r.url } : {}),
-          ...(r.coverUrl ? { coverUrl: r.coverUrl } : {}),
-          ...pageCountMetadata(r.pageCount),
-          reviewedAt: reviewed.get(r.galleryId) ?? null,
-          foundAt,
-        }))
-      )
-      .onConflictDoNothing()
-      .run();
-    inserted += res.changes;
-  }
-  return inserted;
 }

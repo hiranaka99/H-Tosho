@@ -164,13 +164,11 @@ const JOB_GLYPH: Record<string, LucideIcon> = {
   "scan-downloaded": ScanLine,
   "scan-new": ScanLine,
   "match-unmatched": RefreshCw,
-  "match-library": RefreshCw,
   "match-series": RefreshCw,
   "sync-series": RefreshCw,
   "apply-series": CheckCheck,
   "restore-metadata": RotateCcw,
   "undo-task": Undo2,
-  "clear-overrides": SlidersHorizontal,
   "check-watched-searches": Eye,
   "edit-comicinfo": FilePen,
   "merge-series": Merge,
@@ -409,8 +407,6 @@ const JOB_PURPOSE: Record<string, string> = {
     "Refresh Kavita libraries, apply certain matches to newly discovered series and suggest the rest for review on Home",
   "match-unmatched":
     "Apply certain metadata matches to unmatched series and suggest the rest for review on Home",
-  "match-library":
-    "Apply certain metadata matches to every series in the library and suggest the rest for review on Home",
   "match-series":
     "Apply certain metadata matches to the selected series and suggest the rest for review on Home",
   "sync-series": "Update series metadata and covers from their current match",
@@ -419,7 +415,6 @@ const JOB_PURPOSE: Record<string, string> = {
     "Restore previous matches and metadata or clear newly applied matches",
   "restore-metadata":
     "Restore the reviewed historical metadata and selected ComicInfo values",
-  "clear-overrides": "Remove library-specific settings overrides",
   "check-watched-searches": "Check saved searches for new galleries",
   "edit-comicinfo": "Rewrite ComicInfo.xml in the selected archive",
   "merge-series":
@@ -505,20 +500,9 @@ function jobOutcome(job: Job): string {
       ["notified", "Discord notifications sent"],
       ["notificationFailed", "Discord sends failed"],
       ["notificationUnknown", "Discord sends unconfirmed"],
-      ["notificationIntents", "notification contributions committed"],
     ])
       if (typeof result[key] === "number")
         parts.push(`${result[key]} ${label}`);
-    const archived = result.notificationDeliveryHistory;
-    if (isRecord(archived)) {
-      const count = (key: string) => {
-        const value = archived[key];
-        return typeof value === "number" ? value : 0;
-      };
-      parts.push(
-        `Archived notification outcomes: ${count("delivered")} acknowledged · ${count("pending")} previously pending · ${count("failed") + count("unknown")} delivery issues`
-      );
-    }
   } else if (job.type === "find-better-editions") {
     const summary = readBetterEditionSearchSummary(result);
     if (summary) parts.push(...describeBetterEditionSearch(summary));
@@ -545,12 +529,6 @@ function jobOutcome(job: Job): string {
     );
     if (typeof result.failed === "number" && result.failed > 0)
       parts.push(`${result.failed} archives could not be moved`);
-  } else if (job.type === "clear-overrides") {
-    parts.push(
-      typeof result.cleared === "number" && result.cleared > 0
-        ? `${result.cleared} library overrides cleared`
-        : "Library settings overrides cleared"
-    );
   } else {
     for (const [key, label] of [
       ["libraries", "libraries scanned"],

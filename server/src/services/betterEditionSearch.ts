@@ -1174,14 +1174,7 @@ function endLane(
 }
 
 /** A Doujin Provider's paged search, ready to call. */
-type PagedSearch = NonNullable<DoujinProvider["searchPage"]>;
-
-/** A Doujin Provider's paged search; a Doujin Provider without one is a fault, not a failed query. */
-function pagedSearch(provider: DoujinProvider): PagedSearch {
-  if (!provider.searchPage)
-    throw new Error(`${provider.name} has no paged search`);
-  return provider.searchPage.bind(provider);
-}
+type PagedSearch = DoujinProvider["searchPage"];
 
 /** How a query sent to a Doujin Provider ended. */
 type QueryAnswer =
@@ -1323,7 +1316,7 @@ async function runLane(
   search: SharedSearch
 ): Promise<BetterEditionSearchProviderSummary> {
   const provider = doujinProviders[source];
-  const searchPage = queries.length ? pagedSearch(provider) : null;
+  const searchPage = provider.searchPage.bind(provider);
   const searched = new Set<string>();
   const limitReached = new Map<string, string>();
   let failed = 0;
@@ -1379,7 +1372,6 @@ async function runLane(
     (sendAlone.at(0) ?? sent) <= lastReachable &&
     unanswered < atOnce;
   const sendMore = () => {
-    if (!searchPage) return;
     while (maySend()) {
       try {
         search.checkCancelled();
@@ -1926,62 +1918,32 @@ const sweepsUnderway = new Set<Set<number>>();
 /** Finds a sweep looks at at once; their lookups share the server's limit. */
 const FINDS_AT_ONCE = 16;
 
-/** Every stored find, on any Kavita server, as a sweep reads it. */
-const storedFinds = () =>
-  getDb()
-    .select({
-      id: findsTable.id,
-      connectionKey: findsTable.connectionKey,
-      source: findsTable.source,
-      galleryId: findsTable.galleryId,
-      ownedCopiesJson: findsTable.ownedCopiesJson,
-    })
-    .from(findsTable)
-    .all();
-
 /**
- * Delete the stored finds that no list needs any more, on any Kavita server:
- * those with no archive left to improve on, each one deleted, and those whose
- * gallery is owned or downloaded. One of the latter is kept while a find that
- * may still be listed names one of its archives, because it is what hides that
- * find (`archivesTaken()`). Library storage is asked without blocking, so a
- * slow share holds up nothing else; what is deleted is then decided from the
- * finds and downloads as they stand after that wait.
+ * Delete the stored finds, on any Kavita server, whose archives are all
+ * deleted. Library storage is asked without blocking, so a slow share holds up
+ * nothing else.
  */
 async function pruneFinds(storage: StorageLookup): Promise<void> {
   const refreshed = new Set<number>();
   sweepsUnderway.add(refreshed);
   try {
-    const acquiredBefore = acquiredRule();
-    const unread = storedFinds().filter((row) => !acquiredBefore(row));
-    const withoutArchive = new Set<number>();
-    await mapLimit(unread, FINDS_AT_ONCE, async (row) => {
+    const rows = getDb()
+      .select({
+        id: findsTable.id,
+        ownedCopiesJson: findsTable.ownedCopiesJson,
+      })
+      .from(findsTable)
+      .all();
+    const withoutArchive: number[] = [];
+    await mapLimit(rows, FINDS_AT_ONCE, async (row) => {
       const stored = parseJson(row.ownedCopiesJson);
       const ownedCopies = isImprovedCopies(stored) ? stored : [];
       // A copy without an archive never lists a find (`listBetterEditionFinds()`).
       for (const copy of ownedCopies)
         if (copy.path && !(await archiveDeleted(copy.path, storage))) return;
-      withoutArchive.add(row.id);
+      withoutArchive.push(row.id);
     });
-    const acquired = acquiredRule();
-    const rows = storedFinds();
-    const archivesOf = (row: (typeof rows)[number]) =>
-      archivesNamed(row.ownedCopiesJson).map((file) =>
-        JSON.stringify([row.connectionKey, file])
-      );
-    const isGone = ({ id }: { id: number }) =>
-      withoutArchive.has(id) && !refreshed.has(id);
-    const stillNamed = new Set(
-      rows.filter((row) => !acquired(row) && !isGone(row)).flatMap(archivesOf)
-    );
-    const gone = rows
-      .filter((row) =>
-        acquired(row)
-          ? !refreshed.has(row.id) &&
-            !archivesOf(row).some((file) => stillNamed.has(file))
-          : isGone(row)
-      )
-      .map((row) => row.id);
+    const gone = withoutArchive.filter((id) => !refreshed.has(id));
     for (const ids of batches(gone))
       getDb().delete(findsTable).where(inArray(findsTable.id, ids)).run();
     if (gone.length) invalidateBetterEditionFinds();
@@ -2009,7 +1971,7 @@ function forgetDeletedCopies(): void {
 
 /**
  * The module's share of the daily database maintenance, also run once at
- * startup: delete the finds that no list needs any more, and forget the
+ * startup: delete the finds whose archives are all deleted, and forget the
  * copies that no longer exist and the images of archives and galleries that no
  * search will ask about. It waits on library storage without blocking.
  */

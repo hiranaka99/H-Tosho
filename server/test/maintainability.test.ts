@@ -7,7 +7,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { MutationCoordinator } from "../src/lib/mutations.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
-import { migrateSchema, splitLegacyJobState } from "../src/db/migrations.js";
+import { migrateSchema } from "../src/db/migrations.js";
 import { buildZip } from "../src/downloader/zip.js";
 import { readComicInfo, setComicInfoFields } from "../src/lib/cbz.js";
 import { parseComicInfo } from "../src/downloader/comicinfo.js";
@@ -272,46 +272,6 @@ test("failed archive rewrites leave the original file and no staging litter", as
     assert.deepEqual(fs.readdirSync(dir), ["broken.cbz"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("legacy imports retain existing checkpoints while separating newly imported commands", () => {
-  const db = new Database(":memory:");
-  try {
-    migrateSchema(db);
-    const checkpoint = {
-      context: { series: [{ id: 42, name: "Authoritative" }] },
-      mergeDownloadIds: { "hitomi:1": 9 },
-    };
-    db.prepare(
-      "INSERT INTO jobs (id,type,payload_json,state_json) VALUES (1,?,?,?)"
-    ).run(
-      "match-series",
-      JSON.stringify({
-        seriesIds: [42],
-        context: { series: [{ id: 42, name: "Old fallback" }] },
-      }),
-      JSON.stringify(checkpoint)
-    );
-    splitLegacyJobState(db);
-    const row = db
-      .prepare("SELECT payload_json, state_json FROM jobs WHERE id=1")
-      .get() as { payload_json: string; state_json: string };
-    assert.deepEqual(JSON.parse(row.payload_json), { seriesIds: [42] });
-    assert.deepEqual(JSON.parse(row.state_json), checkpoint);
-    splitLegacyJobState(db);
-    assert.deepEqual(
-      JSON.parse(
-        (
-          db.prepare("SELECT state_json FROM jobs WHERE id=1").get() as {
-            state_json: string;
-          }
-        ).state_json
-      ),
-      checkpoint
-    );
-  } finally {
-    db.close();
   }
 });
 

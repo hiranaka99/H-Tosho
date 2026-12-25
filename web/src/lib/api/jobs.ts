@@ -8,7 +8,6 @@ import type {
   IdReply,
   Job,
   JobDetailReply,
-  JobLog,
   OkReply,
   RemovedCountReply,
   RetryJobReply,
@@ -77,6 +76,3 @@ export const clearFailedJobs = () =>
   request<RemovedCountReply>("/jobs/failed", {
     method: "DELETE",
   });
-
-export const logs = (options?: RequestSignalOption) =>
-  requestGet<JobLog[]>("/logs", options);

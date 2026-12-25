@@ -127,7 +127,6 @@ for (const [name, type, payload] of [
   ["the scheduled scan", "scan-new", {}],
   ["Refresh library", "scan-new", { libraryId: 1 }],
   ["Auto-match unmatched", "match-unmatched", { libraryId: 1 }],
-  ["Matching the whole library", "match-library", { libraryId: 1 }],
   ["Matching the series", "match-series", { seriesId: 1 }],
 ] as const)
   test(`${name} keeps a summary locked in Kavita and applies the rest`, async () => {

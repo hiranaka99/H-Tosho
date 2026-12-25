@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import type { Job, JobPayload } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
@@ -682,9 +682,14 @@ test("manual Apply & Sync skips both title writes when only a guessed folder exi
         entry.message.includes("Title was not changed")
     )
   );
-  const history = await readJson(await api.request("/series/42/history"));
+  const [history] = getDb()
+    .select()
+    .from(schema.syncHistory)
+    .where(eq(schema.syncHistory.kavitaSeriesId, 42))
+    .orderBy(desc(schema.syncHistory.id))
+    .all();
   assert.match(
-    history[0].details.warnings[0],
+    JSON.parse(history.detailsJson!).warnings[0],
     /Library Path Mapping in Settings → Kavita → Kavita library folders/
   );
   assert.deepEqual(

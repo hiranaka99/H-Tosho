@@ -244,10 +244,6 @@ const readOnlyTasks: [string, () => void][] = [
   ["scan-matchable", () => jobQueue.enqueue("scan-matchable", {})],
   ["refresh-matched", () => jobQueue.enqueue("refresh-matched", {})],
   [
-    "clear-overrides",
-    () => jobQueue.enqueue("clear-overrides", { libraryId: 3 }),
-  ],
-  [
     "check-watched-searches",
     () => jobQueue.enqueue("check-watched-searches", {}),
   ],

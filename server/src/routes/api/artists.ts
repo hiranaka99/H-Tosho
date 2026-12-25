@@ -3,7 +3,7 @@ import { getProvider } from "../../providers/registry.js";
 import { getCredentialMap } from "../../services/settings.js";
 import { parseProviderArtistUrl } from "../../contracts/artists.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
-import { errMsg } from "../../lib/errors.js";
+import { upstreamFailure } from "./helpers.js";
 
 export const api = new Hono();
 const validPage = (value: string | undefined) => {
@@ -66,7 +66,7 @@ api.get("/providers/:id/artists", async (c) => {
       });
     return c.json(await provider.searchArtists(query, page));
   } catch (error) {
-    return c.json({ error: errMsg(error) }, 502);
+    return upstreamFailure(c, error);
   }
 });
 
@@ -115,6 +115,6 @@ api.get("/providers/:id/artists/:artistId/works", async (c) => {
       })),
     });
   } catch (error) {
-    return c.json({ error: errMsg(error) }, 502);
+    return upstreamFailure(c, error);
   }
 });

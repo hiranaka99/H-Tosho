@@ -33,7 +33,7 @@ import { readJsonObject } from "../../lib/requestBody.js";
 import { getRecommendationSettings } from "../../services/settings.js";
 
 import { errMsg } from "../../lib/errors.js";
-import { connectedClient } from "./helpers.js";
+import { connectedClient, upstreamFailure } from "./helpers.js";
 export const api = new Hono();
 api.onError((error, c) => {
   if (
@@ -51,7 +51,7 @@ api.on(["GET", "POST"], "/recommendations", async (c) => {
       items: set.items.map(publicCover),
     });
   } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -64,7 +64,7 @@ api.post("/recommendations/refresh", async (c) => {
       items: set.items.map(publicCover),
     });
   } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -117,7 +117,7 @@ api.get("/recommendations/library-archives", async (c) => {
       await findOwnedArchiveCandidates({ source, galleryId, query })
     );
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -208,7 +208,7 @@ api.get("/recommendations/libraries", async (c) => {
       libs.map((l) => ({ id: l.id, name: l.name }))
     );
   } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 

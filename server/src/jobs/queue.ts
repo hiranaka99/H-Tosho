@@ -1034,16 +1034,6 @@ class JobQueue {
       .toReversed();
   }
 
-  recentLogs(limit = 300): JobLog[] {
-    return getDb()
-      .select()
-      .from(schema.jobLogs)
-      .orderBy(desc(schema.jobLogs.id))
-      .limit(limit)
-      .all()
-      .toReversed();
-  }
-
   log(jobId: number, level: string, message: string): void {
     getDb().insert(schema.jobLogs).values({ jobId, level, message }).run();
   }

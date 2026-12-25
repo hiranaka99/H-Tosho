@@ -215,36 +215,10 @@ export function createApp(
           if (!staticRequests.has(c.req.raw)) return;
           const result = c.res;
           if (!result) return;
-          const cacheControl = staticCacheControl(c.req.path, c.req.query("v"));
-          result.headers.set("Cache-Control", cacheControl);
-          const lastModified = result.headers.get("Last-Modified");
-          const ifModifiedSince = c.req.header("If-Modified-Since");
-          if (
-            (c.req.method === "GET" || c.req.method === "HEAD") &&
-            result.status === 200 &&
-            !cacheControl.includes("immutable") &&
-            !c.req.header("If-None-Match") &&
-            lastModified &&
-            ifModifiedSince
-          ) {
-            const modifiedMs = Date.parse(lastModified);
-            const sinceMs = Date.parse(ifModifiedSince);
-            if (
-              Number.isFinite(modifiedMs) &&
-              Number.isFinite(sinceMs) &&
-              modifiedMs <= sinceMs
-            ) {
-              void result.body?.cancel().catch(() => {});
-              const headers: Record<string, string> = {
-                "Cache-Control": cacheControl,
-                "Last-Modified": lastModified,
-              };
-              const vary = result.headers.get("Vary");
-              if (vary) headers.Vary = vary;
-              c.res = undefined;
-              c.res = new Response(null, { status: 304, headers });
-            }
-          }
+          result.headers.set(
+            "Cache-Control",
+            staticCacheControl(c.req.path, c.req.query("v"))
+          );
         } finally {
           staticRequests.delete(c.req.raw);
         }

@@ -34,6 +34,7 @@ test("queued Check once targets a paused watch without checking other active wat
     async getGallery() {
       throw new Error("Unexpected gallery hydration");
     },
+    searchPage: async () => ({ items: [], total: 0 }),
     async search(query) {
       calls.push(query);
       return [

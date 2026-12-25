@@ -37,7 +37,7 @@ function makeReport(id: number): DuplicateReport {
 function makeJob(overrides: Partial<Job> = {}): Job {
   return {
     id: 1,
-    type: "match-library",
+    type: "match-unmatched",
     payload: {},
     status: "completed",
     progressCurrent: 0,

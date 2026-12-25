@@ -160,12 +160,7 @@ test("a series Task that names no series refreshes every series", async () => {
 });
 
 test("library scans and matches refresh only their shelf and the Review Queue", async () => {
-  for (const type of [
-    "match-library",
-    "match-unmatched",
-    "scan-new",
-    "scan-downloaded",
-  ]) {
+  for (const type of ["match-unmatched", "scan-new", "scan-downloaded"]) {
     const running = task(18, type, "running");
     if (type === "scan-downloaded")
       running.context = { series: [], libraryId: 4 };
@@ -180,7 +175,7 @@ test("library scans and matches refresh only their shelf and the Review Queue", 
 });
 
 test("metadata matches leave libraries and download import states cached even without a library ID", async () => {
-  for (const type of ["match-library", "match-unmatched", "match-series"]) {
+  for (const type of ["match-unmatched", "match-series"]) {
     const { poll, stale } = await harness([]);
     await poll([task(19, type, "completed")]);
     assert.ok(stale().includes('["library-series",4]'), type);
@@ -348,10 +343,6 @@ test("read-only Tasks refresh only what they write", async () => {
   const cases: [string, string[]][] = [
     ["scan-matchable", ['["home-matches"]']],
     ["refresh-matched", ['["home-updates"]']],
-    [
-      "clear-overrides",
-      ['["home-matches"]', '["home-updates"]', '["library-override",4]'],
-    ],
     [
       "check-watched-searches",
       ['["watched-gallery-feed","home"]', '["watched-searches"]'],

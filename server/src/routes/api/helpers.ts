@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { KavitaClient } from "../../kavita/client.js";
 import { getKavitaConnection } from "../../services/settings.js";
 import {
@@ -7,6 +8,7 @@ import {
 } from "../../jobs/queue.js";
 import { mapLimit } from "../../lib/http.js";
 import { readField } from "../../contracts/guards.js";
+import { errMsg } from "../../lib/errors.js";
 
 export const CREDENTIAL_FIELDS: Record<
   string,
@@ -101,4 +103,11 @@ export function kavitaCoverUrl(
   lastSyncedAt?: string | null
 ): string {
   return `/api/kavita/series/${seriesId}/cover?v=${encodeURIComponent(lastSyncedAt ?? coverImage)}`;
+}
+
+/** Log a failed Kavita, provider or library request and answer 502. A caller that left is not a failure. */
+export function upstreamFailure(c: Context, error: unknown) {
+  if (!c.req.raw.signal.aborted)
+    console.error(`[h-tosho] ${c.req.method} ${c.req.path} failed:`, error);
+  return c.json({ error: errMsg(error) }, 502);
 }

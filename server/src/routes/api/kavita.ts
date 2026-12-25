@@ -49,7 +49,12 @@ import {
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
-import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
+import {
+  connectedClient,
+  intParam,
+  kavitaCoverUrl,
+  upstreamFailure,
+} from "./helpers.js";
 export { invalidateSeriesCoverCache };
 export const api = new Hono();
 
@@ -377,7 +382,7 @@ api.get("/kavita/libraries", async (c) => {
     // endpoint below loads one library when it is actually opened.
     return c.json<LibraryReply[]>(libs);
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -397,7 +402,7 @@ api.get("/kavita/libraries/:id/series", async (c) => {
       () => buildLibrarySeriesListing(client, libraryId)
     );
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 

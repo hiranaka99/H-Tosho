@@ -37,6 +37,7 @@ import {
 } from "../../contracts/doujin.js";
 
 import { errMsg } from "../../lib/errors.js";
+import { upstreamFailure } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { isStringArray } from "../../contracts/guards.js";
 export const api = new Hono();
@@ -76,14 +77,13 @@ api.post("/doujin/search", async (c) => {
   // Each Doujin Provider offers the sorts its descriptor lists. Anything
   // else (a stale saved search, an unknown value) uses the default ordering.
   const sort = offeredSort(provider.id, body.sort);
-  const paged = body.offset !== undefined || body.limit !== undefined;
+  const { offset = 0, limit = 25 } = body;
   if (
-    paged &&
-    (!Number.isSafeInteger(body.offset ?? 0) ||
-      (body.offset ?? 0) < 0 ||
-      !Number.isSafeInteger(body.limit ?? 25) ||
-      (body.limit ?? 25) < 1 ||
-      (body.limit ?? 25) > 100)
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100
   ) {
     return c.json(
       {
@@ -93,36 +93,19 @@ api.post("/doujin/search", async (c) => {
     );
   }
   try {
-    // Every Doujin Provider pages its own results; a paged request never
-    // falls back to slicing one capped search.
-    // A pager only needs to know whether another page exists, so a paged
-    // request never asks for an exact total: an nHentai artist search reads
-    // just the listing pages that cover the window instead of the whole
-    // catalogue.
-    if (paged) {
-      if (!provider.searchPage)
-        return c.json(
-          { error: `${provider.name} search does not support paging` },
-          400
-        );
-      const page = await provider.searchPage(
-        body.query,
-        body.offset ?? 0,
-        body.limit ?? 25,
-        sort,
-        { exactTotal: false, deferMetadata: body.deferDetails === true }
-      );
-      return c.json<DoujinSearchPage>({
-        ...page,
-        items: page.items.map(publicCover),
-      });
-    }
-    // An unpaged request returns one capped list (Doujin Providers cap
-    // internally).
-    const results = await provider.search(body.query, 1000, sort);
-    return c.json<DoujinSearchResult[]>(results.map(publicCover));
+    // A pager only needs to know whether another page exists, so a request
+    // never asks for an exact total: an nHentai artist search reads just the
+    // listing pages that cover the window instead of the whole catalogue.
+    const page = await provider.searchPage(body.query, offset, limit, sort, {
+      exactTotal: false,
+      deferMetadata: body.deferDetails === true,
+    });
+    return c.json<DoujinSearchPage>({
+      ...page,
+      items: page.items.map(publicCover),
+    });
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -149,7 +132,7 @@ api.post("/doujin/search/details", async (c) => {
       (await provider?.searchDetails?.(galleryIds, c.req.raw.signal)) ?? [];
     return c.json<DoujinSearchResult[]>(items.map(publicCover));
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -362,7 +345,7 @@ api.post("/doujin/suggestions", async (c) => {
       )
     );
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -399,7 +382,7 @@ api.post("/doujin/gallery", async (c) => {
       pageCount: pages.length,
     });
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 

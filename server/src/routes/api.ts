@@ -1,6 +1,5 @@
 import { JobConflict } from "../jobs/queue.js";
 import { Hono } from "hono";
-import { APP_VERSION } from "../lib/appVersion.js";
 import { api as kavita } from "./api/kavita.js";
 import { api as series } from "./api/series.js";
 import { api as settings } from "./api/settings.js";
@@ -31,8 +30,6 @@ api.onError((error, c) => {
 api.get("/health", (c) =>
   c.json({ ok: true, name: "h-tosho", time: new Date().toISOString() })
 );
-
-api.get("/version", (c) => c.json({ version: APP_VERSION }));
 
 // ---------------- Kavita connection ----------------
 

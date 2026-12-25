@@ -758,24 +758,15 @@ test("the daily maintenance deletes finds that can never be listed again, and no
   ];
   await search();
   assert.deepEqual(await listedIds(), ["501", "502", "503"]);
-  const download = getDb()
-    .insert(schema.downloadQueue)
-    .values({ source: "hitomi", galleryId: "502", status: "completed" })
-    .returning({ id: schema.downloadQueue.id })
-    .get();
   fs.rmSync(lantern);
-  assert.deepEqual(await listedIds(), ["503"]);
+  assert.deepEqual(await listedIds(), ["502", "503"]);
 
   await pruneBetterEditionSearch();
 
-  // Neither comes back when what hid it is undone: their rows are gone.
+  // It does not come back with the archive: its row is gone.
   archive("lantern.cbz", "The Lantern Keeper");
-  getDb()
-    .delete(schema.downloadQueue)
-    .where(eq(schema.downloadQueue.id, download.id))
-    .run();
-  assert.deepEqual(await listedIds(), ["503"]);
-  // A later search stores them again.
+  assert.deepEqual(await listedIds(), ["502", "503"]);
+  // A later search stores it again.
   await search();
   assert.deepEqual(await listedIds(), ["501", "502", "503"]);
 });
@@ -811,36 +802,22 @@ function setDownload(
   if (status) getDb().insert(queue).values({ source, galleryId, status }).run();
 }
 
-test("the daily maintenance keeps a downloaded find while another find names its archive, and deletes it once none does", async () => {
+test("after the daily maintenance a downloaded find still hides another for its archive", async () => {
   archive("lantern.cbz", "The Lantern Keeper | Glass Harbour");
-  archive("meadow.cbz", "Meadow Song");
   answers.hitomi = [
     gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-    gallery("hitomi", "503", "Meadow Song [Uncensored]"),
   ];
   answers.nhentai = [gallery("nhentai", "901", "Glass Harbour [Uncensored]")];
   await search();
   setDownload("hitomi", "501", "completed");
-  setDownload("hitomi", "503", "queued");
-  assert.deepEqual(await listedIds(), ["503"]);
 
   await pruneBetterEditionSearch();
 
-  // The other find still stays hidden.
-  assert.deepEqual(await listedIds(), ["503"]);
-  assert.deepEqual(await waitingCount(), { count: 1 });
-  // Both come back with the download undone: no row is gone.
+  assert.deepEqual(await listedIds(), []);
+  assert.deepEqual(await waitingCount(), { count: 0 });
+  // Both are back once the download is removed.
   setDownload("hitomi", "501", null);
-  assert.deepEqual(await listedIds(), ["501", "503", "901"]);
-
-  setDownload("hitomi", "501", "completed");
-  setDownload("nhentai", "901", "completed");
-  await pruneBetterEditionSearch();
-
-  // With both downloaded nothing is left to hide, so neither row was kept.
-  setDownload("hitomi", "501", null);
-  setDownload("nhentai", "901", null);
-  assert.deepEqual(await listedIds(), ["503"]);
+  assert.deepEqual(await listedIds(), ["501", "901"]);
 });
 
 /*
@@ -983,7 +960,6 @@ test("Home's count is the waiting total, and turning pages reuses the list in it
 
 test("uncached pages reuse ownership and track completed copies even alongside queued retries", async (t) => {
   const searchPage = doujinProviders.hitomi.searchPage;
-  assert.ok(searchPage);
   const hitomi = t.mock.fn(searchPage);
   doujinProviders.hitomi.searchPage = hitomi;
   await threeFinds();
@@ -1324,30 +1300,6 @@ test("the maintenance keeps a find that a search refreshed while it waited on li
   await sweep;
 
   assert.deepEqual(await listedIds(), ["901"]);
-});
-
-test("the maintenance keeps a downloaded find when a search finds another for its archive while it waits on library storage", async () => {
-  archive("lantern.cbz", "The Lantern Keeper | Glass Harbour");
-  const copy = archive("harbour.cbz", "Quiet Meadow");
-  answers.hitomi = [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
-    gallery("hitomi", "502", "Quiet Meadow [Uncensored]"),
-  ];
-  await search();
-  setDownload("hitomi", "501", "completed");
-  fs.rmSync(copy);
-  const storage = watchLibraryStorage(copy);
-  const sweep = pruneBetterEditionSearch();
-  assert.equal(storage.seen.waiting, 1);
-
-  answers.hitomi = [];
-  answers.nhentai = [gallery("nhentai", "901", "Glass Harbour [Uncensored]")];
-  invalidateDuplicateLibrary();
-  await search();
-  storage.release();
-  await sweep;
-
-  assert.deepEqual(await listedIds(), []);
 });
 
 test("the maintenance looks up each archive and library folder once per sweep, without blocking", async () => {

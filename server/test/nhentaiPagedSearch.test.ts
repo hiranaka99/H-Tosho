@@ -260,7 +260,7 @@ test("results can be shown before their tags are looked up, and are completed af
 
 /** The gallery IDs of one page of a Newest search, which carries no dates. */
 async function newestPage(from: number, page: number): Promise<string[]> {
-  const result = await nhentaiProvider.searchPage!(
+  const result = await nhentaiProvider.searchPage(
     `newest from ${from}`,
     (page - 1) * 25,
     25,

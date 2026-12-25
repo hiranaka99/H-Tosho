@@ -188,14 +188,3 @@ test("Auto-match new series stays off when Kavita cannot list the library", asyn
   assert.match((await readJson(reply)).error, /Kavita/);
   assert.equal(await autoMatchIsOn(), false);
 });
-
-test("clearing a library's overrides turns matching on for series added from then on", async () => {
-  const kavita = connect({ 1: [11] });
-  await kavita.run();
-  await saveAutoMatch(false);
-  kavita.setLibraries({ 1: [11, 12] });
-  await kavita.run("clear-overrides", { libraryId: 1 });
-  assert.equal(await autoMatchIsOn(), true);
-  kavita.setLibraries({ 1: [11, 12, 13] });
-  assert.deepEqual(await kavita.run(), [13]);
-});

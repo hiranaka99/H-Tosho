@@ -16,10 +16,8 @@ import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
 import {
   hasFields,
-  isPositiveId,
   isRecord,
   parseJson,
-  parseJsonRecord,
   rowOf,
   rowsOf,
   type Fields,
@@ -248,14 +246,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createIndexes(sqlite, true);
     },
     () => {
-      sqlite.exec(`
-        DELETE FROM job_logs WHERE job_id IN (SELECT id FROM jobs WHERE type = 'scan-library-gaps');
-        DELETE FROM jobs WHERE type = 'scan-library-gaps';
-        DROP TABLE IF EXISTS series_gap_reports;
-        DROP TABLE IF EXISTS series_gap_preferences;
-        DROP TABLE IF EXISTS series_gap_ignores;
-        DROP TABLE IF EXISTS gap_inventory_state;
-      `);
+      // Removed the storage of a retired feature. The step keeps its number.
     },
     () => {
       if (!tableColumns(sqlite, "watched_searches").has("notification_mode"))
@@ -284,7 +275,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
-    () => retireFollowingDelivery(sqlite),
+    () => markOldFindsNotified(sqlite),
     () => {
       // Freeze a queued gallery's canonical origin so a Settings/site change
       // never rewrites where an in-flight or resumed task resolves from.
@@ -555,10 +546,20 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 52: Tasks of types that no longer exist, which the Task list can't read.
+      const retired =
+        "SELECT id FROM jobs WHERE type IN ('scan-library-gaps', 'match-library', 'clear-overrides')";
+      sqlite.exec(`
+        DELETE FROM job_logs WHERE job_id IN (${retired});
+        DELETE FROM task_matches WHERE job_id IN (${retired});
+        DELETE FROM jobs WHERE id IN (${retired});
+      `);
+    },
   ];
 }
 
-export function keepUsageReporting(sqlite: Database.Database): void {
+function keepUsageReporting(sqlite: Database.Database): void {
   sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
     SELECT 'usageNotice', CASE WHEN EXISTS (
       SELECT 1 FROM key_value_store WHERE key = 'sendUsageData' AND value_json = 'false'
@@ -602,122 +603,17 @@ export function migrateSchema(sqlite: Database.Database): void {
   })();
 }
 
-/** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */
-function retireFollowingDelivery(sqlite: Database.Database): void {
-  if (
-    !tableColumns(sqlite, "watched_search_new").has("notification_attempted_at")
-  ) {
-    sqlite.exec(
-      "ALTER TABLE watched_search_new ADD COLUMN notification_attempted_at TEXT"
-    );
-  }
-  // Historical finds, including unsent digest backlog, must never be replayed.
+/** Finds from before notifications were tracked count as notified, so none is replayed. */
+function markOldFindsNotified(sqlite: Database.Database): void {
+  addColumnIfMissing(
+    sqlite,
+    "watched_search_new",
+    "notification_attempted_at",
+    "TEXT"
+  );
   sqlite.exec(
     "UPDATE watched_search_new SET notification_attempted_at = found_at WHERE notification_attempted_at IS NULL"
   );
-  sqlite.exec(
-    "UPDATE watched_searches SET notification_mode = 'immediate', revision = revision + 1 WHERE notification_mode = 'digest'"
-  );
-  const stored = rowOf(
-    sqlite
-      .prepare(
-        "SELECT value_json FROM key_value_store WHERE key = 'notifications'"
-      )
-      .get(),
-    { value_json: "string" }
-  );
-  // Malformed historical JSON is kept verbatim.
-  const settings = parseJsonRecord(stored?.value_json);
-  if (settings) {
-    delete settings.digest;
-    sqlite
-      .prepare(
-        "UPDATE key_value_store SET value_json = ? WHERE key = 'notifications'"
-      )
-      .run(JSON.stringify(settings));
-  }
-  const exists = (table: string) =>
-    Boolean(
-      sqlite
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?"
-        )
-        .get(table)
-    );
-  const summaries = new Map<number, Record<string, number>>();
-  const add = (jobId: number, status: string) => {
-    const summary = summaries.get(jobId) ?? {
-      pending: 0,
-      dispatching: 0,
-      delivered: 0,
-      disabled: 0,
-      suppressed: 0,
-      failed: 0,
-      unknown: 0,
-    };
-    if (!Object.hasOwn(summary, status)) return;
-    summary[status]++;
-    summaries.set(jobId, summary);
-  };
-  if (exists("following_deliveries")) {
-    const deliveries = rowsOf(
-      sqlite
-        .prepare("SELECT status, payload_json FROM following_deliveries")
-        .all(),
-      { status: "string", payload_json: "string" }
-    );
-    for (const delivery of deliveries) {
-      // Invalid delivery payloads must not damage readable Task history.
-      const members = parseJson(delivery.payload_json);
-      if (!Array.isArray(members)) continue;
-      const ids = new Set(
-        members.flatMap((member: unknown) =>
-          isRecord(member) && Array.isArray(member.originJobIds)
-            ? member.originJobIds.filter(isPositiveId)
-            : []
-        )
-      );
-      for (const id of ids) add(id, delivery.status);
-    }
-  }
-  if (exists("following_events") && exists("following_contributions")) {
-    const waiting = rowsOf(
-      sqlite
-        .prepare(
-          `SELECT DISTINCT e.id, c.origin_job_id FROM following_events e JOIN following_contributions c ON c.event_id = e.id
-      WHERE e.delivery_id IS NULL AND e.status = 'pending' AND c.origin_job_id IS NOT NULL`
-        )
-        .all(),
-      { origin_job_id: "number" }
-    );
-    for (const row of waiting) add(row.origin_job_id, "pending");
-  }
-  for (const [id, summary] of summaries) {
-    const job = rowOf(
-      sqlite
-        .prepare(
-          "SELECT result_json FROM jobs WHERE id = ? AND type = 'check-watched-searches'"
-        )
-        .get(id),
-      { result_json: "string | null" }
-    );
-    if (!job) continue;
-    const result = parseJsonRecord(job.result_json ?? "{}");
-    if (result) {
-      result.notificationDeliveryHistory = summary;
-      sqlite
-        .prepare("UPDATE jobs SET result_json = ? WHERE id = ?")
-        .run(JSON.stringify(result), id);
-    }
-  }
-  for (const table of [
-    "following_delivery_approvals",
-    "following_deliveries",
-    "following_contributions",
-    "following_events",
-  ]) {
-    sqlite.exec(`DROP TABLE IF EXISTS ${quote(table)}`);
-  }
 }
 
 /** Migration 10: retain history while consolidating old non-unique watch identities. */
@@ -941,13 +837,13 @@ function migrateFollowing(sqlite: Database.Database): void {
  * Existing installs keep the provider's default title until the user picks a
  * title language. One that has an account or a Kavita connection is existing.
  */
-export function keepProviderTitles(sqlite: Database.Database): void {
+function keepProviderTitles(sqlite: Database.Database): void {
   sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
     SELECT 'titleLanguage', '"provider"'
     WHERE EXISTS (SELECT 1 FROM key_value_store WHERE key IN ('app-auth', 'kavita'))`);
 }
 
-export function splitLegacyJobState(sqlite: Database.Database): void {
+function splitLegacyJobState(sqlite: Database.Database): void {
   const rows = rowsOf(
     sqlite.prepare("SELECT id, payload_json, state_json FROM jobs").all(),
     { id: "number", payload_json: "string", state_json: "string | null" }
@@ -978,7 +874,7 @@ export function splitLegacyJobState(sqlite: Database.Database): void {
   }
 }
 
-export function keepDoujinFeatures(sqlite: Database.Database): void {
+function keepDoujinFeatures(sqlite: Database.Database): void {
   const account = sqlite
     .prepare("SELECT value_json FROM key_value_store WHERE key = 'app-auth'")
     .pluck()

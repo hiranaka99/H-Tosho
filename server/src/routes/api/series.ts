@@ -10,10 +10,7 @@ import type {
 import type { MetadataHistoryDetail } from "../../contracts/metadataHistory.js";
 import type { SeriesCandidateMetadata } from "../../contracts/providerResults.js";
 import type { UnmatchReply } from "../../contracts/unmatch.js";
-import {
-  removeSeriesMatch,
-  parseHistoryDetails,
-} from "../../services/unmatch.js";
+import { removeSeriesMatch } from "../../services/unmatch.js";
 import {
   getFieldPolicy,
   saveFieldPolicy,
@@ -82,6 +79,7 @@ import {
   resolveJobContext,
   intParam,
   kavitaCoverUrl,
+  upstreamFailure,
 } from "./helpers.js";
 export const api = new Hono();
 api.get("/series/:id/metadata-history", (c) => {
@@ -244,7 +242,7 @@ api.get("/series/needs-review", async (c) => {
       () => buildReviewQueue(client)
     );
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -348,7 +346,7 @@ api.get("/series/:id", async (c) => {
       kavita,
     });
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -432,7 +430,7 @@ api.get("/series/:id/volume-covers", async (c) => {
     };
     return c.json(body);
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -485,7 +483,7 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
       })),
     });
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -526,7 +524,7 @@ api.post("/series/:id/manual-match", async (c) => {
       preview: buildCandidatePreview(series, currentTags, meta),
     });
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -580,7 +578,7 @@ api.delete("/series/:id/match", async (c) => {
     const result = await removeSeriesMatch(client, seriesId);
     return c.json<UnmatchReply>({ ok: true, ...result });
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
@@ -600,29 +598,8 @@ api.post("/series/:id/cover-repair", async (c) => {
     );
   } catch (e) {
     if (e instanceof CoverRepairError) return c.json({ error: e.message }, 422);
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
-});
-
-/** Recent sync/match history for one series (newest first, capped at 100). */
-api.get("/series/:id/history", (c) => {
-  const seriesId = intParam(c.req.param("id"));
-  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
-  const rows = getDb()
-    .select()
-    .from(schema.syncHistory)
-    .where(eq(schema.syncHistory.kavitaSeriesId, seriesId))
-    .orderBy(desc(schema.syncHistory.id))
-    .limit(100)
-    .all();
-  return c.json(
-    rows.map((r) => ({
-      id: r.id,
-      action: r.action,
-      details: parseHistoryDetails(r.detailsJson),
-      createdAt: r.createdAt,
-    }))
-  );
 });
 
 /**
@@ -653,7 +630,7 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
       buildCandidatePreview(series, currentTags, meta)
     );
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 

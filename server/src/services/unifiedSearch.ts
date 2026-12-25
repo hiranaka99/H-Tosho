@@ -755,8 +755,6 @@ async function fetchPhraseChunk(
   try {
     await runWithDeadline(LANE_DEADLINE_MS, signal, async (laneSignal) => {
       while (!exhausted && next < end && items.length < limit) {
-        if (!provider.searchPage)
-          throw new Error(`${lane.source} cannot page its search results`);
         const page = await provider.searchPage(
           session.compiled[lane.source].query,
           next,
@@ -816,8 +814,6 @@ async function fetchLane(
     // Offset-based sources (hitomi/nhentai): a bounded slice of the exact
     // page they already expose; the continuation is a server-held offset.
     const offset = lane.continuation.offset ?? 0;
-    if (!provider.searchPage)
-      throw new Error(`${lane.source} cannot page its search results`);
     const page = await provider.searchPage(
       compiled.query,
       offset,

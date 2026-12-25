@@ -56,7 +56,7 @@ function writeOldDatabase(file: string): void {
 writeOldDatabase(dbFile);
 
 // The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { getProvider } = await import("../src/providers/registry.js");
 const { listMatchUpdates, refreshMatchedSeries } =
@@ -108,18 +108,4 @@ test("an upgraded install keeps existing library overrides following the global 
   const override = await readJson(await api.request("/libraries/1/override"));
   assert.equal(override.autoMatch, false);
   assert.equal(override.titleLanguage, null);
-});
-
-test("a database imported from an earlier filename keeps the provider's default title too", () => {
-  closeDb();
-  for (const suffix of ["", "-wal", "-shm"])
-    fs.rmSync(dbFile + suffix, { force: true });
-  writeOldDatabase(path.join(dataDir, "kavisync.db"));
-  initDb();
-  const stored = getDb()
-    .select()
-    .from(schema.keyValueStore)
-    .all()
-    .find((row) => row.key === "titleLanguage");
-  assert.equal(stored?.valueJson, JSON.stringify("provider"));
 });

@@ -742,7 +742,7 @@ test("applying a match from Identify shows the card Syncing at once, until its T
   );
 });
 
-for (const type of ["match-library", "scan-downloaded"] as const) {
+for (const type of ["match-unmatched", "scan-downloaded"] as const) {
   test(`settling ${type} refreshes its shelf and keeps the other library cached`, async ({
     page,
   }) => {
@@ -757,7 +757,7 @@ for (const type of ["match-library", "scan-downloaded"] as const) {
       id: 801,
       type,
       status: "running",
-      payload: type === "match-library" ? { libraryId: MANGA } : {},
+      payload: type === "match-unmatched" ? { libraryId: MANGA } : {},
       context: { series: [], libraryId: MANGA },
     });
     tasks.list = [running];
@@ -777,7 +777,7 @@ for (const type of ["match-library", "scan-downloaded"] as const) {
     await expect(card(page, "Unchanged")).toBeVisible();
     await requestsSettled(page);
     expect(shelves.requests[OTHER]).toBe(otherReads);
-    if (type === "match-library")
+    if (type === "match-unmatched")
       expect(shelves.libraryListRequests).toBe(listReads);
   });
 }

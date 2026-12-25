@@ -205,7 +205,7 @@ test("library content type guides suggestions and new matches without replacing 
   await env.run("scan-matchable");
   await setType(1, "automatic");
   assert.deepEqual(pending(), [20]);
-  await env.run("clear-overrides", { libraryId: 2 });
+  await setType(2, "automatic");
   assert.deepEqual(pending(), []);
   await setType(1, "light-novel");
   await setType(2, "manga");

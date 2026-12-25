@@ -1,18 +1,8 @@
-import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
-import {
-  hasPendingMigrations,
-  keepDoujinFeatures,
-  keepProviderTitles,
-  keepUsageReporting,
-  migrateSchema,
-  splitLegacyJobState,
-} from "./migrations.js";
+import { hasPendingMigrations, migrateSchema } from "./migrations.js";
 import { trackChanges } from "./revisions.js";
 import { trackJobWarnings } from "./jobAttention.js";
-import { tableColumns } from "./tableInfo.js";
 import { writeUpgradeCopy } from "./upgradeCopy.js";
-import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
 import {
@@ -42,14 +32,7 @@ export const DATA_DIR =
   process.env.HTOSHO_DATA_DIR ??
   path.join(import.meta.dirname, "..", "..", "data");
 
-/** Canonical database filename (kept in sync across legacy renames). */
 const DB_FILENAME = "htosho.db";
-
-/**
- * Legacy database filenames that may exist from earlier versions of the app.
- * Their data is migrated into the canonical file on first run so nothing is lost.
- */
-const LEGACY_DB_FILENAMES = ["kavisync.db", "h-tosho.db"];
 
 /** The scratch path. Writers create their own subdirectories as needed. */
 export function getTmpDir(): string {
@@ -71,7 +54,6 @@ export function initDb(): Db {
   const dbFile = path.join(DATA_DIR, DB_FILENAME);
   // Before anything below touches the file: a failed copy must leave it as it was.
   copyBeforeUpgrade(dbFile);
-  migrateLegacyDatabases(dbFile);
   const sqlite = new Database(dbFile);
   sqlite.pragma("auto_vacuum = INCREMENTAL");
   sqlite.pragma("journal_mode = WAL");
@@ -96,7 +78,7 @@ export function initDb(): Db {
 
 /**
  * Open the database for a command run beside the server, without creating,
- * upgrading, importing or pruning anything; getDb() returns it from then on.
+ * upgrading or pruning anything; getDb() returns it from then on.
  * An "outdated" database, which only a server start upgrades, stays closed.
  */
 export function openDbAsIs(): "open" | "missing" | "outdated" {
@@ -240,169 +222,6 @@ function pruneOldData(sqlite: Database.Database): void {
       .run(Date.now());
   })();
   pruneMetadataHistory(sqlite);
-}
-
-/**
- * Consolidate data from any legacy database files into the canonical file.
- *
- * Earlier versions of the app stored state under different filenames
- * (kavisync.db, h-tosho.db). When such a file exists and holds rows that are
- * not already present in the canonical database, those rows are copied across
- * (without overwriting existing values) and the legacy file is archived with a
- * `.migrated` suffix. This ensures settings entered under an old filename are
- * recovered rather than silently lost.
- */
-function migrateLegacyDatabases(canonicalFile: string): void {
-  const tables = [
-    "provider_credentials",
-    "provider_priorities",
-    "field_config",
-    "library_overrides",
-    "series_matches",
-    "jobs",
-    "job_logs",
-    "sync_history",
-    "download_queue",
-    "key_value_store",
-  ];
-
-  for (const legacyFile of collectLegacyDatabaseFiles(canonicalFile)) {
-    const label = path.basename(legacyFile);
-    let source: Database.Database | null = null;
-    let target: Database.Database | null = null;
-    let migrated = false;
-    try {
-      // Open read-write so any un-checkpointed WAL is recovered into the main
-      // file (a read-only connection cannot recover a WAL that needs writing).
-      const src = new Database(legacyFile);
-      source = src;
-      target = new Database(canonicalFile);
-      const destination = target;
-      // The canonical file may not exist yet (first run after a filename
-      // rename), in which case the copy below would see no target tables and
-      // silently skip every row. Create the schema up front so the column
-      // intersection below always has something to match against.
-      migrateSchema(target);
-      // ATTACH lets us copy rows across databases in a single statement.
-      target.exec(
-        `ATTACH DATABASE '${legacyFile.replace(/'/g, "''")}' AS legacy`
-      );
-      const copyAll = destination.transaction(() => {
-        for (const table of tables) {
-          const exists = src
-            .prepare(
-              "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
-            )
-            .get(table);
-          if (!exists) continue;
-
-          // Intersect columns present in both the legacy and canonical tables so
-          // that minor schema drift never aborts the migration.
-          const targetCols = tableColumns(destination, table);
-          const cols = [...tableColumns(src, table)].filter((n) =>
-            targetCols.has(n)
-          );
-          if (cols.length === 0) continue;
-
-          const colList = cols.join(", ");
-          destination.exec(
-            `INSERT OR IGNORE INTO ${table} (${colList}) SELECT ${colList} FROM legacy.${table}`
-          );
-        }
-        splitLegacyJobState(destination);
-        recoverLegacyConfirmations(destination);
-        seedUpgradeBaselines(destination);
-        keepProviderTitles(destination);
-        keepDoujinFeatures(destination);
-        keepUsageReporting(destination);
-        destination.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
-          SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
-      });
-      copyAll();
-      target.exec("DETACH DATABASE legacy");
-      target.close();
-      migrated = true;
-    } catch (err) {
-      // Never let a migration problem prevent startup.
-      console.warn(
-        `[h-tosho] failed to migrate legacy database ${legacyFile}:`,
-        err
-      );
-    } finally {
-      // Force the WAL into the main file before archiving so nothing is lost.
-      try {
-        source?.pragma("wal_checkpoint(TRUNCATE)");
-      } catch {
-        /* ignore */
-      }
-      source?.close();
-      if (target?.open) target.close();
-    }
-
-    if (!migrated || !source) {
-      // Leave the original in place rather than archive data we failed to copy.
-      console.warn(
-        `[h-tosho] skipping archival of ${label} because migration did not complete`
-      );
-      continue;
-    }
-
-    try {
-      fs.renameSync(legacyFile, `${legacyFile}.migrated`);
-      // Move any leftover WAL/SHM sidecars along with the file.
-      for (const suffix of ["-wal", "-shm"]) {
-        const side = legacyFile + suffix;
-        if (fs.existsSync(side)) fs.renameSync(side, `${side}.migrated`);
-      }
-      console.log(
-        `[h-tosho] migrated legacy database ${label} -> ${DB_FILENAME}`
-      );
-    } catch (err) {
-      console.warn(
-        `[h-tosho] could not archive legacy database ${label}:`,
-        err
-      );
-    }
-  }
-}
-
-/**
- * Collect the paths of every legacy database file that should be consolidated
- * into the canonical file. This covers both older filenames in the data
- * directory and databases that an earlier version wrote to an alternate
- * location (the dev server used to run with cwd=server/, creating
- * server/server/data/). Archived (.migrated) files are skipped.
- */
-function collectLegacyDatabaseFiles(canonicalFile: string): string[] {
-  const canonicalDir = path.dirname(canonicalFile);
-  const legacyNames = new Set([...LEGACY_DB_FILENAMES, DB_FILENAME]);
-  const seen = new Set<string>();
-  const out: string[] = [];
-
-  // The dev server historically ran with cwd=server/, which placed the database
-  // at <serverRoot>/server/data. Relative to the canonical dir (<serverRoot>/data)
-  // that alternate location is ../server/data.
-  const altDir = path.join(canonicalDir, "..", "server", "data");
-  for (const dir of [canonicalDir, altDir]) {
-    let entries: string[];
-    try {
-      entries = fs.readdirSync(dir);
-    } catch {
-      continue; // directory may not exist
-    }
-    for (const entry of entries) {
-      if (!legacyNames.has(entry)) continue;
-      const full = path.join(dir, entry);
-      if (!fs.existsSync(full)) continue;
-      // Skip the canonical file itself and anything already archived.
-      if (full === canonicalFile || full.endsWith(".migrated")) continue;
-      if (seen.has(full)) continue;
-      seen.add(full);
-      out.push(full);
-    }
-  }
-
-  return out;
 }
 
 export function getDb(): Db {

@@ -3,7 +3,6 @@ import type {
   FollowingFeedOptions,
   WatchedGalleryFeed,
   WatchedSearchPatch,
-  WatchedNewGallery,
   WatchedSearch,
   WatchedSearchSummary,
 } from "../../../../server/src/contracts/following";
@@ -97,12 +96,3 @@ export const reviewWatchedGalleries = (
     method: "POST",
     body: JSON.stringify({ items, reviewed }),
   });
-
-export const watchedSearchNew = (
-  limit?: number,
-  options?: RequestSignalOption
-) =>
-  requestGet<WatchedNewGallery[]>(
-    `/watched-searches/new${limit ? `?limit=${limit}` : ""}`,
-    options
-  );
