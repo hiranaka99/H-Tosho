@@ -1,19 +1,20 @@
-import { isMetadataHistoryDetail } from "../../../../server/src/contracts/metadataHistory";
-import {
-  type RestorePreviewRequest,
-  isMetadataRestorePreview,
+import type { MetadataHistoryDetail } from "../../../../server/src/contracts/metadataHistory";
+import type {
+  RestorePreviewRequest,
+  MetadataRestorePreview,
 } from "../../../../server/src/contracts/metadataRestore";
+import type {
+  IdReply,
+  MetadataHistoryPage,
+} from "../../../../server/src/contracts/replies";
 import { type RequestSignalOption, request, requestGet } from "./core";
-import { isIdReply } from "./responses/common";
-import { isMetadataHistoryPage } from "./responses/metadata";
 
 export const metadataHistory = (
   id: number,
   cursor?: number,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isMetadataHistoryPage,
+  requestGet<MetadataHistoryPage>(
     `/series/${id}/metadata-history${cursor ? `?cursor=${cursor}` : ""}`,
     options
   );
@@ -23,8 +24,7 @@ export const metadataHistoryDetail = (
   operationId: string,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isMetadataHistoryDetail,
+  requestGet<MetadataHistoryDetail>(
     `/series/${id}/metadata-history/${encodeURIComponent(operationId)}`,
     options
   );
@@ -34,8 +34,7 @@ export const metadataRestorePreview = (
   operationId: string,
   body: RestorePreviewRequest
 ) =>
-  request(
-    isMetadataRestorePreview,
+  request<MetadataRestorePreview>(
     `/series/${id}/metadata-history/${encodeURIComponent(operationId)}/restore-preview`,
     { method: "POST", body: JSON.stringify(body) }
   );
@@ -47,7 +46,7 @@ export const restoreMetadata = (
     idempotencyKey: string;
   }
 ) =>
-  request(isIdReply, `/series/${id}/metadata-restore`, {
+  request<IdReply>(`/series/${id}/metadata-restore`, {
     method: "POST",
     body: JSON.stringify(body),
   });

@@ -1,3 +1,13 @@
+import type {
+  DismissedCountReply,
+  DismissJobReply,
+  Job,
+  JobDetailReply,
+  JobLog,
+  OkReply,
+  RemovedCountReply,
+  RetryJobReply,
+} from "../../contracts/replies.js";
 import {
   parseJobCommand,
   needsDoujinFeatures,
@@ -25,7 +35,7 @@ import { connectedClient, resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
-import { isUndoApproval } from "../../contracts/taskUndo.js";
+import { isUndoApproval, type TaskUndoPage } from "../../contracts/taskUndo.js";
 import { currentMatchConnection } from "../../services/matchSuggestions.js";
 import {
   canPreviewUndo,
@@ -103,22 +113,24 @@ api.get("/jobs", (c) =>
   revalidated(
     c,
     () => revisionTag("tasks", taskListRevision()),
-    () => jobQueue.list(100, "find-better-editions")
+    (): Job[] => jobQueue.list(100, "find-better-editions")
   )
 );
 
 // Registered before the /jobs/:id routes so "dismiss" is never read as an id.
-api.post("/jobs/dismiss", (c) => c.json({ dismissed: jobQueue.dismissAll() }));
+api.post("/jobs/dismiss", (c) =>
+  c.json<DismissedCountReply>({ dismissed: jobQueue.dismissAll() })
+);
 
 api.delete("/jobs/failed", async (c) =>
-  c.json({ removed: await jobQueue.clearFailed() })
+  c.json<RemovedCountReply>({ removed: await jobQueue.clearFailed() })
 );
 
 api.delete("/jobs/:id", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
   const removed = await jobQueue.clearFailed(id);
-  if (removed) return c.json({ removed });
+  if (removed) return c.json<RemovedCountReply>({ removed });
   const found = getDb()
     .select({ id: schema.jobs.id })
     .from(schema.jobs)
@@ -142,7 +154,7 @@ api.get("/jobs/:id", (c) => {
     return c.json({ error: "Invalid log cursor" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Job not found" }, 404);
-  return c.json({
+  return c.json<JobDetailReply>({
     job: canPreviewUndo(job) ? { ...job, canPreviewUndo: true } : job,
     logs: jobQueue.logs(job.id, { afterLogId }),
   });
@@ -165,7 +177,7 @@ api.get("/jobs/:id/undo-preview", async (c) => {
     return c.json({ error: "Invalid series cursor" }, 400);
   const page = await previewTaskUndo(client, id, cursor);
   return page
-    ? c.json(page)
+    ? c.json<TaskUndoPage>(page)
     : c.json({ error: "Kavita connection changed during preview" }, 409);
 });
 
@@ -209,7 +221,7 @@ function attentionChange(
     const id = intParam(c.req.param("id"));
     if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
     const result = change(id);
-    if (result.ok) return c.json(result);
+    if (result.ok) return c.json<OkReply | DismissJobReply>(result);
     return result.reason === "missing"
       ? c.json({ error: "Job not found" }, 404)
       : c.json({ error: ineligibleError }, 409);
@@ -242,10 +254,10 @@ api.post("/jobs/:id/retry", (c) => {
   }
   const newId = jobQueue.retryJob(id);
   if (newId === null) return c.json({ error: "Job is not retryable" }, 409);
-  return c.json({ ok: true, id: newId });
+  return c.json<RetryJobReply>({ ok: true, id: newId });
 });
 
-api.get("/logs", (c) => c.json(jobQueue.recentLogs(300)));
+api.get("/logs", (c) => c.json<JobLog[]>(jobQueue.recentLogs(300)));
 
 api.get("/history", (c) => {
   const rows = getDb()

@@ -1,3 +1,11 @@
+import type {
+  KavitaLibrary as LibraryReply,
+  KavitaStatus,
+  RestoreConnectionReply,
+  SaveConnectionReply,
+  SeriesRow,
+  TestConnectionReply,
+} from "../../contracts/replies.js";
 import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.js";
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
@@ -128,7 +136,7 @@ api.on(["GET", "POST"], "/kavita/status", async (c) => {
   const conn = getKavitaConnection();
   // The API key itself is never returned; the UI only needs to know it exists.
   if (!conn.baseUrl || !conn.apiKey)
-    return c.json({
+    return c.json<KavitaStatus>({
       configured: false,
       baseUrl: conn.baseUrl,
       hasApiKey: Boolean(conn.apiKey),
@@ -138,7 +146,7 @@ api.on(["GET", "POST"], "/kavita/status", async (c) => {
     conn.apiKey
   );
   if (c.req.method === "POST") rememberKavitaInstallId(conn.baseUrl, installId);
-  return c.json({
+  return c.json<KavitaStatus>({
     configured: true,
     baseUrl: conn.baseUrl,
     hasApiKey: true,
@@ -173,21 +181,24 @@ api.post("/kavita/connection/test", async (c) => {
     return c.json({ error: "apiKey must be a string" }, 400);
   const baseUrl = submittedUrl?.trim() || getKavitaConnection().baseUrl;
   if (!baseUrl)
-    return c.json({ connected: false, test: "Enter a server address first." });
+    return c.json<TestConnectionReply>({
+      connected: false,
+      test: "Enter a server address first.",
+    });
   const apiKey = keyForAddress(baseUrl, submittedKey);
   if (!apiKey)
-    return c.json({
+    return c.json<TestConnectionReply>({
       connected: false,
       test: "Enter an Auth Key for this server address.",
     });
   try {
     const info = await new KavitaClient(baseUrl, apiKey).testConnection();
-    return c.json({
+    return c.json<TestConnectionReply>({
       connected: true,
       test: `Connected (Kavita ${info.version})`,
     });
   } catch (e) {
-    return c.json({ connected: false, test: errMsg(e) });
+    return c.json<TestConnectionReply>({ connected: false, test: errMsg(e) });
   }
 });
 
@@ -230,7 +241,7 @@ api.post("/kavita/connection", async (c) => {
     kavitaConnectionKey(previous.baseUrl) !== kavitaConnectionKey(baseUrl) &&
     (!installId || !previous.installId);
   if (unknownServer && answer === undefined)
-    return c.json({
+    return c.json<SaveConnectionReply>({
       saved: false,
       askSameServer: true,
       connected,
@@ -280,7 +291,7 @@ api.post("/kavita/connection", async (c) => {
       .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
       .run();
   }
-  return c.json({
+  return c.json<SaveConnectionReply>({
     saved: true,
     connected,
     test,
@@ -349,7 +360,10 @@ api.post("/kavita/connection/restore", (c) => {
     .run();
   // Undo what the save did: records it moved come back, others were left there.
   setKavitaConnection(snapshot, recordsMoved);
-  return c.json({ restored: true, baseUrl: snapshot.baseUrl });
+  return c.json<RestoreConnectionReply>({
+    restored: true,
+    baseUrl: snapshot.baseUrl,
+  });
 });
 
 api.get("/kavita/libraries", async (c) => {
@@ -361,7 +375,7 @@ api.get("/kavita/libraries", async (c) => {
     // Library pickers only need names and paths. Per-library series counts used to
     // download every series of every library on each request; the series list
     // endpoint below loads one library when it is actually opened.
-    return c.json(libs);
+    return c.json<LibraryReply[]>(libs);
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -413,7 +427,7 @@ async function buildLibrarySeriesListing(
   // cache. Live Kavita tags take precedence over older provider match data.
   const searchMetadata = await kavitaSeriesSearchMetadata(client, seriesIds);
   const json = JSON.stringify(
-    series.map((s) => {
+    series.map((s): SeriesRow => {
       const m = byId.get(s.id);
       const meta = metadata.get(s.id);
       const liveMeta = searchMetadata.get(s.id);

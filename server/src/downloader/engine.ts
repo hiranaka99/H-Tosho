@@ -1,3 +1,4 @@
+import type { DownloadedGallery } from "../contracts/replies.js";
 import { pathContains } from "../lib/paths.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { downloadPages } from "./transfer.js";
@@ -1430,12 +1431,7 @@ export class DownloadQueue {
   }
 
   /** Every completed gallery (newest first) — powers the "already downloaded" badges. */
-  completedGalleries(): {
-    source: string;
-    galleryId: string;
-    title: string | null;
-    finishedAt: string | null;
-  }[] {
+  completedGalleries(): DownloadedGallery[] {
     return getDb()
       .select({
         source: schema.downloadQueue.source,
@@ -1446,7 +1442,8 @@ export class DownloadQueue {
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "completed"))
       .orderBy(desc(schema.downloadQueue.id))
-      .all();
+      .all()
+      .map((row) => ({ ...row, source: parseDoujinSource(row.source) }));
   }
 
   // ---------------- Pump / concurrency ----------------

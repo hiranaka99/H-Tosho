@@ -1,76 +1,71 @@
 import type { DoujinSource } from "../../../../server/src/contracts/doujin";
-import {
-  type FollowingFeedOptions,
-  type WatchedGalleryFeed,
-  type WatchedSearchPatch,
-  type WatchedSearchFolderPatch,
-  isWatchedGalleryFeed,
-  isWatchedGalleryPage,
-  isWatchedSearch,
-  isWatchedSearchFolder,
+import type {
+  FollowingFeedOptions,
+  WatchedGalleryFeed,
+  WatchedSearchPatch,
+  WatchedSearchFolderPatch,
+  WatchedNewGallery,
+  WatchedSearch,
+  WatchedSearchFolder,
+  WatchedSearchSummary,
 } from "../../../../server/src/contracts/following";
+import type {
+  OkReply,
+  SuggestedFollowsReply,
+  WatchedCheckStartReply,
+} from "../../../../server/src/contracts/replies";
 import { type RequestSignalOption, request, requestGet } from "./core";
-import { isOk } from "./responses/common";
-import {
-  isSuggestedFollowsReply,
-  isWatchedSearchList,
-  isWatchedSearchSummaryList,
-  isWatchedSearchFolderList,
-  isWatchedCheckStartReply,
-  isWatchedNewGalleryList,
-} from "./responses/following";
 
 export type { SuggestedFollow } from "../../../../server/src/contracts/following";
 
 export const suggestedFollows = (options?: RequestSignalOption) =>
-  requestGet(isSuggestedFollowsReply, "/watched-searches/suggestions", options);
+  requestGet<SuggestedFollowsReply>("/watched-searches/suggestions", options);
 
 export const followSuggestedArtist = (artist: string, source: DoujinSource) =>
-  request(isWatchedSearch, "/watched-searches/suggestions/follow", {
+  request<WatchedSearch>("/watched-searches/suggestions/follow", {
     method: "POST",
     body: JSON.stringify({ artist, source }),
   });
 
 export const dismissSuggestedFollow = (artist: string, dismissed: boolean) =>
-  request(isOk, "/watched-searches/suggestions/dismiss", {
+  request<OkReply>("/watched-searches/suggestions/dismiss", {
     method: "POST",
     body: JSON.stringify({ artist, dismissed }),
   });
 
 export const watchedSearches = (options?: RequestSignalOption) =>
-  requestGet(isWatchedSearchList, "/watched-searches", options);
+  requestGet<WatchedSearch[]>("/watched-searches", options);
 
 /** Every watch without its latest finds: a fraction of the full listing's size. */
 export const watchedSearchSummaries = (options?: RequestSignalOption) =>
-  requestGet(
-    isWatchedSearchSummaryList,
+  requestGet<WatchedSearchSummary[]>(
     "/watched-searches?includeResults=false",
     options
   );
 
 export const addWatchedSearch = (source: DoujinSource, query: string) =>
-  request(isWatchedSearch, "/watched-searches", {
+  request<WatchedSearch>("/watched-searches", {
     method: "POST",
     body: JSON.stringify({ source, query }),
   });
 
 export const updateWatchedSearch = (id: number, patch: WatchedSearchPatch) =>
-  request(isWatchedSearch, `/watched-searches/${id}`, {
+  request<WatchedSearch>(`/watched-searches/${id}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
 
 export const removeWatchedSearch = (id: number, expectedRevision: number) =>
-  request(isOk, `/watched-searches/${id}`, {
+  request<OkReply>(`/watched-searches/${id}`, {
     method: "DELETE",
     body: JSON.stringify({ expectedRevision }),
   });
 
 export const watchedSearchFolders = (options?: RequestSignalOption) =>
-  requestGet(isWatchedSearchFolderList, "/watched-search-folders", options);
+  requestGet<WatchedSearchFolder[]>("/watched-search-folders", options);
 
 export const addWatchedSearchFolder = (name: string) =>
-  request(isWatchedSearchFolder, "/watched-search-folders", {
+  request<WatchedSearchFolder>("/watched-search-folders", {
     method: "POST",
     body: JSON.stringify({ name }),
   });
@@ -79,7 +74,7 @@ export const updateWatchedSearchFolder = (
   id: number,
   patch: WatchedSearchFolderPatch
 ) =>
-  request(isWatchedSearchFolder, `/watched-search-folders/${id}`, {
+  request<WatchedSearchFolder>(`/watched-search-folders/${id}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
@@ -88,13 +83,13 @@ export const removeWatchedSearchFolder = (
   id: number,
   expectedRevision: number
 ) =>
-  request(isOk, `/watched-search-folders/${id}`, {
+  request<OkReply>(`/watched-search-folders/${id}`, {
     method: "DELETE",
     body: JSON.stringify({ expectedRevision }),
   });
 
 export const checkWatchedSearches = () =>
-  request(isWatchedCheckStartReply, "/watched-searches/check", {
+  request<WatchedCheckStartReply>("/watched-searches/check", {
     method: "POST",
     body: JSON.stringify({}),
   });
@@ -119,17 +114,17 @@ export const watchedGalleryFeed = (
   const path = `/watched-searches/feed?${params}`;
   // Optimistic reviews and folder moves share one cache shape across feeds.
   if (feedOptions.includeWatches === false)
-    return requestGet(isWatchedGalleryPage, path, options).then(
+    return requestGet<Omit<WatchedGalleryFeed, "watches">>(path, options).then(
       (page): WatchedGalleryFeed => ({ ...page, watches: [] })
     );
-  return requestGet(isWatchedGalleryFeed, path, options);
+  return requestGet<WatchedGalleryFeed>(path, options);
 };
 
 export const reviewWatchedGalleries = (
   items: { source: DoujinSource; galleryId: string }[],
   reviewed: boolean
 ) =>
-  request(isOk, "/watched-searches/review", {
+  request<OkReply>("/watched-searches/review", {
     method: "POST",
     body: JSON.stringify({ items, reviewed }),
   });
@@ -138,8 +133,7 @@ export const watchedSearchNew = (
   limit?: number,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isWatchedNewGalleryList,
+  requestGet<WatchedNewGallery[]>(
     `/watched-searches/new${limit ? `?limit=${limit}` : ""}`,
     options
   );

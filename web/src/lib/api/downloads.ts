@@ -1,28 +1,46 @@
-import type { DoujinSource } from "../../../../server/src/contracts/doujin";
+import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import {
-  type DownloadTask,
-  isDownloadHistoryPage,
-  isDownloadTask,
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isString,
+  isStringArray,
+  maybe,
+  objectOf,
+  optional,
+  type Guard,
+} from "../../../../server/src/contracts/guards";
+import type { DoujinSource } from "../../../../server/src/contracts/doujin";
+import type {
+  DownloadTask,
+  DownloadHistoryPage,
+  DownloadLibraryState,
 } from "../../../../server/src/contracts/downloads";
+import type {
+  BulkDownloadActionReply,
+  ClearDownloadsReply,
+  DoujinSearchResult,
+  DownloadedGallery,
+  DuplicateCheck,
+  DuplicateMatch,
+  FilesReply,
+  OkReply,
+  StartDownloadReply,
+  StartMergedDownloadsReply,
+} from "../../../../server/src/contracts/replies";
 import {
   ApiError,
   type RequestSignalOption,
   request,
   requestGet,
 } from "./core";
-import type { DoujinSearchResult } from "./doujin";
-import { isOk } from "./responses/common";
-import {
-  isDuplicateCheck,
-  isStartDownloadReply,
-  isStartMergedDownloadsReply,
-  isDownloadTaskList,
-  isDownloadLibraryRecord,
-  isDownloadedGalleryList,
-  isFilesReply,
-  isBulkDownloadActionReply,
-  isClearDownloadsReply,
-} from "./responses/downloads";
+
+export type {
+  DownloadEvent,
+  DuplicateReport,
+  DuplicateCheck,
+  DownloadedGallery,
+} from "../../../../server/src/contracts/replies";
 
 export type {
   DownloadStatus,
@@ -31,37 +49,32 @@ export type {
   DownloadHistoryPage,
 } from "../../../../server/src/contracts/downloads";
 
-/** A single frame pushed over the download SSE stream. */
-export type DownloadEvent =
-  | { type: "snapshot"; tasks: DownloadTask[] }
-  | { type: "task"; task: DownloadTask }
-  | { type: "removed"; ids: number[] };
+const isDuplicateMatch: Guard<DuplicateMatch> = objectOf({
+  title: isString,
+  source: isString,
+  galleryId: isString,
+  artists: isStringArray,
+  language: maybe(isString),
+  pageCount: optional(isNumber),
+  path: optional(isString),
+  taskId: optional(isNumber),
+  status: isString,
+  reasons: isStringArray,
+  confirmed: optional(isBoolean),
+  betterEdition: optional(isBoolean),
+});
 
-export interface DuplicateMatch {
-  title: string;
-  source: string;
-  galleryId: string;
-  artists: string[];
-  language?: string | null;
-  pageCount?: number;
-  path?: string;
-  taskId?: number;
-  status: string;
-  reasons: string[];
-  confirmed?: boolean;
-  /** The checked gallery is an uncensored/decensored edition of this owned copy. */
-  betterEdition?: boolean;
-}
-export interface DuplicateReport {
-  source: DoujinSource;
-  galleryId: string;
-  title: string;
-  matches: DuplicateMatch[];
-}
-export interface DuplicateCheck {
-  reports: DuplicateReport[];
-  warnings: string[];
-}
+const isDuplicateCheck: Guard<DuplicateCheck> = objectOf({
+  reports: arrayOf(
+    objectOf({
+      source: isDoujinSource,
+      galleryId: isString,
+      title: isString,
+      matches: arrayOf(isDuplicateMatch),
+    })
+  ),
+  warnings: isStringArray,
+});
 
 /**
  * The duplicate report a `possible-duplicate` refusal carries; `null` for any
@@ -75,14 +88,6 @@ export function duplicateCheckOf(error: unknown): DuplicateCheck | null {
     : null;
 }
 
-/** A gallery with a completed download task (duplicate-download guard). */
-export interface DownloadedGallery {
-  source: DoujinSource;
-  galleryId: string;
-  title: string | null;
-  finishedAt: string | null;
-}
-
 export const startDownload = (body: {
   source: DoujinSource;
   galleryId: string;
@@ -93,7 +98,7 @@ export const startDownload = (body: {
   chapter?: number;
   allowDuplicate?: boolean;
 }) =>
-  request(isStartDownloadReply, "/downloads", {
+  request<StartDownloadReply>("/downloads", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -108,7 +113,7 @@ export const startMergedDownloads = (body: {
     allowDuplicate?: boolean;
   }[];
 }) =>
-  request(isStartMergedDownloadsReply, "/downloads/merged", {
+  request<StartMergedDownloadsReply>("/downloads/merged", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -117,13 +122,13 @@ export const checkDuplicates = (
   items: { source: DoujinSource; galleryId: string; url?: string }[],
   refreshLibrary = false
 ) =>
-  request(isDuplicateCheck, "/downloads/duplicates", {
+  request<DuplicateCheck>("/downloads/duplicates", {
     method: "POST",
     body: JSON.stringify({ items, refreshLibrary }),
   });
 
 export const libraryMatches = (items: DoujinSearchResult[]) =>
-  request(isDuplicateCheck, "/downloads/library-matches", {
+  request<DuplicateCheck>("/downloads/library-matches", {
     method: "POST",
     body: JSON.stringify({
       items: items.map(
@@ -153,7 +158,7 @@ export const libraryMatches = (items: DoujinSearchResult[]) =>
   });
 
 export const downloads = (options?: RequestSignalOption) =>
-  requestGet(isDownloadTaskList, "/downloads", options);
+  requestGet<DownloadTask[]>("/downloads", options);
 
 /** Older completed downloads beyond the live list, newest finish first. */
 export const downloadHistory = (
@@ -161,23 +166,21 @@ export const downloadHistory = (
   limit = 50,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isDownloadHistoryPage,
+  requestGet<DownloadHistoryPage>(
     `/downloads/history?offset=${offset}&limit=${limit}`,
     options
   );
 
 /** Kavita import state for completed downloads, keyed by task id. */
 export const downloadLibrary = (ids: number[], options?: RequestSignalOption) =>
-  requestGet(
-    isDownloadLibraryRecord,
+  requestGet<Record<string, DownloadLibraryState>>(
     `/downloads/library?ids=${ids.join(",")}`,
     options
   );
 
 /** Completed galleries for the duplicate-download badges. */
 export const downloadsCompleted = (options?: RequestSignalOption) =>
-  requestGet(isDownloadedGalleryList, "/downloads/completed", options);
+  requestGet<DownloadedGallery[]>("/downloads/completed", options);
 
 /** .cbz files on disk for a gallery (completed task first, per-gallery folder as fallback). */
 export const galleryFiles = (
@@ -186,47 +189,46 @@ export const galleryFiles = (
   title: string,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isFilesReply,
+  requestGet<FilesReply>(
     `/downloads/gallery-files?source=${encodeURIComponent(source)}&galleryId=${encodeURIComponent(galleryId)}&title=${encodeURIComponent(title)}`,
     options
   );
 
 export const download = (id: number, options?: RequestSignalOption) =>
-  requestGet(isDownloadTask, `/downloads/${id}`, options);
+  requestGet<DownloadTask>(`/downloads/${id}`, options);
 
 export const downloadAction = (
   id: number,
   action: "pause" | "resume" | "cancel" | "retry"
-) => request(isOk, `/downloads/${id}/${action}`, { method: "POST" });
+) => request<OkReply>(`/downloads/${id}/${action}`, { method: "POST" });
 
 export const prioritizeDownload = (id: number) =>
-  request(isOk, `/downloads/${id}/prioritize`, { method: "POST" });
+  request<OkReply>(`/downloads/${id}/prioritize`, { method: "POST" });
 
 export const pauseAllDownloads = () =>
-  request(isBulkDownloadActionReply, "/downloads/pause-all", {
+  request<BulkDownloadActionReply>("/downloads/pause-all", {
     method: "POST",
   });
 
 export const resumeAllDownloads = () =>
-  request(isBulkDownloadActionReply, "/downloads/resume-all", {
+  request<BulkDownloadActionReply>("/downloads/resume-all", {
     method: "POST",
   });
 
 export const retryFailedDownloads = () =>
-  request(isBulkDownloadActionReply, "/downloads/retry-failed", {
+  request<BulkDownloadActionReply>("/downloads/retry-failed", {
     method: "POST",
   });
 
 export const deleteDownload = (id: number) =>
-  request(isOk, `/downloads/${id}`, { method: "DELETE" });
+  request<OkReply>(`/downloads/${id}`, { method: "DELETE" });
 
 export const clearCompletedDownloads = () =>
-  request(isClearDownloadsReply, "/downloads/clear-completed", {
+  request<ClearDownloadsReply>("/downloads/clear-completed", {
     method: "POST",
   });
 
 export const clearCancelledDownloads = () =>
-  request(isClearDownloadsReply, "/downloads/clear-cancelled", {
+  request<ClearDownloadsReply>("/downloads/clear-cancelled", {
     method: "POST",
   });

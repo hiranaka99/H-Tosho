@@ -1,8 +1,6 @@
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import {
   anyOf,
-  arrayOf,
-  isBoolean,
   isNumber,
   isOneOf,
   isString,
@@ -10,7 +8,6 @@ import {
   maybe,
   nullable,
   objectOf,
-  optional,
   readField,
   oneOf,
   type Guard,
@@ -359,25 +356,4 @@ export const isDownloadTask: Guard<DownloadTask> = objectOf({
   createdAt: isString,
   startedAt: nullable(isString),
   finishedAt: nullable(isString),
-});
-
-export const isDownloadLibraryState: Guard<DownloadLibraryState> = anyOf(
-  objectOf({ state: literal("importing"), jobId: isNumber }),
-  objectOf({
-    state: literal("imported"),
-    jobId: isNumber,
-    series: arrayOf(objectOf({ id: isNumber, name: isString })),
-    review: isBoolean,
-  }),
-  objectOf({
-    state: literal("failed"),
-    jobId: isNumber,
-    scanPath: optional(isString),
-    message: nullable(isString),
-  })
-);
-
-export const isDownloadHistoryPage: Guard<DownloadHistoryPage> = objectOf({
-  items: arrayOf(isDownloadTask),
-  total: isNumber,
 });

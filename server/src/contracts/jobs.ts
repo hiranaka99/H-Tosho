@@ -131,20 +131,25 @@ export interface JobExecutionState {
   mergeProtection?: MergeProtectionState;
 }
 /** Read-only transport projection for legacy history and shared target resolution. */
-export type JobPayload = Partial<
-  SeriesTargets &
-    ApplySeriesCommand &
-    EditComicInfoCommand &
-    MergeSeriesCommand &
-    DownloadDiscoveryCommand &
-    RestoreMetadataCommand &
-    UndoCommand &
-    CheckWatchedSearchesCommand & {
-      /** The Kavita libraries a Better Edition Search covers. */
-      libraryIds: number[];
-    }
-> &
-  JobExecutionState;
+type Flat<T> = { [K in keyof T]: T[K] };
+
+/** Flat, so a Task's payload also reads as the plain JSON object the web app gets. */
+export type JobPayload = Flat<
+  Partial<
+    SeriesTargets &
+      ApplySeriesCommand &
+      EditComicInfoCommand &
+      MergeSeriesCommand &
+      DownloadDiscoveryCommand &
+      RestoreMetadataCommand &
+      UndoCommand &
+      CheckWatchedSearchesCommand & {
+        /** The Kavita libraries a Better Edition Search covers. */
+        libraryIds: number[];
+      }
+  > &
+    JobExecutionState
+>;
 export interface JobPayloads {
   "scan-matchable": Record<string, never>;
   "refresh-matched": Record<string, never>;

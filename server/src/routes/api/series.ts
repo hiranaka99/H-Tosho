@@ -1,3 +1,15 @@
+import type {
+  AppliedCoverReply,
+  LowConfidenceReply,
+  ManualMatchReply,
+  MatchOutcome,
+  MetadataHistoryPage,
+  SeriesDetailReply,
+  SeriesRow,
+} from "../../contracts/replies.js";
+import type { MetadataHistoryDetail } from "../../contracts/metadataHistory.js";
+import type { SeriesCandidateMetadata } from "../../contracts/providerResults.js";
+import type { UnmatchReply } from "../../contracts/unmatch.js";
 import {
   removeSeriesMatch,
   parseHistoryDetails,
@@ -83,7 +95,7 @@ api.get("/series/:id/metadata-history", (c) => {
     (cursor !== undefined && cursor <= 0)
   )
     return c.json({ error: "Invalid history cursor or series id" }, 400);
-  return c.json(listMetadataHistory(id, cursor));
+  return c.json<MetadataHistoryPage>(listMetadataHistory(id, cursor));
 });
 api.get("/series/:id/metadata-history/:operationId", (c) => {
   const id = intParam(c.req.param("id"));
@@ -91,7 +103,7 @@ api.get("/series/:id/metadata-history/:operationId", (c) => {
     return c.json({ error: "Invalid series id" }, 400);
   const result = metadataHistoryDetail(id, c.req.param("operationId"));
   return result
-    ? c.json(result)
+    ? c.json<MetadataHistoryDetail>(result)
     : c.json({ error: "Metadata operation not found" }, 404);
 });
 api.post(
@@ -207,7 +219,7 @@ api.get("/series/low-confidence", (c) => {
       )
     )
     .get();
-  return c.json({
+  return c.json<LowConfidenceReply>({
     count: row?.n ?? 0,
     threshold: LOW_CONFIDENCE_THRESHOLD,
   });
@@ -256,7 +268,7 @@ async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
     series: KavitaSeries,
     library: KavitaLibrary,
     match: Match
-  ) => ({
+  ): SeriesRow => ({
     id: series.id,
     name: series.name,
     libraryId: library.id,
@@ -329,7 +341,12 @@ api.get("/series/:id", async (c) => {
     // Normalised like every other read of stored metadata: older rows may
     // hold a numeric provider id or leave list fields out.
     const metadata = parseStoredSeriesMetadata(row?.metadataJson);
-    return c.json({ series, match: row ?? null, metadata, kavita });
+    return c.json<SeriesDetailReply>({
+      series,
+      match: row ?? null,
+      metadata,
+      kavita,
+    });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -340,7 +357,7 @@ api.get("/series/:id/applied-cover", (c) => {
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   const applied = appliedSeriesCovers(seriesId);
-  return c.json({
+  return c.json<AppliedCoverReply>({
     coverUrl: rewriteMangaDexCoverUrl(applied?.coverUrl, "512") ?? null,
     volumeCoverUrls:
       applied?.volumeCoverUrls?.map(
@@ -460,7 +477,7 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
     // MangaDex's cover CDN serves a placeholder card to third-party browser
     // Referers (anything but mangadex.org / "localhost"), so route lightweight
     // list thumbnails through the same-origin media proxy.
-    return c.json({
+    return c.json<MatchOutcome>({
       ...outcome,
       candidates: outcome.candidates.map((cand) => ({
         ...cand,
@@ -504,7 +521,7 @@ api.post("/series/:id/manual-match", async (c) => {
       summary: meta.summary,
       score: titleScore(series.name, meta.title),
     };
-    return c.json({
+    return c.json<ManualMatchReply>({
       candidate,
       preview: buildCandidatePreview(series, currentTags, meta),
     });
@@ -561,7 +578,7 @@ api.delete("/series/:id/match", async (c) => {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
     const result = await removeSeriesMatch(client, seriesId);
-    return c.json({ ok: true, ...result });
+    return c.json<UnmatchReply>({ ok: true, ...result });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -632,7 +649,9 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         credentials
       ),
     ]);
-    return c.json(buildCandidatePreview(series, currentTags, meta));
+    return c.json<SeriesCandidateMetadata>(
+      buildCandidatePreview(series, currentTags, meta)
+    );
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }

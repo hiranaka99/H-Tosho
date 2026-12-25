@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { VERSION_HEADER } from "../src/contracts/webApp.js";
 import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-"));
@@ -131,6 +132,24 @@ test("protected routes require login and password changes invalidate old credent
     headers: { cookie: newSession },
   });
   assert.equal(response.status, 401);
+});
+
+test("only a signed-in browser is told the server's version", async () => {
+  const login = await app.request(
+    "/api/auth/login",
+    json("POST", { username: "owner", password: "new secure password" })
+  );
+  assert.equal(login.headers.get(VERSION_HEADER), null);
+
+  const { version }: { version: string } = JSON.parse(
+    fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")
+  );
+  const signedIn = await app.request("/api/health", {
+    headers: { cookie: cookie(login) },
+  });
+  assert.equal(signedIn.headers.get(VERSION_HEADER), version);
+  const signedOut = await app.request("/api/health");
+  assert.equal(signedOut.headers.get(VERSION_HEADER), null);
 });
 
 test("malformed JSON returns a client error instead of an internal failure", async () => {

@@ -1,34 +1,32 @@
+import type {
+  CbzBrowseReply,
+  CbzComicInfoReply,
+  CbzImagesReply,
+  CbzRootsReply,
+  CbzSeriesFilesReply,
+  DeletableArchivesReply,
+  SeriesDeletionReply,
+} from "../../../../server/src/contracts/replies";
 import {
   type GetRequestOptions,
   type RequestSignalOption,
   requestGet,
 } from "./core";
-import {
-  isCbzRootsReply,
-  isCbzBrowseReply,
-  isCbzComicInfoReply,
-  isCbzSeriesFilesReply,
-  isCbzImagesReply,
-  isDeletableArchivesReply,
-  isSeriesDeletionReply,
-} from "./responses/cbz";
 
 /** Browse roots for the file picker (download dir + Kavita library paths). */
 export const cbzRoots = (options?: RequestSignalOption) =>
-  requestGet(isCbzRootsReply, "/cbz/roots", options);
+  requestGet<CbzRootsReply>("/cbz/roots", options);
 
 /** List a directory's subdirectories and .cbz files. */
 export const cbzBrowse = (dir: string, options?: RequestSignalOption) =>
-  requestGet(
-    isCbzBrowseReply,
+  requestGet<CbzBrowseReply>(
     `/cbz/browse?path=${encodeURIComponent(dir)}`,
     options
   );
 
 /** Read + parse the ComicInfo.xml embedded in a .cbz. */
 export const cbzComicInfo = (file: string, options?: RequestSignalOption) =>
-  requestGet(
-    isCbzComicInfoReply,
+  requestGet<CbzComicInfoReply>(
     `/cbz/comicinfo?path=${encodeURIComponent(file)}`,
     options
   );
@@ -49,8 +47,7 @@ export const cbzSeriesFiles = (
   if (options && "includeFirstImages" in options && options.includeFirstImages)
     params.set("includeFirstImages", "true");
   const query = params.size ? `?${params}` : "";
-  return requestGet(
-    isCbzSeriesFilesReply,
+  return requestGet<CbzSeriesFilesReply>(
     `/cbz/series/${seriesId}${query}`,
     options
   );
@@ -58,19 +55,17 @@ export const cbzSeriesFiles = (
 
 /** How many files "Delete files" deletes of a series, and how many stay. */
 export const seriesDeletion = (seriesId: number) =>
-  requestGet(isSeriesDeletionReply, `/cbz/series/${seriesId}/deletion`);
+  requestGet<SeriesDeletionReply>(`/cbz/series/${seriesId}/deletion`);
 
 /** The archives of a series "Delete one file" picks from. */
 export const deletableArchives = (seriesId: number) =>
-  requestGet(
-    isDeletableArchivesReply,
+  requestGet<DeletableArchivesReply>(
     `/cbz/series/${seriesId}/deletable-archives`
   );
 
 /** Image entries (pages) of a .cbz, in reading order. */
 export const cbzImages = (file: string, options?: RequestSignalOption) =>
-  requestGet(
-    isCbzImagesReply,
+  requestGet<CbzImagesReply>(
     `/cbz/images?path=${encodeURIComponent(file)}`,
     options
   );

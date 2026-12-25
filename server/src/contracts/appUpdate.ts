@@ -1,11 +1,3 @@
-import {
-  isBoolean,
-  isString,
-  literal,
-  nullable,
-  objectOf,
-  type Guard,
-} from "./guards.js";
 /**
  * Shared contract and version rules for the update notice.
  * Imported by both the server and the web frontend (no Node/browser I/O).
@@ -102,24 +94,3 @@ export function isNewerVersion(
 ): boolean {
   return compareSemver(candidate, current) === 1;
 }
-
-const isUpdateReleaseInfo: Guard<UpdateReleaseInfo> = objectOf({
-  version: isString,
-  tagName: isString,
-  name: isString,
-  publishedAt: nullable(isString),
-  htmlUrl: isString,
-  notes: isString,
-});
-
-export const isAppUpdateStatus: Guard<AppUpdateStatus> = objectOf({
-  currentVersion: isString,
-  nodeVersion: isString,
-  installMode: literal(...INSTALL_MODES),
-  repo: isString,
-  checkedAt: nullable(isString),
-  checkError: nullable(isString),
-  updateAvailable: isBoolean,
-  latestRelease: nullable(isUpdateReleaseInfo),
-  dataDirectory: isString,
-});

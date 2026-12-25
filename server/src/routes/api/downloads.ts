@@ -1,3 +1,9 @@
+import type {
+  BulkDownloadActionReply,
+  ClearDownloadsReply,
+  DuplicateCheck,
+  FilesReply,
+} from "../../contracts/replies.js";
 import {
   prepareDuplicateCheck,
   findDuplicateReports,
@@ -105,7 +111,7 @@ api.post("/downloads/library-matches", async (c) => {
     });
   }
   try {
-    return c.json(await lookupLibraryMatches(items));
+    return c.json<DuplicateCheck>(await lookupLibraryMatches(items));
   } catch (error) {
     return c.json(
       { error: "Could not check library matches", message: errMsg(error) },
@@ -167,7 +173,7 @@ api.post("/downloads/duplicates", async (c) => {
     });
   }
   try {
-    return c.json(
+    return c.json<DuplicateCheck>(
       await findDuplicateReports(
         await prepareDuplicateCheck(items, body.refreshLibrary === true)
       )
@@ -587,7 +593,7 @@ api.get("/downloads/gallery-files", async (c) => {
       }
     }
   }
-  return c.json({ files });
+  return c.json<FilesReply>({ files });
 });
 
 const MAX_EVENT_STREAMS = 32;
@@ -904,27 +910,27 @@ api.delete("/downloads/:id", (c) => {
 // Bulk actions name the downloads they changed: the rest were left alone.
 api.post("/downloads/pause-all", (c) => {
   const ids = downloadQueue.pauseAll();
-  return c.json({ ok: true, count: ids.length, ids });
+  return c.json<BulkDownloadActionReply>({ ok: true, count: ids.length, ids });
 });
 
 api.post("/downloads/resume-all", (c) => {
   const ids = downloadQueue.resumeAll();
-  return c.json({ ok: true, count: ids.length, ids });
+  return c.json<BulkDownloadActionReply>({ ok: true, count: ids.length, ids });
 });
 
 api.post("/downloads/retry-failed", async (c) => {
   const ids = await downloadQueue.retryFailed();
-  return c.json({ ok: true, count: ids.length, ids });
+  return c.json<BulkDownloadActionReply>({ ok: true, count: ids.length, ids });
 });
 
 api.post("/downloads/clear-completed", (c) => {
   const removed = downloadQueue.clearCompleted();
-  return c.json({ ok: true, removed });
+  return c.json<ClearDownloadsReply>({ ok: true, removed });
 });
 
 api.post("/downloads/clear-cancelled", (c) => {
   const removed = downloadQueue.clearCancelled();
-  return c.json({ ok: true, removed });
+  return c.json<ClearDownloadsReply>({ ok: true, removed });
 });
 
 // ---------------- Library overrides ----------------

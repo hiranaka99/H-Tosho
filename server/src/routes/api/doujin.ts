@@ -1,3 +1,10 @@
+import type {
+  DoujinGallery,
+  DoujinProvider,
+  DoujinSearchPage,
+  DoujinSearchResult,
+  DoujinSuggestion,
+} from "../../contracts/replies.js";
 import {
   recordGalleryIdentity,
   resolveDuplicateGallery,
@@ -37,9 +44,11 @@ api.get("/doujin/providers", (c) => {
   // The E-Hentai entry reflects the saved account's family site (E-Hentai vs
   // ExHentai) so the UI labels and origin follow the user's configuration.
   try {
-    return c.json(listDoujinProviders(getEhentaiAccountSite()));
+    return c.json<DoujinProvider[]>(
+      listDoujinProviders(getEhentaiAccountSite())
+    );
   } catch {
-    return c.json(listDoujinProviders());
+    return c.json<DoujinProvider[]>(listDoujinProviders());
   }
 });
 
@@ -103,12 +112,15 @@ api.post("/doujin/search", async (c) => {
         sort,
         { exactTotal: false, deferMetadata: body.deferDetails === true }
       );
-      return c.json({ ...page, items: page.items.map(publicCover) });
+      return c.json<DoujinSearchPage>({
+        ...page,
+        items: page.items.map(publicCover),
+      });
     }
     // An unpaged request returns one capped list (Doujin Providers cap
     // internally).
     const results = await provider.search(body.query, 1000, sort);
-    return c.json(results.map(publicCover));
+    return c.json<DoujinSearchResult[]>(results.map(publicCover));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -135,7 +147,7 @@ api.post("/doujin/search/details", async (c) => {
     const provider = getDoujinProvider(body.source);
     const items =
       (await provider?.searchDetails?.(galleryIds, c.req.raw.signal)) ?? [];
-    return c.json(items.map(publicCover));
+    return c.json<DoujinSearchResult[]>(items.map(publicCover));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -333,13 +345,15 @@ api.post("/doujin/suggestions", async (c) => {
   )
     return c.json({ error: "source and query are required" }, 400);
   if (body.source === "unified")
-    return c.json(await unifiedSuggestions(body.query, 10, c.req.raw.signal));
+    return c.json<DoujinSuggestion[]>(
+      await unifiedSuggestions(body.query, 10, c.req.raw.signal)
+    );
   const provider = getDoujinProvider(body.source);
   if (!provider)
     return c.json({ error: `Unknown source: ${body.source}` }, 400);
   if (typeof provider.suggest !== "function") return c.json([]);
   try {
-    return c.json(
+    return c.json<DoujinSuggestion[]>(
       await provider.suggest(
         body.query,
         10,
@@ -378,8 +392,9 @@ api.post("/doujin/gallery", async (c) => {
       resolvePageUrl: _resolvePageUrl,
       ...meta
     } = gallery;
-    return c.json({
+    return c.json<DoujinGallery>({
       ...publicCover(meta),
+      tagNamespaces: meta.tagNamespaces?.map((namespace) => namespace ?? null),
       ...rewriteDoujinPages(pages, pageFallbacks),
       pageCount: pages.length,
     });

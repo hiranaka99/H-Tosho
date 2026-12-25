@@ -1,33 +1,35 @@
-import {
-  type DoujinSource,
-  type UnifiedSearchDetails,
-  type UnifiedSearchPage,
-  type UnifiedSearchStreamEvent,
-  isUnifiedSearchPage,
-  isUnifiedSearchStreamEvent,
+import type {
+  DoujinSource,
+  UnifiedSearchDetails,
+  UnifiedSearchPage,
+  UnifiedSearchStreamEvent,
 } from "../../../../server/src/contracts/doujin";
 import type {
   DoujinSort,
-  DoujinSortOption,
   UnifiedSort,
 } from "../../../../server/src/contracts/doujinProviders/index";
-import { parseJson } from "../../../../server/src/contracts/guards";
+import { isRecord, parseJson } from "../../../../server/src/contracts/guards";
+import type {
+  DoujinGallery,
+  DoujinProvider,
+  DoujinSearchPage,
+  DoujinSearchResult,
+  DoujinSuggestion,
+} from "../../../../server/src/contracts/replies";
 import {
   ApiError,
+  asReply,
   apiError,
   apiFetch,
-  checkedReply,
   type RequestSignalOption,
   request,
   requestGet,
 } from "./core";
-import {
-  isDoujinSearchPage,
-  isDoujinGallery,
-  isDoujinProviderList,
-  isDoujinSearchResultList,
-  isDoujinSuggestionList,
-} from "./responses/doujin";
+
+export type {
+  DoujinSearchResult,
+  DoujinSuggestion,
+} from "../../../../server/src/contracts/replies";
 
 export type {
   DoujinSource,
@@ -49,79 +51,6 @@ export type {
   DoujinSortOption,
   UnifiedSort,
 } from "../../../../server/src/contracts/doujinProviders/index";
-
-export interface DoujinProvider {
-  id: DoujinSource;
-  name: string;
-  color: string;
-  /** The descriptor's sorts, with labels (the UI reads the descriptor). */
-  sorts?: readonly DoujinSortOption[];
-  /** Paging model: offset (hitomi/nhentai) or opaque cursor (E-Hentai). */
-  paging?: "offset" | "cursor";
-  /** E-Hentai only: the family site of the saved account. */
-  site?: "e-hentai" | "exhentai";
-  /** E-Hentai only: site-specific display name (E-Hentai vs ExHentai). */
-  displayName?: string;
-}
-
-export interface DoujinSearchResult {
-  source: DoujinSource;
-  galleryId: string;
-  title: string;
-  titleAlt?: string;
-  groups?: string[];
-  coverUrl?: string | null;
-  tags: string[];
-  artists: string[];
-  language?: string | null;
-  pageCount?: number | null;
-  /** When the gallery was uploaded/published (ISO 8601 date string). */
-  uploadedAt?: string | null;
-  /** Canonical gallery URL; frozen as the download origin at enqueue time. */
-  url?: string;
-  /** Shown before its artists and tags are known; they follow. */
-  detailsPending?: boolean;
-}
-
-export interface DoujinSuggestion {
-  source: DoujinSource;
-  type: string;
-  name: string;
-  count?: number;
-  filter?: string;
-  url?: string;
-}
-
-export interface DoujinGallery {
-  source: DoujinSource;
-  galleryId: string;
-  title: string;
-  coverUrl?: string | null;
-  language?: string | null;
-  series?: string | null;
-  artists: string[];
-  tags: string[];
-  /** Search namespace per tag (parallel to `tags`; null = plain keyword). */
-  tagNamespaces?: (string | null)[];
-  /** Group/circle names. */
-  groups?: string[];
-  /** Character names from the gallery. */
-  characters?: string[];
-  /** All parody/series values the gallery is a fan work of. */
-  parodies?: string[];
-  /** Original-language title when the source exposes one. */
-  titleAlt?: string;
-  /** Legacy genres slot (Hitomi historically mapped characters here). */
-  genres?: string[];
-  pageCount: number;
-  /** Ordered same-origin URLs for browsing the gallery before downloading. */
-  previewPages: string[];
-  /** Optional lower-quality or alternate rendition for each preview page. */
-  previewFallbacks?: (string | null)[];
-  url?: string;
-  /** When the gallery was uploaded/published (ISO 8601 date string). */
-  uploadedAt?: string | null;
-}
 
 const UNIFIED_SEARCH_PATH = "/doujin/search/unified";
 
@@ -161,8 +90,8 @@ export async function unifiedSearch(
   if (!res.ok) throw await apiError(res);
   const events =
     res.headers.get("content-type")?.includes("ndjson") && res.body
-      ? streamEvents(res.body, res.status)
-      : plainPage(await res.json(), res.status);
+      ? streamEvents(res.body)
+      : plainPage(asReply<UnifiedSearchPage>(await res.json()));
   for (;;) {
     const { done, value: event } = await events.next();
     if (done)
@@ -184,18 +113,13 @@ export async function unifiedSearch(
 }
 
 async function* plainPage(
-  body: unknown,
-  status: number
+  page: UnifiedSearchPage
 ): AsyncGenerator<UnifiedSearchStreamEvent, void> {
-  yield {
-    type: "page",
-    page: checkedReply(UNIFIED_SEARCH_PATH, isUnifiedSearchPage, body, status),
-  };
+  yield { type: "page", page };
 }
 
 async function* streamEvents(
-  body: ReadableStream<Uint8Array<ArrayBuffer>>,
-  status: number
+  body: ReadableStream<Uint8Array<ArrayBuffer>>
 ): AsyncGenerator<UnifiedSearchStreamEvent, void> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
   let buffered = "";
@@ -205,13 +129,9 @@ async function* streamEvents(
     const lines = buffered.split("\n");
     buffered = done ? "" : (lines.pop() ?? "");
     for (const line of lines) {
-      if (!line.trim()) continue;
-      yield checkedReply(
-        UNIFIED_SEARCH_PATH,
-        isUnifiedSearchStreamEvent,
-        parseJson(line),
-        status
-      );
+      const event = parseJson(line);
+      // A blank line, or the end of a connection that dropped partway.
+      if (isRecord(event)) yield asReply<UnifiedSearchStreamEvent>(event);
     }
     if (done) return;
   }
@@ -224,14 +144,14 @@ async function* detailsIn(
 }
 
 export const doujinProviders = (options?: RequestSignalOption) =>
-  requestGet(isDoujinProviderList, "/doujin/providers", options);
+  requestGet<DoujinProvider[]>("/doujin/providers", options);
 
 export const doujinSearch = (
   source: DoujinSource,
   query: string,
   sort?: DoujinSort
 ) =>
-  request(isDoujinSearchResultList, "/doujin/search", {
+  request<DoujinSearchResult[]>("/doujin/search", {
     method: "POST",
     body: JSON.stringify({
       source,
@@ -247,7 +167,7 @@ export const doujinSearchPage = (
   limit: number,
   sort?: DoujinSort
 ) =>
-  request(isDoujinSearchPage, "/doujin/search", {
+  request<DoujinSearchPage>("/doujin/search", {
     method: "POST",
     body: JSON.stringify({
       source,
@@ -257,9 +177,7 @@ export const doujinSearchPage = (
       deferDetails: true,
       ...(sort && sort !== "default" ? { sort } : {}),
     }),
-  }).then((result) =>
-    Array.isArray(result) ? { items: result, total: result.length } : result
-  );
+  });
 
 /** The complete results behind `detailsPending` ones. */
 export const doujinSearchDetails = (
@@ -267,7 +185,7 @@ export const doujinSearchDetails = (
   galleryIds: readonly string[],
   signal?: AbortSignal
 ) =>
-  request(isDoujinSearchResultList, "/doujin/search/details", {
+  request<DoujinSearchResult[]>("/doujin/search/details", {
     method: "POST",
     body: JSON.stringify({ source, galleryIds }),
     signal,
@@ -279,7 +197,7 @@ export const doujinSuggestions = (
   context?: string,
   signal?: AbortSignal
 ) =>
-  request(isDoujinSuggestionList, "/doujin/suggestions", {
+  request<DoujinSuggestion[]>("/doujin/suggestions", {
     method: "POST",
     body: JSON.stringify({
       source,
@@ -294,7 +212,7 @@ export const doujinGallery = (
   idOrUrl: string,
   signal?: AbortSignal
 ) =>
-  request(isDoujinGallery, "/doujin/gallery", {
+  request<DoujinGallery>("/doujin/gallery", {
     method: "POST",
     body: JSON.stringify({ source, idOrUrl }),
     signal,

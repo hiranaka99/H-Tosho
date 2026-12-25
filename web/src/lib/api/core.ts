@@ -1,12 +1,10 @@
-import {
-  isRecord,
-  mismatchPath,
-  type Guard,
-} from "../../../../server/src/contracts/guards";
+import { isRecord } from "../../../../server/src/contracts/guards";
 import {
   NOT_FROM_WEB_APP,
+  VERSION_HEADER,
   WEB_APP_HEADER,
 } from "../../../../server/src/contracts/webApp";
+import { APP_VERSION } from "../appVersion";
 import { writeAuthSessionHint } from "../authSessionHint";
 
 export class ApiError extends Error {
@@ -24,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Fired when the server refused a change because this tab is out of date. */
+/** Fired when a reply shows that this tab runs another version than the server. */
 export const OUT_OF_DATE_EVENT = "htosho:out-of-date";
 
 export async function apiError(res: Response): Promise<ApiError> {
@@ -47,24 +45,18 @@ export async function apiError(res: Response): Promise<ApiError> {
   return new ApiError(message, details, res.status);
 }
 
+let mismatchReported = false;
+
 /**
- * An in-app update can leave an older browser bundle talking to a newer server.
- * Check every reply with its domain guard and name the mismatching field in
- * the ApiError so the caller can diagnose a contract mismatch.
+ * Reports, once per page load, a server that runs another version than this
+ * tab. Either side may not know its version, as in development.
  */
-export function checkedReply<T>(
-  path: string,
-  guard: Guard<T>,
-  body: unknown,
-  status: number
-): T {
-  if (guard(body)) return body;
-  const field = mismatchPath(guard, body);
-  throw new ApiError(
-    "The server sent an unexpected response. Reload the page if H-Tosho was just updated.",
-    { path, ...(field ? { field } : {}) },
-    status
-  );
+function compareVersion(res: Response): void {
+  const serverVersion = res.headers.get(VERSION_HEADER);
+  if (mismatchReported || !serverVersion || !APP_VERSION) return;
+  if (serverVersion === APP_VERSION || typeof window === "undefined") return;
+  mismatchReported = true;
+  window.dispatchEvent(new Event(OUT_OF_DATE_EVENT));
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -101,8 +93,17 @@ interface InternalRequestInit extends RequestInit {
   suppressUnauthorized?: boolean;
 }
 
+/**
+ * Takes a reply as the type its route gives it (server/src/contracts/replies.ts).
+ * The server and this bundle ship together, so its contents aren't checked again.
+ */
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- the caller names the type its route replies with
+export function asReply<T>(body: unknown): T {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the server checks its replies against the same types at build time
+  return body as T;
+}
+
 function parseJsonReply<T>(
-  guard: Guard<T>,
   path: string,
   res: Response,
   suppressUnauthorized?: boolean
@@ -117,8 +118,7 @@ function parseJsonReply<T>(
   }
   return (async () => {
     if (!res.ok) throw await apiError(res);
-    const body: unknown = await res.json();
-    return checkedReply(path, guard, body, res.status);
+    return asReply<T>(await res.json());
   })();
 }
 
@@ -126,18 +126,22 @@ function parseJsonReply<T>(
  * Every API request goes through here: the server refuses a change that comes
  * without this header, as another app's page would send it.
  */
-export function apiFetch(path: string, init: RequestInit): Promise<Response> {
+export async function apiFetch(
+  path: string,
+  init: RequestInit
+): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set(WEB_APP_HEADER, "1");
-  return fetch("/api" + path, {
+  const res = await fetch("/api" + path, {
     ...init,
     credentials: "same-origin",
     headers,
   });
+  compareVersion(res);
+  return res;
 }
 
 export async function request<T>(
-  guard: Guard<T>,
   path: string,
   init: InternalRequestInit = {}
 ): Promise<T> {
@@ -151,7 +155,7 @@ export async function request<T>(
     headers.set("Content-Type", "application/json");
   }
   const res = await apiFetch(path, { ...fetchInit, headers });
-  return parseJsonReply(guard, path, res, suppressUnauthorized);
+  return parseJsonReply<T>(path, res, suppressUnauthorized);
 }
 
 function queryOptions(options?: RequestSignalOption) {
@@ -163,20 +167,18 @@ function queryOptions(options?: RequestSignalOption) {
 }
 
 export function requestGet<T>(
-  guard: Guard<T>,
   path: string,
   options?: RequestSignalOption
 ): Promise<T> {
-  return request(guard, path, queryOptions(options));
+  return request<T>(path, queryOptions(options));
 }
 
 /** Some queries also update stored data. Keep their timeout and cancellation. */
 export function requestRefresh<T>(
-  guard: Guard<T>,
   path: string,
   options?: RequestSignalOption
 ): Promise<T> {
-  return request(guard, path, {
+  return request<T>(path, {
     method: "POST",
     ...queryOptions(options),
   });

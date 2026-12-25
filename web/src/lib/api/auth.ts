@@ -1,28 +1,25 @@
+import type {
+  AuthStatus,
+  LoggedOutReply,
+  SignedInReply,
+} from "../../../../server/src/contracts/replies";
 import {
   ApiError,
+  asReply,
   apiError,
-  checkedReply,
   type RequestSignalOption,
   normalizeGetOptions,
   request,
   requestGet,
 } from "./core";
-import { isAuthStatus, isSignedIn, isLoggedOutReply } from "./responses/auth";
-import type { DoujinFeatures } from "../../../../server/src/contracts/doujinFeatures";
+
+export type { AuthStatus } from "../../../../server/src/contracts/replies";
 
 declare global {
   interface Window {
     htoshoAuthPromise?: Promise<Response> | null;
   }
   var htoshoAuthPromise: Promise<Response> | null | undefined;
-}
-
-export interface AuthStatus {
-  setupRequired: boolean;
-  showUsageNotice?: boolean;
-  authenticated: boolean;
-  username: string | null;
-  doujinFeatures: DoujinFeatures | null;
 }
 
 export const authStatus = async (
@@ -41,29 +38,28 @@ export const authStatus = async (
     try {
       const res = await pending;
       if (!res.ok) throw await apiError(res);
-      const body: unknown = await res.json();
-      return checkedReply("/auth/status", isAuthStatus, body, res.status);
+      return asReply<AuthStatus>(await res.json());
     } catch (error) {
       if (error instanceof ApiError) throw error;
     }
   }
-  return requestGet(isAuthStatus, "/auth/status", options);
+  return requestGet<AuthStatus>("/auth/status", options);
 };
 
 export const setup = (username: string, password: string) =>
-  request(isSignedIn, "/auth/setup", {
+  request<SignedInReply>("/auth/setup", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
 
 export const login = (username: string, password: string) =>
-  request(isSignedIn, "/auth/login", {
+  request<SignedInReply>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
 
 export const logout = () =>
-  request(isLoggedOutReply, "/auth/logout", {
+  request<LoggedOutReply>("/auth/logout", {
     method: "POST",
   });
 
@@ -72,7 +68,7 @@ export const changeCredentials = (
   username: string,
   password: string
 ) =>
-  request(isSignedIn, "/auth/credentials", {
+  request<SignedInReply>("/auth/credentials", {
     method: "PUT",
     body: JSON.stringify({ currentPassword, username, password }),
   });

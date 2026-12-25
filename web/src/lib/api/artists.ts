@@ -1,7 +1,7 @@
-import {
-  type ArtistProviderId,
-  isArtistSearchPage,
-  isArtistWorksPage,
+import type {
+  ArtistProviderId,
+  ArtistSearchPage,
+  ArtistWorksPage,
 } from "../../../../server/src/contracts/artists";
 import { type RequestSignalOption, requestGet } from "./core";
 
@@ -18,8 +18,7 @@ export const providerArtists = (
   page: number,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isArtistSearchPage,
+  requestGet<ArtistSearchPage>(
     `/providers/${provider}/artists?${new URLSearchParams({ query, page: String(page) })}`,
     options
   );
@@ -30,8 +29,7 @@ export const artistWorks = (
   page: number,
   options?: RequestSignalOption
 ) =>
-  requestGet(
-    isArtistWorksPage,
+  requestGet<ArtistWorksPage>(
     `/providers/${provider}/artists/${encodeURIComponent(artistId)}/works?page=${page}`,
     options
   );

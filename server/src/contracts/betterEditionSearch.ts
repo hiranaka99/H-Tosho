@@ -18,7 +18,6 @@ import {
   isRecord,
   isString,
   isStringArray,
-  nullable,
   objectOf,
   optional,
   type Guard,
@@ -171,25 +170,6 @@ export const isImprovedCopies: Guard<ImprovedCopy[]> = arrayOf(
   })
 );
 
-export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
-  items: arrayOf(
-    objectOf({
-      source: isDoujinSource,
-      galleryId: isString,
-      title: isString,
-      artists: isStringArray,
-      language: nullable(isString),
-      pageCount: nullable(isNumber),
-      pageSize: optional(isPageSize),
-      coverUrl: nullable(isString),
-      url: nullable(isString),
-      foundAt: isString,
-      ownedCopies: isImprovedCopies,
-    })
-  ),
-  total: isNonNegativeInteger,
-});
-
 /** How many finds one page of the list holds unless the request says, and at most. */
 export const BETTER_EDITION_FINDS_PAGE_DEFAULT = 25;
 export const BETTER_EDITION_FINDS_PAGE_LIMIT = 100;
@@ -223,10 +203,6 @@ export function readTickedLibraries(
     return null;
   return { libraryIds: [...new Set(libraryIds)] };
 }
-
-export const isBetterEditionLibraries: Guard<BetterEditionLibraries> = (
-  value
-): value is BetterEditionLibraries => readTickedLibraries(value) !== null;
 
 /** How many results one query reads at most; an artist with more is named in the summary. */
 export const BETTER_EDITION_RESULT_LIMIT = 100;

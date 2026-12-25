@@ -3,6 +3,7 @@
  * Search stored, dismissing and restoring them, the libraries ticked for a
  * search, and starting a search.
  */
+import type { Job } from "../../contracts/replies.js";
 import { Hono, type Context } from "hono";
 import {
   BETTER_EDITION_FIND_VIEWS,
@@ -120,7 +121,7 @@ api.post("/doujin/better-editions/restore", async (c) => {
 
 /** The queued or running Better Edition Search, else the latest one, else null. */
 api.get("/doujin/better-editions/search", (c) =>
-  c.json(
+  c.json<Job | null>(
     jobQueue.activeByTypes(["find-better-editions"])[0] ??
       jobQueue.latest("find-better-editions")
   )

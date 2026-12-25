@@ -1,13 +1,7 @@
 import type { RestoreFieldAvailability } from "./metadataRestore.js";
 import {
-  arrayOf,
   isBoolean,
-  isNumber,
   isString,
-  nullable,
-  objectOf,
-  optional,
-  type Guard,
   isNullableString,
   isRecord,
   isStringArray,
@@ -121,67 +115,3 @@ export interface MetadataHistoryDetail extends MetadataHistoryEntry {
     restore: string;
   };
 }
-
-export const isMetadataHistoryEntry: Guard<MetadataHistoryEntry> = objectOf({
-  id: isString,
-  sequence: isNumber,
-  origin: isString,
-  status: isString,
-  createdAt: isString,
-  finishedAt: nullable(isString),
-  fields: isStringArray,
-  changedFields: isStringArray,
-  message: nullable(isString),
-  jobId: nullable(isNumber),
-  restoredFromOperationId: nullable(isString),
-});
-
-/** Defined here rather than beside its type: metadataRestore imports this module. */
-export const isRestoreFieldAvailability: Guard<RestoreFieldAvailability> =
-  objectOf({
-    field: isString,
-    available: isBoolean,
-    reason: nullable(isString),
-    nativeLockAvailable: isBoolean,
-  });
-
-const isArchiveHistory: Guard<ArchiveHistory> = objectOf({
-  id: isNumber,
-  target: isString,
-  status: isString,
-  beforePresent: isBoolean,
-  afterPresent: nullable(isBoolean),
-  changes: arrayOf(
-    objectOf({
-      field: isString,
-      before: isRecordedValue,
-      after: optional(isRecordedValue),
-    })
-  ),
-});
-
-export const isMetadataHistoryDetail: Guard<MetadataHistoryDetail> = objectOf({
-  id: isString,
-  sequence: isNumber,
-  origin: isString,
-  status: isString,
-  createdAt: isString,
-  finishedAt: nullable(isString),
-  fields: isStringArray,
-  changedFields: isStringArray,
-  message: nullable(isString),
-  jobId: nullable(isNumber),
-  restoredFromOperationId: nullable(isString),
-  before: isMetadataSnapshot,
-  after: nullable(isMetadataSnapshot),
-  archives: arrayOf(isArchiveHistory),
-  restoreAvailability: objectOf({
-    before: arrayOf(isRestoreFieldAvailability),
-    after: arrayOf(isRestoreFieldAvailability),
-  }),
-  availability: objectOf({
-    metadata: isString,
-    archives: isString,
-    restore: isString,
-  }),
-});

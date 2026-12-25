@@ -1875,8 +1875,13 @@ behaviour is documented in the [README](../README.md) and the
   with doujinshi features enabled so all tabs are visible.
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
   Transport and errors live in `lib/api/core.ts`. Use its `apiFetch()` for
-  changes so they carry the header the server requires. Each domain imports
-  its response guards from `lib/api/responses/` or the shared server contracts.
+  changes so they carry the header the server requires. The web app reads a
+  reply as the type its route gives it and does not check the contents again:
+  `contracts/replies.ts` holds the reply types without a contract of their
+  own, and routes pass them to `c.json`, so the compiler checks both ends. When
+  a route's reply changes, change its type there. Guards stay where a value can
+  come from another version: stored state, frames shared between tabs and the
+  duplicate report inside a refusal.
   Home preloads alongside the session check, so its series review loads
   Identify and the series API only when opened. The sidebar loads the update
   API after a 1.5-second delay, during idle time when available.
@@ -1885,7 +1890,9 @@ behaviour is documented in the [README](../README.md) and the
   still asks for, so `lazyPart()` then renders `ReloadMessage` in the part's
   place and `lazyDialog()` opens `ReloadDialog`, which works over any open
   dialog (`components/ReloadMessage.tsx`). `ReloadPrompt` opens the same dialog
-  when the server refuses a change with `not-from-web-app`. Older tabs can
+  when the server refuses a change with `not-from-web-app`, and once per page
+  load when `apiFetch()` sees another server version than the tab's own in
+  `X-H-Tosho-Version`, which `requireAuth` sends to signed-in browsers. Older tabs can
   show the reload instructions in the reply's error text. The message waits
   for the user to choose **Reload**. Other render errors reach
   `PageErrorBoundary`, around the page area and again around the whole app,

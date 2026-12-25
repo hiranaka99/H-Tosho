@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import dns from "node:dns";
 import { after, test, type TestContext } from "node:test";
-import {
-  isEhentaiSiteAccess,
-  type EhentaiAccountView,
+import type {
+  EhentaiAccountView,
+  EhentaiSiteAccess,
 } from "../src/contracts/ehentai.js";
 import { asWebApp } from "./helpers/webApp.js";
 
@@ -250,14 +250,13 @@ test("a saved-account test returns the exact access the account view then report
   );
   assert.equal(response.status, 200);
   const result = (await response.json()) as {
-    eHentai: unknown;
-    exHentai: unknown;
+    eHentai: EhentaiSiteAccess;
+    exHentai: EhentaiSiteAccess;
     testedAt: string;
     saved: boolean;
   };
   assert.equal(result.saved, true);
   for (const access of [result.eHentai, result.exHentai]) {
-    assert.ok(isEhentaiSiteAccess(access), "each site is a public site access");
     assert.equal(access.state, "unavailable");
     assert.equal(access.testedAt, result.testedAt);
     assert.equal("detail" in access, false, "no server-log detail leaks");
@@ -278,14 +277,13 @@ test("a draft test returns timestamped access but leaves the saved view alone", 
   );
   assert.equal(response.status, 200);
   const result = (await response.json()) as {
-    eHentai: unknown;
-    exHentai: unknown;
+    eHentai: EhentaiSiteAccess;
+    exHentai: EhentaiSiteAccess;
     testedAt: string;
     saved: boolean;
   };
   assert.equal(result.saved, false);
   for (const access of [result.eHentai, result.exHentai]) {
-    assert.ok(isEhentaiSiteAccess(access), "each site is a public site access");
     assert.equal(access.testedAt, result.testedAt);
   }
   assert.deepEqual(await getAccount(), before);

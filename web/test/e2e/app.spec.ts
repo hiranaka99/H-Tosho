@@ -1109,7 +1109,7 @@ test("watched queries use full-height autocomplete shared with Search", async ({
   });
   await page.route("**/api/doujin/search", async (route) => {
     searchRequests.push(route.request().postDataJSON());
-    await route.fulfill({ json: [] });
+    await route.fulfill({ json: { items: [], total: 0 } });
   });
   page.on("request", (request) => {
     if (
@@ -1464,7 +1464,7 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
   });
   await page.route("**/api/doujin/search", (route) => {
     searches.push(route.request().postDataJSON());
-    return route.fulfill({ json: [] });
+    return route.fulfill({ json: { items: [], total: 0 } });
   });
   await navigate(page, "Discover");
   await page.getByRole("radio", { name: "Hitomi.la", exact: true }).click();

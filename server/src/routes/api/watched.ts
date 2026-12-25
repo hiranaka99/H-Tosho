@@ -1,3 +1,7 @@
+import type {
+  SuggestedFollowsReply,
+  WatchedCheckStartReply,
+} from "../../contracts/replies.js";
 import { Hono, type Context } from "hono";
 import { revalidated, revisionTag } from "./revalidation.js";
 import { jobQueue } from "../../jobs/queue.js";
@@ -85,7 +89,7 @@ api.get("/watched-searches", (c) => {
 });
 
 api.get("/watched-searches/suggestions", (c) =>
-  c.json({ items: listSuggestedFollows() })
+  c.json<SuggestedFollowsReply>({ items: listSuggestedFollows() })
 );
 
 api.post("/watched-searches/suggestions/follow", async (c) => {
@@ -281,7 +285,11 @@ api.post("/watched-searches/check", async (c) => {
           watchIds.length === runningIds.length &&
           watchIds.every((id, index) => id === runningIds[index]);
   });
-  if (same) return c.json({ id: same.id, alreadyRunning: true }, 202);
+  if (same)
+    return c.json<WatchedCheckStartReply>(
+      { id: same.id, alreadyRunning: true },
+      202
+    );
   if (active.length)
     return c.json(
       {
@@ -294,7 +302,7 @@ api.post("/watched-searches/check", async (c) => {
     mode: "manual",
     ...(watchIds !== undefined ? { watchIds } : {}),
   });
-  return c.json({ id, alreadyRunning: false }, 202);
+  return c.json<WatchedCheckStartReply>({ id, alreadyRunning: false }, 202);
 });
 
 api.get("/watched-searches/:id", (c) => {
