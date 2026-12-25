@@ -8,7 +8,8 @@
  */
 import { COMMON_LANGUAGE_NAMES } from "./unifiedQuery.js";
 
-const compact = (value: string): string =>
+/** A name as it is compared: its letters and digits, in one width and case. */
+export const compact = (value: string): string =>
   value
     .normalize("NFKC")
     .toLowerCase()
@@ -312,18 +313,13 @@ export function editionLabels(title: string): string[] {
   return labels;
 }
 
-/** Why a provider title was written without an Edition Label. */
-export type EditionLabelSkip =
-  /** The current title has no Edition Label. */
-  | "no-label"
-  /** The provider title already carries one; it is used as is. */
-  | "provider-labelled"
+export interface LabelledProviderTitle {
+  title: string;
+  /** The Edition Label appended to it, or null. */
+  label: string | null;
   /** The current title's labels state different editions, so none is kept. */
-  | "conflicting-labels";
-
-export type LabelledProviderTitle =
-  | { kind: "labelled"; title: string; label: string }
-  | { kind: "unlabelled"; title: string; reason: EditionLabelSkip };
+  conflicting?: true;
+}
 
 /**
  * The Edition Label the series' tags state when its title has none:
@@ -350,26 +346,14 @@ export function labelProviderTitle(input: {
 }): LabelledProviderTitle {
   const providerTitle = input.providerTitle.trim();
   if (editionLabels(providerTitle).length)
-    return {
-      kind: "unlabelled",
-      title: providerTitle,
-      reason: "provider-labelled",
-    };
+    return { title: providerTitle, label: null };
   const labels = editionLabels(input.currentTitle);
-  if (!labels.length) {
-    const label = tagEditionLabel(input.tags ?? []);
-    return label
-      ? { kind: "labelled", title: `${providerTitle} ${label}`, label }
-      : { kind: "unlabelled", title: providerTitle, reason: "no-label" };
-  }
   if (censorshipEdition(labels) === "mixed")
-    return {
-      kind: "unlabelled",
-      title: providerTitle,
-      reason: "conflicting-labels",
-    };
-  const label = labels.join(" ");
-  return { kind: "labelled", title: `${providerTitle} ${label}`, label };
+    return { title: providerTitle, label: null, conflicting: true };
+  const label = labels.join(" ") || tagEditionLabel(input.tags ?? []);
+  return label
+    ? { title: `${providerTitle} ${label}`, label }
+    : { title: providerTitle, label: null };
 }
 
 /** What a source states about a gallery, as far as its titles need it. */

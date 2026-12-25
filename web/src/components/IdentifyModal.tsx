@@ -1,7 +1,7 @@
 import {
   type FieldPolicy,
   isProtectedField,
-  mergeTagLists,
+  distinctNames,
   mergeWebLinks,
   splitWebLinks,
   PROTECTABLE_FIELDS,
@@ -177,7 +177,7 @@ interface DiffRow {
   clearing?: boolean;
   /** Syncable field key (server EXCLUDABLE_FIELDS); rows without one are informational only. */
   field?: string;
-  /** Tags merge into Kavita's existing tags instead of replacing them (see server mergeTagLists). */
+  /** Tags merge into Kavita's existing tags instead of replacing them (see server `distinctNames()`). */
   tagMerge?: { existing: string[]; incoming: string[] };
   /** Comma-joined values compared as sets — order differences are not drift. */
   list?: boolean;
@@ -449,7 +449,7 @@ const MergedTags = React.memo(function MergedTags({
     if (incoming.length === 0)
       return { merged: [] as string[], kept: new Set<string>() };
     return {
-      merged: mergeTagLists(existing, incoming),
+      merged: distinctNames([...existing, ...incoming]),
       kept: new Set(
         existing.map((t) => t.trim().toLowerCase()).filter(Boolean)
       ),

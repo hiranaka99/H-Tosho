@@ -10,7 +10,8 @@ import {
   readBodyWithCap,
   SizeCapError,
 } from "../lib/http.js";
-import { awaitWithSignal } from "../providers/lookupCache.js";
+import { awaitWithSignal } from "../lib/abort.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import {
   HITOMI_CDN,
   HITOMI_IMAGE_HOST,
@@ -53,12 +54,6 @@ async function withDigest(type: string, buf: Buffer): Promise<Media> {
   return { type, buf, digest: Buffer.from(digest) };
 }
 
-/**
- * In-memory LRU cache of proxied image bytes so repeated renders don't re-fetch
- * the CDN. Keep the disk path so hits can update recency without hashing the URL.
- */
-const cache = new Map<string, { at: number; file: string; media: Media }>();
-let cacheBytes = 0;
 interface InflightMedia {
   promise: Promise<MediaResult>;
   controller: AbortController;
@@ -74,6 +69,16 @@ const CACHE_MAX = 500;
 /** Cache holds realistic cover sizes only (a few MB at most per file). */
 const CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const CACHE_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
+/**
+ * In-memory LRU cache of proxied image bytes so repeated renders don't re-fetch
+ * the CDN. Keep the disk path so hits can update recency without hashing the URL.
+ */
+const cache = new BoundedTtlCache<{ file: string; media: Media }>({
+  ttlMs: CACHE_TTL_MS,
+  maxEntries: CACHE_MAX,
+  maxWeight: CACHE_TOTAL_MAX_BYTES,
+  weight: ({ media }) => media.buf.length,
+});
 /** Hard cap on any single proxied response (covers never approach this). */
 const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 /** Max redirect hops followed (each hop is re-validated against the allowlist). */
@@ -206,41 +211,8 @@ function isHttpUrl(u: URL): boolean {
   return u.protocol === "https:" || u.protocol === "http:";
 }
 
-function getCached(key: string): Media | null {
-  const hit = cache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.at > CACHE_TTL_MS) {
-    cache.delete(key);
-    cacheBytes -= hit.media.buf.length;
-    return null;
-  }
-  // Promote to MRU.
-  cache.delete(key);
-  cache.set(key, hit);
-  touchDisk(hit.file);
-  return hit.media;
-}
-
 function setCached(key: string, file: string, media: Media): void {
-  const { buf } = media;
-  if (buf.length > CACHE_MAX_BYTES) return;
-  const existing = cache.get(key);
-  if (existing) {
-    cache.delete(key);
-    cacheBytes -= existing.media.buf.length;
-  }
-  while (
-    cache.size >= CACHE_MAX ||
-    (cacheBytes + buf.length > CACHE_TOTAL_MAX_BYTES && cache.size > 0)
-  ) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldest = cache.get(oldestKey);
-    cache.delete(oldestKey);
-    if (oldest) cacheBytes -= oldest.media.buf.length;
-  }
-  cache.set(key, { at: Date.now(), file, media });
-  cacheBytes += buf.length;
+  if (media.buf.length <= CACHE_MAX_BYTES) cache.set(key, { file, media });
 }
 
 const HITOMI_IMAGE_PATH = /\/([0-9a-f]{64})\.([a-z0-9]{2,5})$/i;
@@ -662,13 +634,9 @@ const TOO_LARGE: MediaResult = {
 /** Parse and allowlist-check a proxy target; null when it must not be fetched. */
 function validTarget(target: string | null): URL | null {
   if (!target) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(target);
-  } catch {
+  const parsed = URL.parse(target);
+  if (!parsed || !isHttpUrl(parsed) || !isAllowedHost(parsed.hostname))
     return null;
-  }
-  if (!isHttpUrl(parsed) || !isAllowedHost(parsed.hostname)) return null;
   // Family hosts are only ever served as viewer references (resolved
   // server-side below); any other family path is rejected, not proxied.
   if (
@@ -708,8 +676,11 @@ async function loadMedia(
   { cancelFetch = false, keep = true }: FetchCoverOptions = {}
 ): Promise<MediaResult> {
   const key = mediaCacheKey(target, parsed);
-  const cached = getCached(key);
-  if (cached) return { ok: true, ...cached };
+  const cached = cache.get(key);
+  if (cached) {
+    touchDisk(cached.file);
+    return { ok: true, ...cached.media };
+  }
 
   const signal =
     cancelFetch || isEhentaiViewerUrl(parsed) ? requestSignal : undefined;

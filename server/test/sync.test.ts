@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { KavitaPublicationStatus } from "../src/kavita/types.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
-import { mergeTagLists } from "../src/contracts/metadata.js";
+import { distinctNames } from "../src/contracts/metadata.js";
 import { buildSeriesPayload } from "../src/services/sync.js";
 import { matchVolumeCovers } from "../src/contracts/volumeCovers.js";
 
@@ -86,15 +86,15 @@ describe("matchVolumeCovers", () => {
   });
 });
 
-describe("mergeTagLists", () => {
+describe("distinctNames", () => {
   it("drops duplicates case-insensitively, keeping the existing spelling", () => {
     assert.deepEqual(
-      mergeTagLists(["Found Family", "Solo"], ["found family", "solo", "New"]),
+      distinctNames(["Found Family", "Solo", "found family", "solo", "New"]),
       ["Found Family", "Solo", "New"]
     );
   });
 
-  it("dedupes within the incoming list and drops blank entries", () => {
-    assert.deepEqual(mergeTagLists([], ["  ", "", "Tag", "tag"]), ["Tag"]);
+  it("drops blank entries", () => {
+    assert.deepEqual(distinctNames(["  ", "", "Tag", "tag"]), ["Tag"]);
   });
 });

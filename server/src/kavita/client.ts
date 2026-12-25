@@ -59,6 +59,8 @@ import {
   type ExactMetadataRestoreValues,
   type RestorableMetadataField,
 } from "../contracts/metadataRestore.js";
+import { boundedSet } from "../lib/collections.js";
+import { createSlots } from "../lib/slots.js";
 
 function isVersionAtLeast(actual: string, minimum: string): boolean {
   const actualParts = (actual.match(/\d+/g) ?? []).map(Number);
@@ -311,8 +313,7 @@ export class KavitaClient {
 
   // All targets of a batch use this client. Acquire only at the HTTP boundary:
   // a caller awaiting a shared person lookup never occupies one of its slots.
-  private availableRequests = 6;
-  private readonly waitingRequests: (() => void)[] = [];
+  private readonly withRequestSlot = createSlots(6);
 
   private async requestJson(
     path: string,
@@ -323,16 +324,7 @@ export class KavitaClient {
       (retry ? fetchJsonRetry : fetchJson)(this.url(path), init, 15_000);
     if (!path.startsWith("/Series/") && !path.startsWith("/Person?"))
       return send();
-    if (this.availableRequests) this.availableRequests--;
-    else
-      await new Promise<void>((resolve) => this.waitingRequests.push(resolve));
-    try {
-      return await send();
-    } finally {
-      const next = this.waitingRequests.shift();
-      if (next) next();
-      else this.availableRequests++;
-    }
+    return this.withRequestSlot(send);
   }
 
   private async getJson<T>(
@@ -727,13 +719,11 @@ export class KavitaClient {
         lookup = (async () => {
           const found = await this.findPerson(name);
           if (!found || found.id <= 0) return { id: 0, name };
-          if (personCache.size >= PERSON_CACHE_MAX_ENTRIES) {
-            // Map iterates in insertion order, so the first key is the oldest entry.
-            const oldest = personCache.keys().next().value;
-            if (oldest !== undefined) personCache.delete(oldest);
-          }
           const entry = { id: found.id, name: found.name ?? name };
-          personCache.set(key, { ...entry, at: Date.now() });
+          boundedSet(personCache, PERSON_CACHE_MAX_ENTRIES, key, {
+            ...entry,
+            at: Date.now(),
+          });
           return entry;
         })().finally(() => {
           if (inflightPeople.get(key) === lookup) inflightPeople.delete(key);

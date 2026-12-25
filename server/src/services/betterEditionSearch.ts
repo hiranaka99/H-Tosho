@@ -73,6 +73,7 @@ import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
+import { onceEach } from "../lib/onceEach.js";
 import { fileOnDisk, folderHoldsEntries } from "../lib/storageLookups.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
@@ -608,6 +609,8 @@ interface ComparedResult {
   byCover: CopyInScope[];
   /** The archives of the uncensored Owned Copies its images show the work of. With any, it is no find at all. */
   ownedUncensored: string[];
+  /** The Owned Copies searched for that it is a find for. */
+  searchedFor: CopyInScope[];
 }
 /** The results compared, by gallery (`keyOf()`). */
 type ComparedResults = ReadonlyMap<string, ComparedResult>;
@@ -930,7 +933,13 @@ async function compareResult(
   );
   const uncensored =
     byTitle.length || byCover.length ? search.uncensoredCopies(gallery) : [];
-  if (!uncensored.length) return { verdicts, byCover, ownedUncensored: [] };
+  if (!uncensored.length)
+    return {
+      verdicts,
+      byCover,
+      ownedUncensored: [],
+      searchedFor: [...byTitle, ...byCover],
+    };
   const owned = await images.compare(
     result,
     uncensored.map(({ archivePath, muchLonger }) => ({
@@ -940,13 +949,16 @@ async function compareResult(
     })),
     requests
   );
+  const ownedUncensored = [...owned].flatMap(([file, verdict]) =>
+    matchesByCover(verdict) ? [file] : []
+  );
+  // Cancelled before it was known: the next search compares it again.
+  const shown = search.signal?.aborted ? [] : byCover;
   return {
     verdicts: new Map([...verdicts, ...owned]),
-    // Cancelled before it was known: the next search compares it again.
-    byCover: search.signal?.aborted ? [] : byCover,
-    ownedUncensored: [...owned].flatMap(([file, verdict]) =>
-      matchesByCover(verdict) ? [file] : []
-    ),
+    byCover: shown,
+    ownedUncensored,
+    searchedFor: ownedUncensored.length ? [] : [...byTitle, ...shown],
   };
 }
 
@@ -984,19 +996,17 @@ async function compareResults(
 async function measureCopies(
   results: readonly DoujinSearchResult[],
   compared: ComparedResults,
-  search: SharedSearch
+  { images }: SharedSearch
 ): Promise<CopyPageSizes> {
-  const { images } = search;
-  const measured = results.filter((result) => result.pageSize);
-  if (!images || !measured.length) return new Map();
-  const archives = await search.withBetterEditions(
-    measured.map(searchResultIdentity),
-    (found) =>
-      new Set(
-        findsAmong(measured, found, compared, search).flatMap(
-          ({ searchedFor }) => searchedFor.map((copy) => copy.path)
-        )
-      )
+  if (!images) return new Map();
+  const archives = new Set(
+    results.flatMap((result) =>
+      result.pageSize
+        ? (compared.get(keyOf(result))?.searchedFor ?? []).map(
+            (copy) => copy.path
+          )
+        : []
+    )
   );
   const sizes = await Promise.all(
     [...archives].map(async (archive) => {
@@ -1857,21 +1867,6 @@ export {
   restoreBetterEditionFinds,
 } from "./betterEditionFindDismissal.js";
 
-/** `ask`, with each target asked about once and the answer reused. */
-function askingEachOnce(
-  ask: (target: string) => Promise<boolean>
-): (target: string) => Promise<boolean> {
-  const answers = new Map<string, Promise<boolean>>();
-  return (target) => {
-    let answer = answers.get(target);
-    if (!answer) {
-      answer = ask(target);
-      answers.set(target, answer);
-    }
-    return answer;
-  };
-}
-
 /**
  * What one sweep asks library storage, each archive and folder asked about
  * once, without blocking and within the server's limit on storage lookups
@@ -1881,9 +1876,9 @@ function askingEachOnce(
 function storageLookup() {
   return {
     /** Whether a file or folder is there. */
-    exists: askingEachOnce(fileOnDisk),
+    exists: onceEach(fileOnDisk),
     /** Whether a folder holds anything; an unreadable folder holds nothing. */
-    holdsEntries: askingEachOnce(folderHoldsEntries),
+    holdsEntries: onceEach(folderHoldsEntries),
   };
 }
 type StorageLookup = ReturnType<typeof storageLookup>;

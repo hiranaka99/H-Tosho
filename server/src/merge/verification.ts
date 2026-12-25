@@ -9,6 +9,7 @@ import { waitForScan } from "../kavita/scans.js";
 import type { KavitaChapterDto } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
+import { onceEach } from "../lib/onceEach.js";
 import {
   lastSegment,
   pathContains,
@@ -193,14 +194,7 @@ export async function rescanAndVerifyMerge(
       archiveResourceAsync(targetDir),
     ]);
     const expectedNames = new Set(expectedList);
-    const dirKeyCache = new Map<string, string>();
-    const cachedDirKey = async (localPath: string): Promise<string> => {
-      const hit = dirKeyCache.get(localPath);
-      if (hit !== undefined) return hit;
-      const key = await archiveResourceAsync(localPath);
-      dirKeyCache.set(localPath, key);
-      return key;
-    };
+    const cachedDirKey = onceEach(archiveResourceAsync);
     const toIndexedSet = async (
       chapters: KavitaChapterDto[]
     ): Promise<Set<string>> => {

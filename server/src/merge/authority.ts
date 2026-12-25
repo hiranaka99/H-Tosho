@@ -18,6 +18,7 @@ import {
 import { comicInfoSeries } from "../lib/comicInfoRestore.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
+import { onceEach } from "../lib/onceEach.js";
 import {
   lastSegment,
   pathContains,
@@ -50,21 +51,6 @@ export async function canonicalMergePath(file: string): Promise<string> {
     /* Unreadable: compare the path as given. */
   }
   return path.join(real, ...suffix);
-}
-
-/** Memoize an async path lookup for the lifetime of the returned function. */
-function memoize<T>(
-  lookup: (file: string) => Promise<T>
-): (file: string) => Promise<T> {
-  const known = new Map<string, Promise<T>>();
-  return (file) => {
-    let hit = known.get(file);
-    if (!hit) {
-      hit = lookup(file);
-      known.set(file, hit);
-    }
-    return hit;
-  };
 }
 
 async function filterAsync<T>(
@@ -168,7 +154,7 @@ export class MergeAuthorityCache {
   private readonly chaptersStore: ReuseStore<KavitaChapterDto[]>;
   constructor(ttlMs = 5_000, now: () => number = Date.now) {
     // Outside the locked commit, links can change while preparing downloads.
-    if (ttlMs === Infinity) this.plainFolder = memoize(isPlainFolder);
+    if (ttlMs === Infinity) this.plainFolder = onceEach(isPlainFolder);
     this.librariesStore = new ReuseStore(ttlMs, now);
     this.seriesStore = new ReuseStore(ttlMs, now);
     this.chaptersStore = new ReuseStore(ttlMs, now);
@@ -222,7 +208,7 @@ export class MergeAuthorityCache {
   }
 
   clearKavita(): void {
-    this.plainFolder = memoize(isPlainFolder);
+    this.plainFolder = onceEach(isPlainFolder);
     this.librariesStore.clear();
     this.seriesStore.clear();
     this.chaptersStore.clear();
@@ -320,9 +306,9 @@ export async function resolveMergeAuthority(
   }
   const dl = settings.getDownloaderPaths();
   const paths = createPathTranslator(() => dl.libraryPathMappings);
-  const exists = memoize(pathExists);
-  const canonical = memoize(canonicalMergePath);
-  const cachedResource = memoize(archiveResourceAsync);
+  const exists = onceEach(pathExists);
+  const canonical = onceEach(canonicalMergePath);
+  const cachedResource = onceEach(archiveResourceAsync);
   const libraries = await authorityCache.libraries(key, () =>
     session.getLibraries()
   );

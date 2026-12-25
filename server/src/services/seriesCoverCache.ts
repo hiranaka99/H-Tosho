@@ -1,8 +1,8 @@
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { boundedSet } from "../lib/collections.js";
 import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
 import { onSettingChange } from "./settings.js";
 
-const COVER_CACHE_MAX_ENTRIES = 200;
-const COVER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const VOLUME_SERIES_MAP_MAX = 20_000;
 
 export interface CachedSeriesCover {
@@ -19,15 +19,22 @@ export interface CachedVolumeCover {
   etag: string;
 }
 
-const seriesCoverCache = new Map<string, CachedSeriesCover>();
-let seriesCoverCacheBytes = 0;
+const COVER_CACHE_LIMITS = {
+  maxEntries: 200,
+  maxWeight: 32 * 1024 * 1024,
+  weight: (cover: { data: Buffer }) => cover.data.length,
+};
+export const seriesCoverCache = new BoundedTtlCache<CachedSeriesCover>(
+  COVER_CACHE_LIMITS
+);
 export const seriesCoverInflight = new Map<
   string,
   Promise<CachedSeriesCover>
 >();
 
-const volumeCoverCache = new Map<string, CachedVolumeCover>();
-let volumeCoverCacheBytes = 0;
+export const volumeCoverCache = new BoundedTtlCache<CachedVolumeCover>(
+  COVER_CACHE_LIMITS
+);
 export const volumeCoverInflight = new Map<
   string,
   Promise<CachedVolumeCover | null>
@@ -35,93 +42,13 @@ export const volumeCoverInflight = new Map<
 const volumeSeriesById = new Map<number, number>();
 
 export function rememberVolumeSeries(volumeId: number, seriesId: number): void {
-  volumeSeriesById.delete(volumeId);
-  volumeSeriesById.set(volumeId, seriesId);
-  while (volumeSeriesById.size > VOLUME_SERIES_MAP_MAX) {
-    const oldest = volumeSeriesById.keys().next().value;
-    if (oldest === undefined) break;
-    volumeSeriesById.delete(oldest);
-  }
-}
-
-function deleteSeriesCoverEntry(key: string): void {
-  const existing = seriesCoverCache.get(key);
-  if (!existing) return;
-  seriesCoverCache.delete(key);
-  seriesCoverCacheBytes -= existing.data.length;
-}
-
-function deleteVolumeCoverEntry(key: string): void {
-  const existing = volumeCoverCache.get(key);
-  if (!existing) return;
-  volumeCoverCache.delete(key);
-  volumeCoverCacheBytes -= existing.data.length;
-}
-
-export function getSeriesCoverEntry(
-  key: string
-): CachedSeriesCover | undefined {
-  const entry = seriesCoverCache.get(key);
-  if (!entry) return undefined;
-  seriesCoverCache.delete(key);
-  seriesCoverCache.set(key, entry);
-  return entry;
-}
-
-export function setSeriesCoverEntry(
-  key: string,
-  entry: CachedSeriesCover
-): void {
-  deleteSeriesCoverEntry(key);
-  if (entry.data.length > COVER_CACHE_MAX_BYTES) return;
-  while (
-    seriesCoverCache.size >= COVER_CACHE_MAX_ENTRIES ||
-    (seriesCoverCacheBytes + entry.data.length > COVER_CACHE_MAX_BYTES &&
-      seriesCoverCache.size > 0)
-  ) {
-    const oldest = seriesCoverCache.keys().next().value;
-    if (oldest === undefined) break;
-    deleteSeriesCoverEntry(oldest);
-  }
-  seriesCoverCache.set(key, entry);
-  seriesCoverCacheBytes += entry.data.length;
-}
-
-export function getVolumeCoverEntry(
-  key: string
-): CachedVolumeCover | undefined {
-  const entry = volumeCoverCache.get(key);
-  if (!entry) return undefined;
-  volumeCoverCache.delete(key);
-  volumeCoverCache.set(key, entry);
-  return entry;
-}
-
-export function setVolumeCoverEntry(
-  key: string,
-  entry: CachedVolumeCover
-): void {
-  deleteVolumeCoverEntry(key);
-  if (entry.data.length > COVER_CACHE_MAX_BYTES) return;
-  while (
-    volumeCoverCache.size >= COVER_CACHE_MAX_ENTRIES ||
-    (volumeCoverCacheBytes + entry.data.length > COVER_CACHE_MAX_BYTES &&
-      volumeCoverCache.size > 0)
-  ) {
-    const oldest = volumeCoverCache.keys().next().value;
-    if (oldest === undefined) break;
-    deleteVolumeCoverEntry(oldest);
-  }
-  volumeCoverCache.set(key, entry);
-  volumeCoverCacheBytes += entry.data.length;
+  boundedSet(volumeSeriesById, VOLUME_SERIES_MAP_MAX, volumeId, seriesId);
 }
 
 function clearCoverCaches(): void {
   seriesCoverCache.clear();
-  seriesCoverCacheBytes = 0;
   seriesCoverInflight.clear();
   volumeCoverCache.clear();
-  volumeCoverCacheBytes = 0;
   volumeCoverInflight.clear();
   volumeSeriesById.clear();
 }
@@ -139,18 +66,16 @@ export function invalidateSeriesCoverCache(seriesId?: number): void {
     clearCoverCaches();
     return;
   }
-  for (const [key, entry] of Array.from(seriesCoverCache.entries())) {
-    if (entry.seriesId === seriesId) deleteSeriesCoverEntry(key);
-  }
+  seriesCoverCache.deleteWhere((cover) => cover.seriesId === seriesId);
   const marker = `\0${seriesId}\0`;
   for (const key of Array.from(seriesCoverInflight.keys())) {
     if (key.includes(marker)) seriesCoverInflight.delete(key);
   }
   // Evict cached volume covers belonging to this series (or whose series is unknown).
-  for (const [key, entry] of Array.from(volumeCoverCache.entries())) {
-    const owner = volumeSeriesById.get(entry.volumeId);
-    if (owner === undefined || owner === seriesId) deleteVolumeCoverEntry(key);
-  }
+  volumeCoverCache.deleteWhere(({ volumeId }) => {
+    const owner = volumeSeriesById.get(volumeId);
+    return owner === undefined || owner === seriesId;
+  });
   for (const key of Array.from(volumeCoverInflight.keys())) {
     const parts = key.split("\0");
     const volId = Number(parts[1]);

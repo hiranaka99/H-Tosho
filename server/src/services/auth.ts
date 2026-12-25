@@ -12,6 +12,7 @@ import { getDb, schema } from "../db/index.js";
 import { hasFields } from "../contracts/guards.js";
 import { VERSION_HEADER } from "../contracts/webApp.js";
 import { APP_VERSION } from "../lib/appVersion.js";
+import { deleteOldest } from "../lib/collections.js";
 import { readJsonObject } from "../lib/requestBody.js";
 import { getDoujinFeatures } from "./settings.js";
 import { showUsageNotice } from "./usageReport.js";
@@ -73,8 +74,7 @@ function recordFailure(key: string, now = Date.now()): void {
     (now - record.firstAt > FAILURE_WINDOW_MS && now >= record.lockedUntil)
   ) {
     if (!record && failures.size >= MAX_TRACKED_CLIENTS) {
-      const oldest = failures.keys().next().value;
-      if (oldest !== undefined) failures.delete(oldest);
+      deleteOldest(failures);
     }
     record = { count: 0, firstAt: now, lockedUntil: 0 };
     failures.set(key, record);
@@ -218,7 +218,9 @@ async function validPassword(
 const hashToken = (token: string): string =>
   createHash("sha256").update(token).digest("hex");
 
-function authenticatedUsername(c: Context): string | null {
+/** The authenticated principal for the current request (null when unauthenticated).
+ *  Search sessions bind to this so cursors are never transferable. */
+export function currentPrincipal(c: Context): string | null {
   const token = getCookie(c, COOKIE_NAME);
   if (!token) return null;
   const { authSessions } = schema;
@@ -319,19 +321,13 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
     return undefined;
   }
   if (!credentials()) return c.json({ error: "Setup required" }, 403);
-  if (!authenticatedUsername(c))
+  if (!currentPrincipal(c))
     return c.json({ error: "Authentication required" }, 401);
   // Lets an open tab notice that the server was updated.
   if (APP_VERSION) c.header(VERSION_HEADER, APP_VERSION);
   await next();
   return undefined;
 };
-
-/** The authenticated principal for the current request (null when unauthenticated).
- *  Search sessions bind to this so cursors are never transferable. */
-export function currentPrincipal(c: Context): string | null {
-  return authenticatedUsername(c);
-}
 
 /** What a signed-in browser learns with its session, so the app can open on it. */
 const signedIn = (username: string): SignedInReply => ({
@@ -342,7 +338,7 @@ const signedIn = (username: string): SignedInReply => ({
 
 export function authStatus(c: Context) {
   const stored = credentials();
-  const username = authenticatedUsername(c);
+  const username = currentPrincipal(c);
   return c.json<AuthStatus>({
     setupRequired: stored === null,
     ...(stored === null ? { showUsageNotice: showUsageNotice() } : {}),

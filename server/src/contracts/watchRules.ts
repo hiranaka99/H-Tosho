@@ -43,37 +43,18 @@ const RULES: Record<DoujinSource, WatchRules> = {
 };
 
 /** A persisted row can name a retired source; it has no special rules. */
-function rulesFor(source: DoujinSource): WatchRules {
+export function watchRulesFor(source: DoujinSource): WatchRules {
   return (RULES as Partial<Record<string, WatchRules>>)[source] ?? trimmed;
 }
 
 /** True when watches on `source` need a saved E-Hentai account to be added or checked. */
 export function watchNeedsAccount(source: DoujinSource): boolean {
-  return !!rulesFor(source).account;
+  return !!watchRulesFor(source).account;
 }
 
 /** The sources whose watches need a saved E-Hentai account. */
 export const ACCOUNT_WATCH_SOURCES: readonly DoujinSource[] =
   DOUJIN_SOURCES.filter(watchNeedsAccount);
-
-/** Why a watch on `source` can't be added without the account, if it needs one. */
-export function watchAccountReason(source: DoujinSource): string | undefined {
-  return rulesFor(source).account?.reason;
-}
-
-/** What a saved watch on `source` says while it waits for the account. */
-export function watchWaitingForAccountNote(
-  source: DoujinSource
-): string | undefined {
-  return rulesFor(source).account?.waiting;
-}
-
-/** The request-limit warning shown next to a watch on `source`, if any. */
-export function watchRequestLimitWarning(
-  source: DoujinSource
-): string | undefined {
-  return rulesFor(source).requestLimitWarning;
-}
 
 /**
  * The query a watch is saved with. E-Hentai watch queries always name their
@@ -86,7 +67,7 @@ export function normalizeWatchQuery(
   query: string,
   language?: string
 ): string {
-  return rulesFor(source).normalizeQuery(query, language);
+  return watchRulesFor(source).normalizeQuery(query, language);
 }
 
 /**

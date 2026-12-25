@@ -41,6 +41,7 @@ import {
   thumbnailMayStillArrive,
 } from "../../downloader/thumbnails.js";
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
+import { BoundedTtlCache } from "../../lib/boundedTtlCache.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import { galleryFolderCandidates } from "../../downloader/util.js";
 import { mapLimit } from "../../lib/http.js";
@@ -65,6 +66,7 @@ import {
   readField,
 } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { webUrl } from "../../contracts/doujinProviders/index.js";
 export const api = new Hono();
 
 // All Sources uses null for unknown values. One incomplete result must
@@ -156,14 +158,10 @@ api.post("/downloads/duplicates", async (c) => {
     if (!item) continue;
     let validUrl: string | undefined;
     if (item.url !== undefined) {
-      try {
-        const parsed = new URL(item.url);
-        if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-          throw new Error("bad protocol");
-        validUrl = parsed.toString();
-      } catch {
+      const parsed = webUrl(item.url);
+      if (!parsed)
         return c.json({ error: "url must be an absolute http(s) URL" }, 400);
-      }
+      validUrl = parsed.toString();
     }
     items.push({
       source: item.source,
@@ -245,16 +243,10 @@ async function prepareDownload(
   // resolving this origin even if the account/site changes later.
   let sourceUrl: string | undefined;
   if (url !== undefined) {
-    if (typeof url !== "string")
+    const parsed = typeof url === "string" ? webUrl(url) : null;
+    if (!parsed)
       return respond({ error: "url must be an absolute http(s) URL" }, 400);
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-        throw new Error("bad protocol");
-      sourceUrl = parsed.toString();
-    } catch {
-      return respond({ error: "url must be an absolute http(s) URL" }, 400);
-    }
+    sourceUrl = parsed.toString();
   }
   const allowDuplicate = body.allowDuplicate;
   const downloaderSettings = getDownloaderSettings();
@@ -723,19 +715,22 @@ type CoverImage = NonNullable<Awaited<ReturnType<typeof readCoverImage>>>;
 
 /** Raw first pages are large; repeat thumbnail requests are served from memory. */
 const COVER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-const coverCache = new Map<string, CoverImage>();
-let coverCacheBytes = 0;
+const coverCache = new BoundedTtlCache<CoverImage>({
+  maxWeight: COVER_CACHE_MAX_BYTES,
+  weight: (cover) => cover.data.length,
+});
 const archiveCoverReads = new Map<string, Promise<CoverImage | null>>();
 
 function readArchiveCover(outputPath: string, etag: string) {
-  const cached = coverCacheGet(etag);
+  const cached = coverCache.get(etag);
   if (cached) return cached;
   const pending = archiveCoverReads.get(etag);
   if (pending) return pending;
 
   const read = readCoverImage(outputPath)
     .then((cover) => {
-      if (cover) coverCacheSet(etag, cover);
+      if (cover && cover.data.length <= COVER_CACHE_MAX_BYTES / 4)
+        coverCache.set(etag, cover);
       return cover;
     })
     .finally(() => archiveCoverReads.delete(etag));
@@ -743,29 +738,6 @@ function readArchiveCover(outputPath: string, etag: string) {
   return read;
 }
 
-function coverCacheGet(key: string) {
-  const hit = coverCache.get(key);
-  if (hit) {
-    coverCache.delete(key);
-    coverCache.set(key, hit);
-  }
-  return hit;
-}
-function coverCacheSet(key: string, value: CoverImage): void {
-  if (value.data.length > COVER_CACHE_MAX_BYTES / 4) return;
-  const previous = coverCache.get(key);
-  if (previous) {
-    coverCacheBytes -= previous.data.length;
-    coverCache.delete(key);
-  }
-  coverCache.set(key, value);
-  coverCacheBytes += value.data.length;
-  for (const [oldest, entry] of coverCache) {
-    if (coverCacheBytes <= COVER_CACHE_MAX_BYTES) break;
-    coverCache.delete(oldest);
-    coverCacheBytes -= entry.data.length;
-  }
-}
 const coverHeaders = (etag: string) => ({
   ETag: etag,
   "Cache-Control": "private, max-age=86400",

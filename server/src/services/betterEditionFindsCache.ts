@@ -1,17 +1,9 @@
 /**
- * The brief cache of the Better Edition finds lists. Part of the Better
- * Edition Search module: Home's waiting count and every page of both views
- * read one computed list per Kavita server and view, so they agree, and a page
- * turn does not look up every archive again.
- *
- * What H-Tosho itself changes clears the cache at once, through
- * `invalidateBetterEditionFinds()`: a search settling with writes, pruning, dismissing and
- * restoring them, a completed download, a Task that changes archives, the
- * duplicate library's folders or scan, and the Kavita connection. A download
- * that is queued, fails or is removed hides or returns finds as well; the
- * download queue has many writers, so its revision is compared instead. A change
- * made behind its back, such as an archive deleted by hand, shows once the
- * cached list lapses.
+ * The brief cache of the Better Edition finds lists, one per Kavita server and
+ * view: Home's waiting count and every page read the same list, and a page turn
+ * does not look up every archive again. `invalidateBetterEditionFinds()` clears
+ * it; the download queue has many writers, so its revision is compared instead.
+ * `docs/architecture.md` (Listing rules) names what clears it.
  */
 import type { BetterEditionFind } from "../contracts/betterEditionSearch.js";
 import { topicRevision } from "../db/revisions.js";

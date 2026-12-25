@@ -16,6 +16,7 @@ import {
   type SmallPage,
 } from "../downloader/types.js";
 import { readCoverImage, withPageImages } from "../lib/cbz.js";
+import { onceEach } from "../lib/onceEach.js";
 import { createSlots } from "../lib/slots.js";
 import type {
   Fingerprint,
@@ -93,19 +94,6 @@ async function triedTwice<T>(read: () => Promise<T | null>): Promise<T | null> {
 function once<T>(ask: () => Promise<T>): () => Promise<T> {
   let answer: Promise<T> | undefined;
   return () => (answer ??= ask());
-}
-
-/** What `make` gives for a key, made once. */
-function onceEach<K, V>(make: (key: K) => V): (key: K) => V {
-  const made = new Map<K, V>();
-  return (key) => {
-    let value = made.get(key);
-    if (value === undefined) {
-      value = make(key);
-      made.set(key, value);
-    }
-    return value;
-  };
 }
 
 /** The fingerprint `known` holds of an image, or else the one `ask` gives, kept from then on. */

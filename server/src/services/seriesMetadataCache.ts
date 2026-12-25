@@ -1,5 +1,6 @@
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 import { onSettingChange } from "./settings.js";
+import { boundedSet } from "../lib/collections.js";
 
 export type CachedKavitaMetadata = Pick<
   KavitaSeriesMetadataDto,
@@ -24,13 +25,7 @@ export function setCachedSeriesMetadataForSignals(
   meta: CachedKavitaMetadata,
   at = Date.now()
 ): void {
-  fullMetaCache.delete(id);
-  fullMetaCache.set(id, { at, meta });
-  while (fullMetaCache.size > MAX_CACHE_ENTRIES) {
-    const oldest = fullMetaCache.keys().next().value;
-    if (oldest === undefined) break;
-    fullMetaCache.delete(oldest);
-  }
+  boundedSet(fullMetaCache, MAX_CACHE_ENTRIES, id, { at, meta });
 }
 
 export function getCachedSeriesMetadataForSignals(

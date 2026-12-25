@@ -10,7 +10,7 @@
  */
 import { galleryKey } from "../contracts/doujinProviders/index.js";
 import type { PageSize } from "../contracts/pageSize.js";
-import { awaitWithSignal } from "../providers/lookupCache.js";
+import { awaitWithSignal } from "../lib/abort.js";
 import {
   openCopyImages,
   openGalleryImages,

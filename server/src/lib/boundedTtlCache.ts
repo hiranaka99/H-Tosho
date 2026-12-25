@@ -1,26 +1,22 @@
+import { deleteOldest } from "./collections.js";
+
 /**
- * A small in-memory cache, such as for paged searches: entries expire after a
- * fixed time, at most `maxEntries` are kept, and, when `trim` is called, the
- * least recently used entries are dropped once their combined weight passes
- * `maxWeight`. Map order is the recency order (least recently used first).
+ * A small in-memory cache, such as for paged searches or cover bytes. Entries
+ * expire after `ttlMs`, and the least recently used ones are dropped to stay
+ * within `maxEntries` and a combined weight of `maxWeight`; each limit is
+ * optional. Map order is the recency order (least recently used first).
  */
 export class BoundedTtlCache<V> {
   private readonly entries = new Map<string, { expiresAt: number; value: V }>();
   private readonly options: {
-    ttlMs: number;
-    maxEntries: number;
-    /** Only `trim` reads these two. */
+    ttlMs?: number;
+    maxEntries?: number;
     maxWeight?: number;
     /** An entry's share of `maxWeight` (e.g. the rows it retains). */
     weight?: (value: V) => number;
   };
 
-  constructor(options: {
-    ttlMs: number;
-    maxEntries: number;
-    maxWeight?: number;
-    weight?: (value: V) => number;
-  }) {
+  constructor(options: BoundedTtlCache<V>["options"]) {
     this.options = options;
   }
 
@@ -34,18 +30,20 @@ export class BoundedTtlCache<V> {
     return entry.value;
   }
 
-  /** Store `value` as the most recently used entry, first dropping the least
-   *  recently used ones to stay within `maxEntries`. */
+  /** Store `value` as the most recently used entry; one over `maxWeight` by
+   *  itself is not kept. */
   set(key: string, value: V): void {
+    const {
+      ttlMs = Infinity,
+      maxEntries = Infinity,
+      maxWeight = Infinity,
+      weight,
+    } = this.options;
     this.entries.delete(key);
-    for (const oldest of this.entries.keys()) {
-      if (this.entries.size < this.options.maxEntries) break;
-      this.entries.delete(oldest);
-    }
-    this.entries.set(key, {
-      expiresAt: Date.now() + this.options.ttlMs,
-      value,
-    });
+    if (weight && weight(value) > maxWeight) return;
+    while (this.entries.size >= maxEntries) deleteOldest(this.entries);
+    this.entries.set(key, { expiresAt: Date.now() + ttlMs, value });
+    this.trim(value);
   }
 
   /** Drop `key`; with `value`, only while it still holds that value. */
@@ -64,7 +62,7 @@ export class BoundedTtlCache<V> {
     this.entries.clear();
   }
 
-  /** Re-weigh after values grew: drop the least recently used entries other
+  /** Re-weigh, as after a value grew: drop the least recently used entries other
    *  than `keep` while the combined weight passes `maxWeight`. */
   trim(keep: V): void {
     const { weight, maxWeight } = this.options;

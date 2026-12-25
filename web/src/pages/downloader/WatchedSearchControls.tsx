@@ -50,10 +50,7 @@ import {
   effectiveFollowingInterval,
   FOLLOWING_INTERVAL_MINUTES,
 } from "../../../../server/src/contracts/following";
-import {
-  watchRequestLimitWarning,
-  watchWaitingForAccountNote,
-} from "../../../../server/src/contracts/watchRules";
+import { watchRulesFor } from "../../../../server/src/contracts/watchRules";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 import { WatchEditor, cadenceLabel } from "./WatchEditor";
 import { DATE_TIME_FMT, TIME_SHORT_FMT } from "./FollowingCheckStatus";
@@ -86,7 +83,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
   const accountReasonId = React.useId();
   const requestLimitsId = React.useId();
   const accountReason = useWatchAccountReason([source])(source);
-  const requestLimitWarning = watchRequestLimitWarning(source);
+  const { requestLimitWarning } = watchRulesFor(source);
 
   function switchWatchSource(next: DoujinSource) {
     if (next === source) return;
@@ -370,7 +367,7 @@ const WatchRow = React.memo(function WatchRow({
         </p>
         {w.needsAccount && (
           <p className="break-words text-warning">
-            {watchWaitingForAccountNote(w.source)}
+            {watchRulesFor(w.source).account?.waiting}
           </p>
         )}
         {w.lastError ? (

@@ -10,7 +10,13 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
-import { topicRevision, trackTopic } from "../db/revisions.js";
+import {
+  topicRevision,
+  trackTopic,
+  type ModuleTopic,
+} from "../db/revisions.js";
+import { batches } from "../lib/collections.js";
+import { createEmitter } from "../lib/emitter.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import {
@@ -28,8 +34,8 @@ import {
   ACCOUNT_WATCH_SOURCES,
   normalizeWatchQuery,
   sameWatchQuery,
-  watchAccountReason,
   watchNeedsAccount,
+  watchRulesFor,
 } from "../contracts/watchRules.js";
 import { JobCancelled, type LogFn } from "../jobs/queue.js";
 import {
@@ -116,27 +122,12 @@ type WatchRow = typeof schema.watchedSearches.$inferSelect;
 const ownedWatches = new Set<number>();
 const SCHEDULE_BATCH_SIZE = 20;
 const SCHEDULE_SWEEP_MS = 15_000;
-const scheduleListeners = new Set<() => void>();
-
-function notifyWatchedScheduleChanged(): void {
-  for (const listener of scheduleListeners) {
-    try {
-      listener();
-    } catch {
-      /* listener errors must not break watch mutations */
-    }
-  }
-}
+const scheduleChange = createEmitter("watch schedule");
 
 // Saving or removing the account starts or stops E-Hentai watches waiting for it.
-onEhentaiAccountChange(notifyWatchedScheduleChanged);
+onEhentaiAccountChange(scheduleChange.emit);
 
-export function onWatchedScheduleChange(listener: () => void): () => void {
-  scheduleListeners.add(listener);
-  return () => {
-    scheduleListeners.delete(listener);
-  };
-}
+export const onWatchedScheduleChange = scheduleChange.on;
 
 export class FollowingError extends Error {
   readonly status: 400 | 404 | 409;
@@ -159,24 +150,38 @@ function accountWaitCheck(): (source: DoujinSource) => boolean {
     watchNeedsAccount(source) && !(saved ??= isAccountConfigured());
 }
 
+/** Minutes between a watch's automatic checks; 0 while it is paused or they are off. */
+const watchInterval = (
+  row: Pick<WatchRow, "pausedAt" | "intervalMinutes">,
+  globalMinutes = getWatchedSearchIntervalMinutes()
+): number =>
+  effectiveFollowingInterval(
+    globalMinutes,
+    row.pausedAt,
+    storedFollowingInterval(row.intervalMinutes)
+  );
+
+const nextCheck = (minutes: number, now = Date.now()): string | null =>
+  minutes > 0 ? new Date(now + minutes * 60_000).toISOString() : null;
+
+const isDue = (row: WatchRow): boolean =>
+  watchInterval(row) > 0 &&
+  row.nextCheckAt !== null &&
+  Date.parse(row.nextCheckAt) <= Date.now();
+
 function rowToSummary(
   row: Omit<WatchRow, "lastResultsJson">,
   globalMinutes: number,
   needsAccount: boolean
 ): WatchedSearchSummary {
-  const intervalMinutes = storedFollowingInterval(row.intervalMinutes);
-  const effectiveIntervalMinutes = effectiveFollowingInterval(
-    globalMinutes,
-    row.pausedAt,
-    intervalMinutes
-  );
+  const effectiveIntervalMinutes = watchInterval(row, globalMinutes);
   return {
     id: row.id,
     source: parseDoujinSource(row.source),
     query: row.query,
     displayName: row.displayName,
     pausedAt: row.pausedAt,
-    intervalMinutes,
+    intervalMinutes: storedFollowingInterval(row.intervalMinutes),
     effectiveIntervalMinutes,
     notificationMode: storedNotificationMode(row.notificationMode),
     nextCheckAt: effectiveIntervalMinutes > 0 ? row.nextCheckAt : null,
@@ -290,7 +295,7 @@ export function addWatchedSearch(
       `Watching isn’t available for ${descriptor?.name ?? source}.`,
       400
     );
-  const accountReason = watchAccountReason(source);
+  const accountReason = watchRulesFor(source).account?.reason;
   if (accountReason && !isAccountConfigured())
     throw new FollowingError(accountReason, 400);
   if (!query.trim()) throw new FollowingError("query is required", 400);
@@ -309,15 +314,11 @@ export function addWatchedSearch(
     .all()
     .find((row) => sameWatchQuery(source, row.query, query));
   if (existing) return requireWatchedSearch(existing.id);
-  const minutes = getWatchedSearchIntervalMinutes();
   db.insert(schema.watchedSearches)
     .values({
       source,
       query,
-      nextCheckAt:
-        minutes > 0
-          ? new Date(Date.now() + minutes * 60_000).toISOString()
-          : null,
+      nextCheckAt: nextCheck(getWatchedSearchIntervalMinutes()),
     })
     .onConflictDoNothing()
     .run();
@@ -332,7 +333,7 @@ export function addWatchedSearch(
     )
     .get();
   if (!row) throw new Error(`Watch for ${source} "${query}" was not saved`);
-  notifyWatchedScheduleChanged();
+  scheduleChange.emit();
   return requireWatchedSearch(row.id);
 }
 
@@ -416,14 +417,8 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
       patch.intervalMinutes === undefined
         ? row.intervalMinutes
         : patch.intervalMinutes;
-    const reschedule =
+    changedSchedule =
       pausedAt !== row.pausedAt || intervalMinutes !== row.intervalMinutes;
-    changedSchedule = reschedule;
-    const minutes = effectiveFollowingInterval(
-      getWatchedSearchIntervalMinutes(),
-      pausedAt,
-      storedFollowingInterval(intervalMinutes)
-    );
     tx.update(schema.watchedSearches)
       .set({
         revision: row.revision + 1,
@@ -435,12 +430,11 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
         ...(patch.displayName !== undefined
           ? { displayName: patch.displayName?.trim() || null }
           : {}),
-        ...(reschedule
+        ...(changedSchedule
           ? {
-              nextCheckAt:
-                minutes > 0
-                  ? new Date(Date.now() + minutes * 60_000).toISOString()
-                  : null,
+              nextCheckAt: nextCheck(
+                watchInterval({ pausedAt, intervalMinutes })
+              ),
             }
           : {}),
       })
@@ -452,7 +446,7 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
       )
       .run();
   });
-  if (changedSchedule) notifyWatchedScheduleChanged();
+  if (changedSchedule) scheduleChange.emit();
   return requireWatchedSearch(id);
 }
 
@@ -484,7 +478,7 @@ export function removeWatchedSearch(
       .run();
     return true;
   });
-  if (removed) notifyWatchedScheduleChanged();
+  if (removed) scheduleChange.emit();
   return removed;
 }
 
@@ -502,12 +496,7 @@ export function initializeWatchedSchedule(now = Date.now()): void {
       .all();
     let overdue = 0;
     for (const row of rows) {
-      const effective = effectiveFollowingInterval(
-        minutes,
-        row.pausedAt,
-        storedFollowingInterval(row.intervalMinutes)
-      );
-      if (effective === 0) {
+      if (watchInterval(row, minutes) === 0) {
         if (row.nextCheckAt !== null)
           tx.update(schema.watchedSearches)
             .set({ nextCheckAt: null })
@@ -528,30 +517,20 @@ export function initializeWatchedSchedule(now = Date.now()): void {
       }
     }
   });
-  notifyWatchedScheduleChanged();
+  scheduleChange.emit();
 }
 
 export function rescheduleWatchedSearches(now = Date.now()): void {
   const minutes = getWatchedSearchIntervalMinutes();
   getDb().transaction((tx) => {
     for (const row of tx.select().from(schema.watchedSearches).all()) {
-      const effective = effectiveFollowingInterval(
-        minutes,
-        row.pausedAt,
-        storedFollowingInterval(row.intervalMinutes)
-      );
       tx.update(schema.watchedSearches)
-        .set({
-          nextCheckAt:
-            effective > 0
-              ? new Date(now + effective * 60_000).toISOString()
-              : null,
-        })
+        .set({ nextCheckAt: nextCheck(watchInterval(row, minutes), now) })
         .where(eq(schema.watchedSearches.id, row.id))
         .run();
     }
   });
-  notifyWatchedScheduleChanged();
+  scheduleChange.emit();
 }
 
 /**
@@ -689,10 +668,15 @@ export async function checkWatchedSearches(
     notificationUnknown: 0,
     betterEditions: 0,
   };
-  /** Per-target fresh finds, merged in target order for one better-edition check once every lane finishes. */
+  /** Per-target fresh finds, merged in target order once every lane finishes;
+   *  `notify` is the watch they are sent to Discord for. */
   const freshByTarget = new Map<
     number,
-    { source: string; finds: DoujinSearchResult[] }
+    {
+      source: string;
+      finds: DoujinSearchResult[];
+      notify?: { id: number; revision: number };
+    }
   >();
   const notifications = new Map<
     string,
@@ -702,16 +686,6 @@ export async function checkWatchedSearches(
       settings: NotificationSettings;
       watches: { id: number; revision: number }[];
     }
-  >();
-  /** Per-target finds to notify, merged in target order once every lane finishes. */
-  const foundByTarget = new Map<
-    number,
-    {
-      key: string;
-      gallery: DoujinSearchResult;
-      source: string;
-      watch: { id: number; revision: number };
-    }[]
   >();
   let started = 0;
   const checkTarget = async (id: number): Promise<void> => {
@@ -724,23 +698,20 @@ export async function checkWatchedSearches(
     }
     const watch = db.select().from(table).where(eq(table.id, id)).get();
     if (!watch || (!explicit && watch.pausedAt !== null)) return;
-    if (
-      mode === "due" &&
-      (effectiveFollowingInterval(
-        getWatchedSearchIntervalMinutes(),
-        watch.pausedAt,
-        storedFollowingInterval(watch.intervalMinutes)
-      ) === 0 ||
-        watch.nextCheckAt === null ||
-        Date.parse(watch.nextCheckAt) > Date.now() ||
-        !Number.isFinite(Date.parse(watch.nextCheckAt)))
-    )
-      return;
+    if (mode === "due" && !isDue(watch)) return;
     // Not a failure: the watch keeps its schedule and runs once an account is saved.
     if (isAwaitingAccount(parseDoujinSource(watch.source))) {
       log("info", `Watch ${id} "${watch.query}" needs an E-Hentai account`);
       return;
     }
+    /** The watch as it is after a wait, unless it was edited or is no longer due. */
+    const currentWatch = () => {
+      const latest = db.select().from(table).where(eq(table.id, id)).get();
+      return latest?.revision === watch.revision &&
+        (mode !== "due" || isDue(latest))
+        ? latest
+        : undefined;
+    };
     ownedWatches.add(id);
     try {
       let results: DoujinSearchResult[];
@@ -752,33 +723,15 @@ export async function checkWatchedSearches(
         ).slice(0, FOLLOWING_SEARCH_LIMIT);
       } catch (error) {
         if (isCancelled?.()) throw new JobCancelled();
-        const latest = db.select().from(table).where(eq(table.id, id)).get();
-        if (
-          !latest ||
-          latest.revision !== watch.revision ||
-          (mode === "due" &&
-            (getWatchedSearchIntervalMinutes() === 0 ||
-              latest.pausedAt !== null ||
-              latest.nextCheckAt === null ||
-              Date.parse(latest.nextCheckAt) > Date.now()))
-        )
-          return;
-        const now = Date.now(),
-          attemptedAt = new Date(now).toISOString();
-        const minutes = effectiveFollowingInterval(
-          getWatchedSearchIntervalMinutes(),
-          latest.pausedAt,
-          storedFollowingInterval(latest.intervalMinutes)
-        );
+        const latest = currentWatch();
+        if (!latest) return;
+        const now = Date.now();
         const message = error instanceof Error ? error.message : String(error);
         db.update(table)
           .set({
             lastError: message,
-            lastFailedAt: attemptedAt,
-            nextCheckAt:
-              minutes > 0
-                ? new Date(now + minutes * 60_000).toISOString()
-                : null,
+            lastFailedAt: new Date(now).toISOString(),
+            nextCheckAt: nextCheck(watchInterval(latest), now),
           })
           .where(and(eq(table.id, id), eq(table.revision, watch.revision)))
           .run();
@@ -787,17 +740,8 @@ export async function checkWatchedSearches(
         return;
       }
       if (isCancelled?.()) throw new JobCancelled();
-      const latest = db.select().from(table).where(eq(table.id, id)).get();
-      if (
-        !latest ||
-        latest.revision !== watch.revision ||
-        (mode === "due" &&
-          (getWatchedSearchIntervalMinutes() === 0 ||
-            latest.pausedAt !== null ||
-            latest.nextCheckAt === null ||
-            Date.parse(latest.nextCheckAt) > Date.now()))
-      )
-        return;
+      const latest = currentWatch();
+      if (!latest) return;
       const now = Date.now(),
         checkedAt = new Date(now).toISOString();
       const byId = new Map(
@@ -843,11 +787,6 @@ export async function checkWatchedSearches(
             ...pageCountMetadata(gallery.pageCount),
           };
         });
-      const minutes = effectiveFollowingInterval(
-        getWatchedSearchIntervalMinutes(),
-        latest.pausedAt,
-        storedFollowingInterval(latest.intervalMinutes)
-      );
       db.transaction((tx) => {
         // No await occurs between the final ownership/revision check and commit.
         if (ids.length)
@@ -951,10 +890,7 @@ export async function checkWatchedSearches(
             lastCheckedAt: checkedAt,
             lastError: null,
             lastNewCount: freshIds.length,
-            nextCheckAt:
-              minutes > 0
-                ? new Date(now + minutes * 60_000).toISOString()
-                : null,
+            nextCheckAt: nextCheck(watchInterval(latest), now),
             ...(firstRun || lastResults.length
               ? { lastResultsJson: JSON.stringify(lastResults) }
               : {}),
@@ -965,22 +901,13 @@ export async function checkWatchedSearches(
       });
       result.checked++;
       result.newGalleries += freshIds.length;
-      freshByTarget.set(id, { source: latest.source, finds: fresh });
-      if (
-        latest.pausedAt === null &&
-        latest.notificationMode === "immediate" &&
-        !(mode === "due" && getWatchedSearchIntervalMinutes() === 0)
-      ) {
-        foundByTarget.set(
-          id,
-          fresh.map((gallery) => ({
-            key: JSON.stringify([latest.source, gallery.galleryId]),
-            gallery,
-            source: latest.source,
-            watch: { id: latest.id, revision: latest.revision },
-          }))
-        );
-      }
+      freshByTarget.set(id, {
+        source: latest.source,
+        finds: fresh,
+        ...(latest.pausedAt === null && latest.notificationMode === "immediate"
+          ? { notify: { id, revision: latest.revision } }
+          : {}),
+      });
       if (newIds.length > freshIds.length)
         log(
           "warn",
@@ -999,22 +926,14 @@ export async function checkWatchedSearches(
   // lane and lanes run concurrently. A lane starts its targets in order, as
   // many at a time as its descriptor's watchCheckConcurrency allows.
   const sources = new Map<number, string>();
-  for (let i = 0; i < targets.length; i += 500) {
-    const chunk = targets.slice(i, i + 500);
+  for (const ids of batches(targets))
     for (const row of db
       .select({ id: table.id, source: table.source })
       .from(table)
-      .where(inArray(table.id, chunk))
+      .where(inArray(table.id, ids))
       .all())
       sources.set(row.id, row.source);
-  }
-  const lanes = new Map<string, number[]>();
-  for (const id of targets) {
-    const source = sources.get(id) ?? "";
-    const lane = lanes.get(source);
-    if (lane) lane.push(id);
-    else lanes.set(source, [id]);
-  }
+  const lanes = Map.groupBy(targets, (id) => sources.get(id) ?? "");
   let laneFailed = false;
   try {
     const settled = await Promise.allSettled(
@@ -1048,21 +967,20 @@ export async function checkWatchedSearches(
     const freshFinds = new Map<string, DoujinSearchResult>();
     for (const id of targets) {
       const fresh = freshByTarget.get(id);
-      if (fresh)
-        for (const gallery of fresh.finds)
-          freshFinds.set(
-            JSON.stringify([fresh.source, gallery.galleryId]),
-            gallery
-          );
-      for (const found of foundByTarget.get(id) ?? []) {
-        const candidate = notifications.get(found.key) ?? {
-          gallery: found.gallery,
-          source: found.source,
+      if (!fresh) continue;
+      const { source, finds, notify: watch } = fresh;
+      for (const gallery of finds) {
+        const key = JSON.stringify([source, gallery.galleryId]);
+        freshFinds.set(key, gallery);
+        if (!watch) continue;
+        const candidate = notifications.get(key) ?? {
+          gallery,
+          source,
           settings: getNotificationSettings(),
           watches: [],
         };
-        candidate.watches.push(found.watch);
-        notifications.set(found.key, candidate);
+        candidate.watches.push(watch);
+        notifications.set(key, candidate);
       }
     }
     // Finds that improve on an owned copy (uncensored/decensored editions) are
@@ -1084,41 +1002,30 @@ export async function checkWatchedSearches(
         )
       ),
     ];
-    const watchesById = new Map<
-      number,
-      {
-        id: number;
-        revision: number;
-        pausedAt: string | null;
-        notificationMode: string;
-        displayName: string | null;
-        query: string;
-      }
-    >();
-    const readWatches = () => {
-      watchesById.clear();
-      for (let i = 0; i < notifyingIds.length; i += 500) {
-        for (const watch of db
-          .select({
-            id: table.id,
-            revision: table.revision,
-            pausedAt: table.pausedAt,
-            notificationMode: table.notificationMode,
-            displayName: table.displayName,
-            query: table.query,
-          })
-          .from(table)
-          .where(inArray(table.id, notifyingIds.slice(i, i + 500)))
-          .all()) {
-          watchesById.set(watch.id, watch);
-        }
-      }
-    };
-    readWatches();
+    const readWatches = () =>
+      new Map(
+        batches(notifyingIds)
+          .flatMap((ids) =>
+            db
+              .select({
+                id: table.id,
+                revision: table.revision,
+                pausedAt: table.pausedAt,
+                notificationMode: table.notificationMode,
+                displayName: table.displayName,
+                query: table.query,
+              })
+              .from(table)
+              .where(inArray(table.id, ids))
+              .all()
+          )
+          .map((watch) => [watch.id, watch])
+      );
+    let watchesById = readWatches();
     let waited = false;
     for (const candidate of notifications.values()) {
       if (isCancelled?.()) throw new JobCancelled();
-      if (waited) readWatches();
+      if (waited) watchesById = readWatches();
       waited = false;
       const current = candidate.watches.flatMap((snapshot) => {
         const watch = watchesById.get(snapshot.id);
@@ -1224,7 +1131,7 @@ export async function checkWatchedSearches(
     onProgress?.(targets.length, targets.length);
     return result;
   } finally {
-    notifyWatchedScheduleChanged();
+    scheduleChange.emit();
   }
 }
 
@@ -1352,8 +1259,8 @@ function feedItem(
 type RetainedWatch = Omit<WatchedGalleryFeed["watches"][number], "removed">;
 
 /**
- * History counts per feed filter and removed watches that still have retained
- * finds, read from the finds a watch recorded and from which watches exist.
+ * What history counts and the removed watches that still have retained finds
+ * are read from: the finds a watch recorded, and which watches exist.
  * Triggers report every write to those columns, whichever module or statement
  * makes it; a review or enrichment changes neither.
  */
@@ -1371,26 +1278,14 @@ trackTopic(FOLLOWING_FEED, [
   { table: "watched_searches", event: "UPDATE", columns: ["id"] },
 ]);
 
-let feedCache: {
-  revision: number;
-  historyCounts: Map<string, number>;
-  retained: RetainedWatch[] | undefined;
-} = { revision: -1, historyCounts: new Map(), retained: undefined };
-
-/** The feed cache, emptied first when its rows were written since it was filled. */
-function currentFeedCache(): typeof feedCache {
-  const revision = topicRevision(FOLLOWING_FEED);
-  if (feedCache.revision !== revision)
-    feedCache = { revision, historyCounts: new Map(), retained: undefined };
-  return feedCache;
-}
+let retainedCache: { revision: number; watches: RetainedWatch[] } | null = null;
 
 function retainedWatches(db: Db): RetainedWatch[] {
-  const cache = currentFeedCache();
-  if (cache.retained) return cache.retained;
+  const revision = topicRevision(FOLLOWING_FEED);
+  if (retainedCache?.revision === revision) return retainedCache.watches;
   const table = schema.watchedSearchNew,
     watch = schema.watchedSearches;
-  cache.retained = db
+  const watches = db
     .select({
       id: table.searchId,
       query: table.query,
@@ -1409,7 +1304,8 @@ function retainedWatches(db: Db): RetainedWatch[] {
       source: parseDoujinSource(row.source),
       watchLabel: row.watchLabel || row.query,
     }));
-  return cache.retained;
+  retainedCache = { revision, watches };
+  return watches;
 }
 
 /** Source and watch filters; they apply before winner selection. */
@@ -1423,25 +1319,35 @@ function feedFilters(options: FollowingFeedOptions): SQL | undefined {
   );
 }
 
-function historyFilterKey(options: FollowingFeedOptions): string {
-  return JSON.stringify([options.source ?? null, options.searchId ?? null]);
+/** A count per feed filter, kept until the rows `topics` cover are written. */
+function countsByFilter(
+  topics: ModuleTopic[],
+  count: (db: Db, options: FollowingFeedOptions) => number
+): typeof count {
+  let revision = -1;
+  const counts = new Map<string, number>();
+  return (db, options) => {
+    const current = topicRevision(...topics);
+    if (revision !== current) counts.clear();
+    revision = current;
+    const key = JSON.stringify([options.source, options.searchId]);
+    let value = counts.get(key);
+    if (value === undefined) {
+      value = count(db, options);
+      if (counts.size >= 256) counts.clear();
+      counts.set(key, value);
+    }
+    return value;
+  };
 }
 
-/** History count for these filters: distinct galleries ever found, read from the cache when it is current. */
-function cachedHistoryCount(db: Db, options: FollowingFeedOptions): number {
-  const key = historyFilterKey(options);
-  const { historyCounts } = currentFeedCache();
-  const cached = historyCounts.get(key);
-  if (cached !== undefined) return cached;
+/** Distinct galleries ever found. */
+const cachedHistoryCount = countsByFilter([FOLLOWING_FEED], (db, options) => {
   const filters = feedFilters(options);
-  const count =
-    db.get<{ n: number }>(
-      sql`SELECT count(*) AS n FROM (SELECT 1 FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``} GROUP BY source, gallery_id)`
-    )?.n ?? 0;
-  if (historyCounts.size >= 256) historyCounts.clear();
-  historyCounts.set(key, count);
-  return count;
-}
+  return db.get<{ n: number }>(
+    sql`SELECT count(*) AS n FROM (SELECT 1 FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``} GROUP BY source, gallery_id)`
+  ).n;
+});
 
 const DISCOVERIES = "module:watched_search_new";
 const WATCHES = "module:watched_searches";
@@ -1488,25 +1394,13 @@ function inboxWinners(options: FollowingFeedOptions): SQL {
   )`;
 }
 
-let inboxRevision = -1;
-const inboxCounts = new Map<string, number>();
-
-function cachedInboxCount(db: Db, options: FollowingFeedOptions): number {
-  const revision = topicRevision(FOLLOWING_FEED, DISCOVERIES);
-  if (revision !== inboxRevision) {
-    inboxRevision = revision;
-    inboxCounts.clear();
-  }
-  const key = historyFilterKey(options);
-  const cached = inboxCounts.get(key);
-  if (cached !== undefined) return cached;
-  const { count } = db.get<{ count: number }>(
-    sql`SELECT count(*) AS count FROM (${inboxWinners(options)})`
-  );
-  if (inboxCounts.size >= 256) inboxCounts.clear();
-  inboxCounts.set(key, count);
-  return count;
-}
+const cachedInboxCount = countsByFilter(
+  [FOLLOWING_FEED, DISCOVERIES],
+  (db, options) =>
+    db.get<{ count: number }>(
+      sql`SELECT count(*) AS count FROM (${inboxWinners(options)})`
+    ).count
+);
 
 function historyWinners(options: FollowingFeedOptions): SQL {
   // Walk the chronological covering index until LIMIT distinct galleries pass.

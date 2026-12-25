@@ -1,7 +1,9 @@
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { isStringArray, parseJson } from "../contracts/guards.js";
+import { distinctNames } from "../contracts/metadata.js";
 import { getDb, schema } from "../db/index.js";
-import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
+import { boundedSet } from "../lib/collections.js";
+import { mapLimit } from "../lib/http.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { getKavitaConnection, onSettingChange } from "./settings.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
@@ -12,6 +14,7 @@ import {
   signalGenres,
   type CachedKavitaMetadata,
 } from "./seriesMetadataCache.js";
+import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 
 /** Minimal client surface the cache needs — satisfied by KavitaClient. */
 export interface MetadataSource {
@@ -81,17 +84,6 @@ onSettingChange("kavita-connection", () => {
   connectionEpoch++;
 });
 
-/** Insert as most recently used, evicting the oldest entries past the cap. */
-function setCacheEntry(id: number, entry: Entry): void {
-  cache.delete(id);
-  cache.set(id, entry);
-  while (cache.size > MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
-  }
-}
-
 const invalidationListeners = new Set<(seriesId: number) => void>();
 
 /**
@@ -128,39 +120,18 @@ export function invalidateSeriesArtists(seriesId: number): void {
 function summarizeSeriesMetadata(
   meta: CachedKavitaMetadata
 ): SeriesSearchMetadata {
-  const artists = artistNames(meta);
-  const seen = new Set<string>();
-  const tags =
-    meta.tags === undefined
-      ? null
-      : (meta.tags ?? []).flatMap((tag) => {
-          const title = tag.title?.trim();
-          if (!title || seen.has(title.toLowerCase())) return [];
-          seen.add(title.toLowerCase());
-          return [title];
-        });
-  return { artists, tags };
-}
-
-/** Roles treated as "artist" for search purposes, in display priority order. */
-function artistNames(
-  meta: Pick<KavitaSeriesMetadataDto, "pencillers" | "inkers" | "writers">
-): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const person of [
-    ...(meta.pencillers ?? []),
-    ...(meta.inkers ?? []),
-    ...(meta.writers ?? []),
-  ]) {
-    const name = person.name?.trim();
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(name);
-  }
-  return out;
+  return {
+    // Roles treated as "artist" for search purposes, in display priority order.
+    artists: distinctNames(
+      [meta.pencillers, meta.inkers, meta.writers].flatMap((people) =>
+        (people ?? []).map((person) => person.name)
+      )
+    ),
+    tags:
+      meta.tags === undefined
+        ? null
+        : distinctNames((meta.tags ?? []).map((tag) => tag.title)),
+  };
 }
 
 function isNotFound(e: unknown): boolean {
@@ -335,7 +306,7 @@ export function beginSignalMetadataBatch(client: MetadataSource) {
       const at = Date.now();
       if (!preloaded) {
         setCachedSeriesMetadataForSignals(id, meta, at);
-        setCacheEntry(id, { ...summary, at });
+        boundedSet(cache, MAX_CACHE_ENTRIES, id, { ...summary, at });
         saves.push({ ...summary, id, generation, at, genres, webLinks });
       }
       return {
@@ -371,7 +342,7 @@ async function readOne(
       generation === (generations.get(id) ?? 0)
     ) {
       const now = Date.now();
-      setCacheEntry(id, { ...entry, at: now });
+      boundedSet(cache, MAX_CACHE_ENTRIES, id, { ...entry, at: now });
       if (rawMeta) setCachedSeriesMetadataForSignals(id, rawMeta, now);
       saves.push({
         ...entry,
@@ -398,21 +369,6 @@ async function readOne(
     // A transient failure stays uncached (or keeps its stale entry) so the next request retries.
     return { artists: [], tags: null };
   }
-}
-
-/** Run `task` over `items` with at most `concurrency` running at once. */
-async function runPool<T>(
-  items: readonly T[],
-  concurrency: number,
-  task: (item: T) => Promise<void>
-): Promise<void> {
-  let next = 0;
-  async function worker(): Promise<void> {
-    while (next < items.length) await task(items[next++]);
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, items.length) }, () => worker())
-  );
 }
 
 /**
@@ -446,7 +402,7 @@ export async function kavitaSeriesSearchMetadata(
   for (const id of new Set(seriesIds)) {
     const hit = cache.get(id);
     if (hit) {
-      setCacheEntry(id, hit);
+      boundedSet(cache, MAX_CACHE_ENTRIES, id, hit);
       out.set(id, { artists: hit.artists, tags: hit.tags });
       if (now - hit.at >= TTL_MS && !refreshing.has(id)) stale.push(id);
       continue;
@@ -454,7 +410,7 @@ export async function kavitaSeriesSearchMetadata(
     const signalMeta = getCachedSeriesMetadataForSignals(id, TTL_MS);
     if (signalMeta) {
       const entry = { ...summarizeSeriesMetadata(signalMeta), at: now };
-      setCacheEntry(id, entry);
+      boundedSet(cache, MAX_CACHE_ENTRIES, id, entry);
       out.set(id, { artists: entry.artists, tags: entry.tags });
       continue;
     }
@@ -466,7 +422,7 @@ export async function kavitaSeriesSearchMetadata(
   for (const id of unremembered) {
     const row = saved.get(id);
     if (row) {
-      setCacheEntry(id, row);
+      boundedSet(cache, MAX_CACHE_ENTRIES, id, row);
       out.set(id, { artists: row.artists, tags: row.tags });
       if (now - row.at >= TTL_MS && !refreshing.has(id)) stale.push(id);
       continue;
@@ -490,7 +446,7 @@ export async function kavitaSeriesSearchMetadata(
     for (const id of stale) refreshing.add(id);
     const refreshed: Save[] = [];
     // Gentler than a blocking fill: this competes with nothing the user waits on.
-    void runPool(stale, BACKGROUND_CONCURRENCY, async (id) => {
+    void mapLimit(stale, BACKGROUND_CONCURRENCY, async (id) => {
       await readOne(client, id, epoch, refreshed);
     }).finally(() => {
       persist(connectionKey, epoch, refreshed);
@@ -499,7 +455,7 @@ export async function kavitaSeriesSearchMetadata(
   }
   const filled: Save[] = [];
   await Promise.all([
-    runPool(pending, CONCURRENCY, async ({ id, flight, resolve }) => {
+    mapLimit(pending, CONCURRENCY, async ({ id, flight, resolve }) => {
       const result = await readOne(client, id, epoch, filled);
       if (inflight.get(id) === flight) inflight.delete(id);
       out.set(id, result);

@@ -16,6 +16,7 @@ import {
 } from "../contracts/jobAttention.js";
 import { needsAttentionSql } from "../db/jobAttention.js";
 import { deleteOldest } from "../lib/collections.js";
+import { createEmitter } from "../lib/emitter.js";
 import { topicRevision } from "../db/revisions.js";
 import { onTaskRowChange } from "./revision.js";
 
@@ -265,33 +266,13 @@ class JobQueue {
   private pumping = false;
   private cancelRequested = new Set<number>();
   private controllers = new Map<number, AbortController>();
-  private settledListeners = new Set<
-    (event: { id: number; type: JobType; status: JobStatus }) => void
-  >();
+  private settledEvents =
+    createEmitter<[event: { id: number; type: JobType; status: JobStatus }]>(
+      "settled Task"
+    );
+  readonly onSettled = this.settledEvents.on;
   private historyDb: Db | null = null;
 
-  onSettled(
-    listener: (event: { id: number; type: JobType; status: JobStatus }) => void
-  ): () => void {
-    this.settledListeners.add(listener);
-    return () => {
-      this.settledListeners.delete(listener);
-    };
-  }
-
-  private emitSettled(event: {
-    id: number;
-    type: JobType;
-    status: JobStatus;
-  }): void {
-    for (const listener of this.settledListeners) {
-      try {
-        listener(event);
-      } catch {
-        /* listener errors must not disrupt queue state */
-      }
-    }
-  }
   private historyId = 0;
   private historyNames = new Map<number, string>();
 
@@ -708,7 +689,7 @@ class JobQueue {
         const hook = getJobLifecycleHook(job.type);
         hook?.onSettled?.(id, "cancelled", "Cancelled before start");
         hook?.onStopped?.(id, "cancelled");
-        this.emitSettled({ id, type: job.type, status: "cancelled" });
+        this.settledEvents.emit({ id, type: job.type, status: "cancelled" });
         return true;
       }
     }
@@ -1102,7 +1083,11 @@ class JobQueue {
       this.cancelRequested.delete(job.id);
       this.controllers.delete(job.id);
       this.running--;
-      this.emitSettled({ id: job.id, type: job.type, status: terminalStatus });
+      this.settledEvents.emit({
+        id: job.id,
+        type: job.type,
+        status: terminalStatus,
+      });
       void this.pump();
     }
   }

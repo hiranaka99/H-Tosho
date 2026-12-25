@@ -40,7 +40,7 @@ import {
 import type { WatchedSearchSummary } from "../../../server/src/contracts/following";
 import {
   sameWatchQuery,
-  watchRequestLimitWarning,
+  watchRulesFor,
 } from "../../../server/src/contracts/watchRules";
 import {
   useEhentaiAccount,
@@ -1228,9 +1228,9 @@ export function Downloader() {
         : watchAccountReason(source);
   const watchNote = searchAll
     ? unifiedWatchTargets
-        .map((t) => watchRequestLimitWarning(t.source))
+        .map((t) => watchRulesFor(t.source).requestLimitWarning)
         .find(Boolean)
-    : watchRequestLimitWarning(source);
+    : watchRulesFor(source).requestLimitWarning;
   const watchLabel = searchAll ? unified.committed : watchedQuery;
   const watchSources = searchAll ? unifiedWatchNames : SOURCE_LABELS[source];
   const watchTitle = watching

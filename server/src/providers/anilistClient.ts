@@ -1,3 +1,4 @@
+import { awaitWithSignal } from "../lib/abort.js";
 import { fetchJson, sleep, type HttpResponse } from "../lib/http.js";
 import { readField } from "../contracts/guards.js";
 
@@ -39,34 +40,9 @@ export class AniListClient {
       () => undefined,
       () => {}
     );
-    if (!signal) return run;
     // A cancelled queued caller can leave immediately. Its reserved turn stays
     // in the chain and skips the request, so later callers cannot bypass pacing.
-    return new Promise((resolve, reject) => {
-      const abort = () => {
-        const reason: unknown = signal.reason;
-        reject(
-          reason instanceof Error
-            ? reason
-            : new Error(
-                typeof reason === "string" && reason ? reason : "Aborted"
-              )
-        );
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      void run.then(
-        (value) => {
-          signal.removeEventListener("abort", abort);
-          resolve(value);
-          return undefined;
-        },
-        (error: unknown) => {
-          signal.removeEventListener("abort", abort);
-          reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      );
-      if (signal.aborted) abort();
-    });
+    return awaitWithSignal(run, signal);
   }
 
   private cooldown(headers: Headers | undefined): number {

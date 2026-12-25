@@ -21,6 +21,8 @@ import {
   languageTitles,
   type LanguageTitles,
 } from "../contracts/titleLanguage.js";
+import { distinctNames } from "../contracts/metadata.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { mapLimit } from "../lib/http.js";
 import {
   anyOf,
@@ -178,26 +180,18 @@ export function parseDescriptionTags(
   description: string | null | undefined
 ): string[] {
   if (!description) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const line of description.split("\n")) {
-    const value = tagLineValue(line);
-    if (!value) continue;
-    for (const raw of value.split(",")) {
-      // Strip stray pipes (hybrid entries like `**MALE** | shotacon`) and the
-      // sentence-final punctuation uploaders leave on a Tags: line's last item.
-      const tag = raw
+  const names = description
+    .split("\n")
+    .flatMap((line) => tagLineValue(line)?.split(",") ?? [])
+    // Strip stray pipes (hybrid entries like `**MALE** | shotacon`) and the
+    // sentence-final punctuation uploaders leave on a Tags: line's last item.
+    .map((raw) =>
+      raw
         .replace(/^\|+|\|+$/g, "")
         .trim()
-        .replace(/[.,;]+$/, "");
-      if (!tag) continue;
-      const key = tag.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(tag);
-    }
-  }
-  return out.slice(0, MAX_DESCRIPTION_TAGS);
+        .replace(/[.,;]+$/, "")
+    );
+  return distinctNames(names).slice(0, MAX_DESCRIPTION_TAGS);
 }
 
 /**
@@ -371,40 +365,11 @@ export function stripDescriptionTagLines(
  * re-paging /cover for every candidate of every identify request. Transient
  * API errors are not cached so retries can succeed.
  */
-const preferredCoverCache = new Map<
-  string,
-  { url: string | null; at: number }
->();
-const PREFERRED_COVER_CACHE_TTL_MS = 10 * 60_000;
-const PREFERRED_COVER_CACHE_MAX = 500;
+const preferredCoverCache = new BoundedTtlCache<string | null>({
+  ttlMs: 10 * 60_000,
+  maxEntries: 500,
+});
 const PREFERRED_COVER_BATCH_SIZE = 20;
-
-function readPreferredCoverCache(
-  mangaId: string,
-  now: number
-): { hit: true; url: string | null } | { hit: false } {
-  const cached = preferredCoverCache.get(mangaId);
-  if (!cached) return { hit: false };
-  preferredCoverCache.delete(mangaId);
-  if (now - cached.at >= PREFERRED_COVER_CACHE_TTL_MS) return { hit: false };
-  // Promote to MRU.
-  preferredCoverCache.set(mangaId, cached);
-  return { hit: true, url: cached.url };
-}
-
-function writePreferredCoverCache(
-  mangaId: string,
-  url: string | null,
-  now: number
-): void {
-  preferredCoverCache.delete(mangaId);
-  while (preferredCoverCache.size >= PREFERRED_COVER_CACHE_MAX) {
-    const oldest = preferredCoverCache.keys().next().value;
-    if (oldest === undefined) break;
-    preferredCoverCache.delete(oldest);
-  }
-  preferredCoverCache.set(mangaId, { url, at: now });
-}
 
 const LOOKUP_CACHE_TTL_MS = 3 * 60_000;
 const LOOKUP_CACHE_MAX = 200;
@@ -668,11 +633,10 @@ class MangaDexProvider extends BaseProvider {
     const out = new Map<string, string | undefined>();
     const unique = [...new Set(mangaIds.filter(Boolean))];
     if (!unique.length) return out;
-    const now = Date.now();
     const uncached: string[] = [];
     for (const mangaId of unique) {
-      const cached = readPreferredCoverCache(mangaId, now);
-      if (cached.hit) out.set(mangaId, cached.url ?? undefined);
+      const cached = preferredCoverCache.get(mangaId);
+      if (cached !== undefined) out.set(mangaId, cached ?? undefined);
       else uncached.push(mangaId);
     }
 
@@ -703,13 +667,12 @@ class MangaDexProvider extends BaseProvider {
       }
 
       if (chunkOk) {
-        const stampedAt = Date.now();
         for (const mangaId of chunk) {
           const fileName = covers.fileName(mangaId);
           const url = fileName
             ? `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`
             : null;
-          writePreferredCoverCache(mangaId, url, stampedAt);
+          preferredCoverCache.set(mangaId, url);
           out.set(mangaId, url ?? undefined);
         }
       } else {

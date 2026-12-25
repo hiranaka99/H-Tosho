@@ -1,5 +1,5 @@
 /**
- * Client state for the unified search tab (plan P2.5/P2.6).
+ * Client state for the unified search tab.
  *
  * Isolated from the native per-source search state: draft + committed query
  * live here, results/cursor/lanes live in memory, and sessionStorage holds
@@ -146,7 +146,7 @@ type Action =
   | { type: "fail"; error: UnifiedSessionError };
 
 /** Merge a late group update into a delivered entry without moving it: the
- *  primary stays stable (P2.3.9) and duplicate variants are dropped. */
+ *  primary stays stable and duplicate variants are dropped. */
 function mergeEntry(
   existing: UnifiedSearchEntry,
   update: UnifiedSearchEntry

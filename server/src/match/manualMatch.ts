@@ -1,3 +1,4 @@
+import { webUrl } from "../contracts/doujinProviders/index.js";
 import type { MediaType } from "../providers/types.js";
 
 export interface ManualProviderReference {
@@ -14,13 +15,8 @@ const NUMERIC_ID = /^\d+$/;
 export function parseManualProviderUrl(
   raw: string
 ): ManualProviderReference | null {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const url = webUrl(raw.trim());
+  if (!url) return null;
 
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
   const parts = url.pathname.split("/").filter(Boolean);

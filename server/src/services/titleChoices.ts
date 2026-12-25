@@ -15,8 +15,6 @@ import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 import { editionLabels, labelProviderTitle } from "./unifiedTitle.js";
 
-export type { SeriesTitleChoices };
-
 export function seriesTitleChoices(input: {
   /** The series' current Kavita title. */
   currentTitle: string;
@@ -50,17 +48,13 @@ export function seriesTitleChoices(input: {
   return {
     options: [...options],
     defaultTitle:
-      plainTitleChosen && preferred.kind === "labelled"
-        ? preferredTitle
-        : preferred.title,
-    editionLabel: preferred.kind === "labelled" ? preferred.label : null,
+      plainTitleChosen && preferred.label ? preferredTitle : preferred.title,
+    editionLabel: preferred.label,
     plainTitleChosen,
     ...(titleLanguage === "keep" ? { keepCurrentTitle: true } : {}),
-    notice:
-      preferred.kind === "unlabelled" &&
-      preferred.reason === "conflicting-labels"
-        ? `No Edition Label was kept: the current title has conflicting labels (${editionLabels(currentTitle).join(", ")}). Edit the title in Kavita to keep one.`
-        : null,
+    notice: preferred.conflicting
+      ? `No Edition Label was kept: the current title has conflicting labels (${editionLabels(currentTitle).join(", ")}). Edit the title in Kavita to keep one.`
+      : null,
   };
 }
 

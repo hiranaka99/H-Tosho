@@ -53,10 +53,8 @@ import type {
 } from "./types.js";
 import { descriptorIdentity, ensureStartsWithinBudget } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import {
-  awaitWithSignal,
-  ProviderLookupCache,
-} from "../providers/lookupCache.js";
+import { awaitWithSignal } from "../lib/abort.js";
+import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
@@ -178,17 +176,11 @@ interface EhentaiBan {
 }
 
 function ehentaiBans(): EhentaiBan[] {
-  let raw: unknown;
-  try {
-    raw = getDownloaderSettings().ehentaiBannedTags;
-  } catch {
-    return []; // DB not ready yet — fail open (the ban UI is the source of truth)
-  }
-  if (!Array.isArray(raw)) return [];
+  const raw = getDownloaderSettings().ehentaiBannedTags;
   const seen = new Set<string>();
   const bans: EhentaiBan[] = [];
   for (const entry of raw) {
-    const tag = String(entry ?? "").trim();
+    const tag = entry.trim();
     const match = /^([a-z]+):(.*)$/i.exec(tag);
     // Aliases (`f:`) map to the full name (`female:`) the tags carry.
     const namespace = match ? ehentaiNamespace(match[1]) : null;
@@ -1106,29 +1098,12 @@ async function advancePagedWalk(
       }),
   });
   try {
-    await (signal ? untilAborted(loading.read, signal) : loading.read);
+    await awaitWithSignal(loading.read, signal);
   } catch (error) {
     signal?.throwIfAborted();
     if (loading.signal?.aborted) return;
     throw error;
   }
-}
-
-/** `promise`, or a rejection with the signal's reason as soon as it aborts. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () =>
-      reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException("This operation was aborted", "AbortError")
-      );
-    if (signal.aborted) onAbort();
-    else signal.addEventListener("abort", onAbort, { once: true });
-    promise
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", onAbort));
-  });
 }
 
 /** Read the walk's next list page through the family pacing gate, applying
@@ -1959,12 +1934,8 @@ export function parseEhentaiViewerImage(
     if (htmlAttribute(image[0], "id") !== "img") continue;
     const src = htmlAttribute(image[0], "src");
     if (!src) break;
-    let url: URL;
-    try {
-      url = new URL(src, viewerUrl);
-    } catch {
-      break;
-    }
+    const url = URL.parse(src, viewerUrl);
+    if (!url) break;
     if (url.hostname === "ehgt.org" && url.pathname === "/g/509.gif") {
       throw new EhentaiUpstreamError(
         "The E-Hentai image quota is exhausted for this account.",

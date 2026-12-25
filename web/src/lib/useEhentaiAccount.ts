@@ -3,8 +3,8 @@ import type { DoujinSource } from "./api/doujin";
 import { ehentaiAccount } from "./api/ehentai";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 import {
-  watchAccountReason,
   watchNeedsAccount,
+  watchRulesFor,
 } from "../../../server/src/contracts/watchRules";
 
 /** The saved E-Hentai account's view (never secrets), one query shared by every caller. */
@@ -27,5 +27,7 @@ export function useWatchAccountReason(
 ): (source: DoujinSource) => string | undefined {
   const account = useEhentaiAccount(sources.some(watchNeedsAccount));
   return (source) =>
-    account.data?.configured === false ? watchAccountReason(source) : undefined;
+    account.data?.configured === false
+      ? watchRulesFor(source).account?.reason
+      : undefined;
 }

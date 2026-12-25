@@ -31,11 +31,9 @@ import {
 } from "../../services/listingMatches.js";
 import { kavitaSeriesSearchMetadata } from "../../services/seriesArtists.js";
 import {
-  getSeriesCoverEntry,
-  getVolumeCoverEntry,
+  seriesCoverCache,
   seriesCoverInflight,
-  setSeriesCoverEntry,
-  setVolumeCoverEntry,
+  volumeCoverCache,
   volumeCoverInflight,
   type CachedSeriesCover,
   type CachedVolumeCover,
@@ -469,7 +467,7 @@ api.get("/kavita/series/:id/cover", async (c) => {
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
     const connKey = kavitaConnectionKey(getKavitaConnection().baseUrl);
     const cacheKey = `${connKey}\0${seriesId}\0${c.req.query("v") ?? ""}`;
-    let entry = getSeriesCoverEntry(cacheKey);
+    let entry = seriesCoverCache.get(cacheKey);
     if (!entry) {
       let pending = seriesCoverInflight.get(cacheKey);
       if (!pending) {
@@ -484,7 +482,7 @@ api.get("/kavita/series/:id/cover", async (c) => {
               etag,
             };
             if (seriesCoverInflight.get(cacheKey) === pending)
-              setSeriesCoverEntry(cacheKey, built);
+              seriesCoverCache.set(cacheKey, built);
             return built;
           })
           .finally(() => {
@@ -531,7 +529,7 @@ api.get("/kavita/volumes/:id/cover", async (c) => {
     const version = c.req.query("v") ?? "";
     const cacheKey = `${connKey}\0${volumeId}\0${version}`;
     let entry: CachedVolumeCover | null | undefined =
-      getVolumeCoverEntry(cacheKey);
+      volumeCoverCache.get(cacheKey);
     if (!entry) {
       let pending = volumeCoverInflight.get(cacheKey);
       if (!pending) {
@@ -546,7 +544,7 @@ api.get("/kavita/volumes/:id/cover", async (c) => {
               contentType: cover.contentType,
               etag,
             };
-            setVolumeCoverEntry(cacheKey, built);
+            volumeCoverCache.set(cacheKey, built);
             return built;
           })
           .finally(() => {

@@ -47,6 +47,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb, getTmpDir, schema } from "../db/index.js";
+import { createEmitter } from "../lib/emitter.js";
 import { mapLimit } from "../lib/http.js";
 import { generateComicInfoXml } from "./comicinfo.js";
 import { buildZipFromFiles } from "./zip.js";
@@ -261,8 +262,8 @@ export class DownloadQueue {
   private lastWrite = new Map<number, number>();
   /** id -> pending cooldown timer that will re-queue the task. */
   private retryTimers = new Map<number, NodeJS.Timeout>();
-  private listeners = new Set<TaskListener>();
-  private removalListeners = new Set<(ids: number[]) => void>();
+  private updates = createEmitter<Parameters<TaskListener>>("download update");
+  private removals = createEmitter<[ids: number[]]>("download removal");
   private started = false;
   /** Process start (ms): staging dirs older than this belong to a dead process. */
   private startedAt = 0;
@@ -431,39 +432,19 @@ export class DownloadQueue {
    * second argument returns `JSON.stringify(task)`, computed at most once per
    * broadcast and shared by every subscriber (e.g. one per SSE client).
    */
-  subscribe(listener: TaskListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
+  subscribe = this.updates.on;
 
   private broadcast(task: DownloadTask): void {
-    if (this.listeners.size === 0) return;
+    if (!this.updates.hasListeners()) return;
     let json: string | undefined;
-    const serialized = (): string => (json ??= JSON.stringify(task));
-    for (const l of this.listeners) {
-      try {
-        l(task, serialized);
-      } catch {
-        /* a misbehaving listener must never break the pipeline */
-      }
-    }
+    this.updates.emit(task, () => (json ??= JSON.stringify(task)));
   }
 
   /** Subscribe to removed task ids, including bulk history clears. */
-  subscribeRemovals(listener: (ids: number[]) => void): () => void {
-    this.removalListeners.add(listener);
-    return () => this.removalListeners.delete(listener);
-  }
+  readonly subscribeRemovals = this.removals.on;
 
   private broadcastRemovals(ids: number[]): void {
-    if (ids.length === 0) return;
-    for (const listener of this.removalListeners) {
-      try {
-        listener(ids);
-      } catch {
-        /* subscribers cannot interrupt queue mutations */
-      }
-    }
+    if (ids.length) this.removals.emit(ids);
   }
 
   // ---------------- CRUD / state machine ----------------
