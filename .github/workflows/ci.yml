@@ -120,13 +120,25 @@ jobs:
           exit "$status"
 
   test:
-    name: Unit tests (${{ matrix.workspace }})
+    name: Unit tests (${{ matrix.label }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        workspace: [server, web]
+        include:
+          - label: server 1/3
+            command: node --import ../scripts/ts-resolve-hook.mjs --test --test-concurrency=4 --test-shard=1/3 test/*.test.ts
+            workdir: server
+          - label: server 2/3
+            command: node --import ../scripts/ts-resolve-hook.mjs --test --test-concurrency=4 --test-shard=2/3 test/*.test.ts
+            workdir: server
+          - label: server 3/3
+            command: node --import ../scripts/ts-resolve-hook.mjs --test --test-concurrency=4 --test-shard=3/3 test/*.test.ts
+            workdir: server
+          - label: web
+            command: npm test --workspace @h-tosho/web
+            workdir: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,18 +176,19 @@ jobs:
 
       - name: Test
         if: steps.diff.outputs.code == 'true'
-        run: npm test --workspace @h-tosho/${{ matrix.workspace }}
+        working-directory: ${{ matrix.workdir }}
+        run: ${{ matrix.command }}
 
   e2e:
-    name: Browser tests (${{ matrix.shard }}/8)
+    name: Browser tests (${{ matrix.shard }}/10)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       # Report every shard's failures, not just the first one's.
       fail-fast: false
       matrix:
-        # Split across 8 parallel jobs of 3 workers each (24 workers total).
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Split across 10 parallel jobs of 3 workers each (30 workers total).
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -251,7 +264,7 @@ jobs:
 
       - name: Browser tests
         if: steps.diff.outputs.code == 'true'
-        run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/8
+        run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/10
 
       - name: Upload Playwright report
         if: failure()

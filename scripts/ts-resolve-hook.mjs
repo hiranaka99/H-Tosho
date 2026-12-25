@@ -29,19 +29,23 @@ registerHooks({
       return nextResolve(specifier, context);
     } catch (err) {
       if (specifier.startsWith(".") || specifier.startsWith("/")) {
-        if (specifier.endsWith(".js")) {
-          const base = specifier.slice(0, -3);
+        const suffixIdx = specifier.search(/[?#]/);
+        const pathname =
+          suffixIdx === -1 ? specifier : specifier.slice(0, suffixIdx);
+        const query = suffixIdx === -1 ? "" : specifier.slice(suffixIdx);
+        if (pathname.endsWith(".js")) {
+          const base = pathname.slice(0, -3);
           for (const ext of [".ts", ".tsx"]) {
             try {
-              return nextResolve(`${base}${ext}`, context);
+              return nextResolve(`${base}${ext}${query}`, context);
             } catch {
               // Try next candidate.
             }
           }
-        } else if (!/\.[a-z0-9]+$/i.test(specifier)) {
+        } else if (!/\.[a-z0-9]+$/i.test(pathname)) {
           for (const suffix of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {
             try {
-              return nextResolve(`${specifier}${suffix}`, context);
+              return nextResolve(`${pathname}${suffix}${query}`, context);
             } catch {
               // Try next candidate.
             }
@@ -52,8 +56,9 @@ registerHooks({
     }
   },
   load(url, context, nextLoad) {
-    if (url.endsWith(".tsx")) {
-      const filename = fileURLToPath(url);
+    const cleanUrl = url.split(/[?#]/, 1)[0];
+    if (cleanUrl.endsWith(".tsx")) {
+      const filename = fileURLToPath(cleanUrl);
       const source = readFileSync(filename, "utf8");
       return {
         format: "module",

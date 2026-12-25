@@ -2283,6 +2283,9 @@ test("daily recommendations stay fixed and returning from Libraries restores For
 test("a failed initial recommendation load retries only on an explicit Retry", async ({
   page,
 }) => {
+  // Unload the beforeEach page first so its deferred recommendation prefetch
+  // cannot fire after the 503 route below is installed.
+  await page.goto("about:blank");
   let reads = 0;
   let recover = false;
   await page.route("**/api/recommendations", async (route) => {
@@ -2305,7 +2308,7 @@ test("a failed initial recommendation load retries only on an explicit Retry", a
         : { status: 503, json: { error: "Temporarily unavailable" } }
     );
   });
-  await page.reload();
+  await page.goto("/libraries");
   await expect.poll(() => reads).toBe(1);
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: "For you", exact: true }).click();
