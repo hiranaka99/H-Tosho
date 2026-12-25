@@ -1,13 +1,6 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-
-// The cover cache writes under DATA_DIR: keep test covers out of the real one.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-cover-fetch-")
-);
 
 const { coverCacheSettled, fetchCover } =
   await import("../src/downloader/coverFetch.js");

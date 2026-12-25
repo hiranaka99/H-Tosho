@@ -1,19 +1,9 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { describe, it } from "node:test";
-
-// Point the DB at a throwaway directory before the db module loads so
-// applyToKavita's history writes land in an isolated schema. The dynamic
-// imports are deliberate (module-loading boundary): DATA_DIR is a module-level
-// const in db/index.js, so static imports would capture the real data dir.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-sync-apply-")
-);
-
 import type { KavitaClient } from "../src/kavita/client.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
+
 const { initDb } = await import("../src/db/index.js");
 const { applyToKavita, applyVolumeCovers } =
   await import("../src/services/sync.js");

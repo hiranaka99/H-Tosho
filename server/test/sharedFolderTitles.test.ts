@@ -1,14 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-shared-title-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");

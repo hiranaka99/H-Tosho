@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * Earlier downloads whose censorship tag was cut off: what one background pass
  * finds, asks and restores, observed through the Better editions list and
@@ -5,9 +6,8 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { sql } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import {
@@ -15,11 +15,8 @@ import {
   type DoujinSearchResult,
 } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
-import { scannedChapters } from "./helpers/kavita.js";
 import { until } from "./helpers/waiting.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cut-off-tags-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const { runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
@@ -38,20 +35,22 @@ const {
 } = await import("../src/services/cutOffEditions.js");
 const { recordGalleryTags } =
   await import("../src/services/recommendations.js");
-const {
-  setDoujinFeatures,
-  setDownloaderSettings,
-  setKavitaConnection,
-  DEFAULT_DOWNLOADER,
-} = await import("../src/services/settings.js");
+const { setDoujinFeatures } = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  gallery,
+  kavitaAnswer,
+  newLibrary,
+  resetDatabase,
+  serve,
+  standInProviders,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 
-const SERIES_ID = 42;
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
 let seriesDir = "";
 /** What each stand-in answers a search with. */
 let results: Partial<Record<DoujinSource, DoujinSearchResult[]>>;
@@ -71,42 +70,20 @@ interface ArchiveFields {
 }
 const hitomiPage = (id: string) => `https://hitomi.la/galleries/${id}.html`;
 
-/** A real archive as an earlier version wrote it: at most 40 tags. */
+/** An archive as an earlier version wrote it: at most 40 tags. */
 function archive(name: string, fields: ArchiveFields = {}): string {
   const { title = "Quiet Harbour", tags = plainTags(40), web = "" } = fields;
-  const file = path.join(seriesDir, name);
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          `<ComicInfo><Title>${title}</Title><Artist>Sample Artist</Artist><Tags>${tags.join(", ")}</Tags><LanguageISO>en</LanguageISO><Web>${web}</Web></ComicInfo>`
-        ),
-      },
-      ...Array.from({ length: 20 }, (_, index) => ({
-        name: `${index + 1}.jpg`,
-        data: Buffer.from("image"),
-      })),
-    ])
-  );
-  invalidateDuplicateLibrary();
-  return file;
+  return writeArchive(path.join(seriesDir, name), {
+    title,
+    artist: "Sample Artist",
+    tags: tags.join(", "),
+    web,
+  });
 }
 
 /** An uncensored upload of a work, which a search finds. */
-const uncensoredUpload = (
-  galleryId: string,
-  title = "Quiet Harbour"
-): DoujinSearchResult => ({
-  source: "hitomi",
-  galleryId,
-  title: `${title} [Uncensored]`,
-  artists: ["Sample Artist"],
-  language: "english",
-  pageCount: 20,
-  tags: [],
-});
+const uncensoredUpload = (galleryId: string, title = "Quiet Harbour") =>
+  gallery("hitomi", galleryId, `${title} [Uncensored]`);
 
 const search = () =>
   runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
@@ -132,26 +109,10 @@ function restart() {
 }
 
 beforeEach(() => {
-  for (const table of [
-    schema.downloadQueue,
-    schema.ownedGalleries,
-    schema.galleryTags,
-    schema.galleryEditions,
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.betterEditionSearched,
-  ])
-    getDb().delete(table).run();
+  resetDatabase(schema.galleryEditions);
   restart();
-  const libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
-  setDoujinFeatures(true);
+  const { libraryRoot, seriesDir: dir } = newLibrary(dataDir);
+  seriesDir = dir;
   rememberDuplicateLibraryRoots([
     {
       id: 1,
@@ -160,34 +121,14 @@ beforeEach(() => {
       paths: [libraryRoot],
     },
   ]);
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
-    throw new Error(`Unexpected network request: ${url}`);
-  };
+  serve((url) => kavitaAnswer(url, seriesDir));
   cutOffEditionTiming.gapMs = 0;
   results = {};
   sourceTags = {};
   asked = [];
-  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
-    doujinProviders[source] = {
-      ...originalProviders[source],
-      getSmallPages: undefined,
-      async getGallery() {
-        throw new Error("No gallery is resolved for its tags");
-      },
+  standInProviders(
+    (source) => results[source] ?? [],
+    (source) => ({
       async getGalleryTags(galleryId) {
         const key = `${source}:${galleryId}`;
         asked.push(key);
@@ -195,20 +136,10 @@ beforeEach(() => {
         if (tags instanceof Error) throw tags;
         return tags;
       },
-      async searchPage(_query, offset, limit) {
-        const all = results[source] ?? [];
-        return { items: all.slice(offset, offset + limit), total: all.length };
-      },
-    };
+    })
+  );
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("a find leaves the list and Home's count once its copy's source states uncensored after the 40th tag", async () => {
   const file = archive("harbour.cbz", { web: hitomiPage("100") });

@@ -45,10 +45,7 @@ legacy.close();
 
 const db = new Database(file);
 migrateSchema(db);
-after(() => {
-  db.close();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+after(() => db.close());
 
 /** How SQLite plans a query, one step per line. */
 const plan = (query: string, ...params: unknown[]) =>

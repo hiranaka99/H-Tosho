@@ -1,6 +1,6 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
@@ -22,10 +22,6 @@ import type {
 import { coverImage } from "./fixtures/coverImage.js";
 import { kavitaLibrary } from "./helpers/kavita.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-protected-merge-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 // Cover repairs record their before and after images in Metadata history.
 
 // The path helpers capture fs.realpath via promisify at module load.

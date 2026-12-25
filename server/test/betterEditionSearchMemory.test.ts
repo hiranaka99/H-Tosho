@@ -1,20 +1,16 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { sql } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
+import type { ArchiveFields } from "./helpers/betterEditionSearch.js";
 import type { BetterEditionSearchScope } from "../src/services/betterEditionSearch.js";
-import { scannedChapters } from "./helpers/kavita.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-search-memory-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { closeDb, getDb, initDb } = await import("../src/db/index.js");
 const {
   dismissBetterEditionFinds,
   listBetterEditionFinds,
@@ -24,17 +20,21 @@ const {
 } = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  gallery,
+  kavitaAnswer,
+  newLibrary,
+  resetDatabase,
+  serve,
+  standInProviders,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 
-const SERIES_ID = 42;
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
-/** The Kavita library's folder and the searched series' folder inside it. */
-let libraryRoot = "";
+/** The searched series' folder. */
 let seriesDir = "";
 /** The queries each stand-in Doujin Provider received since the last `sent()`, in order. */
 let received: Record<DoujinSource, string[]>;
@@ -48,32 +48,9 @@ let answers: Partial<
  */
 let metadataDown: Set<DoujinSource>;
 
-interface ArchiveFields {
-  title: string;
-  artist: string;
-  language?: string;
-}
-
-/** A real archive with ComicInfo metadata, in the searched series. */
-function archive(name: string, fields: ArchiveFields): string {
-  const { title, artist, language = "en" } = fields;
-  const file = path.join(seriesDir, name);
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>${language}</LanguageISO></ComicInfo>`
-        ),
-      },
-      { name: "001.jpg", data: Buffer.from("image") },
-    ])
-  );
-  // The library scan is cached; a changed archive is only seen by a fresh one.
-  invalidateDuplicateLibrary();
-  return file;
-}
+/** A one-page archive in the searched series. */
+const archive = (name: string, fields: ArchiveFields) =>
+  writeArchive(path.join(seriesDir, name), { ...fields, pages: 1 });
 
 /**
  * The series' archives as a scope that honours the memory, the way a search
@@ -109,16 +86,12 @@ const hitomi = (artist: string, language = "english") =>
 const betterEdition = (
   source: DoujinSource,
   galleryId: string,
-  { title, artist }: ArchiveFields
-): DoujinSearchResult => ({
-  source,
-  galleryId,
-  title: `${title} [Uncensored]`,
-  artists: [artist],
-  language: "english",
-  pageCount: 1,
-  tags: [],
-});
+  { title, artist }: { title: string; artist: string }
+) =>
+  gallery(source, galleryId, `${title} [Uncensored]`, {
+    artists: [artist],
+    pageCount: 1,
+  });
 
 /** The stored finds, as `provider:gallery`. */
 const found = async () =>
@@ -168,86 +141,44 @@ function allowWrites(table: WrittenTable) {
 }
 
 beforeEach(() => {
-  for (const table of [schema.keyValueStore, schema.betterEditionFinds])
-    getDb().delete(table).run();
+  // Before the wipe, so that a trigger left by a failed test cannot stop it.
   allowWrites("better_edition_finds");
   allowWrites("better_edition_searched");
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
-  // A fresh library folder per test: nothing an earlier test searched is in it.
-  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
-    throw new Error(`Unexpected network request: ${url}`);
-  };
+  resetDatabase();
+  ({ seriesDir } = newLibrary(dataDir));
+  serve((url) => kavitaAnswer(url, seriesDir));
   received = { hitomi: [], nhentai: [], ehentai: [] };
   answers = {};
   metadataDown = new Set();
-  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
-    doujinProviders[source] = {
-      ...originalProviders[source],
-      // No images to compare: these tests are about the queries.
-      getSmallPages: undefined,
-      async getGallery() {
-        throw new Error("A Better Edition Search fetches no gallery page");
-      },
-      async search() {
-        throw new Error("A Better Edition Search uses the paged search");
-      },
-      async searchPage(query, offset, limit, _sort, opts) {
-        received[source].push(query);
-        if (metadataDown.has(source)) {
-          // An adapter returns such a result without its metadata, unless the
-          // caller asked for every result to be read with it.
-          if (opts?.requireMetadata)
-            throw new Error(`${source} could not read a result's metadata`);
-          return {
-            items: [
-              {
-                source,
-                galleryId: "unread",
-                title: "Unread [Uncensored]",
-                artists: [],
-                tags: [],
-              },
-            ],
-            total: 1,
-          };
-        }
-        const all = answers[source]?.(query) ?? [];
-        return { items: all.slice(offset, offset + limit), total: all.length };
-      },
+  standInProviders((source, query) => {
+    received[source].push(query);
+    return answers[source]?.(query) ?? [];
+  });
+  for (const source of ["hitomi", "nhentai", "ehentai"] as const) {
+    const { searchPage } = doujinProviders[source];
+    doujinProviders[source].searchPage = async (...args) => {
+      if (!metadataDown.has(source)) return searchPage(...args);
+      received[source].push(args[0]);
+      // An adapter returns such a result without its metadata, unless the
+      // caller asked for every result to be read with it.
+      if (args[4]?.requireMetadata)
+        throw new Error(`${source} could not read a result's metadata`);
+      return {
+        items: [
+          {
+            source,
+            galleryId: "unread",
+            title: "Unread [Uncensored]",
+            artists: [],
+            tags: [],
+          },
+        ],
+        total: 1,
+      };
     };
-  invalidateDuplicateLibrary();
+  }
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("a second search over the same scope sends no query for copies searched recently, and counts their artists as skipped", async () => {
   archive("one.cbz", { title: "Work One", artist: "Artist One" });

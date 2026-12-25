@@ -1,17 +1,10 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { beforeEach, test } from "node:test";
 import type { DoujinGallery } from "../src/downloader/types.js";
 import type { KavitaSeriesSignal } from "../src/services/recommendationSignals.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-recommendation-profile-")
-);
-
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { buildProfile, buildLocalProfile } =
   await import("../src/services/recommendationProfile.js");

@@ -1,17 +1,12 @@
+import "./helpers/dataDir.js";
 /**
  * Doujin Provider sorts over HTTP: the providers payload advertises each
  * descriptor's sorts, and a search only passes a provider a sort it offers.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, test } from "node:test";
 import type { DoujinProvider, DoujinSort } from "../src/downloader/types.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-doujin-sorts-")
-);
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");

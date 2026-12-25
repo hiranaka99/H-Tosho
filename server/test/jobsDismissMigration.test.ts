@@ -1,15 +1,9 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import { migrateSchema } from "../src/db/migrations.js";
-
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-jobs-dismiss-migration-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 // An installation from before Tasks could be dismissed: schema version 22,
 // with flagged Tasks already in history.
@@ -37,7 +31,6 @@ const failedId = Number(
 );
 legacy.close();
 
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 initDb();

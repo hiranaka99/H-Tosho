@@ -1,19 +1,13 @@
+import "./helpers/dataDir.js";
 /**
  * The Better editions routes for a search over libraries: reading and saving
  * the ticked libraries, starting a search for them, and the refusal of a
  * second search. No Task runs here: a started search stays queued.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-library-routes-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");
@@ -57,10 +51,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("no library is ticked at first, and the ticked libraries are saved and read back", async () => {

@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * Comparing covers and pages in a Better Edition Search: real searches over
  * real archives with generated pictures, stand-in Doujin Providers and a stand-in
@@ -6,9 +7,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
@@ -16,14 +16,9 @@ import type { DoujinSource } from "../src/contracts/doujin.js";
 import { doujinProviderDescriptors } from "../src/contracts/doujinProviders/index.js";
 import { downloadState, takesCareOfCopy } from "../src/contracts/downloads.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
-import { scannedChapters } from "./helpers/kavita.js";
 import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
 import { until } from "./helpers/waiting.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-images-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   dismissBetterEditionFinds,
@@ -35,26 +30,27 @@ const {
 } = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const {
-  DEFAULT_DOWNLOADER,
-  setDoujinFeatures,
-  setDownloaderSettings,
-  setKavitaConnection,
-} = await import("../src/services/settings.js");
+const { setKavitaConnection } = await import("../src/services/settings.js");
 const { hasWarnings } = await import("../src/contracts/jobAttention.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { saveEhentaiAccount, getAccountRevision, removeEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
 const { coverCacheSettled } = await import("../src/downloader/coverFetch.js");
 const { nhentaiRateLimits } = await import("../src/downloader/nhentai.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  gallery: galleryOf,
+  kavitaAnswer,
+  newLibrary,
+  originalProviders,
+  resetDatabase,
+  writeArchive,
+} = await import("./helpers/betterEditionSearch.js");
 nhentaiRateLimits.intervalMs.image = 0;
 nhentaiRateLimits.minAnyGapMs = 0;
 
-const SERIES_ID = 42;
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
 const originalOpen = fs.promises.open;
 let libraryRoot = "";
 let otherLibraryRoot = "";
@@ -93,41 +89,18 @@ function archive(
   }: { title?: string; artist?: string; inside?: Buffer[] } = {},
   dir = seriesDir
 ): string {
-  const file = path.join(dir, name);
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>en</LanguageISO></ComicInfo>`
-        ),
-      },
-      ...[cover, ...inside].map((data, index) => ({
-        name: `${String(index + 1).padStart(3, "0")}.jpg`,
-        data,
-      })),
-    ])
-  );
-  return file;
+  return writeArchive(path.join(dir, name), {
+    title,
+    artist,
+    pages: [cover, ...inside],
+  });
 }
 
-function gallery(
+const gallery = (
   source: DoujinSource,
   galleryId: string,
   patch: Partial<DoujinSearchResult> = {}
-): DoujinSearchResult {
-  return {
-    source,
-    galleryId,
-    title: "The Lantern Keeper [Decensored]",
-    artists: ["Sample Artist"],
-    language: "english",
-    pageCount: 20,
-    tags: [],
-    ...patch,
-  };
-}
+) => galleryOf(source, galleryId, "The Lantern Keeper [Decensored]", patch);
 
 /** A Hitomi cover: the address a search result carries, and its small thumbnail's. */
 function hitomiCover() {
@@ -237,28 +210,9 @@ async function matches(): Promise<Map<string, string | undefined>> {
 }
 
 beforeEach(() => {
-  for (const table of [
-    schema.downloadQueue,
-    schema.ownedGalleries,
-    schema.galleryTags,
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.betterEditionSearched,
-    schema.imageFingerprints,
-  ])
-    getDb().delete(table).run();
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
-  setDoujinFeatures(true);
-  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
+  resetDatabase(schema.imageFingerprints);
+  ({ libraryRoot, seriesDir } = newLibrary(dataDir));
   otherLibraryRoot = fs.mkdtempSync(path.join(dataDir, "other-library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
   answers = {};
   queries = { hitomi: 0, nhentai: 0, ehentai: 0 };
   images = new Map();
@@ -269,20 +223,11 @@ beforeEach(() => {
   archiveReads = [];
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-        { id: 2, name: "Others", type: 0, folders: [otherLibraryRoot] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
+    const answer = kavitaAnswer(url, seriesDir, [
+      { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
+      { id: 2, name: "Others", type: 0, folders: [otherLibraryRoot] },
+    ]);
+    if (answer) return answer;
     requested.push({ url, referer: new Headers(init?.headers).get("referer") });
     const image = images.get(url);
     if (typeof image === "function") return image(init?.signal ?? undefined);
@@ -331,14 +276,9 @@ beforeEach(() => {
 afterEach(async () => {
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   await coverCacheSettled();
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
   fs.promises.open = originalOpen;
 });
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("a find with the copy's cover, re-encoded and resized, says the cover matches, and one with another cover rests on its title", async () => {
   archive("lantern.cbz", await picture(1));

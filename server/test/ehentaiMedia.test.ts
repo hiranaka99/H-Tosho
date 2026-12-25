@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import dns from "node:dns";
 import fs from "node:fs";
@@ -6,9 +7,6 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { after, test } from "node:test";
-
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-ehentai-media-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb } = await import("../src/db/index.js");
 const { getDownloaderSettings, setDownloaderSettings } =

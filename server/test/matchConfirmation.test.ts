@@ -1,16 +1,11 @@
+import "./helpers/dataDir.js";
 import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 import { webAppHeaders } from "./helpers/webApp.js";
 
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-confirm-")
-);
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const { setKavitaConnection, setProviderSetting } =

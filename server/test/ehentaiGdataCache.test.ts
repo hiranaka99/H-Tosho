@@ -1,9 +1,7 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import dns from "node:dns";
-import fs from "node:fs";
 import https from "node:https";
-import os from "node:os";
-import path from "node:path";
 import { EventEmitter } from "node:events";
 import { after, test } from "node:test";
 
@@ -11,9 +9,6 @@ import { after, test } from "node:test";
 // between overlapping lookups, and concurrent pinned-address DNS lookups for
 // one host share one resolution.
 // Each test uses its own gallery IDs: the caches live for the whole process.
-
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-ehentai-gdata-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb } = await import("../src/db/index.js");
 const { getDownloaderSettings, setDownloaderSettings } =

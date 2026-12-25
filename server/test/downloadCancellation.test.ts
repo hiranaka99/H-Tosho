@@ -1,11 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { test } from "node:test";
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cancel-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
+
 const { initDb } = await import("../src/db/index.js");
 const { DownloadQueue } = await import("../src/downloader/engine.js");
 const { DEFAULT_DOWNLOADER } = await import("../src/services/settings.js");

@@ -1,14 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-series-folders-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 initDb();
 const { buildZip } = await import("../src/downloader/zip.js");

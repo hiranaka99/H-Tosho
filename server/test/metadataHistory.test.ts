@@ -1,6 +1,6 @@
+import { dataDir as directory } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
@@ -16,10 +16,6 @@ import { watchArchiveIo } from "./helpers/archiveIo.js";
 import { migrateSchema } from "../src/db/migrations.js";
 import { pruneMetadataHistory } from "../src/db/metadataRetention.js";
 
-const directory = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-metadata-history-")
-);
-process.env.HTOSHO_DATA_DIR = directory;
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const {

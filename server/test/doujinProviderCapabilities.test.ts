@@ -1,3 +1,4 @@
+import "./helpers/dataDir.js";
 /**
  * Doujin Provider capabilities, observed through the HTTP routes: every
  * Doujin Provider declares `watch`, so E-Hentai searches can be watched,
@@ -17,9 +18,6 @@ import type {
 } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-capabilities-")
-);
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");

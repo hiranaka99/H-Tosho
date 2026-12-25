@@ -1,14 +1,12 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import Database from "better-sqlite3";
 import { readJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-notice-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 delete process.env.DO_NOT_TRACK;
 const { closeDb, initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");

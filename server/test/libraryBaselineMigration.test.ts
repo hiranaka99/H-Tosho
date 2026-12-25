@@ -1,6 +1,5 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import Database from "better-sqlite3";
@@ -10,9 +9,6 @@ import {
   type FakeLibraries,
 } from "./helpers/scanKavita.js";
 
-const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-baseline-migration-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");

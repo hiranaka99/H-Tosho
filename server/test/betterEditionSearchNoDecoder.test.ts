@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * A Better Edition Search on an installation where the image decoder cannot
  * be loaded, as after a partial install or on an unsupported processor.
@@ -5,7 +6,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { registerHooks } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { scannedChapters } from "./helpers/kavita.js";
@@ -17,9 +17,8 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-no-decoder-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, initDb } = await import("../src/db/index.js");
+
+const { initDb } = await import("../src/db/index.js");
 const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
 const { describeBetterEditionSearch, readBetterEditionSearchSummary } =
@@ -34,8 +33,6 @@ initDb();
 const originalFetch = globalThis.fetch;
 after(() => {
   globalThis.fetch = originalFetch;
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("without an image decoder the search finds titles, fetches no image and says so", async () => {

@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * The database copy written before an upgrade: when it is made, what it holds,
  * who can read it, how many are kept, and what happens when it can't be written.
@@ -5,29 +6,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import Database from "better-sqlite3";
 import { migrateSchema } from "../src/db/migrations.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-upgrade-copy-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 const dbFile = path.join(dataDir, "htosho.db");
 const backupsDir = path.join(dataDir, "backups");
 
-// Dynamic import is required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { closeDb, initDb } = await import("../src/db/index.js");
 
 beforeEach(() => {
   closeDb();
   for (const entry of fs.readdirSync(dataDir))
     fs.rmSync(path.join(dataDir, entry), { recursive: true, force: true });
-});
-
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 /** Take the database back to schema version 24, before Better Edition finds were stored. */

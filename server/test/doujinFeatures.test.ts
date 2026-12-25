@@ -1,17 +1,15 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { scanJob } from "./helpers/scanKavita.js";
 import { until } from "./helpers/waiting.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-doujin-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 delete process.env.DO_NOT_TRACK;
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+
+const { getDb, initDb, schema } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { doujinFeaturesOn, getDownloaderSettings, setDoujinFeatures } =
   await import("../src/services/settings.js");
@@ -24,11 +22,6 @@ const { startRecommendationPreloading } =
 
 const original = { ...doujinProviders };
 initDb();
-after(() => {
-  Object.assign(doujinProviders, original);
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 beforeEach(() => Object.assign(doujinProviders, original));
 
 const app = asWebApp(createApp({ webDist: null }));

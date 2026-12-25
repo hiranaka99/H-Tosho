@@ -1,22 +1,12 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-providers-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
-const { closeDb, initDb } = await import("../src/db/index.js");
+const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 
 initDb();
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 
 function put(id: string, body: unknown) {
   return api.request(`/providers/${id}`, {

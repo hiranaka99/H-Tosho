@@ -1,24 +1,18 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import dns from "node:dns";
-import { after, test, type TestContext } from "node:test";
+import { test, type TestContext } from "node:test";
 import type {
   EhentaiAccountView,
   EhentaiSiteAccess,
 } from "../src/contracts/ehentai.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-ehentai-account-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-// Dynamic imports: the DB and account modules snapshot HTOSHO_DATA_DIR at load.
-const { initDb, closeDb } = await import("../src/db/index.js");
+const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 
@@ -477,29 +471,4 @@ test("a corrupted key is an explicit error, not a silent reset", async () => {
   const repaired = await accountView(repair);
   assert.equal(repaired.sessionError, null);
   assert.equal(repaired.hasIgneous, true);
-});
-
-after(() => {
-  // Release the SQLite handle before deleting: Windows refuses to remove a
-  // directory containing an open database file.
-  try {
-    closeDb();
-  } catch {
-    /* already closed */
-  }
-  // Windows can hold directory handles briefly after a child process exits;
-  // retry before surfacing a failure.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      fs.rmSync(dataDir, { recursive: true, force: true });
-      return;
-    } catch {
-      if (attempt >= 15)
-        throw new Error(`Could not remove test data dir: ${dataDir}`);
-      const end = Date.now() + 100;
-      while (Date.now() < end) {
-        /* synchronous backoff */
-      }
-    }
-  }
 });

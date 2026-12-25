@@ -1,16 +1,11 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-improvements-")
-);
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const settings = await import("../src/services/settings.js");

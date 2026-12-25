@@ -1,17 +1,12 @@
+import "./helpers/dataDir.js";
 /**
  * Paged nHentai artist searches over HTTP: `POST /api/doujin/search` reads
  * only the artist listing pages that cover the requested window, so a
  * prolific artist's first page never waits on the whole catalogue.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { beforeEach, test } from "node:test";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-nhentai-paged-")
-);
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { nhentaiProvider, nhentaiRateLimits } =

@@ -1,15 +1,10 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import type { KavitaClient } from "../src/kavita/client.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-field-policy-")
-);
 const { initDb } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const {

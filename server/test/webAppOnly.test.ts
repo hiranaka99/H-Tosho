@@ -1,15 +1,10 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, before, test } from "node:test";
+import { before, test } from "node:test";
 import { readJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-web-app-only-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
-
-const { initDb, closeDb } = await import("../src/db/index.js");
+const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 
 initDb();
@@ -18,11 +13,6 @@ const otherPage = createApp({ webDist: null });
 const webApp = asWebApp(otherPage);
 const owner = { username: "owner", password: "correct horse" };
 let cookie = "";
-
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
 
 const send = (method: string, body?: unknown, extra = {}): RequestInit => ({
   method,

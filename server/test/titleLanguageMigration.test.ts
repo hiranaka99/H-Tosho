@@ -1,6 +1,5 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import Database from "better-sqlite3";
@@ -8,10 +7,6 @@ import { migrateSchema } from "../src/db/migrations.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
 import { readJson } from "./helpers/json.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-title-language-migration-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const dbFile = path.join(dataDir, "htosho.db");
 
 const ROMAJI = "Sousou no Frieren";
@@ -55,7 +50,6 @@ function writeOldDatabase(file: string): void {
 }
 writeOldDatabase(dbFile);
 
-// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { getProvider } = await import("../src/providers/registry.js");

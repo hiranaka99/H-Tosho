@@ -1,6 +1,6 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { KavitaLibraryType } from "../src/kavita/types.js";
@@ -8,9 +8,6 @@ import type { MediaType, SearchResult } from "../src/providers/types.js";
 import { readJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
-
-const dataDir = fs.mkdtempSync(path.join(tmpdir(), "htosho-light-novels-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();

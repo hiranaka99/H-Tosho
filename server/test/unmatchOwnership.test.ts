@@ -1,12 +1,8 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { beforeEach, test } from "node:test";
 import type { KavitaClient } from "../src/kavita/client.js";
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-unmatch-ownership-")
-);
+
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { removeSeriesMatch } = await import("../src/services/unmatch.js");
 initDb();

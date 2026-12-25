@@ -1,3 +1,4 @@
+import { dataDir } from "./helpers/dataDir.js";
 /**
  * A Better Edition Search's Hitomi lane sends several artist queries at once.
  * Hitomi is a stand-in whose every query waits until the test answers it, so
@@ -7,35 +8,28 @@
  * remembered.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import type { BetterEditionSearchProgress } from "../src/contracts/betterEditionSearchProgress.js";
-import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { BetterEditionSearchScope } from "../src/services/betterEditionSearch.js";
-import { scannedChapters } from "./helpers/kavita.js";
 import { until } from "./helpers/waiting.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-edition-hitomi-concurrency-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { initDb } = await import("../src/db/index.js");
 const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
-const { invalidateDuplicateLibrary } =
-  await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
+const {
+  SERIES_ID,
+  cleanUpAfterTests,
+  copiesByArtists: copiesIn,
+  gallery,
+  kavitaAnswer,
+  newLibrary,
+  originalProviders,
+  resetDatabase,
+  serve,
+} = await import("./helpers/betterEditionSearch.js");
 
-const SERIES_ID = 42;
-const originalProviders = { ...doujinProviders };
-const originalFetch = globalThis.fetch;
-let libraryRoot = "";
 let seriesDir = "";
 
 /** A query Hitomi received and has not answered yet, until the test answers it. */
@@ -66,37 +60,11 @@ const queryFor = (letter: string) => {
 };
 const lettersSent = () => hitomiQueries.map((query) => query.letter);
 
-/** One censored Owned Copy per artist in the series: `Artist A`, `Artist B`, … */
-function copiesByArtists(count: number): void {
-  for (let index = 0; index < count; index++) {
-    const artist = `Artist ${String.fromCodePoint(65 + index)}`;
-    fs.writeFileSync(
-      path.join(seriesDir, `${artist}.cbz`),
-      buildZip([
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Work by ${artist}</Title><Artist>${artist}</Artist><LanguageISO>en</LanguageISO></ComicInfo>`
-          ),
-        },
-        { name: "001.jpg", data: Buffer.from("image") },
-      ])
-    );
-  }
-  invalidateDuplicateLibrary();
-}
-
-function betterEdition(letter: string): DoujinSearchResult {
-  return {
-    source: "hitomi",
-    galleryId: letter,
-    title: `Work by Artist ${letter} [Uncensored]`,
+const copiesByArtists = (count: number) => copiesIn(seriesDir, count);
+const betterEdition = (letter: string) =>
+  gallery("hitomi", letter, `Work by Artist ${letter} [Uncensored]`, {
     artists: [`Artist ${letter}`],
-    language: "english",
-    pageCount: 1,
-    tags: [],
-  };
-}
+  });
 
 /** The series' archives as a scope that honours the memory, as a search over libraries does. */
 const remembering = (): BetterEditionSearchScope => ({
@@ -145,39 +113,9 @@ const hitomiProgress = (run: Run) =>
   run.progress.at(-1)?.lanes.find((lane) => lane.source === "hitomi");
 
 beforeEach(() => {
-  for (const table of [
-    schema.keyValueStore,
-    schema.betterEditionFinds,
-    schema.betterEditionSearched,
-  ])
-    getDb().delete(table).run();
-  // Reopening drops in-memory duplicate state, as a restart would.
-  closeDb();
-  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
-  seriesDir = path.join(libraryRoot, "Sample Series");
-  fs.mkdirSync(seriesDir);
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
-  });
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([
-        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
-      ]);
-    if (url.includes("/api/Search/chapters-by-series"))
-      return Response.json(scannedChapters(seriesDir));
-    if (url.endsWith(`/api/Series/${SERIES_ID}`))
-      return Response.json({
-        id: SERIES_ID,
-        libraryId: 1,
-        name: "Sample Series",
-        folderPath: seriesDir,
-      });
-    throw new Error(`Unexpected network request: ${url}`);
-  };
+  resetDatabase();
+  ({ seriesDir } = newLibrary(dataDir));
+  serve((url) => kavitaAnswer(url, seriesDir));
   hitomiQueries = [];
   mostAtOnce = 0;
   mostNhentaiAtOnce = 0;
@@ -224,14 +162,7 @@ beforeEach(() => {
     },
   };
 });
-afterEach(() => {
-  Object.assign(doujinProviders, originalProviders);
-  globalThis.fetch = originalFetch;
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
+cleanUpAfterTests();
 
 test("Hitomi and nHentai are each sent three artist queries at once, never more", async () => {
   copiesByArtists(5);

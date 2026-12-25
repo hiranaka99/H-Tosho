@@ -1,14 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
 import { readJson } from "./helpers/json.js";
-
-// DATA_DIR is read when the db module loads, so set it before importing.
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cover-repair-"));
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");

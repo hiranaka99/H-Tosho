@@ -1,17 +1,13 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import type {
   DoujinGallery,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
 
-const dataDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-better-editions-")
-);
-process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   betterEditionReasons,
@@ -90,10 +86,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   Object.assign(doujinProviders, originalProviders);
-});
-after(() => {
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("censorship editions come from title labels and source tags; conflicting labels never count", () => {

@@ -1,12 +1,10 @@
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, afterEach, test } from "node:test";
+import { afterEach, test } from "node:test";
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-thumbnails-"));
 const outputDir = path.join(dataDir, "output");
-process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb, getDb, schema, closeDb } = await import("../src/db/index.js");
 const { DownloadQueue } = await import("../src/downloader/engine.js");
@@ -154,13 +152,6 @@ afterEach(() => {
   getDb().delete(schema.downloadQueue).run();
   getDb().delete(schema.ownedGalleries).run();
   invalidateDuplicateLibrary();
-});
-
-after(() => {
-  globalThis.fetch = originalFetch;
-  Object.assign(doujinProviders, originalProviders);
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("a completed download serves its history thumbnail and revalidates it by its ETag", async () => {

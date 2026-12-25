@@ -1,3 +1,4 @@
+import "./helpers/dataDir.js";
 /**
  * Dismiss, undo and recommendation feedback accept a gallery only if it was
  * served in a recommendation set, whatever Doujin Provider it came from.
@@ -5,15 +6,11 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-served-set-")
-);
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");

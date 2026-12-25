@@ -1,14 +1,8 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { parseManualProviderUrl } from "../src/match/manualMatch.js";
 import { readJson } from "./helpers/json.js";
-
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-manual-match-")
-);
 
 const { initDb } = await import("../src/db/index.js");
 initDb();

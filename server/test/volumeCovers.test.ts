@@ -1,16 +1,10 @@
+import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { reviewVolumeCovers } from "../src/contracts/volumeCovers.js";
 import { diffMatchedMetadata } from "../src/contracts/matchUpdates.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
 import { readJson } from "./helpers/json.js";
-
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-volume-covers-")
-);
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();

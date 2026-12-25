@@ -1,17 +1,12 @@
+import "./helpers/dataDir.js";
 /**
  * A saved E-Hentai watch always carries its search language explicitly, so a
  * check searches the language the watch was made in.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { DoujinProvider } from "../src/downloader/types.js";
 
-process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-eh-language-")
-);
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { addWatchedSearch, checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");

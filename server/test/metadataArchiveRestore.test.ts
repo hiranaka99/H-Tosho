@@ -1,6 +1,6 @@
+import { dataDir as directory } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -33,10 +33,6 @@ import {
 import { migrateSchema } from "../src/db/migrations.js";
 import { pruneMetadataHistory } from "../src/db/metadataRetention.js";
 
-const directory = fs.mkdtempSync(
-  path.join(os.tmpdir(), "htosho-archive-restore-")
-);
-process.env.HTOSHO_DATA_DIR = directory;
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection, setDownloaderSettings, getDownloaderSettings } =
   await import("../src/services/settings.js");
@@ -112,19 +108,13 @@ async function fixture(options: { absent?: boolean; files?: number } = {}) {
   const state = {
     writes: 0,
     fail: false,
-    noOp: false,
-    readFailure: false,
-    cancel: false,
     indexed: [...files],
     /** Files Kavita records for another series that shares the folder. */
     others: [] as string[],
   };
   const client = {
     getSeriesDto: async () => structuredClone(series),
-    getSeriesMetadata: async () => {
-      if (state.readFailure) throw new Error("No readback");
-      return structuredClone(metadata);
-    },
+    getSeriesMetadata: async () => structuredClone(metadata),
     getServerInfo: async () => ({
       version: "0.9.1",
       installId: "same-installation",
@@ -161,7 +151,7 @@ async function fixture(options: { absent?: boolean; files?: number } = {}) {
             values.title.value,
             "Every CBZ must be paired before remote title write"
           );
-        if (!state.noOp) series.name = values.title.value as string;
+        series.name = values.title.value as string;
         if (opts.nativeLockFields.includes("title"))
           series.nameLocked = values.title.nativeLocked!;
       }
@@ -231,6 +221,22 @@ function approve(id: number, previewId: string) {
   );
   return { command, jobId: result.id };
 }
+
+const previewRestore = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  fields: string[],
+  extra: object = {}
+) =>
+  createMetadataRestorePreview(f.client, f.id, f.operationId, {
+    snapshot: "before",
+    fields,
+    ...extra,
+  });
+const execute = (
+  f: { client: KavitaClient },
+  queued: { command: RestoreMetadataCommand; jobId: number },
+  onCheck = () => {}
+) => executeMetadataRestore(f.client, queued.command, queued.jobId, onCheck);
 
 test("lossless selected XML restoration keeps root attributes, comments, nested XML, empty elements and absence", () => {
   const live =
@@ -374,22 +380,12 @@ test("title restoration pairs every indexed CBZ, preserves current unrelated XML
       )
     )
   );
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["title"] }
-  );
+  const preview = await previewRestore(f, ["title"]);
   assert.equal(preview.canRestore, true);
   assert.equal(preview.archives!.length, 2);
   assert.equal(JSON.stringify(preview).includes(f.root), false);
   const queued = approve(f.id, preview.id);
-  const result = await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  const result = await execute(f, queued);
   assert.equal(f.series.name, "Old");
   assert.equal(f.series.nameLocked, true);
   assert.equal(f.state.writes, 1);
@@ -414,31 +410,19 @@ test("selected archive fields restore exactly while unrelated newer XML and remo
     '<Unknown flag="2">newer</Unknown><Year>2026</Year>'
   );
   await rewriteZipEntry(f.files[0], "ComicInfo.xml", Buffer.from(xml));
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: [],
-      archives: [
-        {
-          id: f.detail.archives[0].id,
-          mode: "fields",
-          fields: ["Summary", "Year"],
-        },
-      ],
-    }
-  );
+  const preview = await previewRestore(f, [], {
+    archives: [
+      {
+        id: f.detail.archives[0].id,
+        mode: "fields",
+        fields: ["Summary", "Year"],
+      },
+    ],
+  });
   assert.equal(preview.canRestore, true);
   assert.equal(preview.archives![0].laterEdit, true);
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   const restored = (await readComicInfo(f.files[0]))!;
   assert.match(restored, /Saved summary/);
   assert.match(restored, /<Unknown flag="2">newer<\/Unknown>/);
@@ -451,57 +435,28 @@ test("selected archive fields restore exactly while unrelated newer XML and remo
 test("complete XML replacement needs explicit selection and must agree with a paired title", async () => {
   const f = await fixture();
   const selection = { id: f.detail.archives[0].id, mode: "document" as const };
-  const conflict = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: [], archives: [selection] }
-  );
+  const conflict = await previewRestore(f, [], { archives: [selection] });
   assert.equal(conflict.canRestore, false);
   assert.match(conflict.conflicts.join(" "), /grouping/);
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: ["title"],
-      nativeLockFields: ["title"],
-      archives: [selection],
-    }
-  );
+  const preview = await previewRestore(f, ["title"], {
+    nativeLockFields: ["title"],
+    archives: [selection],
+  });
   assert.equal(preview.canRestore, true);
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(await readComicInfo(f.files[0]), oldXml);
   assert.equal(f.series.nameLocked, false);
 });
 
 test("an explicitly selected absent ComicInfo entry is removed with every other ZIP entry preserved", async () => {
   const f = await fixture({ absent: true, files: 1 });
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: [],
-      archives: [{ id: f.detail.archives[0].id, mode: "document" }],
-    }
-  );
+  const preview = await previewRestore(f, [], {
+    archives: [{ id: f.detail.archives[0].id, mode: "document" }],
+  });
   assert.equal(preview.canRestore, true);
   const queued = approve(f.id, preview.id);
-  await executeMetadataRestore(
-    f.client,
-    queued.command,
-    queued.jobId,
-    () => {}
-  );
+  await execute(f, queued);
   assert.equal(await readComicInfo(f.files[0]), null);
   assert.deepEqual(
     await readZipEntryFromDisk(f.files[0], "extra.bin"),
@@ -524,12 +479,7 @@ for (const change of [
 ] as const)
   test(`${change} after title approval blocks every file and remote write`, async () => {
     const f = await fixture();
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      { snapshot: "before", fields: ["title"] }
-    );
+    const preview = await previewRestore(f, ["title"]);
     const queued = approve(f.id, preview.id);
     if (change === "xml")
       await rewriteZipEntry(
@@ -558,9 +508,7 @@ for (const change of [
     const remaining = fs.existsSync(f.files[1])
       ? fs.readFileSync(f.files[1])
       : null;
-    await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {})
-    );
+    await assert.rejects(execute(f, queued));
     assert.equal(f.state.writes, 0);
     assert.equal(f.series.name, "Renamed");
     assert.deepEqual(fs.readFileSync(f.files[1]), remaining);
@@ -611,12 +559,7 @@ test("in a folder several series share, a restore touches only its series' archi
   fs.copyFileSync(f.files[0], other);
   const before = fs.readFileSync(other);
   f.state.others = [other];
-  const preview = () =>
-    createMetadataRestorePreview(f.client, f.id, f.operationId, {
-      snapshot: "before",
-      fields: ["title"],
-      archives: [],
-    });
+  const preview = () => previewRestore(f, ["title"], { archives: [] });
   const unscanned = path.join(f.folder, "unscanned.cbz");
   fs.copyFileSync(f.files[0], unscanned);
   assert.equal((await preview()).canRestore, false);
@@ -625,7 +568,7 @@ test("in a folder several series share, a restore touches only its series' archi
   const ready = await preview();
   assert.equal(ready.canRestore, true, ready.conflicts.join("; "));
   const { command, jobId } = approve(f.id, ready.id);
-  await executeMetadataRestore(f.client, command, jobId, () => {});
+  await execute(f, { command, jobId });
   assert.equal(f.series.name, "Old");
   for (const file of f.files)
     assert.equal(comicInfoSeries(await readComicInfo(file)), "Old");
@@ -648,18 +591,11 @@ test("unindexed files, unavailable mounts and replaced source content make previ
         "001.jpg",
         Buffer.from("different page")
       );
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      {
-        snapshot: "before",
-        fields: [],
-        archives: [
-          { id: f.detail.archives[0].id, mode: "fields", fields: ["Summary"] },
-        ],
-      }
-    );
+    const preview = await previewRestore(f, [], {
+      archives: [
+        { id: f.detail.archives[0].id, mode: "fields", fields: ["Summary"] },
+      ],
+    });
     assert.equal(preview.canRestore, false);
     assert.ok(preview.conflicts.length);
   }
@@ -675,12 +611,9 @@ test("saved paths and unrelated operation step IDs cannot authorize filesystem t
         .set({ target: path.join(directory, "outside.cbz") })
         .where(eq(schema.metadataOperationSteps.id, id))
         .run();
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      { snapshot: "before", fields: [], archives: [{ id, mode: "document" }] }
-    );
+    const preview = await previewRestore(f, [], {
+      archives: [{ id, mode: "document" }],
+    });
     assert.equal(preview.canRestore, false);
   }
 });
@@ -699,16 +632,9 @@ test("legacy snapshots without non-XML identity remain browseable but visibly un
     .set({ beforeJson: JSON.stringify(snapshot) })
     .where(eq(schema.metadataOperationSteps.id, row.id))
     .run();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: [],
-      archives: [{ id: row.id, mode: "document" }],
-    }
-  );
+  const preview = await previewRestore(f, [], {
+    archives: [{ id: row.id, mode: "document" }],
+  });
   assert.equal(preview.canRestore, false);
   assert.match(preview.conflicts.join(" "), /older snapshot/);
   assert.equal(metadataHistoryDetail(f.id, f.operationId)!.archives.length, 2);
@@ -746,12 +672,7 @@ test("verified archive After steps remain selectable independently of unverified
 test("missing title preservation capabilities block a preview before any archive or remote mutation", async () => {
   const f = await fixture();
   delete (f.series as Partial<typeof f.series>).sortNameLocked;
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["title"] }
-  );
+  const preview = await previewRestore(f, ["title"]);
   assert.equal(preview.canRestore, false);
   assert.match(preview.fields[0].reason!, /sort-name/);
   assert.equal(f.state.writes, 0);
@@ -760,30 +681,16 @@ test("missing title preservation capabilities block a preview before any archive
 test("complete XML replacement respects every protected family while a selected unrelated XML field remains available", async () => {
   const f = await fixture({ absent: true, files: 1 });
   await saveFieldPolicy(f.id, ["status", "cover"], 0);
-  const full = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: [],
-      archives: [{ id: f.detail.archives[0].id, mode: "document" }],
-    }
-  );
+  const full = await previewRestore(f, [], {
+    archives: [{ id: f.detail.archives[0].id, mode: "document" }],
+  });
   assert.equal(full.canRestore, false);
   assert.match(full.conflicts.join(" "), /protected/);
-  const selected = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    {
-      snapshot: "before",
-      fields: [],
-      archives: [
-        { id: f.detail.archives[0].id, mode: "fields", fields: ["Summary"] },
-      ],
-    }
-  );
+  const selected = await previewRestore(f, [], {
+    archives: [
+      { id: f.detail.archives[0].id, mode: "fields", fields: ["Summary"] },
+    ],
+  });
   assert.equal(selected.canRestore, true);
 });
 
@@ -795,12 +702,7 @@ test("title preview enforces cumulative XML snapshot budgets before approving an
     "</Summary></ComicInfo>";
   for (const file of f.files)
     await rewriteZipEntry(file, "ComicInfo.xml", Buffer.from(xml));
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["title"] }
-  );
+  const preview = await previewRestore(f, ["title"]);
   assert.equal(preview.canRestore, false);
   assert.match(preview.conflicts.join(" "), /16 MiB budget/);
   assert.equal(f.state.writes, 0);
@@ -810,15 +712,10 @@ test("partial remote failure and cancellation retain observed file checkpoints a
   for (const mode of ["failure", "cancel"] as const) {
     const f = await fixture();
     f.state.fail = mode === "failure";
-    const preview = await createMetadataRestorePreview(
-      f.client,
-      f.id,
-      f.operationId,
-      { snapshot: "before", fields: ["title"] }
-    );
+    const preview = await previewRestore(f, ["title"]);
     const queued = approve(f.id, preview.id);
     await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {
+      execute(f, queued, () => {
         if (mode === "cancel" && f.state.writes) {
           const error = new Error("Cancelled");
           error.name = "JobCancelled";
@@ -830,22 +727,14 @@ test("partial remote failure and cancellation retain observed file checkpoints a
       detail = metadataHistoryDetail(f.id, entry.id)!;
     assert.equal(entry.status, mode === "failure" ? "partial" : "cancelled");
     assert.ok(detail.archives.every((item) => item.status === "observed"));
-    await assert.rejects(
-      executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-      /finalized/
-    );
+    await assert.rejects(execute(f, queued), /finalized/);
     assert.equal(f.state.writes, 1);
   }
 });
 
 test("interrupted archive checkpoints survive restart and never replay an attempted approved plan", async () => {
   const f = await fixture();
-  const preview = await createMetadataRestorePreview(
-    f.client,
-    f.id,
-    f.operationId,
-    { snapshot: "before", fields: ["title"] }
-  );
+  const preview = await previewRestore(f, ["title"]);
   const queued = approve(f.id, preview.id);
   getDb()
     .update(schema.metadataRestorePlans)
@@ -859,10 +748,7 @@ test("interrupted archive checkpoints survive restart and never replay an attemp
     .run();
   const before = fs.readFileSync(f.files[0]);
   interruptMetadataRestore();
-  await assert.rejects(
-    executeMetadataRestore(f.client, queued.command, queued.jobId, () => {}),
-    /finalized/
-  );
+  await assert.rejects(execute(f, queued), /finalized/);
   assert.equal(
     metadataHistoryDetail(f.id, f.operationId)!.status,
     "interrupted"
