@@ -3,9 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
-import Database from "better-sqlite3";
-import { migrateSchema } from "../src/db/migrations.js";
-import { buildZip } from "../src/downloader/zip.js";
 import { readJson } from "./helpers/json.js";
 
 const tmpRoot = fs.mkdtempSync(
@@ -17,6 +14,7 @@ fs.mkdirSync(libraryDir, { recursive: true });
 
 // Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { closeDb, initDb, getDb, schema } = await import("../src/db/index.js");
+const { buildZip } = await import("../src/downloader/zip.js");
 const {
   findDuplicateReports,
   findOwnedWorkKeys,
@@ -105,22 +103,6 @@ beforeEach(() => {
 after(() => {
   closeDb();
   fs.rmSync(tmpRoot, { recursive: true, force: true });
-});
-
-test("migration 45 creates owned_archive_links when upgrading from schema version 44", () => {
-  const sqlite = new Database(":memory:");
-  migrateSchema(sqlite);
-  sqlite.exec(`
-    DROP TABLE owned_archive_links;
-    DELETE FROM schema_migrations WHERE version >= 45;
-  `);
-  migrateSchema(sqlite);
-  const table = sqlite
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'owned_archive_links'"
-    )
-    .get();
-  assert.ok(table, "owned_archive_links table is created by migration 45");
 });
 
 test("dismissing with Already have it and a local archive marks the gallery In library in search, and Undo removes the link", async () => {

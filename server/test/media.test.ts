@@ -64,25 +64,6 @@ describe("media proxy", () => {
     assert.deepEqual(calls, [{ url, referer: null, userAgent: "H-Tosho/1.0" }]);
   });
 
-  it("still sends the hitomi.la Referer for other hosts", async () => {
-    const calls: Array<{ url: string; referer: string | null }> = [];
-    globalThis.fetch = async (input, init) => {
-      const headers = new Headers(init?.headers);
-      calls.push({ url: String(input), referer: headers.get("referer") });
-      return new Response(new Uint8Array([0x00]), {
-        status: 200,
-        headers: { "Content-Type": "image/avif" },
-      });
-    };
-
-    const app = mediaRouter();
-    const url = "https://a2.gold-usergeneratedcontent.net/file.avif";
-    const res = await app.request(proxyRequest(url));
-
-    assert.equal(res.status, 200);
-    assert.deepEqual(calls, [{ url, referer: "https://hitomi.la/" }]);
-  });
-
   it("rebuilds headers for a redirect to MangaDex without forwarding the previous Referer", async () => {
     const start =
       "https://a2.gold-usergeneratedcontent.net/redirect-to-mangadex.avif";
@@ -120,23 +101,6 @@ describe("media proxy", () => {
       },
       { url: cover, referer: null, userAgent: "H-Tosho/1.0" },
     ]);
-  });
-
-  it("proxies nHentai preview images with the provider Referer", async () => {
-    const calls: Array<{ url: string; referer: string | null }> = [];
-    globalThis.fetch = async (input, init) => {
-      const headers = new Headers(init?.headers);
-      calls.push({ url: String(input), referer: headers.get("referer") });
-      return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
-        status: 200,
-        headers: { "Content-Type": "image/jpeg" },
-      });
-    };
-
-    const url = "https://i2.nhentai.net/galleries/123/1.jpg";
-    const res = await mediaRouter().request(proxyRequest(url));
-    assert.equal(res.status, 200);
-    assert.deepEqual(calls, [{ url, referer: "https://nhentai.net/" }]);
   });
 
   it("prefetches allowed covers so later proxy requests skip the CDN", async () => {
@@ -225,6 +189,11 @@ describe("media proxy", () => {
     const app = mediaRouter();
     assert.equal((await app.request("/media?u=not%20a%20url")).status, 400);
     assert.equal((await app.request("/media")).status, 400);
+    for (const url of [
+      "http://169.254.169.254/latest/meta-data",
+      "https://evil.example.com/x.png",
+    ])
+      assert.equal((await app.request(proxyRequest(url))).status, 400);
   });
 
   it("surfaces upstream failures as 502", async () => {
@@ -394,10 +363,15 @@ describe("media proxy caching", () => {
     const first = await app.request(url);
     const etag = first.headers.get("etag");
     assert.ok(etag?.startsWith("W/"));
+    assert.equal(first.headers.get("cache-control"), "private, max-age=86400");
     const revalidated = await app.request(url, {
       headers: { "If-None-Match": etag! },
     });
     assert.equal(revalidated.status, 304);
+    assert.equal(
+      revalidated.headers.get("cache-control"),
+      "private, max-age=86400"
+    );
     assert.equal(revalidated.headers.get("etag"), etag);
     assert.equal((await revalidated.arrayBuffer()).byteLength, 0);
     const changed = await app.request(url, {
@@ -481,31 +455,6 @@ describe("media proxy caching", () => {
       new Uint8Array([0xff, 0xd8, 0xff, 2])
     );
     assert.equal(calls, 2);
-  });
-
-  it("lets browsers keep proxied covers for a day", async () => {
-    globalThis.fetch = async () =>
-      new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
-        status: 200,
-        headers: { "Content-Type": "image/jpeg" },
-      });
-    const app = mediaRouter();
-    const url = proxyRequest(
-      "https://uploads.mangadex.org/covers/manga-lifetime/cover.jpg"
-    );
-
-    const fresh = await app.request(url);
-    const revalidated = await app.request(url, {
-      headers: { "If-None-Match": fresh.headers.get("etag")! },
-    });
-
-    assert.equal(fresh.status, 200);
-    assert.equal(fresh.headers.get("cache-control"), "private, max-age=86400");
-    assert.equal(revalidated.status, 304);
-    assert.equal(
-      revalidated.headers.get("cache-control"),
-      "private, max-age=86400"
-    );
   });
 });
 
@@ -622,56 +571,46 @@ describe("stale Hitomi cover routing", () => {
     ]);
   });
 
-  it("reloads gg.js at most once for a grid of covers that 404 after it rotates", async (t) => {
-    coldRouting(t);
-    const upstream = fakeHitomi("current");
-    const app = mediaRouter();
-    await warmRouting(app, upstream);
-    // gg.js rotates while its table is still cached.
-    laterInCacheLifetime();
-    upstream.served = "rotated";
-    upstream.live = new Set(["rotated"]);
-    // The 404s land one after another, each after the previous refresh settled.
-    const hashes = Array.from({ length: 5 }, nextHash);
-    upstream.missDelayMs = (url) =>
-      hashes.findIndex((hash) => url.includes(hash)) * 15;
+  for (const { covers, served, live, status } of [
+    {
+      // gg.js rotates while its table is still cached.
+      covers: "that 404 after it rotates",
+      served: "rotated",
+      live: ["rotated"],
+      status: 200,
+    },
+    {
+      covers: "the CDN no longer has",
+      served: "current",
+      live: [],
+      status: 502,
+    },
+  ])
+    it(`reloads gg.js at most once for a grid of covers ${covers}`, async (t) => {
+      coldRouting(t);
+      const upstream = fakeHitomi("current");
+      const app = mediaRouter();
+      await warmRouting(app, upstream);
+      laterInCacheLifetime();
+      upstream.served = served;
+      upstream.live = new Set(live);
+      // The 404s land one after another, each after the previous refresh settled.
+      const hashes = Array.from({ length: 5 }, nextHash);
+      upstream.missDelayMs = (url) =>
+        hashes.findIndex((hash) => url.includes(hash)) * 15;
 
-    const responses = await Promise.all(
-      hashes.map(async (hash) =>
-        app.request(proxyRequest(routed("current", hash)))
-      )
-    );
+      const responses = await Promise.all(
+        hashes.map(async (hash) =>
+          app.request(proxyRequest(routed("current", hash)))
+        )
+      );
 
-    assert.deepEqual(
-      responses.map((res) => res.status),
-      [200, 200, 200, 200, 200]
-    );
-    assert.equal(upstream.ggLoads(), 1);
-  });
-
-  it("reloads gg.js at most once for a grid of covers the CDN no longer has", async (t) => {
-    coldRouting(t);
-    const upstream = fakeHitomi("current");
-    const app = mediaRouter();
-    await warmRouting(app, upstream);
-    laterInCacheLifetime();
-    upstream.live = new Set();
-    const hashes = Array.from({ length: 5 }, nextHash);
-    upstream.missDelayMs = (url) =>
-      hashes.findIndex((hash) => url.includes(hash)) * 15;
-
-    const responses = await Promise.all(
-      hashes.map(async (hash) =>
-        app.request(proxyRequest(routed("current", hash)))
-      )
-    );
-
-    assert.deepEqual(
-      responses.map((res) => res.status),
-      [502, 502, 502, 502, 502]
-    );
-    assert.equal(upstream.ggLoads(), 1);
-  });
+      assert.deepEqual(
+        responses.map((res) => res.status),
+        hashes.map(() => status)
+      );
+      assert.equal(upstream.ggLoads(), 1);
+    });
 
   it("leaves covers from other Doujin Providers alone under warm Hitomi routing", async (t) => {
     coldRouting(t);

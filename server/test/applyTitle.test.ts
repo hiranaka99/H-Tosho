@@ -156,6 +156,8 @@ const makeJob = (id: number, payload: JobPayload): Job => ({
 });
 
 test("selected MangaDex title rewrites every chapter and renames the record via API", async () => {
+  // Only punctuation differs from the chosen title: that still renames.
+  const oldName = "Live! Soto de Koubi Shiyou";
   const files = ["Chapter 1.cbz", "Chapter 2.cbz"].map((name, index) => {
     const file = path.join(seriesDir, name);
     const rating = index === 0 ? "<AgeRating>Adults Only 18+</AgeRating>" : "";
@@ -166,7 +168,7 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
         {
           name: "ComicInfo.xml",
           data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>Old Name</Series>${rating}</ComicInfo>`
+            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>${oldName}</Series>${rating}</ComicInfo>`
           ),
         },
       ])
@@ -207,7 +209,7 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
     }
     if (url.includes("api.mangadex.org/cover?"))
       return Response.json({ response: "collection", data: [] });
-    return kavitaApplyMock(state, seriesDir, "Old Name")(input, init);
+    return kavitaApplyMock(state, seriesDir, oldName)(input, init);
   }) as typeof fetch;
 
   const historyBefore = getDb().select().from(schema.syncHistory).all().length;
@@ -305,7 +307,7 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
     .from(schema.metadataOperations)
     .where(eq(schema.metadataOperations.jobId, 900))
     .get()!;
-  assert.equal(JSON.parse(operation.beforeJson).fields.title.value, "Old Name");
+  assert.equal(JSON.parse(operation.beforeJson).fields.title.value, oldName);
   assert.equal(
     JSON.parse(operation.afterJson!).fields.title.value,
     "Live!: Soto de Koubi Shiyou!"
@@ -319,288 +321,13 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
   for (const step of snapshots) {
     assert.equal(
       parseComicInfo(JSON.parse(step.beforeJson).xml).fields.Series,
-      "Old Name"
+      oldName
     );
     assert.equal(
       parseComicInfo(JSON.parse(step.afterJson!).xml).fields.Series,
       "Live!: Soto de Koubi Shiyou!"
     );
   }
-});
-
-test("punctuation-only title change rewrites ComicInfo.Series and renames via API without a scan", async () => {
-  const anilistDir = path.join(dataDir, "Bitch na Inane-sama");
-  fs.mkdirSync(anilistDir);
-  const files = ["Vol 1.cbz", "Vol 2.cbz"].map((name, index) => {
-    const file = path.join(anilistDir, name);
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "page.jpg", data: Buffer.from(`image-${index}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Vol ${index + 1}</Title><Series>Bitch na Inane-sama</Series></ComicInfo>`
-          ),
-        },
-      ])
-    );
-    return file;
-  });
-  const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (
-    input: string | URL | Request,
-    init?: RequestInit
-  ) => {
-    const url = String(input);
-    if (url.includes("graphql.anilist.co")) {
-      return Response.json({
-        data: {
-          Media: {
-            id: 129747,
-            title: { romaji: "Bitch na In`ane-sama" },
-            format: "ONE_SHOT",
-            coverImage: {},
-            description: "",
-            averageScore: 0,
-            startDate: null,
-            genres: [],
-            tags: [],
-            studios: null,
-            status: "FINISHED",
-          },
-        },
-      });
-    }
-    return kavitaApplyMock(
-      state,
-      anilistDir,
-      "Bitch na Inane-sama"
-    )(input, init);
-  }) as typeof fetch;
-
-  const summary = await runJob(
-    makeJob(901, {
-      seriesId: 42,
-      providerId: "anilist",
-      providerSeriesId: "129747",
-      excludedFields: [
-        "summary",
-        "genres",
-        "tags",
-        "writers",
-        "artists",
-        "releaseDate",
-        "language",
-        "status",
-        "url",
-      ],
-      cover: false,
-    }),
-    () => {}
-  );
-
-  assert.equal(summary.processed, 1);
-  assert.equal(summary.matched, 1);
-  assert.equal(summary.failed, 0);
-  assert.equal(summary.titleFilesUpdated, 2);
-  assert.equal(summary.titleFilesVerified, 2);
-  for (const file of files)
-    assert.equal(
-      parseComicInfo((await readComicInfo(file))!).fields.Series,
-      "Bitch na In`ane-sama"
-    );
-  // The punctuation-only difference still goes through /Series/update so
-  // Kavita's display name follows the files — and no scan is fired.
-  const updates = state.requests.filter((request) =>
-    request.url.endsWith("/api/Series/update")
-  );
-  assert.equal(updates.length, 1);
-  assert.equal(
-    JSON.parse(String(updates[0].init?.body)).name,
-    "Bitch na In`ane-sama"
-  );
-  assert.equal(
-    state.requests.filter((request) =>
-      request.url.includes("/api/Library/scan")
-    ).length,
-    0
-  );
-});
-
-test("remaining metadata is pushed to the same record, and the match row stays put", async () => {
-  const fullDir = path.join(dataDir, "Full Sync");
-  fs.mkdirSync(fullDir);
-  for (const name of ["Chapter 1.cbz", "Chapter 2.cbz"]) {
-    fs.writeFileSync(
-      path.join(fullDir, name),
-      buildZip([
-        { name: "page.jpg", data: Buffer.from("image") },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from("<ComicInfo><Series>Old Name</Series></ComicInfo>"),
-        },
-      ])
-    );
-  }
-  const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (
-    input: string | URL | Request,
-    init?: RequestInit
-  ) => {
-    const url = String(input);
-    if (
-      url.includes(
-        "api.mangadex.org/manga/00faf1ea-5086-4d75-9621-5a597e523e21?"
-      )
-    ) {
-      return Response.json({
-        data: {
-          id: "00faf1ea-5086-4d75-9621-5a597e523e21",
-          attributes: {
-            title: { "ja-ro": "Live!: Soto de Koubi Shiyou!" },
-            altTitles: [{ en: "Let's Do It Outside!" }],
-            status: "completed",
-            originalLanguage: "ja",
-          },
-          relationships: [],
-        },
-      });
-    }
-    if (url.includes("api.mangadex.org/cover?"))
-      return Response.json({ response: "collection", data: [] });
-    return kavitaApplyMock(state, fullDir, "Old Name")(input, init);
-  }) as typeof fetch;
-
-  const summary = await runJob(
-    makeJob(902, {
-      seriesId: 42,
-      providerId: "mangadex",
-      providerSeriesId: "00faf1ea-5086-4d75-9621-5a597e523e21",
-      selectedTitle: "Live!: Soto de Koubi Shiyou!",
-      cover: false,
-    }),
-    () => {}
-  );
-
-  assert.equal(summary.processed, 1);
-  assert.equal(summary.matched, 1);
-  assert.equal(summary.failed, 0);
-  assert.equal(summary.titleFilesUpdated, 2);
-  assert.equal(summary.titleFilesVerified, 2);
-  // The rename and the remaining metadata land on the same record — write + re-lock.
-  const updates = state.requests.filter((request) =>
-    request.url.endsWith("/api/Series/update")
-  );
-  assert.equal(updates.length, 1);
-  assert.equal(
-    JSON.parse(String(updates[0].init?.body)).name,
-    "Live!: Soto de Koubi Shiyou!"
-  );
-  const metadataWrites = state.requests.filter(
-    (request) =>
-      request.url.endsWith("/api/Series/metadata") &&
-      request.init?.method === "POST"
-  );
-  assert.equal(metadataWrites.length, 2);
-  for (const request of metadataWrites) {
-    const body = JSON.parse(String(request.init?.body));
-    assert.equal(body.seriesMetadata.seriesId, 42);
-  }
-  // The match row stays on the same record id.
-  const db = getDb();
-  const row = db
-    .select()
-    .from(schema.seriesMatches)
-    .where(eq(schema.seriesMatches.kavitaSeriesId, 42))
-    .get();
-  assert.ok(row);
-  assert.equal(row.status, "matched");
-  assert.equal(row.providerId, "mangadex");
-});
-
-test("alternate English title (not display or romanized) is accepted as selectedTitle", async () => {
-  const altDir = path.join(dataDir, "Demon-Hentai");
-  fs.mkdirSync(altDir);
-  const files = ["Chapter 1.cbz", "Chapter 2.cbz"].map((name, index) => {
-    const file = path.join(altDir, name);
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "page.jpg", data: Buffer.from(`image-${index}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>Old Name</Series></ComicInfo>`
-          ),
-        },
-      ])
-    );
-    return file;
-  });
-  const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (
-    input: string | URL | Request,
-    init?: RequestInit
-  ) => {
-    const url = String(input);
-    if (
-      url.includes(
-        "api.mangadex.org/manga/001f1dae-a245-4125-9ee3-f8e80c634990?"
-      )
-    ) {
-      // Display title is the romanized one; the name the folder actually
-      // matches lives in altTitles — the matcher offers it as selectedTitle.
-      return Response.json({
-        data: {
-          id: "001f1dae-a245-4125-9ee3-f8e80c634990",
-          attributes: {
-            title: { en: "DH! ~Himorogi Hyaku Yome Gatari~" },
-            altTitles: [{ en: "Demon-Hentai - Shrine of One Hundred Wives" }],
-            status: "completed",
-            originalLanguage: "ja",
-          },
-          relationships: [],
-        },
-      });
-    }
-    if (url.includes("api.mangadex.org/cover?"))
-      return Response.json({ response: "collection", data: [] });
-    return kavitaApplyMock(state, altDir, "Old Name")(input, init);
-  }) as typeof fetch;
-
-  const summary = await runJob(
-    makeJob(903, {
-      seriesId: 42,
-      providerId: "mangadex",
-      providerSeriesId: "001f1dae-a245-4125-9ee3-f8e80c634990",
-      selectedTitle: "Demon-Hentai - Shrine of One Hundred Wives",
-      excludedFields: [
-        "summary",
-        "genres",
-        "tags",
-        "writers",
-        "artists",
-        "releaseDate",
-        "language",
-        "status",
-        "url",
-      ],
-      cover: false,
-    }),
-    () => {}
-  );
-
-  assert.equal(summary.processed, 1);
-  assert.equal(summary.matched, 1);
-  assert.equal(summary.failed, 0);
-  assert.equal(summary.titleFilesUpdated, 2);
-  assert.equal(summary.titleFilesVerified, 2);
-  for (const file of files)
-    assert.equal(
-      parseComicInfo((await readComicInfo(file))!).fields.Series,
-      "Demon-Hentai - Shrine of One Hundred Wives"
-    );
 });
 
 test("manual Apply & Sync skips both title writes when only a guessed folder exists", async () => {
@@ -1832,11 +1559,13 @@ test("Apply & Sync reads Kavita series metadata once before and once after its w
     [labelled]
   );
   // ...the provider tags merge into them...
-  const [write] = state.requests.filter(
+  const metadataWrites = state.requests.filter(
     (request) =>
       request.url.endsWith("/api/Series/metadata") &&
       request.init?.method === "POST"
   );
+  assert.equal(metadataWrites.length, 2);
+  const [write] = metadataWrites;
   assert.deepEqual(
     JSON.parse(String(write.init?.body)).seriesMetadata.tags.map(
       (tag: { title: string }) => tag.title

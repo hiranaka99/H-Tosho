@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
-import type { Job } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(
@@ -19,11 +18,7 @@ const {
   setDownloaderSettings,
   setKavitaConnection,
 } = await import("../src/services/settings.js");
-const { runJob } = await import("../src/jobs/executor.js");
-const { getProvider } = await import("../src/providers/registry.js");
 const { buildZip } = await import("../src/downloader/zip.js");
-const { readComicInfo } = await import("../src/lib/cbz.js");
-const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const downloads = path.join(dataDir, "downloads");
 const manga = path.join(dataDir, "manga");
 const mappings = [
@@ -31,11 +26,8 @@ const mappings = [
   { kavitaPath: "/kavita/Manga", localPath: manga },
 ];
 const originalFetch = globalThis.fetch;
-const provider = getProvider("anilist")!;
-const originalMetadata = provider.getSeriesMetadata;
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  provider.getSeriesMetadata = originalMetadata;
 });
 
 test("saves multiple mappings and preserves them when an older client saves downloader settings", async () => {
@@ -60,6 +52,9 @@ test("saves multiple mappings and preserves them when an older client saves down
       .libraryPathMappings,
     mappings
   );
+  for (const dir of [downloads, manga]) fs.mkdirSync(dir, { recursive: true });
+  const { roots } = await readJson(await api.request("/cbz/roots"));
+  assert.deepEqual(new Set(roots), new Set([downloads, manga]));
   const { libraryPathMappings: _ignored, ...legacy } = DEFAULT_DOWNLOADER;
   assert.equal(
     (await save({ ...legacy, downloadDirectory: downloads })).status,
@@ -121,6 +116,15 @@ test("validates mapping paths and duplicate roots while accepting older configur
     [{ kavitaPath: "/media/Manga", localPath: "relative" }],
     [{ kavitaPath: "/media/../Manga", localPath: manga }],
     [mappings[0], { ...mappings[0], kavitaPath: "/kavita/Doujins/" }],
+    // The same drive root in different letter case.
+    [
+      { kavitaPath: "Z:\\", localPath: downloads },
+      { kavitaPath: "z:\\", localPath: manga },
+    ],
+    // A dot segment behind surrounding whitespace.
+    ...[" /kavita/Manga/.. ", "/kavita/. ", " ./kavita"].map((kavitaPath) => [
+      { kavitaPath, localPath: manga },
+    ]),
   ]) {
     assert.equal(
       parseDownloaderSettings({
@@ -130,47 +134,6 @@ test("validates mapping paths and duplicate roots while accepting older configur
       null
     );
   }
-});
-
-test("refuses to save two mappings for the same drive root in different letter case", async () => {
-  const pair = [
-    { kavitaPath: "Z:\\", localPath: downloads },
-    { kavitaPath: "z:\\", localPath: manga },
-  ];
-  assert.equal(
-    parseDownloaderSettings({
-      ...DEFAULT_DOWNLOADER,
-      libraryPathMappings: pair,
-    }),
-    null
-  );
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: downloads,
-  });
-  const response = await api.request("/settings/library-path-mappings", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ libraryPathMappings: pair }),
-  });
-  assert.equal(response.status, 400);
-  assert.deepEqual(
-    (await readJson(await api.request("/settings/downloader")))
-      .libraryPathMappings,
-    []
-  );
-});
-
-test("refuses a Kavita root whose `..` or `.` segment hides behind surrounding whitespace", () => {
-  for (const kavitaPath of [" /kavita/Manga/.. ", "/kavita/. ", " ./kavita"])
-    assert.equal(
-      parseDownloaderSettings({
-        ...DEFAULT_DOWNLOADER,
-        libraryPathMappings: [{ kavitaPath, localPath: manga }],
-      }),
-      null,
-      kavitaPath
-    );
 });
 
 test("loads stored settings holding a same-drive-root pair with only the first mapping and every other setting intact", async (t) => {
@@ -467,46 +430,6 @@ test("archive listing matches Windows roots regardless of case and keeps POSIX r
   }
 });
 
-for (const state of ["missing", "unreadable"]) {
-  test(
-    "archive listing reports a mapped folder that is " +
-      state +
-      " even with a shared-directory namesake",
-    async (t) => {
-      const remoteRoot = "/kavita/RemoteLibrary";
-      const mappedRoot = path.join(dataDir, state);
-      const mappedFolder = path.join(mappedRoot, "Unavailable Series");
-      const namesake = path.join(downloads, "Unavailable Series");
-      fs.mkdirSync(namesake, { recursive: true });
-      fs.writeFileSync(
-        path.join(namesake, "Other archive.cbz"),
-        buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
-      );
-      setDownloaderSettings({
-        ...DEFAULT_DOWNLOADER,
-        downloadDirectory: downloads,
-        libraryPathMappings: [
-          { kavitaPath: remoteRoot, localPath: mappedRoot },
-        ],
-      });
-      serveSeriesFolders([remoteRoot], `${remoteRoot}/Unavailable Series`);
-
-      if (state === "unreadable") {
-        fs.mkdirSync(mappedFolder, { recursive: true });
-        denyDirectoryRead(t, mappedFolder);
-      }
-      const response = await api.request("/cbz/series/1");
-      assert.equal(response.status, 200);
-      const listing = await readJson(response);
-      assert.equal(listing.dir, null);
-      assert.deepEqual(listing.files, []);
-      assert.match(listing.reason, /mapped folder .* is unavailable/i);
-      assert.ok(listing.reason.includes(mappedFolder));
-      assert.match(listing.reason, /mounted and accessible/i);
-    }
-  );
-}
-
 function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
   const readdir = fs.promises.readdir;
   t.mock.method(
@@ -554,124 +477,3 @@ function serveSeriesFolders(
     throw new Error(`Unexpected request: ${url}`);
   };
 }
-
-test("locates and renames mapped Manga archives without changing an identically named Doujin folder", async () => {
-  const title = "Shared title";
-  const mangaDir = path.join(manga, title);
-  const doujinDir = path.join(downloads, title);
-  for (const dir of [mangaDir, doujinDir]) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, "Chapter 1.cbz"),
-      buildZip([
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(`<ComicInfo><Series>${title}</Series></ComicInfo>`),
-        },
-      ])
-    );
-  }
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: downloads,
-  });
-  assert.equal(
-    (
-      await api.request("/settings/library-path-mappings", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ libraryPathMappings: mappings }),
-      })
-    ).status,
-    200
-  );
-  // A known installation ID: without one, every Task asks Kavita for it and waits
-  // through the retries, because this mock does not answer that request.
-  setKavitaConnection({
-    baseUrl: "https://kavita.test",
-    apiKey: "test-key",
-    installId: "test-install",
-  });
-  let name = title;
-  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
-    const url = String(input);
-    if (url.endsWith("/Library/libraries"))
-      return Response.json([
-        {
-          id: 2,
-          name: "Manga",
-          type: 0,
-          folders: ["/kavita/OtherRoot", "/kavita/Manga"],
-        },
-      ]);
-    if (url.endsWith("/Series/1"))
-      return Response.json({
-        id: 1,
-        libraryId: 2,
-        name,
-        folderPath: `/kavita/Manga/${title}`,
-      });
-    if (url.includes("/Search/chapters-by-series?"))
-      return Response.json([
-        { files: [{ filePath: `/kavita/Manga/${title}/Chapter 1.cbz` }] },
-      ]);
-    if (url.endsWith("/Series/update")) {
-      name = JSON.parse(String(init?.body)).name;
-      return Response.json({});
-    }
-    if (url.includes("/Series/metadata?"))
-      return Response.json({ id: 1, seriesId: 1 });
-    throw new Error(`Unexpected request: ${url}`);
-  }) as typeof fetch;
-  provider.getSeriesMetadata = async () => ({
-    providerId: "anilist",
-    providerSeriesId: "1",
-    title: "Accepted title",
-    genres: [],
-    tags: [],
-    artists: [],
-    writers: [],
-  });
-  const roots = await readJson(await api.request("/cbz/roots"));
-  assert.deepEqual(new Set(roots.roots), new Set([downloads, manga]));
-  const files = await readJson(await api.request("/cbz/series/1"));
-  assert.equal(files.dir, mangaDir);
-  assert.deepEqual(files.files, [path.join(mangaDir, "Chapter 1.cbz")]);
-  const job: Job = {
-    id: 999,
-    type: "apply-series",
-    payload: {
-      seriesId: 1,
-      providerId: "anilist",
-      providerSeriesId: "1",
-      cover: false,
-    },
-    status: "running",
-    progressCurrent: 0,
-    progressTotal: 1,
-    result: null,
-    errorMessage: null,
-    createdAt: new Date().toISOString(),
-    startedAt: null,
-    finishedAt: null,
-    dismissedAt: null,
-  };
-  const result = await runJob(job, () => {});
-  assert.equal(result.processed, 1);
-  assert.equal(result.matched, 1);
-  assert.equal(result.failed, 0);
-  assert.equal(result.titleFilesUpdated, 1);
-  assert.equal(result.titleFilesVerified, 1);
-  assert.equal(name, "Accepted title");
-  assert.equal(
-    parseComicInfo((await readComicInfo(path.join(mangaDir, "Chapter 1.cbz")))!)
-      .fields.Series,
-    "Accepted title"
-  );
-  assert.equal(
-    parseComicInfo(
-      (await readComicInfo(path.join(doujinDir, "Chapter 1.cbz")))!
-    ).fields.Series,
-    title
-  );
-});

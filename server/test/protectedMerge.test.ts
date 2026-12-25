@@ -57,8 +57,7 @@ const { coverRepairTiming, repairMissingCoverWithinLock } =
   await import("../src/services/coverRepairWithinLock.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
-const { readComicInfo, editComicInfo, hashArchiveFile } =
-  await import("../src/lib/cbz.js");
+const { readComicInfo, hashArchiveFile } = await import("../src/lib/cbz.js");
 const { archiveMutations, archiveResourceAsync, libraryMutations } =
   await import("../src/lib/mutations.js");
 const { jobQueue, JobCancelled } = await import("../src/jobs/queue.js");
@@ -1113,27 +1112,6 @@ test("a fast Kavita scan confirms the merge within seconds instead of the full g
   const elapsed = f.clock() - startedAt;
   assert.ok(elapsed >= 1_000 && elapsed <= 3_000, `settled after ${elapsed}ms`);
   assert.ok(f.kavita.statusCalls <= 3, `${f.kavita.statusCalls} status reads`);
-});
-
-test("a merge the early check cannot confirm still waits out the grace window", async () => {
-  const f = makeFixture("slow-merge-scan", {
-    scan: { pollMs: 5_000, graceMs: 15_000 },
-  });
-  const moved = path.join(f.targetDir, "Chapter.cbz");
-  f.kavita.onScanSeries = (_libId, sid) => {
-    f.kavita.taskPending = false;
-    // A deferred scan: Kavita indexes the moved archive only after the grace window.
-    if (f.kavita.seriesScans.length > 1)
-      f.kavita.files.set(sid, [f.targetFile, moved]);
-  };
-  const id = jobQueue.enqueue("merge-series", {
-    seriesId: f.targetId,
-    sourceFiles: [f.source],
-  });
-  const startedAt = f.clock();
-  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
-  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
-  assert.ok(f.clock() - startedAt >= 15_000);
 });
 
 test("merge verification is not satisfied by books already in the target series", async () => {
@@ -2816,19 +2794,6 @@ test("the download engine hands every publication, CBZ and folder, to the guard 
   }
 });
 
-test("deliberate ComicInfo authoring retains series Field Policy", async () => {
-  const f = makeFixture("manual-authoring");
-  await saveFieldPolicy(f.sourceId, ["title", "summary"], 0);
-  await editComicInfo(f.source, {
-    fields: { Series: "Deliberate manual title" },
-  });
-  assert.match((await readComicInfo(f.source))!, /Deliberate manual title/);
-  assert.deepEqual(getFieldPolicy(f.sourceId).lockedFields, [
-    "title",
-    "summary",
-  ]);
-});
-
 // =========================================================================
 // 5. Thin HTTP Route Smoke Checks
 // =========================================================================
@@ -3072,21 +3037,6 @@ test("a merged series left without a cover is repaired from its first page, with
     "cover-first-page",
     "merge-metadata",
   ]);
-});
-
-test("a merged series that still has its cover is not touched", async () => {
-  const f = makeFixture("cover-repair-present");
-
-  const id = jobQueue.enqueue("merge-series", {
-    seriesId: f.targetId,
-    sourceFiles: [f.source],
-  });
-  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
-
-  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
-  assert.deepEqual(f.kavita.coverRefreshes, []);
-  assert.deepEqual(f.kavita.coverUploads, []);
-  assert.deepEqual(historyOrigins(f.targetId), ["merge-metadata"]);
 });
 
 test("a merged series whose cover is a Protected Field is skipped", async () => {

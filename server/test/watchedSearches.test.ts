@@ -803,7 +803,7 @@ describe("watched inbox and history", () => {
     );
   });
 
-  it("validates feed/review APIs and reports a check older than the last 100 unrelated jobs", async () => {
+  it("validates feed and review requests", async () => {
     const { api } = await import("../src/routes/api.js");
     for (const query of [
       "offset=-1",

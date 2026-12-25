@@ -518,6 +518,13 @@ test("unversioned Kavita covers revalidate until a cover change", async (t) => {
   assert.equal(same.headers.get("etag"), tag);
   assert.equal(upstream.mock.callCount(), 1);
 
+  const versioned = await api.request(`${url}?v=1`);
+  assert.equal(
+    versioned.headers.get("cache-control"),
+    "private, max-age=86400"
+  );
+  assert.equal(upstream.mock.callCount(), 2);
+
   image = "other";
   invalidateSeriesArtists(78);
   const changed = await api.request(url, { headers });
@@ -580,93 +587,6 @@ test("Kavita series covers reject declared or streamed bodies over 20 MiB withou
   assert.equal(await (await api.request(url)).text(), "retry");
 });
 
-test("kavita cover LRU + 304 invalidates on invalidateSeriesArtists and library series returns 304", async () => {
-  const { setKavitaConnection, getKavitaConnection } =
-    await import("../src/services/settings.js");
-  const { invalidateSeriesArtists } =
-    await import("../src/services/seriesArtists.js");
-  const previousConn = getKavitaConnection();
-  const originalFetch = globalThis.fetch;
-  let coverFetches = 0;
-  let seriesFetches = 0;
-  try {
-    setKavitaConnection({
-      baseUrl: "https://cache-test.kavita.local",
-      apiKey: "cache-secret",
-    });
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.includes("/Image/series-cover")) {
-        coverFetches++;
-        return new Response(Buffer.from(`png-bytes-${coverFetches}`), {
-          status: 200,
-          headers: { "Content-Type": "image/png" },
-        });
-      }
-      if (url.includes("/Series/all-v2")) {
-        seriesFetches++;
-        return Response.json([
-          {
-            id: 77,
-            libraryId: 1,
-            name: "Cached Series",
-            coverImage: "cover.png",
-          },
-        ]);
-      }
-      if (url.includes("/Series/metadata")) {
-        return Response.json({
-          seriesId: 77,
-          pencillers: [],
-          inkers: [],
-          writers: [],
-          tags: [],
-        });
-      }
-      return new Response("not found", { status: 404 });
-    };
-
-    const cover1 = await api.request("/kavita/series/77/cover?v=1");
-    assert.equal(cover1.status, 200);
-    assert.equal(cover1.headers.get("cache-control"), "private, max-age=86400");
-    assert.equal(coverFetches, 1);
-    const coverEtag = cover1.headers.get("etag")!;
-    assert.ok(coverEtag);
-
-    const cover2 = await api.request("/kavita/series/77/cover?v=1");
-    assert.equal(cover2.status, 200);
-    assert.equal(coverFetches, 1, "second cover request hits LRU cache");
-    assert.equal(cover2.headers.get("etag"), coverEtag);
-
-    const cover304 = await api.request("/kavita/series/77/cover?v=1", {
-      headers: { "If-None-Match": coverEtag },
-    });
-    assert.equal(cover304.status, 304);
-    assert.equal(coverFetches, 1);
-
-    invalidateSeriesArtists(77);
-    const coverAfterInvalidate = await api.request(
-      "/kavita/series/77/cover?v=1"
-    );
-    assert.equal(coverAfterInvalidate.status, 200);
-    assert.equal(coverFetches, 2, "invalidation clears cached series cover");
-
-    const series1 = await api.request("/kavita/libraries/1/series");
-    assert.equal(series1.status, 200);
-    assert.equal(seriesFetches, 1);
-    const seriesEtag = series1.headers.get("etag")!;
-    assert.ok(seriesEtag);
-    const series304 = await api.request("/kavita/libraries/1/series", {
-      headers: { "If-None-Match": seriesEtag },
-    });
-    assert.equal(series304.status, 304);
-    assert.equal(series304.headers.get("etag"), seriesEtag);
-  } finally {
-    globalThis.fetch = originalFetch;
-    setKavitaConnection(previousConn);
-  }
-});
-
 test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible bodies while negotiating br/gzip >=1KB", async () => {
   const { setKavitaConnection, getKavitaConnection } =
     await import("../src/services/settings.js");
@@ -699,67 +619,27 @@ test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible
     assert.ok(smallBuf.length < 1024);
     assert.equal(Number(small.headers.get("content-length")), smallBuf.length);
 
-    // 2. Large JSON response (>= 1,024 bytes) negotiates br, gzip, or identity with exact Content-Length.
+    // 2. The library listing encodes its own reply: the app does not encode it again.
     setKavitaConnection({
       baseUrl: "https://compress-test.kavita.local",
       apiKey: "secret",
     });
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.includes("/Series/all-v2")) {
-        return Response.json(
-          Array.from({ length: 60 }, (_, idx) => ({
-            id: 6000 + idx,
-            libraryId: 1,
-            name: `Compression Check Series ${idx} with long padding text`,
-            coverImage: "cover.png",
-          }))
-        );
-      }
-      if (url.includes("/Series/metadata")) {
-        return Response.json({
-          seriesId: 6000,
-          pencillers: [],
-          inkers: [],
-          writers: [],
-          tags: [],
-        });
-      }
-      return new Response("not found", { status: 404 });
-    };
-
-    const brRes = await app.request("/api/kavita/libraries/1/series", {
-      headers: { cookie, "Accept-Encoding": "gzip, br" },
+    globalThis.fetch = async (input) =>
+      Response.json(
+        String(input).includes("/Series/all-v2")
+          ? Array.from({ length: 60 }, (_, index) => ({
+              id: 6000 + index,
+              libraryId: 1,
+              name: `Compression Check Series ${index}`,
+            }))
+          : { seriesId: 6000 }
+      );
+    const listing = await app.request("/api/kavita/libraries/1/series", {
+      headers: { cookie, "Accept-Encoding": "br" },
     });
-    assert.equal(brRes.status, 200);
-    assert.equal(brRes.headers.get("content-encoding"), "br");
-    assert.match(brRes.headers.get("vary") ?? "", /Accept-Encoding/);
-    const brBuf = Buffer.from(await brRes.arrayBuffer());
-    assert.equal(Number(brRes.headers.get("content-length")), brBuf.length);
-    const brDecoded = JSON.parse(brotliDecompressSync(brBuf).toString("utf8"));
-    assert.equal(brDecoded.length, 60);
-
-    const gzRes = await app.request("/api/kavita/libraries/1/series", {
-      headers: { cookie, "Accept-Encoding": "gzip, br;q=0" },
-    });
-    assert.equal(gzRes.status, 200);
-    assert.equal(gzRes.headers.get("content-encoding"), "gzip");
-    assert.match(gzRes.headers.get("vary") ?? "", /Accept-Encoding/);
-    const gzBuf = Buffer.from(await gzRes.arrayBuffer());
-    assert.equal(Number(gzRes.headers.get("content-length")), gzBuf.length);
-    assert.equal(JSON.parse(gunzipSync(gzBuf).toString("utf8")).length, 60);
-
-    const identityRes = await app.request("/api/kavita/libraries/1/series", {
-      headers: { cookie },
-    });
-    assert.equal(identityRes.status, 200);
-    assert.equal(identityRes.headers.get("content-encoding"), null);
-    const identityBuf = Buffer.from(await identityRes.arrayBuffer());
-    assert.ok(identityBuf.length >= 1024);
-    assert.equal(
-      Number(identityRes.headers.get("content-length")),
-      identityBuf.length
-    );
+    assert.equal(listing.headers.get("content-encoding"), "br");
+    const listed = brotliDecompressSync(await listing.arrayBuffer());
+    assert.equal(JSON.parse(listed.toString("utf8")).length, 60);
 
     // 3. SSE passes through untouched.
     const sseAc = new AbortController();
@@ -925,13 +805,18 @@ test("apiCompression weakens strong ETags and replaces Content-Length at the 1 K
     });
   });
 
-  const res = await testApp.request("/large-etag", {
-    headers: { "Accept-Encoding": "br" },
-  });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("content-encoding"), "br");
-  assert.equal(res.headers.get("etag"), 'W/"strong-1"');
-  const buf = Buffer.from(await res.arrayBuffer());
-  assert.equal(Number(res.headers.get("content-length")), buf.length);
-  assert.equal(brotliDecompressSync(buf).toString("utf8"), body);
+  for (const [encoding, decode] of [
+    ["br", brotliDecompressSync],
+    ["gzip", gunzipSync],
+  ] as const) {
+    const res = await testApp.request("/large-etag", {
+      headers: { "Accept-Encoding": encoding },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-encoding"), encoding);
+    assert.equal(res.headers.get("etag"), 'W/"strong-1"');
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.equal(Number(res.headers.get("content-length")), buf.length);
+    assert.equal(decode(buf).toString("utf8"), body);
+  }
 });

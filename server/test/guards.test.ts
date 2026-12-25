@@ -184,6 +184,7 @@ test("a shaped guard accepts values whose fields match, nested lists included", 
   assert.equal(isEntry({ id: 3, title: "x", tags: [], state: "lost" }), false);
   assert.equal(isEntry({ id: 3, tags: [], state: "done" }), false);
   assert.equal(isEntry([]), false);
+  assert.equal(isEntry(null), false);
 });
 
 test("a mismatch names the path of the first failing field", () => {
@@ -196,6 +197,12 @@ test("a mismatch names the path of the first failing field", () => {
   );
   assert.equal(mismatchPath(isPage, "nope"), "(root)");
   assert.equal(mismatchPath(isPage, { items: [] }), undefined);
+  assert.equal(
+    mismatchPath(objectOf({ last: nullable(objectOf({ flag: isString })) }), {
+      last: { flag: 123 },
+    }),
+    "last.flag"
+  );
 });
 
 test("a union accepts any of its members, and a map checks every value", () => {
@@ -212,78 +219,16 @@ test("a union accepts any of its members, and a map checks every value", () => {
   assert.equal(isCounts({ a: 1, b: 2 }), true);
   assert.equal(isCounts({ a: 1, b: "2" }), false);
   assert.equal(mismatchPath(isCounts, { a: 1, b: "2" }), "b");
-});
-
-test("arrayOf validates all positions and reports exact mismatch paths", () => {
-  const isItems = arrayOf(objectOf({ id: isPositiveId, title: isString }));
-  assert.equal(isItems([]), true);
-  assert.equal(isItems("not-an-array"), false);
-  assert.equal(mismatchPath(isItems, "not-an-array"), "(root)");
   assert.equal(
-    mismatchPath(isItems, [
-      { id: 0, title: "first" },
-      { id: 2, title: "ok" },
-    ]),
-    "[0].id"
-  );
-  assert.equal(
-    mismatchPath(isItems, [
-      { id: 1, title: "ok" },
-      { id: 2, title: 99 },
-      { id: 3, title: "ok" },
-    ]),
-    "[1].title"
-  );
-  assert.equal(
-    mismatchPath(isItems, [
-      { id: 1, title: "ok" },
-      { id: 2, title: "ok" },
-      { id: 3, title: null },
-    ]),
-    "[2].title"
-  );
-});
-
-test("objectOf preserves optional, nullable, and non-record error paths", () => {
-  const isNested = objectOf({
-    first: isString,
-    middle: optional(isNumber),
-    last: nullable(objectOf({ flag: isString })),
-  });
-  assert.equal(isNested({ first: "a", last: null }), true);
-  assert.equal(isNested({ first: "a", middle: 2, last: { flag: "y" } }), true);
-  assert.equal(isNested(null), false);
-  assert.equal(isNested([]), false);
-  assert.equal(isNested("str"), false);
-  assert.equal(mismatchPath(isNested, { first: 1, last: null }), "first");
-  assert.equal(
-    mismatchPath(isNested, { first: "a", middle: "2", last: null }),
-    "middle"
-  );
-  assert.equal(
-    mismatchPath(isNested, { first: "a", last: { flag: 123 } }),
-    "last.flag"
-  );
-});
-
-test("recordOf checks own properties, reports nested paths, and ignores inherited properties", () => {
-  const isNestedMap = recordOf(objectOf({ items: arrayOf(isNumber) }));
-  assert.equal(isNestedMap({}), true);
-  assert.equal(isNestedMap({ a: { items: [1, 2] } }), true);
-  assert.equal(
-    mismatchPath(isNestedMap, { a: { items: [1] }, b: { items: [1, "bad"] } }),
+    mismatchPath(recordOf(objectOf({ items: arrayOf(isNumber) })), {
+      a: { items: [1] },
+      b: { items: [1, "bad"] },
+    }),
     "b.items[1]"
   );
-  const proto = { bad: "x" };
-  const inherited = Object.create(proto) as Record<string, unknown>;
-  inherited.ok = 42;
-  assert.equal(recordOf(isNumber)(inherited), true);
   assert.equal(
-    isStringRecord(Object.assign(Object.create(proto), { ok: "1" })),
-    true
+    isCounts(Object.assign(Object.create({ bad: "x" }), { ok: 42 })),
+    true,
+    "inherited properties are ignored"
   );
-  assert.equal(isStringRecord({ a: "1", b: 2 }), false);
-  assert.equal(isStringArray(["a", "b"]), true);
-  assert.equal(isStringArray([1, "b"]), false);
-  assert.equal(isStringArray(null), false);
 });

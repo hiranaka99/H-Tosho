@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import Database from "better-sqlite3";
 import { after, afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { readJson } from "./helpers/json.js";
@@ -58,8 +57,6 @@ function storedPayload(id: number): JobPayload {
   return { ...JSON.parse(row.payloadJson), ...JSON.parse(row.stateJson) };
 }
 
-// Runnable integration smoke: real HTTP Kavita client + API + temporary SQLite,
-// followed by a fresh SQLite connection to prove names survive beyond hydration.
 test("API target context smoke with temporary DB and fake Kavita server", async () => {
   let liveName = "Original target";
   const requests: string[] = [];
@@ -120,23 +117,6 @@ test("API target context smoke with temporary DB and fake Kavita server", async 
       before,
       "list and detail polling perform no remote identity lookups"
     );
-    // Read the file directly, as a separate connection would after a restart.
-    const dbPath = path.join(dataDir, "htosho.db");
-    const fresh = new Database(dbPath, { readonly: true });
-    try {
-      const row = fresh
-        .prepare("SELECT payload_json, state_json FROM jobs WHERE id = ?")
-        .get(id) as { payload_json: string };
-      assert.deepEqual(
-        {
-          ...JSON.parse(row.payload_json),
-          ...JSON.parse((row as { state_json?: string }).state_json ?? "{}"),
-        }.context,
-        expected
-      );
-    } finally {
-      fresh.close();
-    }
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))

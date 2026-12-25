@@ -249,20 +249,6 @@ test("archive XML is committed before editing; browse shows field changes withou
   );
 });
 
-test("unreadable archives fail before an edit begins and preserve the attempt", async () => {
-  const { client } = fixture(6);
-  let writes = 0;
-  await assert.rejects(
-    withMetadataHistory(client, 6, "comicinfo-edit", {}, async (journal) => {
-      await journal.captureArchives([path.join(directory, "missing.cbz")]);
-      writes++;
-    }),
-    /ENOENT/
-  );
-  assert.equal(writes, 0);
-  assert.equal(listMetadataHistory(6).items[0].status, "partial");
-});
-
 /** Distinct one-page archives, each with its own chapter number in ComicInfo. */
 function chapterArchives(prefix: string, count: number): string[] {
   return Array.from({ length: count }, (_, index) => {

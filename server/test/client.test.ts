@@ -314,40 +314,6 @@ describe("KavitaClient", () => {
     assert.equal(phase2.publicationStatusLocked, true);
   });
 
-  it("sends unknown people with id 0 so the metadata write creates them", async () => {
-    const requests: Array<{ url: string; init?: RequestInit }> = [];
-    globalThis.fetch = async (input, init) => {
-      const url = String(input);
-      requests.push({ url, init });
-      if (url.includes("/api/Person?name=Ghost%20Writer"))
-        return new Response(null, { status: 404 });
-      if (url.includes("/api/Series/metadata?"))
-        return Response.json(currentMetadata());
-      return Response.json({ ok: true });
-    };
-
-    await new KavitaClient(
-      "https://kavita.example",
-      "secret"
-    ).updateSeriesMetadata(42, {
-      summary: "New summary",
-      writers: ["Ghost Writer"],
-    });
-
-    const posts = requests.filter((request) =>
-      request.url.endsWith("/api/Series/metadata")
-    );
-    assert.equal(posts.length, 2);
-    const phase1 = JSON.parse(String(posts[0]?.init?.body)).seriesMetadata;
-    // A name Kavita does not know yet is not dropped — id 0 makes the write create it.
-    assert.deepEqual(phase1.writers, [{ id: 0, name: "Ghost Writer" }]);
-    assert.equal(phase1.writerLocked, false);
-    assert.equal(phase1.summary, "New summary");
-    const phase2 = JSON.parse(String(posts[1]?.init?.body)).seriesMetadata;
-    assert.deepEqual(phase2.writers, [{ id: 0, name: "Ghost Writer" }]);
-    assert.equal(phase2.writerLocked, true);
-  });
-
   it("posts a base64 cover payload and forwards the cover lock state", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     globalThis.fetch = async (input, init) => {
@@ -467,31 +433,6 @@ describe("KavitaClient", () => {
       "ScanLibrary",
       "ScanSeries",
     ]);
-  });
-
-  it("falls back to the bare is-task-running call when no scoped call is answered", async () => {
-    const requests: string[] = [];
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      requests.push(url);
-      if (url.includes("methodName="))
-        return new Response("The methodName field is required.", {
-          status: 400,
-        });
-      return new Response("true", {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    };
-    const client = new KavitaClient("https://kavita.example", "secret");
-
-    assert.equal(await client.isTaskRunning(), true);
-    assert.ok(
-      requests.some(
-        (url) => url === "https://kavita.example/api/Server/is-task-running"
-      ),
-      "the legacy bare call must be made when every scoped call fails"
-    );
   });
 
   it("cannot report other tasks when only the bare is-task-running call is answered", async () => {

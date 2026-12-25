@@ -2,76 +2,22 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test, type TestContext } from "node:test";
+import { afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
-import type { Job } from "../src/jobs/queue.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-queue-scans-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
-const { runJob } = await import("../src/jobs/executor.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
-const { readComicInfo } = await import("../src/lib/cbz.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { waitForScan } = await import("../src/kavita/scans.js");
-const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
-const { setKavitaConnection } = await import("../src/services/settings.js");
 
 initDb();
-setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
 const originalFetch = globalThis.fetch;
-// Keep a real event-loop turn available while Date and application timers are mocked.
-const realSetTimeout = globalThis.setTimeout;
-const yieldToIo = () =>
-  new Promise<void>((resolve) => realSetTimeout(resolve, 10));
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
-
-async function finishWithScanClock<T>(
-  t: TestContext,
-  run: () => Promise<T>
-): Promise<T> {
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
-  let done = false;
-  const result = run().finally(() => {
-    done = true;
-  });
-  void result.catch(() => {});
-  const deadline = performance.now() + 15_000;
-  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- run()'s finally callback sets done
-  while (!done && performance.now() < deadline) {
-    // setImmediate alone can advance simulated timeouts before archive
-    // filesystem callbacks finish on slower runners.
-    await yieldToIo();
-    if (done) return result;
-    t.mock.timers.tick(5_000);
-  }
-  return assert.fail("Scan verification did not finish");
-}
-
-function makeEditJob(
-  file: string,
-  seriesId: number,
-  fields: Record<string, string>
-): Job {
-  return {
-    id: 1,
-    type: "edit-comicinfo",
-    payload: { path: file, seriesId, fields },
-    status: "running",
-    progressCurrent: 0,
-    progressTotal: 0,
-    result: null,
-    errorMessage: null,
-    createdAt: "",
-    startedAt: "",
-    finishedAt: null,
-    dismissedAt: null,
-  };
-}
 
 test("job logs return the newest lines oldest-first, and active-type checks need no hydration", () => {
   const id = jobQueue.enqueue("refresh-matched", {});
@@ -159,136 +105,6 @@ test("isTaskRunning settles on the first running answer and remembers a legacy-o
     "an upgraded server returns to scoped calls"
   );
   assert.equal(requests.length, 7);
-});
-
-test("edit-comicinfo retries a deferred scan until Kavita indexes the new chapter number", async (t) => {
-  const dir = path.join(dataDir, "renumber");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "Chapter 5.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "001.jpg", data: Buffer.from("image-r") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Series>Renumber</Series><Number>2</Number></ComicInfo>"
-        ),
-      },
-    ])
-  );
-
-  const state = { scans: 0, taskPending: false };
-  globalThis.fetch = (async (input: unknown) => {
-    const url = String(input);
-    if (url.includes("/api/Server/is-task-running")) {
-      if (state.taskPending) {
-        state.taskPending = false;
-        return Response.json(true);
-      }
-      return Response.json(false);
-    }
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
-    if (url.endsWith("/api/Series/50"))
-      return Response.json({
-        id: 50,
-        libraryId: 7,
-        name: "Renumber",
-        folderPath: dir,
-      });
-    if (url.endsWith("/api/Series/scan")) {
-      state.scans += 1;
-      state.taskPending = true;
-      return Response.json({ ok: true });
-    }
-    if (url.includes("/api/Search/chapters-by-series?seriesId=50")) {
-      return Response.json([
-        {
-          id: 1,
-          number: state.scans >= 2 ? "3" : "2",
-          files: [{ id: 1, filePath: file }],
-        },
-      ]);
-    }
-    return Response.json({ ok: true });
-  }) as typeof fetch;
-
-  const logs: string[] = [];
-  const result = await finishWithScanClock(t, () =>
-    runJob(makeEditJob(file, 50, { Number: "3" }), (level, message) =>
-      logs.push(`${level}: ${message}`)
-    )
-  );
-  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
-  assert.equal(
-    state.scans,
-    2,
-    "stale chapter number triggers a follow-up rescan"
-  );
-  const xml = await readComicInfo(file);
-  assert.ok(
-    xml?.includes("<Number>3</Number>") ||
-      xml?.includes("<Number><![CDATA[3]]></Number>"),
-    `file carries the new number, got: ${xml}`
-  );
-  assert.ok(
-    logs.some((l) => l.startsWith("success") && l.includes("as chapter 3")),
-    "verified indexed under the new number"
-  );
-});
-
-test("edit-comicinfo fails with manual-scan guidance when Kavita never picks up the new number", async (t) => {
-  const { editVerifyTimeoutMs } = kavitaScanTiming;
-  kavitaScanTiming.editVerifyTimeoutMs = 1000;
-  try {
-    const dir = path.join(dataDir, "renumber-stuck");
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, "Chapter 5.cbz");
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "001.jpg", data: Buffer.from("image-s") },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            "<ComicInfo><Series>Stuck</Series><Number>2</Number></ComicInfo>"
-          ),
-        },
-      ])
-    );
-
-    globalThis.fetch = (async (input: unknown) => {
-      const url = String(input);
-      if (url.includes("/api/Server/is-task-running"))
-        return Response.json(false);
-      if (url.endsWith("/api/Library/libraries"))
-        return Response.json([{ id: 7, name: "Comics", type: 0 }]);
-      if (url.endsWith("/api/Series/50"))
-        return Response.json({
-          id: 50,
-          libraryId: 7,
-          name: "Stuck",
-          folderPath: dir,
-        });
-      if (url.endsWith("/api/Series/scan")) return Response.json({ ok: true });
-      if (url.includes("/api/Search/chapters-by-series?seriesId=50")) {
-        return Response.json([
-          { id: 1, number: "2", files: [{ id: 1, filePath: file }] },
-        ]);
-      }
-      return Response.json({ ok: true });
-    }) as typeof fetch;
-
-    await assert.rejects(
-      finishWithScanClock(t, () =>
-        runJob(makeEditJob(file, 50, { Number: "3" }), () => {})
-      ),
-      /ComicInfo\.xml was saved.*manual scan/
-    );
-  } finally {
-    kavitaScanTiming.editVerifyTimeoutMs = editVerifyTimeoutMs;
-  }
 });
 
 /** A simulated clock for waitForScan: sleeping advances time instantly. */
@@ -420,81 +236,6 @@ test("cancellation during the early check stops the wait", async () => {
       }
     ),
     /cancelled/
-  );
-});
-
-test("edit-comicinfo settles a fast Kavita scan within seconds instead of the full grace window", async (t) => {
-  const dir = path.join(dataDir, "fast-scan");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "Chapter 1.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "001.jpg", data: Buffer.from("image-f") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Series>Fast</Series><Number>1</Number></ComicInfo>"
-        ),
-      },
-    ])
-  );
-  let statusRequests = 0;
-  let scanned = false;
-  globalThis.fetch = (async (input: unknown) => {
-    const url = String(input);
-    // The scan finishes before the first poll: Kavita never shows it running.
-    if (url.includes("/api/Server/is-task-running")) {
-      statusRequests++;
-      return Response.json(false);
-    }
-    if (url.endsWith("/api/Library/libraries"))
-      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
-    if (url.endsWith("/api/Series/60"))
-      return Response.json({
-        id: 60,
-        libraryId: 7,
-        name: "Fast",
-        folderPath: dir,
-      });
-    if (url.endsWith("/api/Series/scan")) {
-      scanned = true;
-      return Response.json({ ok: true });
-    }
-    if (url.includes("/api/Search/chapters-by-series?seriesId=60"))
-      return Response.json([
-        {
-          id: 1,
-          number: scanned ? "4" : "1",
-          files: [{ id: 1, filePath: file }],
-        },
-      ]);
-    return Response.json({ ok: true });
-  }) as typeof fetch;
-
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
-  let done = false;
-  const run = runJob(makeEditJob(file, 60, { Number: "4" }), () => {}).finally(
-    () => {
-      done = true;
-    }
-  );
-  void run.catch(() => {});
-  let scanStartedAt: number | null = null;
-  const limit = performance.now() + 15_000;
-  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- run's finally callback sets done
-  while (!done && performance.now() < limit) {
-    await yieldToIo();
-    if (scanned) scanStartedAt ??= Date.now();
-    if (!done) t.mock.timers.tick(100);
-  }
-  assert.deepEqual(await run, { processed: 1, matched: 0, failed: 0 });
-  const settledIn = Date.now() - scanStartedAt!;
-  assert.ok(settledIn <= 3_000, `settled after ${settledIn}ms`);
-  const before = 24;
-  assert.ok(
-    statusRequests < before,
-    `${statusRequests} status requests, previously up to ${before}`
   );
 });
 

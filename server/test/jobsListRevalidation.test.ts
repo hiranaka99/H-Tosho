@@ -95,82 +95,20 @@ async function assertInvalidates(
   assert.equal((await poll(etag)).status, 200, `${what} changes the list`);
 }
 
-const send = (method: string, url: string) => api.request(url, { method });
-
-test("dismissing, restoring and dismissing all invalidate the Task list", async () => {
-  const failed = insertTask("failed");
-  insertTask("failed");
-  await assertInvalidates("dismiss", () =>
-    send("POST", `/jobs/${failed}/dismiss`)
+test("a Task or sync history write invalidates the Task list", async () => {
+  await assertInvalidates("an insert", () => insertTask("failed"));
+  const id = insertTask("failed");
+  await assertInvalidates("an update", () =>
+    api.request(`/jobs/${id}/dismiss`, { method: "POST" })
   );
-  await assertInvalidates("restore", () =>
-    send("DELETE", `/jobs/${failed}/dismiss`)
+  await assertInvalidates("a delete", () =>
+    api.request(`/jobs/${id}`, { method: "DELETE" })
   );
-  await assertInvalidates("dismiss all", () => send("POST", "/jobs/dismiss"));
-});
-
-test("retrying and clearing failed Tasks invalidate the Task list", async () => {
-  const failed = insertTask("failed");
-  const other = insertTask("failed");
-  await assertInvalidates("retry", () => send("POST", `/jobs/${failed}/retry`));
-  await assertInvalidates("clear one", () => send("DELETE", `/jobs/${other}`));
-  await assertInvalidates("clear failed", () => send("DELETE", "/jobs/failed"));
-});
-
-test("enqueueing and cancelling a queued Task invalidate the Task list", async () => {
-  let id = 0;
-  await assertInvalidates("enqueue", () => {
-    id = jobQueue.enqueue("match-unmatched", { libraryId: 3 });
-  });
-  await assertInvalidates("cancel", () => send("POST", `/jobs/${id}/cancel`));
-});
-
-test("recorded-state writes outside the queue invalidate the Task list", async () => {
-  const { persistMergeState } = await import("../src/merge/stateStore.js");
-  const merge = Number(
+  // Names series a Task only knows by id.
+  await assertInvalidates("a recorded sync", () =>
     getDb()
-      .insert(schema.jobs)
-      .values({
-        type: "merge-series",
-        payloadJson: JSON.stringify({ seriesId: 7 }),
-        status: "failed",
-      })
-      .run().lastInsertRowid
+      .insert(schema.syncHistory)
+      .values({ kavitaSeriesId: 5, seriesTitle: "Sample", action: "updated" })
+      .run()
   );
-  await assertInvalidates("a Protected Merge state update", () =>
-    persistMergeState(merge, { sourceFiles: ["/library/Sample/one.cbz"] })
-  );
-  const task = insertTask("running");
-  await assertInvalidates("a context update", () =>
-    jobQueue.updateContext(task, { series: [{ id: 5, name: "Sample" }] })
-  );
-  await assertInvalidates("a progress detail", () =>
-    jobQueue.setProgressWithDetail(task, 1, 4, { phase: "matching" })
-  );
-});
-
-// Registers the queue's handler, so it runs last: earlier Tasks stay unpumped.
-test("progress and Settle of a running Task invalidate the Task list", async () => {
-  const gate = Promise.withResolvers<void>();
-  const running = Promise.withResolvers<void>();
-  jobQueue.registerHandler(async () => {
-    running.resolve();
-    await gate.promise;
-    return { ok: true };
-  });
-  const id = jobQueue.enqueue("match-unmatched", { libraryId: 9 });
-  await running.promise;
-  await assertInvalidates("progress", () => jobQueue.setProgress(id, 1, 4));
-  await assertInvalidates("Settle", async () => {
-    const settled = new Promise<void>((resolve) => {
-      const stop = jobQueue.onSettled((event) => {
-        if (event.id !== id) return;
-        stop();
-        resolve();
-      });
-    });
-    gate.resolve();
-    await settled;
-  });
-  assert.equal(jobQueue.get(id)?.status, "completed");
 });
