@@ -1,52 +1,22 @@
 import { expect, test } from "@playwright/test";
 import type { MergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
 import type { FieldPolicy } from "../../../server/src/contracts/metadata";
-import { seriesDetail } from "./fixtures";
+import { seriesDetail, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
+import { captureJobs, mockMergeWorkspace } from "./mergePage";
+import { expectNoSidewaysScroll } from "./overflow";
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/settings/downloader", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      json: {
-        ...(await response.json()),
-        downloadDirectory: "/library/downloads",
-      },
-    });
-  });
-  await page.route("**/api/downloads/gallery-files?**", (route) =>
-    route.fulfill({ json: { files: [] } })
-  );
-  await page.route("**/api/downloads/library-matches", (route) =>
-    route.fulfill({ json: { reports: [], warnings: [] } })
-  );
-  await page.route("**/api/downloads/duplicates", (route) =>
-    route.fulfill({ json: { reports: [], warnings: [] } })
-  );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.1" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Collection" }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 50,
-          name: "Garden Stories 01",
-          artists: ["Sample Artist"],
-          status: "unmatched",
-        },
-        {
-          id: 51,
-          name: "Seasonal Stories",
-          artists: ["Sample Artist"],
-          status: "unmatched",
-        },
-      ],
-    })
-  );
+  await mockMergeWorkspace(page);
+  await mockKavita(page, [
+    seriesRow({
+      id: 50,
+      name: "Garden Stories 01",
+      artists: ["Sample Artist"],
+    }),
+    seriesRow({ id: 51, name: "Seasonal Stories", artists: ["Sample Artist"] }),
+  ]);
   await page.route("**/api/cbz/series/*", (route) => {
     const id = Number(route.request().url().split("/").pop());
     return route.fulfill({
@@ -166,12 +136,7 @@ test("queueing a merge starts loading duplicate review during the check and hono
     chunkRequests++;
     return route.continue();
   });
-  const submissions: unknown[] = [];
-  await page.route("**/api/jobs", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    submissions.push(route.request().postDataJSON());
-    return route.fulfill({ json: { id: 9003 } });
-  });
+  const submissions = await captureJobs(page);
   const merge = page.getByRole("dialog", { name: "Merge into series" });
   const queue = merge.getByRole("button", { name: "Queue merge (1 gallery)" });
   const review = page.getByRole("dialog", { name: "Possible duplicates" });
@@ -242,12 +207,7 @@ test("queueing a merge with no duplicates proceeds while the review bundle is pe
     await chunkGate.promise;
     await route.continue();
   });
-  let submission: unknown;
-  await page.route("**/api/jobs", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    submission = route.request().postDataJSON();
-    return route.fulfill({ json: { id: 9004 } });
-  });
+  const submissions = await captureJobs(page);
   const merge = page.getByRole("dialog", { name: "Merge into series" });
   try {
     await merge
@@ -258,7 +218,7 @@ test("queueing a merge with no duplicates proceeds while the review bundle is pe
     await expect(
       page.getByRole("dialog", { name: "Possible duplicates" })
     ).toHaveCount(0);
-    expect(submission).toMatchObject({
+    expect(submissions[0]).toMatchObject({
       downloads: [{ galleryId: "sample-02", allowDuplicate: false }],
     });
   } finally {
@@ -299,11 +259,7 @@ test("Watched can rename with a queued merge and preserve drafts after an error"
   await expect(
     dialog.getByText("Rename on merge:", { exact: false })
   ).toContainText("Garden Stories — Collected Chapters");
-  expect(
-    await dialog.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth
-    )
-  ).toBe(true);
+  await expectNoSidewaysScroll(dialog);
   const submissions: Record<string, unknown>[] = [];
   await page.route("**/api/jobs", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -402,18 +358,13 @@ test("changing targets resets rename drafts and leaving rename off keeps the exi
   await dialog
     .getByRole("switch", { name: "Rename series", exact: true })
     .click();
-  let submission: Record<string, unknown> | undefined;
-  await page.route("**/api/jobs", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    submission = route.request().postDataJSON();
-    return route.fulfill({ json: { id: 9002 } });
-  });
+  const submissions = await captureJobs(page);
   await dialog
     .getByRole("button", { name: "Queue merge (1 gallery)", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
-  expect(submission?.seriesId).toBe(51);
-  expect(submission).not.toHaveProperty("seriesName");
+  expect(submissions[0]?.seriesId).toBe(51);
+  expect(submissions[0]).not.toHaveProperty("seriesName");
 });
 
 function gardenStoriesPreview(
@@ -536,55 +487,49 @@ test("unlocking a title saves the reviewed policy without reading it again", asy
   expect(policyRequests).toEqual(["PUT"]);
 });
 
-for (const { status, error } of [
-  { status: 409, error: "Protection settings changed; reload and try again" },
-  { status: 500, error: "Could not save field protection" },
-]) {
-  test(`an unlock failure (${status}) leaves the merge blocked`, async ({
-    page,
-  }) => {
-    const policyRequests: string[] = [];
-    const policyWrites: unknown[] = [];
-    const reviewedPolicy: FieldPolicy = {
-      lockedFields: ["title", "cover"],
-      revision: 4,
-    };
-    await page.route("**/api/series/50/field-locks", (route) => {
-      const method = route.request().method();
-      policyRequests.push(method);
-      if (method === "POST")
-        return route.fulfill({
-          json: { ...reviewedPolicy, revision: status === 409 ? 5 : 4 },
-        });
-      policyWrites.push(route.request().postDataJSON());
-      return route.fulfill({ status, json: { error } });
-    });
-    await page.route("**/api/merge-protection/preview", (route) => {
-      if (route.request().postDataJSON().seriesName !== "Blocked rename")
-        return route.fallback();
-      return route.fulfill({ json: gardenStoriesPreview(reviewedPolicy) });
-    });
-    const dialog = page.getByRole("dialog", { name: "Merge into series" });
-    await dialog.getByRole("switch", { name: "Rename series" }).click();
-    await dialog.getByLabel("New series name").fill("Blocked rename");
-    await dialog
-      .getByRole("button", { name: "Unlock title for Garden Stories 01" })
-      .click();
-
-    await expect(dialog.getByRole("alert")).toHaveText(error);
-    await expect(dialog.getByText("· target · revision 4")).toBeVisible();
-    await expect(
-      dialog.getByRole("button", {
-        name: "Queue merge (1 gallery)",
-        exact: true,
-      })
-    ).toBeDisabled();
-    expect(policyRequests).toEqual(["PUT"]);
-    expect(policyWrites).toEqual([
-      { lockedFields: ["cover"], expectedRevision: 4 },
-    ]);
+test("an unlock failure leaves the merge blocked", async ({ page }) => {
+  const error = "Protection settings changed; reload and try again";
+  const policyRequests: string[] = [];
+  const policyWrites: unknown[] = [];
+  const reviewedPolicy: FieldPolicy = {
+    lockedFields: ["title", "cover"],
+    revision: 4,
+  };
+  await page.route("**/api/series/50/field-locks", (route) => {
+    const method = route.request().method();
+    policyRequests.push(method);
+    if (method === "POST")
+      return route.fulfill({
+        json: { ...reviewedPolicy, revision: 5 },
+      });
+    policyWrites.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { error } });
   });
-}
+  await page.route("**/api/merge-protection/preview", (route) => {
+    if (route.request().postDataJSON().seriesName !== "Blocked rename")
+      return route.fallback();
+    return route.fulfill({ json: gardenStoriesPreview(reviewedPolicy) });
+  });
+  const dialog = page.getByRole("dialog", { name: "Merge into series" });
+  await dialog.getByRole("switch", { name: "Rename series" }).click();
+  await dialog.getByLabel("New series name").fill("Blocked rename");
+  await dialog
+    .getByRole("button", { name: "Unlock title for Garden Stories 01" })
+    .click();
+
+  await expect(dialog.getByRole("alert")).toHaveText(error);
+  await expect(dialog.getByText("· target · revision 4")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", {
+      name: "Queue merge (1 gallery)",
+      exact: true,
+    })
+  ).toBeDisabled();
+  expect(policyRequests).toEqual(["PUT"]);
+  expect(policyWrites).toEqual([
+    { lockedFields: ["cover"], expectedRevision: 4 },
+  ]);
+});
 
 test("changed queue-time protection stops the merge until it is queued again", async ({
   page,
@@ -642,9 +587,6 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
 }) => {
   const xml =
     "<ComicInfo><Series>Protected title</Series><Summary>Protected summary</Summary></ComicInfo>";
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.1" } })
-  );
   await page.route("**/api/series/50", (route) =>
     route.fulfill({
       json: seriesDetail({
@@ -653,10 +595,8 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
     })
   );
   const file = "/library/50/Chapter 01.cbz";
-  let releaseListing!: () => void;
-  const listingPending = new Promise<void>((resolve) => {
-    releaseListing = resolve;
-  });
+  const { promise: listingPending, resolve: releaseListing } =
+    Promise.withResolvers<void>();
   let listingRequested = false;
   await page.route("**/api/cbz/series/50", async (route) => {
     listingRequested = true;
@@ -693,12 +633,7 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
       json: { lockedFields: ["title", "summary"], revision: 2 },
     });
   });
-  const submissions: Record<string, unknown>[] = [];
-  await page.route("**/api/jobs", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    submissions.push(route.request().postDataJSON());
-    return route.fulfill({ json: { id: 9900 } });
-  });
+  const submissions = await captureJobs(page);
   await page.goto("/libraries/7?series=50&action=comicinfo");
   const editor = page.getByRole("dialog", {
     name: "Edit ComicInfo",

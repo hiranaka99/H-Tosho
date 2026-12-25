@@ -6,16 +6,6 @@ import type {
 } from "../../server/src/contracts/metadata.js";
 import { createFieldPolicyQueue } from "../src/lib/fieldPolicyQueue.js";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 test("optimistically updates immediately and chains rapid sequential toggles with server-confirmed revisions", async () => {
   let cached: FieldPolicy | undefined = {
     lockedFields: [],
@@ -24,7 +14,7 @@ test("optimistically updates immediately and chains rapid sequential toggles wit
   const requests: {
     lockedFields: ProtectedField[];
     expectedRevision: number;
-    gate: ReturnType<typeof deferred<FieldPolicy>>;
+    gate: PromiseWithResolvers<FieldPolicy>;
   }[] = [];
   let settledCount = 0;
   const errors: Error[] = [];
@@ -35,7 +25,7 @@ test("optimistically updates immediately and chains rapid sequential toggles wit
       cached = next;
     },
     save: (lockedFields, expectedRevision) => {
-      const gate = deferred<FieldPolicy>();
+      const gate = Promise.withResolvers<FieldPolicy>();
       requests.push({
         lockedFields: [...lockedFields],
         expectedRevision,
@@ -112,7 +102,7 @@ test("rolls back optimistic state, drops queued saves, and rejects flush on conf
     lockedFields: ["title"],
     revision: 5,
   };
-  const requests: ReturnType<typeof deferred<FieldPolicy>>[] = [];
+  const requests: PromiseWithResolvers<FieldPolicy>[] = [];
   const errors: string[] = [];
 
   const queue = createFieldPolicyQueue({
@@ -121,7 +111,7 @@ test("rolls back optimistic state, drops queued saves, and rejects flush on conf
       cached = next;
     },
     save: () => {
-      const gate = deferred<FieldPolicy>();
+      const gate = Promise.withResolvers<FieldPolicy>();
       requests.push(gate);
       return gate.promise;
     },

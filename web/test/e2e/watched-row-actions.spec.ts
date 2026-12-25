@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
+import { expectNoSidewaysScroll } from "./overflow";
 
 test.describe.configure({ mode: "serial" });
 
@@ -96,9 +97,5 @@ test("Edit and Pause work by keyboard and touch and keep focus", async ({
   await resume.click();
   await expect(pause).toHaveAttribute("aria-pressed", "false");
   await expect.poll(async () => (await currentWatch(page)).pausedAt).toBeNull();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth
-    )
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(page.locator("html"));
 });

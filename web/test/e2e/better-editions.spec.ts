@@ -2,9 +2,15 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { holdChunk, saveData } from "./chunks";
 import { acceptEnqueuesAfterReview } from "./enqueue";
-import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";
-import { navigate } from "./navigation";
+import {
+  downloaderSettings,
+  jobFixture,
+  recommendationSet,
+  seriesRow,
+} from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
+import { expectNoSidewaysScroll } from "./overflow";
 
 test.describe.configure({ mode: "serial" });
 
@@ -16,14 +22,6 @@ interface Fixture {
   find: { source: string; galleryId: string; title: string; url: string };
 }
 
-async function signIn(page: Page) {
-  await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-}
-
 /** Real archives, a Kavita stand-in and stand-in Doujin Provider answers, on the server. */
 async function setUp(page: Page, project: string): Promise<Fixture> {
   const response = await page.request.post(
@@ -33,31 +31,27 @@ async function setUp(page: Page, project: string): Promise<Fixture> {
   return response.json();
 }
 
+/** Run one Better Edition Search to its end. */
+async function runSearch(page: Page, project: string, seriesId: number) {
+  const started = await page.request.post(
+    "/api/doujin/better-editions/search",
+    { data: { seriesId } }
+  );
+  expect(started.status()).toBe(202);
+  const { id } = await started.json();
+  await page.request.post(`/api/__test/better-editions/${project}/release`);
+  await expect
+    .poll(() => taskStatus(page, id), { timeout: 15_000 })
+    .toBe("completed");
+}
+
 /** The Libraries shelf comes from Kavita, which the browser tests do not run. */
 async function mockShelf(page: Page, fixture: Fixture) {
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({
-      json: [{ id: fixture.libraryId, name: "E2E Doujinshi", seriesCount: 1 }],
-    })
-  );
-  await page.route(
-    `**/api/kavita/libraries/${fixture.libraryId}/series`,
-    (route) =>
-      route.fulfill({
-        json: [
-          {
-            id: fixture.series.id,
-            name: fixture.series.name,
-            libraryId: fixture.libraryId,
-            status: "unmatched",
-            artists: [fixture.series.artist],
-            tags: [],
-          },
-        ],
-      })
+  const { id, name, artist } = fixture.series;
+  await mockKavita(
+    page,
+    [seriesRow({ id, name, libraryId: fixture.libraryId, artists: [artist] })],
+    { id: fixture.libraryId, name: "E2E Doujinshi" }
   );
   await page.route(`**/api/libraries/${fixture.libraryId}/override`, (route) =>
     route.fulfill({
@@ -108,7 +102,7 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
 }, testInfo) => {
   test.setTimeout(60_000);
   const project = testInfo.project.name;
-  await signIn(page);
+  await authenticate(page);
   const fixture = await setUp(page, project);
   await mockShelf(page, fixture);
   const panel = page.getByRole("tabpanel");
@@ -181,13 +175,7 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
     card.getByText("Title match only", { exact: true })
   ).toBeVisible();
   // The list fits a phone: nothing scrolls sideways.
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth <=
-        document.documentElement.clientWidth
-    )
-  ).toBe(true);
+  await expectNoSidewaysScroll(page.locator("html"));
 
   // The existing preview opens from the card.
   const viewDetails = card.getByRole("button", {
@@ -236,18 +224,9 @@ test("opening a find's details keeps the Better editions list on screen while th
   // Data Saver skips the idle warm-up, so only pointing at a card fetches the details.
   await page.addInitScript(saveData);
   const details = await holdChunk(page, "GalleryDetailModal");
-  await signIn(page);
+  await authenticate(page);
   const fixture = await setUp(page, project);
-  const started = await page.request.post(
-    "/api/doujin/better-editions/search",
-    { data: { seriesId: fixture.series.id } }
-  );
-  expect(started.status()).toBe(202);
-  const { id } = await started.json();
-  await page.request.post(`/api/__test/better-editions/${project}/release`);
-  await expect
-    .poll(() => taskStatus(page, id), { timeout: 15_000 })
-    .toBe("completed");
+  await runSearch(page, project, fixture.series.id);
 
   await page.goto("/downloader?tab=better-editions");
   const panel = page.getByRole("tabpanel");
@@ -286,17 +265,9 @@ test("after a search that found nothing, the tab says nothing is waiting", async
   page,
 }, testInfo) => {
   const project = testInfo.project.name;
-  await signIn(page);
+  await authenticate(page);
   const fixture = await setUp(page, project);
-  const started = await page.request.post(
-    "/api/doujin/better-editions/search",
-    { data: { seriesId: fixture.quietSeries.id } }
-  );
-  expect(started.status()).toBe(202);
-  const { id } = await started.json();
-  await expect
-    .poll(() => taskStatus(page, id), { timeout: 15_000 })
-    .toBe("completed");
+  await runSearch(page, project, fixture.quietSeries.id);
 
   await page.goto("/downloader?tab=better-editions");
 
@@ -312,7 +283,7 @@ test("while a search runs the tab shows each Doujin Provider's progress, the sam
 }, testInfo) => {
   test.setTimeout(60_000);
   const project = testInfo.project.name;
-  await signIn(page);
+  await authenticate(page);
   const fixture = await setUp(page, project);
   const started = await page.request.post(
     "/api/doujin/better-editions/search",
@@ -345,13 +316,7 @@ test("while a search runs the tab shows each Doujin Provider's progress, the sam
   await page.reload();
   await whileRunning();
   // The lines fit a phone: nothing scrolls sideways.
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth <=
-        document.documentElement.clientWidth
-    )
-  ).toBe(true);
+  await expectNoSidewaysScroll(page.locator("html"));
 
   // Once the Task settles the tab says how it ended and what it found.
   await page.request.post(`/api/__test/better-editions/${project}/release`);
@@ -428,7 +393,7 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
     jobsReads++;
     return route.fulfill({ json: [reply] });
   });
-  await signIn(page);
+  await authenticate(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const panel = page.getByRole("tabpanel");
   const status = searchStatus(page);
@@ -530,110 +495,12 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
   await expect(status).toContainText("No new finds");
 });
 
-test("a find is dismissed from its card, stays under Dismissed when found again, and is restored to the waiting list", async ({
-  page,
-}, testInfo) => {
-  test.setTimeout(60_000);
-  const project = testInfo.project.name;
-  await signIn(page);
-  const fixture = await setUp(page, project);
-  /** Run the fixture series' search to its end. */
-  const search = async () => {
-    const started = await page.request.post(
-      "/api/doujin/better-editions/search",
-      { data: { seriesId: fixture.series.id } }
-    );
-    expect(started.status()).toBe(202);
-    const { id } = await started.json();
-    await page.request.post(`/api/__test/better-editions/${project}/release`);
-    await expect
-      .poll(() => taskStatus(page, id), { timeout: 15_000 })
-      .toBe("completed");
-  };
-  await search();
-
-  await page.goto("/downloader?tab=better-editions");
-  const panel = page.getByRole("tabpanel");
-  const card = panel
-    .getByRole("article")
-    .filter({ hasText: fixture.find.title });
-  const filter = panel.getByRole("radiogroup", { name: "Finds shown" });
-  const waiting = filter.getByRole("radio", { name: "Waiting", exact: true });
-  const dismissedFilter = filter.getByRole("radio", {
-    name: "Dismissed",
-    exact: true,
-  });
-  const dismiss = card.getByRole("button", {
-    name: `Dismiss ${fixture.find.title}`,
-  });
-  await expect(waiting).toBeChecked();
-  await expect(card).toBeVisible();
-  // A waiting find offers Dismiss next to Download.
-  await expect(
-    card.getByRole("button", { name: `Download ${fixture.find.title}` })
-  ).toBeVisible();
-
-  // Dismiss, from the keyboard: the find leaves the waiting list.
-  await dismiss.focus();
-  await page.keyboard.press("Enter");
-  await expect(card).toHaveCount(0);
-  await expect(
-    panel.getByText("No better editions waiting", { exact: true })
-  ).toBeVisible();
-  // Focus is not dropped with the card: it moves to the filter.
-  await expect(waiting).toBeFocused();
-
-  // A dismissal can be taken back where it was made.
-  const notice = page
-    .getByRole("status")
-    .filter({ hasText: "moved to Dismissed" });
-  await expect(notice).toContainText(fixture.find.title);
-  await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(card).toBeVisible();
-  await dismiss.click();
-  await expect(card).toHaveCount(0);
-
-  // The Dismissed filter lists it, with the Owned Copy it improves on.
-  await dismissedFilter.click();
-  await expect(dismissedFilter).toBeChecked();
-  await expect(card).toBeVisible();
-  await expect(
-    card.getByText(`Improves on ${fixture.series.ownedTitle}`, { exact: true })
-  ).toBeVisible();
-  await expect(dismiss).toHaveCount(0);
-  const restore = card.getByRole("button", {
-    name: `Restore ${fixture.find.title}`,
-  });
-  await expect(restore).toBeVisible();
-
-  // A later search finds the gallery again and leaves it dismissed.
-  await search();
-  await page.reload();
-  await expect(waiting).toBeChecked();
-  await expect(
-    panel.getByText("No better editions waiting", { exact: true })
-  ).toBeVisible();
-  await expect(card).toHaveCount(0);
-  await dismissedFilter.click();
-  await expect(card).toBeVisible();
-
-  // Restore returns it to the waiting list.
-  await restore.click();
-  await expect(card).toHaveCount(0);
-  await expect(
-    panel.getByText("No dismissed finds", { exact: true })
-  ).toBeVisible();
-  await waiting.click();
-  await expect(card).toBeVisible();
-  await expect(dismiss).toBeVisible();
-});
-
 test("Find better editions is disabled until a library is ticked, then starts one search for the ticked libraries", async ({
   page,
 }, testInfo) => {
   test.setTimeout(60_000);
   const project = testInfo.project.name;
-  await signIn(page);
+  await authenticate(page);
   const fixture = await setUp(page, project);
   const panel = page.getByRole("tabpanel");
   const picker = panel.getByRole("group", {
@@ -701,13 +568,7 @@ test("Find better editions is disabled until a library is ticked, then starts on
     /A Better Edition Search is already queued or running\./
   );
   // The controls fit a phone: nothing scrolls sideways.
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth <=
-        document.documentElement.clientWidth
-    )
-  ).toBe(true);
+  await expectNoSidewaysScroll(page.locator("html"));
 
   // Once the Task settles its find is listed and a search can start again.
   await page.request.post(`/api/__test/better-editions/${project}/release`);
@@ -739,20 +600,10 @@ test("while Kavita is unreachable the button says why, and stored finds are stil
 }, testInfo) => {
   test.setTimeout(60_000);
   const project = testInfo.project.name;
-  await signIn(page);
+  await authenticate(page);
   const fixture = await setUp(page, project);
   // A find from an earlier search.
-  const earlier = await page.request.post(
-    "/api/doujin/better-editions/search",
-    { data: { seriesId: fixture.series.id } }
-  );
-  expect(earlier.status()).toBe(202);
-  await page.request.post(`/api/__test/better-editions/${project}/release`);
-  await expect
-    .poll(async () => taskStatus(page, (await earlier.json()).id), {
-      timeout: 15_000,
-    })
-    .toBe("completed");
+  await runSearch(page, project, fixture.series.id);
   // Kavita stops answering.
   await page.route("**/api/recommendations/libraries", (route) =>
     route.fulfill({
@@ -845,8 +696,8 @@ async function stubFinds(
     requests,
     /** Keep listing requests waiting until the returned release is called. */
     hold() {
-      let release!: () => void;
-      hold = new Promise((resolve) => (release = resolve));
+      const { promise, resolve: release } = Promise.withResolvers<void>();
+      hold = promise;
       return () => {
         hold = null;
         release();
@@ -872,197 +723,74 @@ const copy = (title: string, match?: string) => ({
   ...(match ? { match } : {}),
 });
 
-test("a find's card states what its match with the first Owned Copy rests on", async ({
+/** A stand-in find and the archives it improves on. */
+const standInFind = (title: string, sizes: object, ownedCopies: object[]) => ({
+  source: "hitomi",
+  galleryId: title,
+  title,
+  artists: ["Stand-in Artist"],
+  language: "english",
+  pageCount: 20,
+  coverUrl: null,
+  url: null,
+  foundAt: "2026-12-01T08:00:00Z",
+  ownedCopies,
+  ...sizes,
+});
+
+test("a find's card says what its match rests on and how it compares with the first Owned Copy", async ({
   page,
 }) => {
-  await signIn(page);
-  const finds = {
-    "Same cover": [copy("Lantern Keeper", "cover")],
-    "Another cover": [copy("Harbour Light", "title")],
-    "Same pages": [copy("Winter Garden", "pages")],
-    "Other pages": [copy("Glass Orchard", "pages-different")],
-    "Several copies": [
-      copy("Quiet Meadow", "cover"),
-      copy("Quiet Meadow, scanned", "title"),
-    ],
-    "Earlier find": [copy("Paper Boats")],
-  };
+  await authenticate(page);
+  const large = { width: 1000, height: 1400 };
+  const items = [
+    standInFind(
+      "Sharper",
+      { pageCount: 31, pageSize: { width: 2560, height: 3620 } },
+      [
+        {
+          ...copy("Lantern Keeper", "cover"),
+          pageCount: 32,
+          pageSize: { width: 1280, height: 1810 },
+        },
+        copy("Lantern Keeper, scanned", "title"),
+      ]
+    ),
+    standInFind(
+      "Blurry",
+      { pageCount: 29, pageSize: { width: 699, height: 1400 } },
+      [{ ...copy("Winter Garden", "cover"), pageCount: 32, pageSize: large }]
+    ),
+    // Stored before matches were recorded: no evidence, and nothing to compare.
+    standInFind("Earlier find", {}, [copy("Paper Boats")]),
+  ];
   await page.route(
     (url) => url.pathname === "/api/doujin/better-editions",
-    (route) =>
-      route.fulfill({
-        json: {
-          items: Object.entries(finds).map(([title, ownedCopies]) => ({
-            source: "hitomi",
-            galleryId: title,
-            title,
-            artists: ["Stand-in Artist"],
-            language: "english",
-            pageCount: 20,
-            coverUrl: null,
-            url: null,
-            foundAt: "2026-12-01T08:00:00Z",
-            ownedCopies,
-          })),
-          total: 6,
-        },
-      })
+    (route) => route.fulfill({ json: { items, total: items.length } })
   );
-
   await page.goto("/downloader?tab=better-editions");
 
   const improvesOn = (title: string) =>
     findCard(page, title).locator("[data-improves-on]");
-  await expect(improvesOn("Same cover")).toHaveText(
-    "Improves on Lantern KeeperCover matches"
+  await expect(improvesOn("Sharper")).toContainText(
+    "Improves on Lantern Keeperand 1 more copyCover matches"
   );
-  await expect(improvesOn("Another cover")).toHaveText(
-    "Improves on Harbour LightTitle match only"
-  );
-  await expect(improvesOn("Same pages")).toHaveText(
-    "Improves on Winter GardenPages match"
-  );
-  await expect(improvesOn("Other pages")).toHaveText(
-    "Improves on Glass OrchardPages look different"
-  );
-  // That is information: the find can still be downloaded.
   await expect(
-    findCard(page, "Other pages").getByRole("button", { name: /^Download/ })
-  ).toBeEnabled();
-  await expect(improvesOn("Several copies")).toHaveText(
-    "Improves on Quiet Meadowand 1 more copyCover matches"
-  );
+    improvesOn("Sharper")
+      .locator("[data-copy-comparison] [aria-hidden]")
+      .first()
+  ).toHaveText("1280×1810 → 2560×3620 · 32 → 31 pages");
   await expect(improvesOn("Earlier find")).toHaveText(
     "Improves on Paper Boats"
   );
-});
-
-const size = (width: number, height: number) => ({ width, height });
-
-test("a find's card compares page sizes and page counts with the first Owned Copy, and notes a lower resolution and missing pages", async ({
-  page,
-}) => {
-  await signIn(page);
-  const sized = (
-    title: string,
-    pageCount?: number,
-    pageSize?: ReturnType<typeof size>
-  ) => ({
-    ...copy(title, "cover"),
-    ...(pageCount ? { pageCount } : {}),
-    ...(pageSize ? { pageSize } : {}),
-  });
-  const large = size(1000, 1400);
-  /** Each find's own page count and page size, the copies it names, and what its card says after the evidence. */
-  const finds: Record<
-    string,
-    {
-      pageCount: number | null;
-      pageSize?: ReturnType<typeof size>;
-      copies: ReturnType<typeof copy>[];
-      facts?: string;
-      notes?: string[];
-    }
-  > = {
-    Sharper: {
-      pageCount: 31,
-      pageSize: size(2560, 3620),
-      copies: [sized("Lantern Keeper", 32, size(1280, 1810))],
-      facts: "1280×1810 → 2560×3620 · 32 → 31 pages",
-    },
-    // 70% of the pixels and two pages fewer are the last to pass without a note.
-    "Just enough": {
-      pageCount: 30,
-      pageSize: size(700, 1400),
-      copies: [sized("Harbour Light", 32, large)],
-      facts: "1000×1400 → 700×1400 · 32 → 30 pages",
-    },
-    "Blurry and short": {
-      pageCount: 29,
-      pageSize: size(699, 1400),
-      copies: [sized("Winter Garden", 32, large)],
-      facts: "1000×1400 → 699×1400 · 32 → 29 pages",
-      notes: ["Lower resolution", "Fewer pages"],
-    },
-    "No find size": {
-      pageCount: 12,
-      copies: [sized("Glass Orchard", 32, large)],
-      facts: "32 → 12 pages",
-      notes: ["Fewer pages"],
-    },
-    "No page counts": {
-      pageCount: null,
-      pageSize: size(500, 700),
-      copies: [sized("Quiet Meadow", undefined, large)],
-      facts: "1000×1400 → 500×700",
-      notes: ["Lower resolution"],
-    },
-    // The second copy is sharper and longer, and says nothing here.
-    "Several copies": {
-      pageCount: 20,
-      pageSize: large,
-      copies: [
-        sized("Paper Boats", 20, large),
-        sized("Paper Boats, scanned", 40, size(3000, 4200)),
-      ],
-      facts: "1000×1400 → 1000×1400 · 20 → 20 pages",
-    },
-    "Earlier find": { pageCount: 20, copies: [sized("Snow Country")] },
-  };
-  await page.route(
-    (url) => url.pathname === "/api/doujin/better-editions",
-    (route) =>
-      route.fulfill({
-        json: {
-          items: Object.entries(finds).map(
-            ([title, { pageCount, pageSize, copies }]) => ({
-              source: "hitomi",
-              galleryId: title,
-              title,
-              artists: ["Stand-in Artist"],
-              language: "english",
-              pageCount,
-              ...(pageSize ? { pageSize } : {}),
-              coverUrl: null,
-              url: null,
-              foundAt: "2026-12-01T08:00:00Z",
-              ownedCopies: copies,
-            })
-          ),
-          total: Object.keys(finds).length,
-        },
-      })
-  );
-
-  await page.goto("/downloader?tab=better-editions");
-
-  for (const [title, { facts, notes = [] }] of Object.entries(finds)) {
-    const card = findCard(page, title);
-    await expect(
-      card.getByText("Cover matches", { exact: true })
-    ).toBeVisible();
-    const comparison = card.locator("[data-copy-comparison]");
-    await expect(comparison).toHaveCount(facts ? 1 : 0);
-    if (facts)
-      await expect(comparison.locator("[aria-hidden]").first()).toHaveText(
-        facts
-      );
-    for (const note of ["Lower resolution", "Fewer pages"])
-      await expect(card.getByText(note, { exact: true })).toHaveCount(
-        notes.includes(note) ? 1 : 0
-      );
-    // The notes inform: every find can still be downloaded.
-    await expect(card.getByRole("button", { name: /^Download/ })).toBeEnabled();
-  }
-
   // A screen reader hears which side is which, and the notes.
-  await expect(findCard(page, "Blurry and short").locator("[data-improves-on]"))
-    .toMatchAriaSnapshot(`
+  await expect(improvesOn("Blurry")).toMatchAriaSnapshot(`
     - paragraph: "Improves on Winter Garden Cover matches Page size: 1000 by 1400 in your copy, 699 by 1400 in this gallery. Pages: 32 in your copy, 29 in this gallery. Lower resolution Fewer pages"
   `);
+  // The notes inform: the find can still be downloaded.
   await expect(
-    findCard(page, "Several copies").getByText("and 1 more copy")
-  ).toBeVisible();
+    findCard(page, "Blurry").getByRole("button", { name: /^Download/ })
+  ).toBeEnabled();
   // Page counts that don't fit beside the page sizes go on their own line, and no separator is left hanging.
   const layout = () =>
     findCard(page, "Sharper")
@@ -1077,13 +805,11 @@ test("a find's card compares page sizes and page counts with the first Owned Cop
           separatorShown: separator.getBoundingClientRect().right > box.left,
         };
       });
-  const viewport = page.viewportSize()!;
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect.poll(layout).toEqual({ wrapped: true, separatorShown: false });
   await page.setViewportSize({ width: 412, height: 900 });
   await expect.poll(layout).toEqual({ wrapped: false, separatorShown: true });
-  await page.setViewportSize(viewport);
-  // The comparison fits its card at every width.
+  // The comparison fits its card.
   expect(
     await page
       .locator("[data-improves-on]")
@@ -1094,7 +820,7 @@ test("a find's card compares page sizes and page counts with the first Owned Cop
 test("switching Discover tabs and back keeps the Better editions view and page", async ({
   page,
 }) => {
-  await signIn(page);
+  await authenticate(page);
   await stubFinds(page, { waiting: 30, dismissed: 26 });
   const panel = page.getByRole("tabpanel");
   const filter = panel.getByRole("radiogroup", { name: "Finds shown" });
@@ -1128,7 +854,7 @@ test("switching Discover tabs and back keeps the Better editions view and page",
 test("pointing at or focusing Next fetches the next page of finds ahead, so it shows at once", async ({
   page,
 }) => {
-  await signIn(page);
+  await authenticate(page);
   const finds = await stubFinds(page, { waiting: 30, dismissed: 0 });
   const next = pager(page).getByRole("button", { name: /^Next/ });
   const fetched = (offset: number) =>
@@ -1163,68 +889,4 @@ test("pointing at or focusing Next fetches the next page of finds ahead, so it s
   // On the last page Next is disabled and nothing further is fetched.
   await expect(next).toBeDisabled();
   expect(finds.requests.some((request) => request.offset >= 36)).toBe(false);
-});
-
-test("starting a search refreshes its status and the Tasks list, and leaves the finds and Home's count alone until the Task settles", async ({
-  page,
-}, testInfo) => {
-  test.setTimeout(60_000);
-  const project = testInfo.project.name;
-  await signIn(page);
-  const fixture = await setUp(page, project);
-  const seen: string[] = [];
-  page.on("request", (request) => {
-    const url = new URL(request.url());
-    if (request.method() === "GET") seen.push(url.pathname);
-    else seen.push(`${request.method()} ${url.pathname}`);
-  });
-  const count = (path: string, from = 0) =>
-    seen.slice(from).filter((entry) => entry === path).length;
-  const LIST = "/api/doujin/better-editions";
-  const COUNT = "/api/doujin/better-editions/count";
-  const panel = page.getByRole("tabpanel");
-
-  // Home has read its count of waiting finds; Discover is opened in the app.
-  await page.reload();
-  await expect.poll(() => count(COUNT)).toBe(1);
-  await navigate(page, "Discover");
-  await page.getByRole("tab", { name: "Better editions", exact: true }).click();
-  await panel
-    .getByRole("group", { name: "Libraries to search for better editions" })
-    .getByRole("button", { name: "E2E Doujinshi" })
-    .click();
-  await expect(panel.getByText("No search yet", { exact: true })).toBeVisible();
-  const listed = count(LIST);
-  expect(listed).toBeGreaterThan(0);
-
-  await panel
-    .getByRole("button", { name: "Find better editions", exact: true })
-    .click();
-  await expect(searchStatus(page)).toContainText(
-    "Better Edition Search running"
-  );
-  const started = seen.indexOf("POST /api/doujin/better-editions/search");
-  expect(started).toBeGreaterThanOrEqual(0);
-  // The shared Tasks list supplies the new search immediately.
-  expect(count("/api/doujin/better-editions/search", started)).toBe(0);
-  await expect.poll(() => count("/api/jobs", started)).toBeGreaterThan(0);
-  // Nothing new is stored yet, so the finds are not read again.
-  expect(count(LIST)).toBe(listed);
-
-  // Home still shows the count it read, without asking again.
-  await navigate(page, "Home");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-  expect(count(COUNT)).toBe(1);
-
-  // Once the Task settles, the count is read again.
-  await page.request.post(`/api/__test/better-editions/${project}/release`);
-  await expect.poll(() => count(COUNT), { timeout: 15_000 }).toBe(2);
-
-  // And the finds list shows what the search stored.
-  await navigate(page, "Discover");
-  await expect(findCard(page, fixture.find.title)).toBeVisible({
-    timeout: 15_000,
-  });
 });

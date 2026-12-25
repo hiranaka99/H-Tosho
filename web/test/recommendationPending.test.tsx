@@ -1,5 +1,6 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { deferred, type Deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -13,6 +14,7 @@ import type {
 } from "../src/lib/api/recommendations.ts";
 import { Toaster } from "../src/lib/toast.tsx";
 import { useRecommendations } from "../src/pages/downloader/useRecommendations.ts";
+import { recommendationSet } from "./e2e/fixtures";
 
 const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
@@ -29,34 +31,18 @@ const pick = (id: string): RecommendationItem => ({
   reasons: [],
 });
 
-const set = (ids: string[], dismissed: string[] = []): RecommendationSet => ({
-  date: "2026-12-06",
-  generatedAt: "2026-12-06T08:00:00Z",
-  mode: "library",
-  profile: { artists: [], tags: [], series: [], language: null },
-  items: ids.map(pick),
-  repeatedCount: 0,
-  degradedReason: null,
-  ownedKeys: [],
-  dismissedKeys: dismissed.map((id) => `nhentai:${id}`),
-});
-
-/** A request the test settles by hand, in any order. */
-function deferred<T>() {
-  let resolve!: (value: T) => void, reject!: (error: Error) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
+const set = (ids: string[], dismissed: string[] = []): RecommendationSet =>
+  recommendationSet({
+    date: "2026-12-06",
+    generatedAt: "2026-12-06T08:00:00Z",
+    mode: "library",
+    items: ids.map(pick),
+    dismissedKeys: dismissed.map((id) => `nhentai:${id}`),
   });
-  return { promise, resolve, reject };
-}
 
 /** Each dismissal waits until the test settles it by gallery ID. */
 function dismissalsByHand() {
-  const requests = new Map<
-    string,
-    ReturnType<typeof deferred<RecommendationSet>>
-  >();
+  const requests = new Map<string, Deferred<RecommendationSet>>();
   serve("POST /api/recommendations/dismiss", ({ body }) => {
     assert.ok(
       body &&
@@ -153,11 +139,13 @@ void test("an earlier dismissal answered last does not undo a later response", a
 void test("a failed dismissal brings back only its own card", async () => {
   const dismissal = dismissalsByHand();
   const { hook, ids } = renderRecommendations(set(["a", "b", "c"]));
+  render(<Toaster />);
 
   act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
   act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
   await act(async () => dismissal("a").reject(new Error("offline")));
 
+  assert.ok(screen.getByText("Could not dismiss gallery"));
   assert.deepEqual(ids(), ["a", "c"], "a returns to its place; b stays hidden");
   assert.deepEqual(
     hook.result.current.dismissedGalleries.map((item) => item.galleryId),

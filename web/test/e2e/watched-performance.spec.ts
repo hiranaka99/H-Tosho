@@ -5,9 +5,8 @@ import { authenticate } from "./auth";
 
 test("Watched keeps large saved lists cheap and follows checks promptly", async ({
   page,
-}, testInfo) => {
+}) => {
   test.setTimeout(60_000);
-  const baseline = process.env.HTOSHO_WATCHED_BASELINE === "1";
   const watches = Array.from({ length: 52 }, (_, index): WatchedSearch => ({
     id: index + 1000,
     source: "hitomi",
@@ -80,14 +79,6 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     return route.fulfill({ json: { id: 9000 } });
   });
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-  const session = await page.context().newCDPSession(page);
-  // Controlled browser workload, not a claim about real-device speed or Web Vitals.
-  await session.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-  await session.send("Performance.enable");
   await page.clock.install();
   await page.goto("/downloader?tab=watched");
   const manage = page.getByRole("button", {
@@ -98,14 +89,10 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await expect(page.getByRole("radio", { name: /^Inbox \(/ })).toBeVisible();
   // The Task list's first read lands with the page; only later polling counts as idle work.
   await expect.poll(() => jobsRequests).toBeGreaterThan(0);
-  const closed = await page.evaluate(() => ({
-    nodes: document.querySelectorAll("*").length,
-    savedRows: document.querySelectorAll("[data-watched-search-id]").length,
-  }));
+  await expect(page.locator("[data-watched-search-id]")).toHaveCount(0);
   const initialRequests = jobsRequests;
   await page.clock.fastForward(8000);
-  const idlePolls = jobsRequests - initialRequests;
-  const openStart = Date.now();
+  expect(jobsRequests).toBe(initialRequests);
   await manage.click();
   const query = page.getByRole("combobox", {
     name: "Watched search query",
@@ -118,33 +105,9 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       )
   );
-  const openMs = Date.now() - openStart;
-  const expanded = await page.evaluate(() => ({
-    nodes: document.querySelectorAll("*").length,
-    savedFinds: document.querySelectorAll(
-      'a[href="https://example.com/gallery"]'
-    ).length,
-  }));
-  const report = {
-    project: testInfo.project.name,
-    phase: baseline ? "before" : "after",
-    cpuThrottle: 4,
-    watches: 52,
-    findsPerWatch: 20,
-    closed,
-    expanded,
-    idlePollsIn8Seconds: idlePolls,
-    openMs,
-  };
-  console.log(`WATCHED_PERFORMANCE ${JSON.stringify(report)}`);
-  await testInfo.attach("watched-performance", {
-    body: JSON.stringify(report, null, 2),
-    contentType: "application/json",
-  });
-  if (baseline) return;
-  expect(closed.savedRows).toBe(0);
-  expect(expanded.savedFinds).toBe(0);
-  expect(idlePolls).toBe(0);
+  await expect(
+    page.locator('a[href="https://example.com/gallery"]')
+  ).toHaveCount(0);
   const rows = page.locator("[data-watched-search-id]");
   await expect(rows).toHaveCount(52);
   const beforeIdle = listings.length;

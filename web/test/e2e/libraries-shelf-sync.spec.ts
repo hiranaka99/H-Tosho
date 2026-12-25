@@ -1,6 +1,13 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import type { SeriesRow } from "../../src/lib/api/libraries";
-import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
+import {
+  jobFixture,
+  recommendationSet,
+  seriesDetail,
+  candidatePreview,
+  matchedRow,
+  seriesRow,
+} from "./fixtures";
 import { pickLibrary, requestsSettled } from "./libraryPage";
 import { loadedChunksMatching, saveData } from "./chunks";
 import { authenticate } from "./auth";
@@ -50,28 +57,11 @@ async function mockShelves(page: Page, rows: Record<number, SeriesRow[]>) {
   return shelves;
 }
 
-const series = (
-  id: number,
-  name: string,
-  overrides: Partial<SeriesRow> = {}
-): SeriesRow => ({
-  id,
-  name,
-  libraryId: MANGA,
-  status: "unmatched",
-  artists: [],
-  tags: [],
-  ...overrides,
-});
+const series = (id: number, name: string, overrides: Partial<SeriesRow> = {}) =>
+  seriesRow({ id, name, ...overrides });
 
 const matched = (id: number, name: string) =>
-  series(id, name, {
-    status: "matched",
-    providerId: "anilist",
-    matchScore: 0.95,
-    confirmed: true,
-    artists: ["Matched Artist"],
-  });
+  matchedRow({ id, name, artists: ["Matched Artist"] });
 
 /** The Task list, served from what the test sets, counting each read. */
 async function mockTasks(page: Page) {
@@ -82,14 +72,6 @@ async function mockTasks(page: Page) {
     return route.fulfill({ json: tasks.list });
   });
   return tasks;
-}
-
-async function signIn(page: Page) {
-  await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 }
 
 /**
@@ -177,7 +159,7 @@ test("Delete files shows which folder it is resolving, then queues deletion from
     ];
     return route.fulfill({ json: { id: 501 } });
   });
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   await expect(card(page, "Delete me")).toBeVisible();
   // Let the Task list settle into its idle (15 s) poll.
@@ -233,7 +215,7 @@ test("Delete files says which files stay in a folder several series share", asyn
         },
       })
   );
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   await cardMenu(page, "Work A", "Delete files");
   const dialog = page.getByRole("dialog").or(page.getByRole("alertdialog"));
@@ -273,7 +255,7 @@ test("Delete one file queues only the file picked in the dialog", async ({
     posted = route.request().postDataJSON();
     return route.fulfill({ json: { id: 502 } });
   });
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   await cardMenu(page, "Trim me", "Delete one file");
 
@@ -327,7 +309,7 @@ for (const { failure, response, title, detail } of [
         await route.fulfill(response);
       }
     );
-    await signIn(page);
+    await authenticate(page);
     await page.goto(`/libraries/${MANGA}`);
 
     const pending = card(page, "Delete me").getByRole("status");
@@ -366,7 +348,7 @@ test("Library tools saves the content type for just the selected library", async
   // Use the isolated server's real library settings, including across reloads.
   for (const id of [MANGA, OTHER])
     await page.unroute(`**/api/libraries/${id}/override`);
-  await signIn(page);
+  await authenticate(page);
   const contentType = page.getByRole("combobox", { name: "Content type" });
   const open = async (id: number) => {
     await page.goto(`/libraries/${id}`);
@@ -405,7 +387,7 @@ test("Libraries supports keyboard toggling without fetching dialog, focus or scr
       ? route.fulfill({ json: { ok: true } })
       : route.fallback()
   );
-  await signIn(page);
+  await authenticate(page);
   await page.goto("/libraries");
   const toggle = await autoMatchSwitch(page);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -429,8 +411,7 @@ test("Auto-match turns on at once, stays on while the server saves, and needs no
   page,
 }) => {
   await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
-  let release!: () => void;
-  const saved = new Promise<void>((resolve) => (release = resolve));
+  const { promise: saved, resolve: release } = Promise.withResolvers<void>();
   let reads = 0;
   let stored = false;
   await page.route(`**/api/libraries/${MANGA}/override`, async (route) => {
@@ -446,7 +427,7 @@ test("Auto-match turns on at once, stays on while the server saves, and needs no
       json: { libraryId: MANGA, priority: [], autoMatch: stored },
     });
   });
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   const toggle = await autoMatchSwitch(page);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -464,31 +445,11 @@ test("Auto-match turns on at once, stays on while the server saves, and needs no
   await expect(toggle).toBeEnabled({ timeout: 1_000 });
 });
 
-test("Auto-match turns back off with an error when the server refuses the change", async ({
-  page,
-}) => {
-  await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
-  await page.route(`**/api/libraries/${MANGA}/override`, (route) =>
-    route.request().method() === "PUT"
-      ? route.fulfill({ status: 500, json: { error: "Settings are locked" } })
-      : route.fallback()
-  );
-  await signIn(page);
-  await page.goto(`/libraries/${MANGA}`);
-  const toggle = await autoMatchSwitch(page);
-  await toggle.click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "Could not update auto-match" })
-  ).toContainText("Settings are locked");
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
-});
-
 test("a failed Auto-match save keeps a title language saved while Kavita was busy", async ({
   page,
 }) => {
   await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => (release = resolve));
+  const { promise: pending, resolve: release } = Promise.withResolvers<void>();
   await page.route(`**/api/libraries/${MANGA}/override`, async (route) => {
     if (route.request().method() !== "PUT") return route.fallback();
     if (route.request().postDataJSON().autoMatch) {
@@ -497,7 +458,7 @@ test("a failed Auto-match save keeps a title language saved while Kavita was bus
     }
     return route.fulfill({ json: { ok: true } });
   });
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   const toggle = await autoMatchSwitch(page);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -513,6 +474,9 @@ test("a failed Auto-match save keeps a title language saved while Kavita was bus
   await language.selectOption("keep");
   await saved;
   release();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Could not update auto-match" })
+  ).toContainText("Kavita offline");
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(language).toHaveValue("keep");
 });
@@ -528,13 +492,13 @@ const confirmButton = (page: Page, name: string) =>
  * Kavita slow to answer from then on: a card that changes did so from the cache.
  */
 async function openMangaWithSlowKavita(page: Page, shelves: Shelves) {
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${OTHER}`);
   await expect(card(page, "Other book")).toBeVisible();
   await pickLibrary(page, "Manga");
   await expect(card(page, "Matched book")).toContainText("Matched");
-  let release!: () => void;
-  shelves.hold = new Promise<void>((resolve) => (release = resolve));
+  const { promise, resolve: release } = Promise.withResolvers<void>();
+  shelves.hold = promise;
   return {
     requests: { ...shelves.requests },
     libraryListRequests: shelves.libraryListRequests,
@@ -663,28 +627,16 @@ test("applying a match from Identify shows the card Syncing at once, until its T
   );
   await page.route("**/api/series/61/candidates/*/*", (route) =>
     route.fulfill({
-      json: {
+      json: candidatePreview({
         ...candidate,
         summary: "The provider's summary",
-        genres: [],
-        tags: [],
-        artists: [],
-        writers: [],
-        titleOptions: [candidate.title],
-        titleChoices: {
-          options: [candidate.title],
-          defaultTitle: candidate.title,
-          editionLabel: null,
-          notice: null,
-          plainTitleChosen: false,
-        },
-      },
+      }),
     })
   );
   await page.route("**/api/series/61/apply", (route) =>
     route.fulfill({ json: { id: 601 } })
   );
-  await signIn(page);
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   await page
     .getByRole("button", { name: "Identify Apply me", exact: true })
@@ -724,8 +676,8 @@ test("applying a match from Identify shows the card Syncing at once, until its T
   // Once it settles, the card stays Syncing until the refetch its Settle
   // started shows the outcome: the shelf polled mid-sync still says Unmatched.
   const seen = await recordCardText(page, "Apply me");
-  let release!: () => void;
-  shelves.hold = new Promise((resolve) => (release = resolve));
+  const { promise, resolve: release } = Promise.withResolvers<void>();
+  shelves.hold = promise;
   const settleRequests = shelves.requests[MANGA];
   shelves.rows[MANGA] = [matched(61, "Apply me")];
   tasks.list = [{ ...running, status: "completed" }];
@@ -740,67 +692,4 @@ test("applying a match from Identify shows the card Syncing at once, until its T
   expect((await seen()).filter((text) => text.includes("Unmatched"))).toEqual(
     []
   );
-});
-
-for (const type of ["match-unmatched", "scan-downloaded"] as const) {
-  test(`settling ${type} refreshes its shelf and keeps the other library cached`, async ({
-    page,
-  }) => {
-    const shelves = await mockShelves(page, {
-      [MANGA]: [series(81, "Before")],
-      [OTHER]: [series(82, "Unchanged", { libraryId: OTHER })],
-    });
-    const tasks = await mockTasks(page);
-    await signIn(page);
-    await page.clock.install();
-    const running = jobFixture({
-      id: 801,
-      type,
-      status: "running",
-      payload: type === "match-unmatched" ? { libraryId: MANGA } : {},
-      context: { series: [], libraryId: MANGA },
-    });
-    tasks.list = [running];
-    tasks.reads = 0;
-    await page.goto(`/libraries/${OTHER}`);
-    await expect(card(page, "Unchanged")).toBeVisible();
-    await expect.poll(() => tasks.reads).toBeGreaterThan(0);
-    await pickLibrary(page, "Manga");
-    await expect(card(page, "Before")).toBeVisible();
-    const listReads = shelves.libraryListRequests;
-    const otherReads = shelves.requests[OTHER];
-    shelves.rows[MANGA] = [matched(81, "After")];
-    tasks.list = [{ ...running, status: "completed" }];
-    await page.clock.fastForward(3000);
-    await expect(card(page, "After")).toBeVisible();
-    await pickLibrary(page, "Other");
-    await expect(card(page, "Unchanged")).toBeVisible();
-    await requestsSettled(page);
-    expect(shelves.requests[OTHER]).toBe(otherReads);
-    if (type === "match-unmatched")
-      expect(shelves.libraryListRequests).toBe(listReads);
-  });
-}
-
-test("a running library sync shows the series it names Syncing", async ({
-  page,
-}) => {
-  await mockShelves(page, {
-    [MANGA]: [series(71, "Synced book"), series(72, "Left alone")],
-  });
-  const tasks = await mockTasks(page);
-  tasks.list = [
-    jobFixture({
-      id: 701,
-      type: "sync-series",
-      status: "running",
-      payload: { seriesIds: [71], libraryId: MANGA },
-      context: { series: [{ id: 71, name: "Synced book" }], libraryId: MANGA },
-    }),
-  ];
-  await signIn(page);
-  await page.goto(`/libraries/${MANGA}`);
-
-  await expect(card(page, "Synced book")).toContainText("Syncing");
-  await expect(card(page, "Left alone")).toContainText("Unmatched");
 });

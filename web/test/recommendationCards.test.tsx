@@ -1,5 +1,6 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -16,6 +17,7 @@ import {
   useRecommendations,
   type RecommendationsValue,
 } from "../src/pages/downloader/useRecommendations.ts";
+import { recommendationSet } from "./e2e/fixtures";
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 const noop = () => undefined;
@@ -51,15 +53,6 @@ function countedPick(id: string) {
 const a = countedPick("a"),
   b = countedPick("b");
 const items = [a.item, b.item];
-
-/** A request the test settles by hand. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
 
 const library = (name: string) =>
   screen.getByRole<HTMLButtonElement>("button", { name });
@@ -122,17 +115,12 @@ void test("on Home, a refresh disables every card's actions", () => {
   assert.equal(tune("b").disabled, true);
 });
 
-const picks: RecommendationSet = {
+const picks: RecommendationSet = recommendationSet({
   date: "2026-12-06",
   generatedAt: "2026-12-06T08:00:00Z",
   mode: "library",
-  profile: { artists: [], tags: [], series: [], language: null },
   items,
-  repeatedCount: 0,
-  degradedReason: null,
-  ownedKeys: [],
-  dismissedKeys: [],
-};
+});
 
 /** Discover's For you tab on the real recommendation state. */
 function renderDiscoverTab(libraries: { id: number; name: string }[] = []) {

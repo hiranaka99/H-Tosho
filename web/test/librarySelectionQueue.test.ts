@@ -2,22 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLibrarySelectionQueue } from "../src/lib/librarySelectionQueue.js";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 /** A queue over a stand-in query cache, whose saves wait until the test answers them. */
 function harness(initial: number[]) {
   let cached: number[] | undefined = initial;
   const saves: {
     libraryIds: number[];
-    gate: ReturnType<typeof deferred<number[]>>;
+    gate: PromiseWithResolvers<number[]>;
   }[] = [];
   const errors: Error[] = [];
   const queue = createLibrarySelectionQueue({
@@ -26,7 +16,7 @@ function harness(initial: number[]) {
       cached = libraryIds;
     },
     save: (libraryIds) => {
-      const gate = deferred<number[]>();
+      const gate = Promise.withResolvers<number[]>();
       saves.push({ libraryIds: [...libraryIds], gate });
       return gate.promise;
     },

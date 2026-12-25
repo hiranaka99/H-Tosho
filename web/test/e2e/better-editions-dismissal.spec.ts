@@ -108,14 +108,6 @@ async function standInServer(page: Page, waiting: number, dismissed = 0) {
   return { server, request };
 }
 
-async function signIn(page: Page) {
-  await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-}
-
 const panel = (page: Page) => page.getByRole("tabpanel");
 const card = (page: Page, n: number) =>
   panel(page)
@@ -144,7 +136,8 @@ test("a dismissal takes the card off the page and lowers the totals before the s
   page,
 }) => {
   const { server, request } = await standInServer(page, 13);
-  await signIn(page);
+  await authenticate(page);
+  await page.goto("/");
   // Home says how many finds wait; its link opens the tab in the same session.
   const homeCount = page.getByRole("link", {
     name: /13 better editions waiting/,
@@ -193,7 +186,7 @@ test("Undo during the dismissal request returns the card at once, and the find e
   page,
 }) => {
   const { server, request } = await standInServer(page, 3);
-  await signIn(page);
+  await authenticate(page);
   await page.goto("/downloader?tab=better-editions");
   await expect(heading(page)).toHaveText("3 better editions waiting");
 
@@ -232,7 +225,7 @@ test("when one of two overlapping dismissals fails, only that card comes back an
   page,
 }) => {
   const { server, request } = await standInServer(page, 4);
-  await signIn(page);
+  await authenticate(page);
   await page.goto("/downloader?tab=better-editions");
   await expect(heading(page)).toHaveText("4 better editions waiting");
 
@@ -269,7 +262,7 @@ test("a restore from Dismissed leaves the page at once and moves focus on; a fai
   page,
 }) => {
   const { server, request } = await standInServer(page, 1, 3);
-  await signIn(page);
+  await authenticate(page);
   await page.goto("/downloader?tab=better-editions");
   const dismissedFilter = panel(page)
     .getByRole("radiogroup", { name: "Finds shown" })
@@ -302,4 +295,26 @@ test("a restore from Dismissed leaves the page at once and moves focus on; a fai
   await expect(card(page, 4)).toBeVisible();
   await expect(heading(page)).toHaveText("2 dismissed");
   expect(server.searchStatusReads).toBe(statusReads);
+});
+
+test("dismissing the only find moves focus to the filter, and restoring it empties Dismissed", async ({
+  page,
+}) => {
+  const { request } = await standInServer(page, 1);
+  await authenticate(page);
+  await page.goto("/downloader?tab=better-editions");
+  const waiting = panel(page).getByRole("radio", { name: "Waiting" });
+
+  await dismissButton(page, 1).focus();
+  await page.keyboard.press("Enter");
+  await expect(card(page, 1)).toHaveCount(0);
+  await expect(waiting).toBeFocused();
+  (await request("dismiss", 1)).answer(true);
+
+  await panel(page).getByRole("radio", { name: "Dismissed" }).click();
+  await restoreButton(page, 1).click();
+  (await request("restore", 1)).answer(true);
+  await expect(
+    panel(page).getByText("No dismissed finds", { exact: true })
+  ).toBeVisible();
 });

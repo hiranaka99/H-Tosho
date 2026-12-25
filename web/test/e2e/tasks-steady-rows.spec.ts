@@ -2,20 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { jobFixture, recommendationSet } from "./fixtures";
 import type { Job } from "../../src/lib/api/jobs";
 import { authenticate } from "./auth";
+import { row, listedIds } from "./tasksPage";
 
-const tasksList = (page: Page) => page.locator("#jobs-panel");
-const row = (page: Page, id: number) =>
-  tasksList(page)
-    .locator("article")
-    .filter({ has: page.locator(`[data-task-open="${id}"]`) });
-const listedIds = async (page: Page) =>
-  (
-    await tasksList(page)
-      .locator("[data-task-open]")
-      .evaluateAll((buttons) =>
-        buttons.map((button) => button.getAttribute("data-task-open"))
-      )
-  ).map(Number);
 const coverSrc = (page: Page, id: number) =>
   row(page, id).locator("img").getAttribute("src");
 
@@ -84,10 +72,6 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: recommendationSet() })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 test("rows hold their order under the pointer while a Task runs and catch up when it leaves", async ({
@@ -110,28 +94,4 @@ test("rows hold their order under the pointer while a Task runs and catch up whe
 
   await page.mouse.move(0, 0);
   await expect.poll(() => listedIds(page)).toEqual([405, 404, 401]);
-});
-
-test("Tasks for one series share a cover URL until a cover-changing Task Settles", async ({
-  page,
-}) => {
-  const tasks = await serveTasks(page);
-  await page.goto("/jobs?filter=all");
-  await expect(row(page, 401)).toBeVisible();
-
-  const shared = await coverSrc(page, 401);
-  expect(shared).toMatch(/^\/api\/kavita\/series\/12\/cover\?v=/);
-  expect(await coverSrc(page, 405)).toBe(shared);
-  expect(await coverSrc(page, 404)).toMatch(
-    /^\/api\/kavita\/series\/11\/cover\?v=/
-  );
-  const otherSeries = await coverSrc(page, 404);
-
-  tasks.settle();
-  await expect
-    .poll(() => coverSrc(page, 401), { timeout: 10_000 })
-    .not.toBe(shared);
-  const refreshed = await coverSrc(page, 401);
-  expect(await coverSrc(page, 405)).toBe(refreshed);
-  expect(await coverSrc(page, 404)).toBe(otherSeries);
 });

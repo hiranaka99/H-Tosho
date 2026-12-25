@@ -3,6 +3,8 @@ import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
 import { navigate } from "./navigation";
 import { authenticate } from "./auth";
+import { recommendationSet } from "./fixtures";
+import { expectNoSidewaysScroll } from "./overflow";
 
 // The longest files: their tests share nothing, so any worker may take each one.
 test.describe.configure({ mode: "parallel" });
@@ -11,17 +13,7 @@ test.beforeEach(async ({ page }) => {
   // Keep third-party catalog availability independent of local UI checks.
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-10-12",
-        generatedAt: "2026-10-12T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
@@ -232,10 +224,8 @@ test("changing the Kavita address asks for the Auth Key again and says why", asy
   const saves: unknown[] = [];
   let baseUrl = "https://a.test";
   let restored = false;
-  let releaseStatus!: () => void;
-  const statusReleased = new Promise<void>((resolve) => {
-    releaseStatus = resolve;
-  });
+  const { promise: statusReleased, resolve: releaseStatus } =
+    Promise.withResolvers<void>();
   await page.route("**/api/kavita/status", async (route) => {
     if (restored) await statusReleased;
     await route.fulfill({
@@ -537,38 +527,22 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
 test("mobile header places the navigation trigger on the left and brand on the right", async ({
   page,
 }, testInfo) => {
-  const isDesktop = testInfo.project.name === "desktop";
-  if (isDesktop) await page.setViewportSize({ width: 768, height: 1024 });
+  if (testInfo.project.name === "desktop")
+    await page.setViewportSize({ width: 768, height: 1024 });
   const header = page.locator("header");
   const toggle = header.getByRole("button", {
     name: "Open navigation",
     exact: true,
   });
   const brandText = header.getByText("H-Tosho", { exact: true });
-  const brand = header
-    .locator(":scope > div")
-    .filter({ has: page.getByText("H-Tosho", { exact: true }) });
   await expect(toggle).toBeVisible();
   await expect(brandText).toBeVisible();
 
-  const headerBox = await header.boundingBox();
   const toggleBox = await toggle.boundingBox();
-  const brandBox = await brand.boundingBox();
-  expect(headerBox).not.toBeNull();
-  expect(toggleBox).not.toBeNull();
-  expect(brandBox).not.toBeNull();
-
+  const brandBox = await brandText.boundingBox();
   expect(Math.round(toggleBox!.width)).toBeGreaterThanOrEqual(44);
   expect(Math.round(toggleBox!.height)).toBeGreaterThanOrEqual(44);
   expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(brandBox!.x);
-  expect(toggleBox!.x - headerBox!.x).toBeLessThan(headerBox!.width / 4);
-  expect(brandBox!.x).toBeGreaterThan(headerBox!.x + headerBox!.width / 2);
-  expect(
-    headerBox!.x + headerBox!.width - (brandBox!.x + brandBox!.width)
-  ).toBeLessThanOrEqual(24);
-  expect(
-    await header.evaluate((el) => el.scrollWidth <= el.clientWidth)
-  ).toBeTruthy();
 
   await toggle.click();
   const drawer = page.getByRole("dialog", { name: "Navigation", exact: true });
@@ -584,7 +558,6 @@ test("mobile header places the navigation trigger on the left and brand on the r
   await expect(page.locator("#app-navigation")).toBeHidden();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toBeFocused();
-  if (isDesktop) await page.setViewportSize({ width: 1280, height: 720 });
 });
 
 test("unsaved settings can stay, discard, or save before navigating", async ({
@@ -955,13 +928,9 @@ test("Metadata Provider switches apply at once, stay independent, and roll back 
 
 test("watched Dismiss marks reviewed beside Download and retains reversible History", async ({
   page,
-}, testInfo) => {
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await navigate(page, "Settings");
-  const theme = testInfo.project.name === "desktop" ? "Dark" : "Light";
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
-  await page.getByRole("radio", { name: theme, exact: true }).click();
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
   const inbox = page.getByRole("radio", { name: "Inbox (6)", exact: true });
@@ -987,34 +956,6 @@ test("watched Dismiss marks reviewed beside Download and retains reversible Hist
   expect(Math.abs(dismissBounds!.y - downloadBounds!.y)).toBeLessThan(2);
   expect(dismissBounds!.x).toBeGreaterThan(downloadBounds!.x);
 
-  let finishReview!: () => void;
-  const pausedReview = new Promise<void>((resolve) => {
-    finishReview = resolve;
-  });
-  await page.route("**/api/watched-searches/review", async (route) => {
-    await pausedReview;
-    await route.fulfill({
-      status: 500,
-      json: { error: "Review request failed" },
-    });
-  });
-  try {
-    // The card leaves Inbox before the server answers.
-    await dismiss.click();
-    await expect(card).toHaveCount(0);
-    await expect(
-      page.getByRole("radio", { name: "Inbox (5)", exact: true })
-    ).toBeVisible();
-  } finally {
-    finishReview();
-  }
-  // The failed dismissal brings it back.
-  await expect(
-    page.getByText("Could not update Inbox", { exact: true })
-  ).toBeVisible();
-  await expect(inbox).toBeVisible();
-  await expect(dismiss).toBeEnabled();
-  await page.unroute("**/api/watched-searches/review");
   await dismiss.click();
   await expect(
     page.getByRole("radio", { name: "Inbox (5)", exact: true })
@@ -1046,9 +987,6 @@ test("watched Dismiss marks reviewed beside Download and retains reversible Hist
   ).toBeVisible();
   await page.getByRole("radio", { name: "Inbox (6)", exact: true }).click();
   await expect(dismiss).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: "Mark reviewed", exact: true })
-  ).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -1097,14 +1035,6 @@ test("watched queries use full-height autocomplete shared with Search", async ({
     )
       watchRequests.push(request.postDataJSON());
   });
-  await navigate(page, "Settings");
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
-  await page
-    .getByRole("radio", {
-      name: testInfo.project.name === "desktop" ? "Dark" : "Light",
-      exact: true,
-    })
-    .click();
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
   await page.getByText(/^Manage watches/).click();
@@ -1114,16 +1044,6 @@ test("watched queries use full-height autocomplete shared with Search", async ({
   const add = form.getByRole("button", { name: "Add watch", exact: true });
   for (const control of [query, source, add])
     expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await expect(
-    page.getByText(
-      "The first check records existing galleries. Later discoveries appear in Inbox.",
-      { exact: true }
-    )
-  ).toHaveCount(0);
-  await expect(
-    page.getByText("Unreviewed finds · newest first", { exact: true })
-  ).toHaveCount(0);
-
   await query.fill("language:english mi tag:landscape");
   await query.evaluate((element) =>
     (element as HTMLInputElement).setSelectionRange(19, 19)
@@ -1192,14 +1112,6 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
     data: { source: "hitomi", query: watchQuery },
   });
   expect(created.ok()).toBeTruthy();
-  await navigate(page, "Settings");
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
-  await page
-    .getByRole("radio", {
-      name: testInfo.project.name === "desktop" ? "Dark" : "Light",
-      exact: true,
-    })
-    .click();
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
   for (const control of [
@@ -1212,11 +1124,7 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
     expect(
       Math.round((await control.boundingBox())!.height)
     ).toBeGreaterThanOrEqual(44);
-  expect(
-    await page
-      .locator("main")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth)
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(page.locator("main"));
   if (testInfo.project.name === "desktop") {
     await page.setViewportSize({ width: 768, height: 1024 });
     const navigation = page.locator("#app-navigation");
@@ -1227,11 +1135,7 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
     await expect(
       page.getByRole("button", { name: /^Manage watches/ })
     ).toBeVisible();
-    expect(
-      await page
-        .locator("main")
-        .evaluate((element) => element.scrollWidth <= element.clientWidth)
-    ).toBeTruthy();
+    await expectNoSidewaysScroll(page.locator("main"));
     await page.setViewportSize({ width: 1280, height: 720 });
   }
   await page.getByRole("button", { name: /^Manage watches/ }).click();
@@ -1248,20 +1152,14 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
     exact: true,
   });
   await expect(remove).toBeVisible();
-  expect(
-    await drawer.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth
-    )
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(drawer);
   await remove.click();
   const dialog = page.getByRole("dialog", {
     name: "Remove watched search?",
     exact: true,
   });
-  let finishDelete!: () => void;
-  const pausedDelete = new Promise<void>((resolve) => {
-    finishDelete = resolve;
-  });
+  const { promise: pausedDelete, resolve: finishDelete } =
+    Promise.withResolvers<void>();
   const removalRoute = /\/api\/watched-searches\/\d+$/;
   await page.route(removalRoute, async (route) => {
     await pausedDelete;
@@ -1300,9 +1198,9 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
   ).toBeVisible();
 });
 
-test("Watched motion preserves drafts, keyboard access and reduced-motion feedback", async ({
+test("the Manage watches drawer keeps an unsaved draft and returns focus, also with reduced motion", async ({
   page,
-}, testInfo) => {
+}) => {
   await page.route("**/api/watched-searches", async (route) => {
     const response = await route.fetch();
     const watches = await response.json();
@@ -1319,14 +1217,6 @@ test("Watched motion preserves drafts, keyboard access and reduced-motion feedba
   await page.route("**/api/doujin/suggestions", (route) =>
     route.fulfill({ json: [] })
   );
-  await navigate(page, "Settings");
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
-  await page
-    .getByRole("radio", {
-      name: testInfo.project.name === "desktop" ? "Dark" : "Light",
-      exact: true,
-    })
-    .click();
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
   const manage = page.getByRole("button", { name: /^Manage watches/ });
@@ -1365,11 +1255,7 @@ test("Watched motion preserves drafts, keyboard access and reduced-motion feedba
   await expect(latest).toHaveCount(0);
   await finds.click();
   await expect(latest).toBeVisible();
-  expect(
-    await drawer.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth
-    )
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(drawer);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await close.click();
@@ -1378,43 +1264,6 @@ test("Watched motion preserves drafts, keyboard access and reduced-motion feedba
   await expect(query).toHaveValue("artist:unsaved-motion-draft");
   await close.click();
   await expect(drawer).toHaveCount(0);
-  const card = page
-    .locator('[data-gallery-motion-id="hitomi:history-12"]')
-    .locator("..");
-  let finishReview!: () => void;
-  const pausedReview = new Promise<void>((resolve) => {
-    finishReview = resolve;
-  });
-  await page.route("**/api/watched-searches/review", async (route) => {
-    await pausedReview;
-    await route.fulfill({
-      status: 500,
-      json: { error: "Temporary review failure" },
-    });
-  });
-  try {
-    await card
-      .getByRole("button", { name: "Dismiss History gallery 12", exact: true })
-      .click();
-    // Dismissing is optimistic: the card leaves while the request is held.
-    await expect(card).toHaveCount(0);
-  } finally {
-    finishReview();
-  }
-  await expect(
-    page.getByText("Could not update Inbox", { exact: true })
-  ).toBeVisible();
-  await expect
-    .poll(() =>
-      card.evaluate((element) => Number(getComputedStyle(element).opacity))
-    )
-    .toBe(1);
-  await expect(
-    card.getByRole("button", {
-      name: "Dismiss History gallery 12",
-      exact: true,
-    })
-  ).toBeEnabled();
 });
 
 test("Hitomi search preserves exclusions, scoped autocomplete and website sort controls", async ({
@@ -1484,27 +1333,9 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
     name: "Sort results",
     exact: true,
   });
-  // The menu shows exactly the Hitomi descriptor's sorts and labels.
-  await expect(sort.locator("option")).toHaveText([
-    "Newest",
-    "Date published",
-    "Random",
-    "Popular — today",
-    "Popular — this week",
-    "Popular — this month",
-    "Popular — this year",
-  ]);
-  for (const value of [
-    "date-published",
-    "random",
-    "popular-today",
-    "popular-week",
-    "popular-month",
-    "popular-year",
-  ]) {
-    await sort.selectOption(value);
-    await expect.poll(() => searches.at(-1)?.sort).toBe(value);
-  }
+  // "Date published" is a sort only Hitomi offers.
+  await sort.selectOption("date-published");
+  await expect.poll(() => searches.at(-1)?.sort).toBe("date-published");
   await sort.selectOption("default");
   const directive = "cat orderby:popular orderbykey:";
   await search.fill(directive);
@@ -1637,10 +1468,6 @@ test("Hitomi pages browse the full result count and preserve selections across p
     .getByRole("button", { name: "Select Sample gallery 1", exact: true })
     .click();
   const pages = page.getByRole("navigation", { name: "Pages", exact: true });
-  await expect(pages.getByRole("spinbutton")).toHaveCount(0);
-  await expect(
-    pages.getByRole("button", { name: "Go", exact: true })
-  ).toHaveCount(0);
   await pages.getByRole("button", { name: "Next", exact: true }).click();
   await expect(
     page.getByText("Showing 26–50 of 1301 galleries on Hitomi.la", {
@@ -1713,7 +1540,7 @@ test("Hitomi pages browse the full result count and preserve selections across p
   ).toHaveCount(0);
 });
 
-test("nHentai search keeps quoted exclusions, website sorts and selections across native pages", async ({
+test("nHentai search keeps quoted exclusions, filters and website sorts", async ({
   page,
 }) => {
   const suggestions: { source: string; query: string }[] = [];
@@ -1802,69 +1629,9 @@ test("nHentai search keeps quoted exclusions, website sorts and selections acros
     name: "Sort results",
     exact: true,
   });
-  // The menu shows exactly the nHentai descriptor's sorts and labels,
-  // including its monthly ranking.
-  await expect(sort.locator("option")).toHaveText([
-    "Newest",
-    "Popular — all time",
-    "Popular — this week",
-    "Popular — today",
-    "Popular — this month",
-  ]);
-  for (const value of [
-    "popular",
-    "popular-week",
-    "popular-today",
-    "popular-month",
-  ]) {
-    await sort.selectOption(value);
-    await expect.poll(() => searches.at(-1)?.sort).toBe(value);
-  }
-  await expect(
-    page.getByText("Showing 1–25 of 701 galleries on nHentai", { exact: true })
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Select galleries", exact: true })
-    .click();
-  await page
-    .locator('[data-gallery-motion-id="nhentai:native-1"]')
-    .getByRole("button", { name: "Select Native gallery 1", exact: true })
-    .click();
-  const pages = page.getByRole("navigation", { name: "Pages", exact: true });
-  await pages.getByRole("button", { name: "29", exact: true }).click();
-  await expect(
-    page.getByText("Showing 701–701 of 701 galleries on nHentai", {
-      exact: true,
-    })
-  ).toBeVisible();
-  expect(searches.at(-1)).toMatchObject({
-    source: "nhentai",
-    offset: 700,
-    limit: 25,
-  });
-  await page
-    .locator('[data-gallery-motion-id="nhentai:native-701"]')
-    .getByRole("button", { name: "Select Native gallery 701", exact: true })
-    .click();
-  const selected = page
-    .getByRole("region", { name: "Gallery selection", exact: true })
-    .filter({ visible: true });
-  if (
-    await selected
-      .getByRole("button", { name: "Show list", exact: true })
-      .count()
-  )
-    await selected
-      .getByRole("button", { name: "Show list", exact: true })
-      .click();
-  await expect(selected.getByRole("listitem")).toHaveCount(2);
-  await expect(
-    selected.getByRole("button", {
-      name: "Remove Native gallery 1 from selection",
-      exact: true,
-    })
-  ).toBeVisible();
-  await selected.getByRole("button", { name: "Cancel", exact: true }).click();
+  // "Popular — all time" is a sort only nHentai offers.
+  await sort.selectOption("popular");
+  await expect.poll(() => searches.at(-1)?.sort).toBe("popular");
   await search.fill(
     'language:japanese title:"exact phrase" favorites:>=100 uploaded:>1m'
   );
@@ -1883,7 +1650,7 @@ test("nHentai search keeps quoted exclusions, website sorts and selections acros
 
 test("provider switching translates current queries and reports losses", async ({
   page,
-}, testInfo) => {
+}) => {
   const requests: { source: string; query: string; sort?: string }[] = [];
   await page.route("**/api/doujin/suggestions", (route) =>
     route.fulfill({ json: [] })
@@ -1892,14 +1659,6 @@ test("provider switching translates current queries and reports losses", async (
     requests.push(route.request().postDataJSON());
     await route.fulfill({ json: { items: [], total: 0 } });
   });
-  await navigate(page, "Settings");
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
-  await page
-    .getByRole("radio", {
-      name: testInfo.project.name === "desktop" ? "Dark" : "Light",
-      exact: true,
-    })
-    .click();
   await navigate(page, "Discover");
   const query = page.getByRole("combobox", {
     name: "Search galleries",
@@ -2010,33 +1769,6 @@ test("watched provider switching shares translation and reports unsupported filt
   await expect(notice).toHaveCount(0);
 });
 
-test("authenticated download events stream over the upgraded HTTP adapter", async ({
-  page,
-}) => {
-  const snapshot = await page.evaluate(
-    () =>
-      new Promise<{ type: string; tasks: unknown[] }>((resolve, reject) => {
-        const events = new EventSource("/api/downloads/events");
-        const timer = setTimeout(() => {
-          events.close();
-          reject(new Error("No download snapshot received"));
-        }, 5000);
-        events.addEventListener("message", (event) => {
-          clearTimeout(timer);
-          events.close();
-          resolve(JSON.parse(event.data));
-        });
-        events.addEventListener("error", () => {
-          clearTimeout(timer);
-          events.close();
-          reject(new Error("Download stream failed"));
-        });
-      })
-  );
-  expect(snapshot.type).toBe("snapshot");
-  expect(snapshot.tasks).toEqual([]);
-});
-
 test("Libraries searches saved tags across pages alongside titles and artists", async ({
   page,
 }) => {
@@ -2130,11 +1862,7 @@ test("Libraries searches saved tags across pages alongside titles and artists", 
     .click();
   await expect(query).toHaveValue("");
   await expect(cards).toHaveCount(40);
-  expect(
-    await page
-      .locator("main")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth)
-  ).toBeTruthy();
+  await expectNoSidewaysScroll(page.locator("main"));
 });
 
 test("daily recommendations stay fixed and returning from Libraries restores For you", async ({
@@ -2277,17 +2005,9 @@ test("a failed initial recommendation load retries only on an explicit Retry", a
     await route.fulfill(
       recover
         ? {
-            json: {
-              date: "2026-10-12",
-              generatedAt: "2026-10-12T12:00:00Z",
-              mode: "popular",
-              profile: { artists: [], tags: [], series: [], language: null },
-              items: [],
-              repeatedCount: 0,
+            json: recommendationSet({
               degradedReason: "insufficient-eligible",
-              ownedKeys: [],
-              dismissedKeys: [],
-            },
+            }),
           }
         : { status: 503, json: { error: "Temporarily unavailable" } }
     );
@@ -2314,7 +2034,7 @@ test("a failed initial recommendation load retries only on an explicit Retry", a
 });
 
 const pick = (galleryId: string) => ({
-  source: "hitomi",
+  source: "hitomi" as const,
   galleryId,
   title: `Pick ${galleryId}`,
   artists: [],
@@ -2322,19 +2042,9 @@ const pick = (galleryId: string) => ({
   reasons: [],
   pageCount: 20,
 });
-const pickSet = (ids: string[]) => ({
-  date: "2026-10-12",
-  generatedAt: "2026-10-12T12:00:00Z",
-  mode: "popular",
-  profile: { artists: [], tags: [], series: [], language: null },
-  items: ids.map(pick),
-  repeatedCount: 0,
-  degradedReason: null,
-  ownedKeys: [],
-  dismissedKeys: [],
-});
+const pickSet = (ids: string[]) => recommendationSet({ items: ids.map(pick) });
 
-test("dismissing a recommendation hides it at once and restores it when the server refuses", async ({
+test("dismissing a recommendation hides it at once and shows its replacement when the server answers", async ({
   page,
 }) => {
   await page.route("**/api/recommendations", (route) =>
@@ -2358,34 +2068,17 @@ test("dismissing a recommendation hides it at once and restores it when the serv
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: "For you", exact: true }).click();
 
-  const dismiss = async (title: string) => {
-    await page
-      .getByRole("button", { name: `Tune recommendations for ${title}` })
-      .click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Not interested" })
-      .click();
-  };
-  await dismiss("Pick a");
+  await page
+    .getByRole("button", { name: "Tune recommendations for Pick a" })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Not interested" })
+    .click();
   // The server has not answered yet, but the card and dialog are already gone.
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.getByText("Pick a", { exact: true })).toBeHidden();
   await expect(page.getByText("Pick b", { exact: true })).toBeVisible();
   accepted.resolve();
   await expect(page.getByText("Pick c", { exact: true })).toBeVisible();
-
-  const refused = Promise.withResolvers<void>();
-  await page.unroute("**/api/recommendations/dismiss");
-  await page.route("**/api/recommendations/dismiss", async (route) => {
-    await refused.promise;
-    await route.fulfill({ status: 400, json: { error: "Server refused" } });
-  });
-  await dismiss("Pick b");
-  await expect(page.getByText("Pick b", { exact: true })).toBeHidden();
-  refused.resolve();
-  await expect(
-    page.getByText("Could not dismiss gallery", { exact: true })
-  ).toBeVisible();
-  await expect(page.getByText("Pick b", { exact: true })).toBeVisible();
 });

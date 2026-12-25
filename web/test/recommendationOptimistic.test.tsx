@@ -1,5 +1,6 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -14,6 +15,7 @@ import type {
 } from "../src/lib/api/recommendations.ts";
 import { Toaster } from "../src/lib/toast.tsx";
 import { useRecommendations } from "../src/pages/downloader/useRecommendations.ts";
+import { recommendationSet } from "./e2e/fixtures";
 
 const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
@@ -33,33 +35,19 @@ const pick = (
   reasons: [],
 });
 
-const set = (items: RecommendationItem[]): RecommendationSet => ({
-  date: "2026-12-06",
-  generatedAt: "2026-12-06T08:00:00Z",
-  mode: "library",
-  profile: { artists: [], tags: [], series: [], language: null },
-  items,
-  repeatedCount: 0,
-  degradedReason: null,
-  ownedKeys: [],
-  dismissedKeys: [],
-});
+const set = (items: RecommendationItem[]): RecommendationSet =>
+  recommendationSet({
+    date: "2026-12-06",
+    generatedAt: "2026-12-06T08:00:00Z",
+    mode: "library",
+    items,
+  });
 
 const noFeedback: RecommendationFeedback = {
   liked: [],
   mutedArtists: [],
   mutedTags: [],
 };
-
-/** A request the test settles by hand. */
-function deferred<T>() {
-  let resolve!: (value: T) => void, reject!: (error: Error) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function renderRecommendations({
   picks = set([]),

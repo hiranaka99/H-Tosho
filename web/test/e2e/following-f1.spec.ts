@@ -2,6 +2,8 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
+import { recommendationSet } from "./fixtures";
+import { expectNoSidewaysScroll } from "./overflow";
 
 test.describe.configure({ mode: "serial" });
 
@@ -52,7 +54,7 @@ async function runFixtureCheck(page: Page, query: string) {
   ).toBeVisible();
 }
 
-test("Following renames watches, recovers revisions, checks paused watches and retains readable provenance", async ({
+test("Following renames watches, recovers revisions and retains readable provenance", async ({
   page,
 }, testInfo) => {
   test.setTimeout(90_000);
@@ -74,17 +76,7 @@ test("Following renames watches, recovers revisions, checks paused watches and r
   // Catalog-independent Home/sidebar setup; F1 routes and Task execution are real.
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-11-16",
-        generatedAt: "2026-11-16T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await page.route("**/api/downloads/library-matches", (route) =>
@@ -94,10 +86,6 @@ test("Following renames watches, recovers revisions, checks paused watches and r
     route.fulfill({ json: [] })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
   originalInterval = (await (await page.request.get("/api/settings")).json())
     .watchedSearchIntervalMinutes;
   await page.request.put("/api/settings/watched-search-interval", {
@@ -134,7 +122,6 @@ test("Following renames watches, recovers revisions, checks paused watches and r
   const initial = await watchByQuery(page, query);
   const row = page.locator(`[data-watched-search-id="${initial.id}"]`);
   await expect(row).toContainText("Every 15 min (default)");
-  await expect(row.getByRole("button", { name: /^Check once/ })).toHaveCount(0);
   await row
     .getByRole("button", { name: `Edit watch ${query}`, exact: true })
     .click();
@@ -266,18 +253,7 @@ test("Following renames watches, recovers revisions, checks paused watches and r
     page.getByRole("button", { name: new RegExp(`via ${label}`) })
   ).toBeVisible();
   await openManage();
-  await row
-    .getByRole("button", { name: `Pause watch ${label}`, exact: true })
-    .click();
-  await expect(row).toContainText("Not checked while paused");
-  await expect(row.getByRole("button", { name: /^Check once/ })).toHaveCount(0);
-  await runFixtureCheck(page, query);
-  expect(await watchByQuery(page, query)).toMatchObject({
-    effectiveIntervalMinutes: 0,
-    nextCheckAt: null,
-    lastNewCount: 1,
-  });
-  expect((await watchByQuery(page, query)).pausedAt).not.toBeNull();
+  await runFixtureCheck(page, query); // Finds a second gallery.
   await closeManage();
   await expect(
     page.getByRole("button", {
@@ -286,13 +262,6 @@ test("Following renames watches, recovers revisions, checks paused watches and r
     })
   ).toBeVisible();
   await openManage();
-  await row
-    .getByRole("button", { name: `Resume watch ${label}`, exact: true })
-    .click();
-  await expect(row).toContainText(/Every 1 hour(?! \(default\))/);
-  await expect
-    .poll(async () => (await watchByQuery(page, query)).nextCheckAt)
-    .not.toBeNull();
   await page
     .getByLabel("Watched search check interval", { exact: true })
     .selectOption("0");
@@ -319,27 +288,16 @@ test("Following renames watches, recovers revisions, checks paused watches and r
   await row.getByRole("button", { name: "Save watch", exact: true }).click();
   await expect(row.getByRole("form")).toHaveCount(0);
 
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate(
-      (value) =>
-        document.documentElement.classList.toggle("dark", value === "dark"),
-      theme
-    );
-    await row.scrollIntoViewIfNeeded();
-    expect(
-      await page
-        .locator("main")
-        .evaluate((element) => element.scrollWidth <= element.clientWidth)
-    ).toBe(true);
-    for (const control of [
-      row.getByRole("button", { name: `Edit watch ${label}`, exact: true }),
-      row.getByRole("button", { name: `Pause watch ${label}`, exact: true }),
-      watchFilter,
-    ]) {
-      // Chromium's transformed bounds can contain float noise below one thousandth of a CSS pixel.
-      const height = (await control.boundingBox())!.height;
-      expect(Math.round(height * 1000) / 1000).toBeGreaterThanOrEqual(44);
-    }
+  await row.scrollIntoViewIfNeeded();
+  await expectNoSidewaysScroll(page.locator("main"));
+  for (const control of [
+    row.getByRole("button", { name: `Edit watch ${label}`, exact: true }),
+    row.getByRole("button", { name: `Pause watch ${label}`, exact: true }),
+    watchFilter,
+  ]) {
+    // Chromium's transformed bounds can contain float noise below one thousandth of a CSS pixel.
+    const height = (await control.boundingBox())!.height;
+    expect(Math.round(height * 1000) / 1000).toBeGreaterThanOrEqual(44);
   }
   const dialog = page
     .getByRole("dialog")

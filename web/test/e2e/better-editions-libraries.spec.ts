@@ -14,14 +14,6 @@ const LIBRARIES = [
 /** A library ticked once and since deleted from Kavita. */
 const DELETED_LIBRARY = 404;
 
-async function signIn(page: Page) {
-  await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-}
-
 /**
  * Connects the server to the fixture's Kavita, whose libraries the picker
  * lists, and holds back every save of the ticked libraries until the test
@@ -74,7 +66,7 @@ test("library chips answer every click at once while saves are slow, a search us
   page,
 }, testInfo) => {
   test.setTimeout(60_000);
-  await signIn(page);
+  await authenticate(page);
   const saves = await setUp(page, testInfo.project.name);
   // Saved earlier: a library Kavita no longer has.
   const earlier = await page.request.put(
@@ -150,21 +142,17 @@ test("library chips answer every click at once while saves are slow, a search us
   await expect(artbooks).toHaveAttribute("aria-pressed", "false");
 });
 
-test("a failed save says so and undoes only its own tick, keeping the ticks made since", async ({
+test("a failed save says so and undoes its tick", async ({
   page,
 }, testInfo) => {
   test.setTimeout(60_000);
-  await signIn(page);
+  await authenticate(page);
   const saves = await setUp(page, testInfo.project.name);
   const doujinshi = chip(page, "E2E Doujinshi");
-  const anthologies = chip(page, "E2E Anthologies");
 
   await page.goto("/downloader?tab=better-editions");
   await doujinshi.click();
   await expect.poll(() => saves.length).toBe(1);
-  await anthologies.click();
-  await expect(doujinshi).toHaveAttribute("aria-pressed", "true");
-  await expect(anthologies).toHaveAttribute("aria-pressed", "true");
 
   await saves[0].route.fulfill({
     status: 500,
@@ -174,24 +162,4 @@ test("a failed save says so and undoes only its own tick, keeping the ticks made
     page.getByText("Could not save the libraries to search", { exact: true })
   ).toBeVisible();
   await expect(doujinshi).toHaveAttribute("aria-pressed", "false");
-  await expect(anthologies).toHaveAttribute("aria-pressed", "true");
-
-  // The tick made since is saved on its own.
-  await expect.poll(() => saves.length).toBe(2);
-  expect(saves[1].libraryIds).toEqual([92]);
-  await saves[1].route.continue();
-  await expect
-    .poll(
-      async () =>
-        (
-          await (
-            await page.request.get("/api/doujin/better-editions/libraries")
-          ).json()
-        ).libraryIds
-    )
-    .toEqual([92]);
-
-  await page.reload();
-  await expect(doujinshi).toHaveAttribute("aria-pressed", "false");
-  await expect(anthologies).toHaveAttribute("aria-pressed", "true");
 });

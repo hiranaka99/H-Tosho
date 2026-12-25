@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { animationsSettled, pickLibrary, requestsSettled } from "./libraryPage";
+import {
+  animationsSettled,
+  pickLibrary,
+  requestsSettled,
+  fulfillPixel,
+} from "./libraryPage";
 import { sweepTargets } from "./prefetchIntent";
 import { authenticate } from "./auth";
 
@@ -53,16 +58,7 @@ async function mockLibraries(page: Page) {
       json: { libraryId: id, priority: [], autoMatch: true },
     });
   });
-  // A 1×1 transparent GIF stands in for every Kavita cover.
-  await page.route("**/api/kavita/series/*/cover", (route) =>
-    route.fulfill({
-      contentType: "image/gif",
-      body: Buffer.from(
-        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-        "base64"
-      ),
-    })
-  );
+  await page.route("**/api/kavita/series/*/cover", fulfillPixel);
   await authenticate(page);
   await page.goto("/");
   await expect(

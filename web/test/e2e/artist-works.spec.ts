@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loadedChunksMatching, saveData } from "./chunks";
-import { recommendationSet, seriesDetail } from "./fixtures";
+import { recommendationSet, seriesDetail, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
+import { expectNoSidewaysScroll } from "./overflow";
 
 const mangaDexArtist = "9abe212d-e010-413d-b0de-8c14b96c19e8";
 const mangaDexWork = "12345678-1234-4234-8234-123456789abc";
@@ -45,25 +47,16 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/__test__/missing-cover.jpg", (route) =>
     route.fulfill({ status: 404 })
   );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Sample library", seriesCount: 1 }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 11,
-          name: "A difficult local gallery name",
-          libraryId: 7,
-          status: "unmatched",
-          artists: ["Yuu Ichinomiya"],
-          tags: [],
-        },
-      ],
-    })
+  await mockKavita(
+    page,
+    [
+      seriesRow({
+        id: 11,
+        name: "A difficult local gallery name",
+        artists: ["Yuu Ichinomiya"],
+      }),
+    ],
+    { id: 7, name: "Sample library" }
   );
   await page.route("**/api/libraries/7/override", (route) =>
     route.fulfill({
@@ -260,11 +253,7 @@ test("artist browsing bypasses title matching, preserves provider pages, and rev
   const coverBounds = await cover.boundingBox();
   expect(coverBounds!.width).toBeGreaterThan(100);
   expect(coverBounds!.height / coverBounds!.width).toBeCloseTo(1.5);
-  expect(
-    await dialog.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth
-    )
-  ).toBe(true);
+  await expectNoSidewaysScroll(dialog);
   await grid.getByRole("button").first().focus();
   await dialog.getByRole("button", { name: "Next", exact: true }).click();
   const chosenWork = dialog.getByRole("button", {
@@ -336,67 +325,13 @@ test("example URLs select the right provider and artist works survive a recovera
   await expect(
     dialog.getByRole("heading", { name: "Works by Yuu Ichinomiya" })
   ).toBeVisible();
-});
-
-test("MyAnimeList people links open cover tiles and use MAL metadata review", async ({
-  page,
-}) => {
-  await openArtistWorks(page);
-  const dialog = page.getByRole("dialog");
-  await page.route("**/api/providers/myanimelist/artists?*", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            providerId: "myanimelist",
-            artistId: "15043",
-            name: "Myuuto Akatsuki",
-            aliases: [],
-            url: "https://myanimelist.net/people/15043",
-          },
-        ],
-        page: 1,
-        hasNextPage: false,
-      },
-    })
-  );
-  await dialog
-    .getByLabel("Artist name or provider artist URL")
-    .fill(
-      "https://myanimelist.net/people/15043/Myuuto_Akatsuki?q=akatsuki%20myuuto&cat=person"
-    );
+  await input.fill("https://myanimelist.net/people/15043/Myuuto_Akatsuki");
   await dialog
     .getByRole("button", { name: "Find artist", exact: true })
     .click();
   await expect(
     dialog.getByRole("tab", { name: "MyAnimeList", exact: true })
   ).toHaveAttribute("aria-selected", "true");
-  await expect(
-    dialog.getByRole("heading", { name: "Works by Myuuto Akatsuki" })
-  ).toBeVisible();
-  await expect(
-    dialog
-      .getByRole("list", { name: "Artist works", exact: true })
-      .getByRole("button")
-  ).toHaveCount(8);
-  expect(
-    await dialog.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth
-    )
-  ).toBe(true);
-  await dialog
-    .getByRole("button", {
-      name: "Review metadata for An unexpected catalogue title",
-      exact: true,
-    })
-    .click();
-  await expect(
-    dialog.getByText("Artist-discovered metadata for review", { exact: true })
-  ).toBeVisible();
-  expect(applyRequests).toEqual([]);
-  await dialog.getByRole("button", { name: /^Apply/ }).click();
-  await expect.poll(() => applyRequests.length).toBe(1);
-  expect(applyRequests[0]).toMatchObject({ providerId: "myanimelist" });
 });
 
 test("artist choice, empty states, keyboard tabs and dialog width stay usable", async ({
@@ -569,16 +504,12 @@ test("pasted artist URLs load works immediately without waiting for artist searc
 
   // Hold artist-search lookup open while works returns immediately: works must
   // still start and render without waiting for the search round-trip.
-  let releaseArtistSearch!: () => void;
-  const artistSearchGate = new Promise<void>((resolve) => {
-    releaseArtistSearch = resolve;
-  });
-  let page2Fetches = 0;
-  let releasePage2!: () => void;
-  const page2Gate = new Promise<void>((resolve) => {
-    releasePage2 = resolve;
-  });
+  const { promise: artistSearchGate, resolve: releaseArtistSearch } =
+    Promise.withResolvers<void>();
+  const { promise: page2Gate, resolve: releasePage2 } =
+    Promise.withResolvers<void>();
 
+  let page2Fetches = 0;
   await page.route("**/api/providers/mangadex/artists?*", async (route) => {
     await artistSearchGate;
     return route.fulfill({

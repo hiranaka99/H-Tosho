@@ -1,34 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { SeriesRow } from "../../src/lib/api/libraries";
-import { recommendationSet } from "./fixtures";
+import { recommendationSet, matchedRow, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
+import { fulfillPixel, mockKavita } from "./libraryPage";
 
 /** Selecting many series at once, and unmatching them with visible progress. */
 
 const MANGA = 7;
 
-const series = (
-  id: number,
-  name: string,
-  overrides: Partial<SeriesRow> = {}
-): SeriesRow => ({
-  id,
-  name,
-  libraryId: MANGA,
-  status: "unmatched",
-  cover: `/api/kavita/series/${id}/cover`,
-  artists: [],
-  tags: [],
-  ...overrides,
-});
-
+const cover = (id: number) => `/api/kavita/series/${id}/cover`;
+const series = (id: number, name: string) =>
+  seriesRow({ id, name, cover: cover(id) });
 const matched = (id: number, name: string) =>
-  series(id, name, {
-    status: "matched",
-    providerId: "anilist",
-    matchScore: 0.95,
-    confirmed: true,
-  });
+  matchedRow({ id, name, cover: cover(id) });
 
 /** `Book 01` … `Book NN`: zero-padded so the name sort keeps them in number order. */
 const books = (count: number, make = series) =>
@@ -45,28 +29,8 @@ async function openShelf(page: Page, rows: SeriesRow[]) {
       json: { libraryId: MANGA, priority: [], autoMatch: false },
     })
   );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({
-      json: [{ id: MANGA, name: "Manga", seriesCount: rows.length }],
-    })
-  );
-  // Read on every request, so a test's changes to `rows` are what Kavita lists next.
-  await page.route(`**/api/kavita/libraries/${MANGA}/series`, (route) =>
-    route.fulfill({ json: rows })
-  );
-  // A 1×1 transparent GIF stands in for every Kavita cover.
-  await page.route("**/api/kavita/series/*/cover", (route) =>
-    route.fulfill({
-      contentType: "image/gif",
-      body: Buffer.from(
-        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-        "base64"
-      ),
-    })
-  );
+  await mockKavita(page, rows);
+  await page.route("**/api/kavita/series/*/cover", fulfillPixel);
   await page.route("**/api/series/needs-review", (route) =>
     route.fulfill({ json: [] })
   );
@@ -94,7 +58,7 @@ test("Shift+click selects the range from the last toggled series across the filt
 }) => {
   await openShelf(page, [
     ...books(6),
-    series(200, "Book 03 sequel", { tags: [] }),
+    series(200, "Book 03 sequel"),
     series(201, "Unrelated"),
   ]);
   await page.getByLabel("Filter series, artists or tags").fill("Book 0");

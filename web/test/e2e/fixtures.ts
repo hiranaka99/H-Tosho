@@ -7,6 +7,7 @@
 import type { DownloadTask } from "../../src/lib/api/downloads";
 import type { Job } from "../../src/lib/api/jobs";
 import type { RecommendationSet } from "../../src/lib/api/recommendations";
+import type { SeriesRow } from "../../src/lib/api/libraries";
 import type {
   KavitaSeriesMetadata,
   SeriesMatch,
@@ -129,5 +130,53 @@ export function seriesDetail(detail: {
     match: detail.match ?? null,
     metadata: detail.metadata ?? null,
     kavita: detail.kavita ?? null,
+  };
+}
+
+/** One card of a library shelf, unmatched unless a test says otherwise. */
+export function seriesRow(
+  overrides: Partial<SeriesRow> & Pick<SeriesRow, "id" | "name">
+): SeriesRow {
+  return {
+    libraryId: 7,
+    status: "unmatched",
+    artists: [],
+    tags: [],
+    ...overrides,
+  };
+}
+
+/** A shelf card whose series is matched on AniList. */
+export const matchedRow = (
+  overrides: Partial<SeriesRow> & Pick<SeriesRow, "id" | "name">
+) =>
+  seriesRow({
+    status: "matched",
+    providerId: "anilist",
+    matchScore: 0.95,
+    confirmed: true,
+    ...overrides,
+  });
+
+/** A provider candidate's details, as Identify compares them with the series. */
+export function candidatePreview<
+  T extends { providerSeriesId: string; title: string },
+>(candidate: T, options = [candidate.title]) {
+  return {
+    providerId: "anilist",
+    summary: "Proposed summary",
+    genres: [],
+    tags: [],
+    artists: [],
+    writers: [],
+    titleOptions: options,
+    titleChoices: {
+      options,
+      defaultTitle: options[0],
+      editionLabel: null,
+      notice: null,
+      plainTitleChosen: false,
+    },
+    ...candidate,
   };
 }

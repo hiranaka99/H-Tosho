@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { setCookie } from "hono/cookie";
-import { eq, like } from "drizzle-orm";
+import { HTTPException } from "hono/http-exception";
+import { eq, inArray, like } from "drizzle-orm";
 import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
 import { WEB_APP_HEADER } from "../../server/src/contracts/webApp.js";
 import { E2E_ORIGIN, E2E_PORT } from "./e2ePort.js";
@@ -59,6 +60,34 @@ const followingChecks = new Map<string, number>();
 // query still fails closed, keeping all Following/real-provider behavior live.
 const UNIFIED_OK = "artist:e2e-unified";
 const UNIFIED_PARTIAL = "artist:e2e-unified-partial";
+const unifiedGallery = (
+  galleryId: string,
+  title: string,
+  pageCount: number
+) => ({
+  source: "hitomi" as const,
+  galleryId,
+  title,
+  language: "English",
+  tags: [],
+  artists: ["Unified Fixture Artist"],
+  pageCount,
+  url: `https://hitomi.la/doujinshi/${galleryId}.html`,
+});
+const unifiedWorks = [
+  unifiedGallery("e2e-unified-1", "Unified Fixture Work", 42),
+  unifiedGallery("e2e-unified-2", "Unified Fixture Second", 17),
+];
+const unifiedPartialWorks = [
+  unifiedGallery("e2e-unified-p-1", "Unified Fixture Partial", 9),
+];
+// Same fingerprint as hitomi's e2e-unified-1: groups into one entry.
+const unifiedNhentaiWork = {
+  ...unifiedGallery("e2e-unified-nh-1", "Unified Fixture Work [Digital]", 42),
+  source: "nhentai" as const,
+  language: "english",
+  url: "https://nhentai.net/g/100001/",
+};
 const unifiedChunk = (items: DoujinSearchResult[]) => ({
   items,
   nextCursor: null,
@@ -71,17 +100,7 @@ const unifiedChunk = (items: DoujinSearchResult[]) => ({
 // can be observed while it runs.
 const BETTER_ARTIST = /e2e[_ ]better[_ ]artist[_ ](desktop|mobile)/i;
 const QUIET_ARTIST = /e2e[_ ]quiet[_ ]artist[_ ](desktop|mobile)/i;
-const betterEditionGates = new Map<
-  string,
-  { held: Promise<void>; release: () => void }
->();
-function heldGate(): { held: Promise<void>; release: () => void } {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { held, release };
-}
+const betterEditionGates = new Map<string, PromiseWithResolvers<void>>();
 const betterEditionGallery = (project: string) => ({
   source: "hitomi" as const,
   galleryId: `e2e-better-${project}`,
@@ -117,7 +136,7 @@ doujinProviders.hitomi = {
     const gate = betterEditionGates.get(project);
     if (gate)
       await Promise.race([
-        gate.held,
+        gate.promise,
         new Promise((_resolve, reject) =>
           opts?.signal?.addEventListener("abort", () =>
             reject(new Error("Fixture search cancelled"))
@@ -149,83 +168,18 @@ doujinProviders.hitomi = {
     }));
   },
   async searchChunk(query, _cursor, limit, _sort, _opts, _signal) {
-    if (query === UNIFIED_OK || query === UNIFIED_PARTIAL) {
-      const items =
-        query === UNIFIED_OK
-          ? [
-              {
-                source: "hitomi" as const,
-                galleryId: "e2e-unified-1",
-                title: "Unified Fixture Work",
-                language: "English",
-                tags: [],
-                artists: ["Unified Fixture Artist"],
-                pageCount: 42,
-                url: "https://hitomi.la/doujinshi/e2e-unified-1.html",
-              },
-              {
-                source: "hitomi" as const,
-                galleryId: "e2e-unified-2",
-                title: "Unified Fixture Second",
-                language: "English",
-                tags: [],
-                artists: ["Unified Fixture Artist"],
-                pageCount: 17,
-                url: "https://hitomi.la/doujinshi/e2e-unified-2.html",
-              },
-            ]
-          : [
-              {
-                source: "hitomi" as const,
-                galleryId: "e2e-unified-p-1",
-                title: "Unified Fixture Partial",
-                language: "English",
-                tags: [],
-                artists: ["Unified Fixture Artist"],
-                pageCount: 9,
-                url: "https://hitomi.la/doujinshi/e2e-unified-p-1.html",
-              },
-            ];
-      return unifiedChunk(items.slice(0, limit));
-    }
+    if (query === UNIFIED_OK) return unifiedChunk(unifiedWorks.slice(0, limit));
+    if (query === UNIFIED_PARTIAL)
+      return unifiedChunk(unifiedPartialWorks.slice(0, limit));
     throw new Error("Live provider queries are disabled in browser tests");
   },
   async getGallery(idOrUrl) {
-    const fixture: Record<
-      string,
-      { title: string; language: string; pageCount: number }
-    > = {
-      "e2e-unified-1": {
-        title: "Unified Fixture Work",
-        language: "English",
-        pageCount: 42,
-      },
-      "e2e-unified-2": {
-        title: "Unified Fixture Second",
-        language: "English",
-        pageCount: 17,
-      },
-      "e2e-unified-p-1": {
-        title: "Unified Fixture Partial",
-        language: "English",
-        pageCount: 9,
-      },
-    };
     const better = /e2e-better-(desktop|mobile)/.exec(idOrUrl)?.[1];
     if (better) return { ...betterEditionGallery(better), pages: [] };
-    const hit = Object.entries(fixture).find(([id]) => idOrUrl.includes(id));
-    if (hit) {
-      const [galleryId, meta] = hit;
-      return {
-        source: "hitomi" as const,
-        galleryId,
-        url: `https://hitomi.la/doujinshi/${galleryId}.html`,
-        pages: [],
-        ...meta,
-        tags: [],
-        artists: ["Unified Fixture Artist"],
-      };
-    }
+    const hit = [...unifiedWorks, ...unifiedPartialWorks].find((gallery) =>
+      idOrUrl.includes(gallery.galleryId)
+    );
+    if (hit) return { ...hit, pages: [] };
     throw new Error("Live gallery requests are disabled in browser tests");
   },
 };
@@ -240,39 +194,15 @@ doujinProviders.nhentai = {
     return { items: [], total: 0 };
   },
   async searchChunk(query, _cursor, _limit, _sort, _opts, _signal) {
-    if (query === `artist:"e2e-unified"`) {
-      // Same fingerprint as hitomi's e2e-unified-1: groups into one entry.
-      return unifiedChunk([
-        {
-          source: "nhentai" as const,
-          galleryId: "e2e-unified-nh-1",
-          title: "Unified Fixture Work [Digital]",
-          language: "english",
-          tags: [],
-          artists: ["Unified Fixture Artist"],
-          pageCount: 42,
-          url: "https://nhentai.net/g/100001/",
-        },
-      ]);
-    }
+    if (query === `artist:"e2e-unified"`)
+      return unifiedChunk([unifiedNhentaiWork]);
     if (query === UNIFIED_PARTIAL)
       throw new Error("Fixture provider unavailable");
     throw new Error("Live provider queries are disabled in browser tests");
   },
   async getGallery(idOrUrl) {
-    if (idOrUrl.includes("e2e-unified-nh-1")) {
-      return {
-        source: "nhentai" as const,
-        galleryId: "e2e-unified-nh-1",
-        title: "Unified Fixture Work [Digital]",
-        language: "english",
-        tags: [],
-        artists: ["Unified Fixture Artist"],
-        pageCount: 42,
-        url: "https://nhentai.net/g/100001/",
-        pages: [],
-      };
-    }
+    if (idOrUrl.includes(unifiedNhentaiWork.galleryId))
+      return { ...unifiedNhentaiWork, pages: [] };
     throw new Error("Live gallery requests are disabled in browser tests");
   },
 };
@@ -405,10 +335,34 @@ jobQueue.registerHandler((job, log, signal) => {
     throw new Error("Non-fixture watch execution is disabled in browser tests");
   return runJob(job, log, signal);
 });
-app.delete("/api/__test/following/:project", (c) => {
+/** The Playwright project a fixture route is for: each one has its own rows. */
+function fixtureProject(c: Context) {
   const project = c.req.param("project");
   if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
+    throw new HTTPException(400, { message: "Unknown fixture" });
+  return project;
+}
+/** Remove the fixture watches whose query starts with this text, and their finds, which outlive a removed watch. */
+function clearWatches(query: string) {
+  const { watchedSearches, watchedSearchNew, watchedSearchSeen } = schema;
+  const ids = db
+    .select({ id: watchedSearches.id })
+    .from(watchedSearches)
+    .where(like(watchedSearches.query, `${query}%`));
+  db.transaction((tx) => {
+    tx.delete(watchedSearchNew)
+      .where(like(watchedSearchNew.query, `${query}%`))
+      .run();
+    tx.delete(watchedSearchSeen)
+      .where(inArray(watchedSearchSeen.searchId, ids))
+      .run();
+    tx.delete(watchedSearches)
+      .where(like(watchedSearches.query, `${query}%`))
+      .run();
+  });
+}
+app.delete("/api/__test/following/:project", (c) => {
+  const project = fixtureProject(c);
   const query = `artist:e2e-following-${project}`;
   const fixtureWatch = db
     .select({ id: schema.watchedSearches.id })
@@ -424,45 +378,15 @@ app.delete("/api/__test/following/:project", (c) => {
         jobQueue.cancel(job.id);
     }
   }
-  db.transaction((tx) => {
-    tx.delete(schema.watchedSearchNew)
-      .where(eq(schema.watchedSearchNew.query, query))
-      .run();
-    tx.delete(schema.watchedSearchSeen)
-      .where(like(schema.watchedSearchSeen.galleryId, `${query}-%`))
-      .run();
-    tx.delete(schema.watchedSearches)
-      .where(eq(schema.watchedSearches.query, query))
-      .run();
-  });
+  clearWatches(query);
   followingChecks.delete(query);
   return c.json({ ok: true });
 });
 
 app.delete("/api/__test/ehentai-following/:project", (c) => {
-  const project = c.req.param("project");
-  if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
+  const project = fixtureProject(c);
   const prefix = `artist:e2e-ehentai-${project}`;
-  db.transaction((tx) => {
-    const ids = tx
-      .select({ id: schema.watchedSearches.id })
-      .from(schema.watchedSearches)
-      .where(like(schema.watchedSearches.query, `${prefix}%`))
-      .all()
-      .map((row) => row.id);
-    for (const id of ids) {
-      tx.delete(schema.watchedSearchNew)
-        .where(eq(schema.watchedSearchNew.searchId, id))
-        .run();
-      tx.delete(schema.watchedSearchSeen)
-        .where(eq(schema.watchedSearchSeen.searchId, id))
-        .run();
-      tx.delete(schema.watchedSearches)
-        .where(eq(schema.watchedSearches.id, id))
-        .run();
-    }
-  });
+  clearWatches(prefix);
   followingChecks.delete(`${prefix} language:"english$"`);
   return c.json({ ok: true });
 });
@@ -470,9 +394,7 @@ app.delete("/api/__test/ehentai-following/:project", (c) => {
 // An E-Hentai watch saved before watch queries named their language: a stored
 // row with the bare fixture query. The cleanup route above removes it.
 app.post("/api/__test/ehentai-following/:project/older-watch", (c) => {
-  const project = c.req.param("project");
-  if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
+  const project = fixtureProject(c);
   const watch = db
     .insert(schema.watchedSearches)
     .values({ source: "ehentai", query: `artist:e2e-ehentai-${project}` })
@@ -482,53 +404,23 @@ app.post("/api/__test/ehentai-following/:project/older-watch", (c) => {
 });
 
 // Isolated real HTTP webhook for Discord send and Task-history checks.
-const deliveryModes = new Map<string, "delivered" | "unknown" | "failed">();
 const deliveryPosts = new Map<string, unknown[]>();
 app.post("/__fixture/discord/:project", async (c) => {
-  const project = c.req.param("project");
-  if (!["desktop", "mobile"].includes(project))
-    return c.json({ error: "Unknown fixture" }, 404);
+  const project = fixtureProject(c);
   const posts = deliveryPosts.get(project) ?? [];
   posts.push(await c.req.json());
   deliveryPosts.set(project, posts);
-  const mode = deliveryModes.get(project) ?? "delivered";
-  if (mode === "unknown") return c.body(null, 204);
-  if (mode === "failed") return c.json({ error: "Fixture rejected" }, 403);
   return c.json({ id: `fixture-${project}-${posts.length}` });
-});
-app.post("/api/__test/discord/:project/mode", async (c) => {
-  const project = c.req.param("project"),
-    body = await c.req.json();
-  if (
-    !["desktop", "mobile"].includes(project) ||
-    !["delivered", "unknown", "failed"].includes(body?.mode)
-  )
-    return c.json({ error: "Invalid fixture" }, 400);
-  deliveryModes.set(project, body.mode);
-  return c.json({ ok: true });
 });
 app.get("/api/__test/discord/:project/posts", (c) =>
   c.json(deliveryPosts.get(c.req.param("project")) ?? [])
 );
 app.delete("/api/__test/discord/:project", (c) => {
-  const project = c.req.param("project");
-  if (!["desktop", "mobile"].includes(project))
-    return c.json({ error: "Invalid fixture" }, 400);
+  const project = fixtureProject(c);
   const query = `artist:e2e-discord-${project}`;
-  db.transaction((tx) => {
-    tx.delete(schema.watchedSearchNew)
-      .where(eq(schema.watchedSearchNew.query, query))
-      .run();
-    tx.delete(schema.watchedSearchSeen)
-      .where(like(schema.watchedSearchSeen.galleryId, `${query}-%`))
-      .run();
-    tx.delete(schema.watchedSearches)
-      .where(eq(schema.watchedSearches.query, query))
-      .run();
-  });
+  clearWatches(query);
   followingChecks.delete(query);
   deliveryPosts.delete(project);
-  deliveryModes.delete(project);
   return c.json({ ok: true });
 });
 // One Following find per Doujin Provider, each with its own gallery link (the
@@ -555,23 +447,10 @@ const FIND_LINK_GALLERIES = (project: string) => {
     },
   ];
 };
-const clearFindLinks = (project: string) => {
-  const query = findLinkQuery(project);
-  db.transaction((tx) => {
-    tx.delete(schema.watchedSearchNew)
-      .where(eq(schema.watchedSearchNew.query, query))
-      .run();
-    tx.delete(schema.watchedSearches)
-      .where(eq(schema.watchedSearches.query, query))
-      .run();
-  });
-};
 app.post("/api/__test/find-links/:project", (c) => {
-  const project = c.req.param("project");
-  if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
-  clearFindLinks(project);
+  const project = fixtureProject(c);
   const query = findLinkQuery(project);
+  clearWatches(query);
   const finds = FIND_LINK_GALLERIES(project).map((gallery) => {
     // Creating an E-Hentai watch needs a saved E-Hentai account, which this
     // fixture doesn't save, so its watch is a stored row.
@@ -604,10 +483,8 @@ app.post("/api/__test/find-links/:project", (c) => {
   return c.json(finds);
 });
 app.delete("/api/__test/find-links/:project", (c) => {
-  const project = c.req.param("project");
-  if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
-  clearFindLinks(project);
+  const project = fixtureProject(c);
+  clearWatches(findLinkQuery(project));
   return c.json({ ok: true });
 });
 // Better Edition Search fixture: per browser project, two Kavita series in a
@@ -685,7 +562,7 @@ const clearBetterEditions = (project: "desktop" | "mobile") => {
   const fixture = betterEditionsFixture(project);
   for (const job of jobQueue.active())
     if (job.type === "find-better-editions") jobQueue.cancel(job.id);
-  betterEditionGates.get(project)?.release();
+  betterEditionGates.get(project)?.resolve();
   betterEditionGates.delete(project);
   for (const find of [fixture.find, fixture.ehentaiFind])
     db.delete(schema.betterEditionFinds)
@@ -712,9 +589,7 @@ const clearBetterEditions = (project: "desktop" | "mobile") => {
   invalidateDuplicateLibrary();
 };
 app.post("/api/__test/better-editions/:project", (c) => {
-  const project = c.req.param("project");
-  if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
+  const project = fixtureProject(c);
   clearBetterEditions(project);
   const fixture = betterEditionsFixture(project);
   for (const series of [fixture.series, fixture.quietSeries]) {
@@ -735,20 +610,18 @@ app.post("/api/__test/better-editions/:project", (c) => {
       ])
     );
   }
-  betterEditionGates.set(project, heldGate());
+  betterEditionGates.set(project, Promise.withResolvers<void>());
   setKavitaConnection(FIXTURE_KAVITA);
   invalidateDuplicateLibrary();
   return c.json({ ...fixture, libraryId: BETTER_EDITIONS_LIBRARY });
 });
 // Let the fixture's held Hitomi answer through, so its search can finish.
 app.post("/api/__test/better-editions/:project/release", (c) => {
-  betterEditionGates.get(c.req.param("project"))?.release();
+  betterEditionGates.get(c.req.param("project"))?.resolve();
   return c.json({ ok: true });
 });
 app.delete("/api/__test/better-editions/:project", (c) => {
-  const project = c.req.param("project");
-  if (project !== "desktop" && project !== "mobile")
-    return c.json({ error: "Unknown fixture" }, 400);
+  const project = fixtureProject(c);
   clearBetterEditions(project);
   return c.json({ ok: true });
 });

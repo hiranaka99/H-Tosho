@@ -25,10 +25,7 @@ export function chunksMatching(paths: string[], pattern: RegExp) {
  * name) until the test releases it, counting how often the browser asks for it.
  */
 export async function holdChunk(page: Page, name: string) {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let requests = 0;
   await page.route(
     new RegExp(`/assets/${name}-[\\w-]+\\.js$`),

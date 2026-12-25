@@ -1,114 +1,70 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { authenticate } from "./auth";
-
-// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
-const taskPanel = (page: Page) =>
-  page
-    .getByRole("dialog")
-    .or(page.getByRole("complementary", { name: "Task details" }));
-const tasksList = (page: Page) => page.locator("#jobs-panel");
-const openTask = (page: Page, id: number, target: string) =>
-  page.getByRole("button", {
-    name: `View details for task #${id}: ${target}`,
-    exact: true,
-  });
-const row = (page: Page, id: number) =>
-  tasksList(page)
-    .locator("article")
-    .filter({
-      has: page.locator(`[data-task-open="${id}"]`),
-    });
-// The sidebar sits in the navigation drawer on narrow screens; read it in place.
-const sidebarAttention = (page: Page) =>
-  page.locator('nav[aria-label="Activity shortcuts"] button', {
-    hasText: "Needs attention",
-  });
-const listedIds = async (page: Page) =>
-  (
-    await tasksList(page)
-      .locator("[data-task-open]")
-      .evaluateAll((buttons) =>
-        buttons.map((button) => button.getAttribute("data-task-open"))
-      )
-  ).map(Number);
+import {
+  taskPanel,
+  row,
+  openTask,
+  sidebarAttention,
+  listedIds,
+} from "./tasksPage";
+import { jobFixture, recommendationSet } from "./fixtures";
+import type { Job } from "../../src/lib/api/jobs";
 
 const anthology = "Summer anthology";
 const base = {
-  payload: {},
   progressCurrent: 1,
   progressTotal: 1,
   createdAt: "2026-11-28T08:00:00Z",
   startedAt: "2026-11-28T08:00:00Z",
   finishedAt: "2026-11-28T08:05:00Z",
-  dismissedAt: null as string | null,
 };
-const fixture = () => [
-  {
+const fixture = (): Job[] => [
+  jobFixture({
     ...base,
     id: 305,
     type: "scan-new",
-    status: "completed",
     result: { processed: 4, failed: 0 },
-    errorMessage: null,
     context: { series: [], libraryId: 7, libraryName: "Doujinshi" },
-  },
-  {
+  }),
+  jobFixture({
     ...base,
     id: 303,
     type: "scan-new",
     status: "failed",
-    result: null,
     errorMessage: "Kavita did not answer the library scan",
     context: { series: [], libraryId: 8, libraryName: "Magazines" },
-  },
-  {
+  }),
+  jobFixture({
     ...base,
     id: 302,
     type: "match-series",
     payload: { seriesId: 12 },
     status: "failed",
-    result: null,
     errorMessage: "Provider search timed out",
     context: { series: [{ id: 12, name: "Evening collection" }] },
-  },
-  {
+  }),
+  jobFixture({
     ...base,
     id: 301,
     type: "apply-series",
     payload: { seriesId: 11, providerId: "anilist", providerSeriesId: "1" },
-    status: "completed",
     result: {
       processed: 1,
       matched: 1,
       failed: 0,
       warnings: ["Chapter 3 archive could not be opened"],
     },
-    errorMessage: null,
     context: { series: [{ id: 11, name: anthology }] },
-  },
+  }),
 ];
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-11-28",
-        generatedAt: "2026-11-28T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 /** A stateful stand-in for the jobs API: dismissals persist across reloads. */

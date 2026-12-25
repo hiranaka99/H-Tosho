@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { recommendationSet } from "./fixtures";
-import { animationsSettled, requestsSettled } from "./libraryPage";
+import { recommendationSet, seriesRow } from "./fixtures";
+import { animationsSettled, requestsSettled, mockKavita } from "./libraryPage";
 import { authenticate } from "./auth";
 
 const title = "Garden Stories";
@@ -25,17 +25,7 @@ function serveImage(route: Route, height = 800) {
 }
 
 async function openSeriesPreview(page: Page) {
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, hasApiKey: true } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Collection", seriesCount: 1 }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [{ id: 50, name: title, status: "unmatched", bookCount: 1 }],
-    })
-  );
+  await mockKavita(page, [seriesRow({ id: 50, name: title })]);
   await page.route(/\/api\/cbz\/series\/50(?:\?|$)/, (route) =>
     route.fulfill({
       json: {
@@ -89,10 +79,6 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: recommendationSet() })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 test("Series Preview keeps the current page visible while a slow page loads", async ({

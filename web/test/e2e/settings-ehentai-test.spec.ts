@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { navigate } from "./navigation";
 import { authenticate } from "./auth";
+import { recommendationSet } from "./fixtures";
 
 const untested = { state: "untested", testedAt: null };
 // The saved account as the server reports it before any access test.
@@ -17,24 +18,10 @@ const savedView = {
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: {
-        date: "2026-12-06",
-        generatedAt: "2026-12-06T00:00:00Z",
-        mode: "popular",
-        profile: { artists: [], tags: [], series: [], language: null },
-        items: [],
-        repeatedCount: 0,
-        degradedReason: null,
-        ownedKeys: [],
-        dismissedKeys: [],
-      },
+      json: recommendationSet(),
     })
   );
   await authenticate(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
 });
 
 test("E-Hentai access tests show their results without refetching the account", async ({

@@ -4,6 +4,7 @@ import type { Job } from "../../src/lib/api/jobs";
 import type { SeriesRow } from "../../src/lib/api/libraries";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
 
 /**
  * The Libraries activity banner follows background Tasks on the 2.5-second
@@ -39,17 +40,7 @@ interface Server {
 }
 
 async function open(page: Page, server: Server) {
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, hasApiKey: true } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({
-      json: [{ id: 7, name: "Collection", seriesCount: server.shelf.length }],
-    })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({ json: server.shelf })
-  );
+  await mockKavita(page, server.shelf);
   await page.route("**/api/libraries/7/override", (route) =>
     route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
   );

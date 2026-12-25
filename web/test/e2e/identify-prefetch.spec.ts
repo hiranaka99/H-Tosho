@@ -1,14 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { seriesDetail } from "./fixtures";
+import { seriesDetail, candidatePreview, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
 
-function candidatePreview(
+const preview = (
   providerId: string,
   providerSeriesId: string,
   title: string,
   summary: string
-) {
-  return {
+) =>
+  candidatePreview({
     providerId,
     providerSeriesId,
     title,
@@ -22,16 +23,7 @@ function candidatePreview(
       providerId === "mangadex"
         ? [{ number: 1, url: `/__test__/cover.svg?id=${providerSeriesId}-v1` }]
         : [],
-    titleOptions: [title],
-    titleChoices: {
-      options: [title],
-      defaultTitle: title,
-      editionLabel: null,
-      notice: null,
-      plainTitleChosen: false,
-    },
-  };
-}
+  });
 
 test("Review Queue prefetches the next series and steps without duplicate fetches", async ({
   page,
@@ -51,12 +43,7 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="180"><rect width="120" height="180" fill="#845943"/></svg>`,
     })
   );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Manga" }] })
-  );
+  await mockKavita(page, []);
   await page.route("**/api/series/low-confidence/count", (route) =>
     route.fulfill({ json: { count: 2, threshold: 0.8 } })
   );
@@ -162,7 +149,7 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
   await page.route("**/api/series/21/candidates/anilist/al-21", (route) => {
     hit("preview:21");
     return route.fulfill({
-      json: candidatePreview(
+      json: preview(
         "anilist",
         "al-21",
         "First Review Series",
@@ -173,7 +160,7 @@ test("Review Queue prefetches the next series and steps without duplicate fetche
   await page.route("**/api/series/22/candidates/mangadex/md-22", (route) => {
     hit("preview:22");
     return route.fulfill({
-      json: candidatePreview(
+      json: preview(
         "mangadex",
         "md-22",
         "Second Review Series",
@@ -237,35 +224,9 @@ test("hovering a shelf card and candidate row prefetches metadata without duplic
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="180"><rect width="120" height="180" fill="#395d65"/></svg>`,
     })
   );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Manga" }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 31,
-          name: "Unmatched Shelf Series",
-          bookCount: 1,
-          pageCount: 100,
-          cover: null,
-          status: "unmatched",
-          providerId: null,
-          providerSeriesId: null,
-          matchScore: null,
-          confirmed: false,
-          lastSyncedAt: null,
-          dateAdded: null,
-          errorMessage: null,
-          artists: [],
-          tags: [],
-        },
-      ],
-    })
-  );
+  await mockKavita(page, [
+    seriesRow({ id: 31, name: "Unmatched Shelf Series" }),
+  ]);
   await page.route("**/api/series/31", (route) => {
     hit("series:31");
     return route.fulfill({
@@ -312,7 +273,7 @@ test("hovering a shelf card and candidate row prefetches metadata without duplic
   await page.route("**/api/series/31/candidates/anilist/al-31", (route) => {
     hit("preview:31");
     return route.fulfill({
-      json: candidatePreview(
+      json: preview(
         "anilist",
         "al-31",
         "Matched Candidate 31",
@@ -367,35 +328,7 @@ test("manual provider URL opens comparison in one round-trip and restores Load b
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="180"><rect width="120" height="180" fill="#395d65"/></svg>`,
     })
   );
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Manga" }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 41,
-          name: "Manual URL Series",
-          bookCount: 1,
-          pageCount: 90,
-          cover: null,
-          status: "unmatched",
-          providerId: null,
-          providerSeriesId: null,
-          matchScore: null,
-          confirmed: false,
-          lastSyncedAt: null,
-          dateAdded: null,
-          errorMessage: null,
-          artists: [],
-          tags: [],
-        },
-      ],
-    })
-  );
+  await mockKavita(page, [seriesRow({ id: 41, name: "Manual URL Series" })]);
   await page.route("**/api/series/41", (route) =>
     route.fulfill({
       json: seriesDetail({
@@ -426,7 +359,7 @@ test("manual provider URL opens comparison in one round-trip and restores Load b
   await page.route("**/api/series/41/candidates/**", (route) => {
     candidateFetches++;
     return route.fulfill({
-      json: candidatePreview(
+      json: preview(
         "anilist",
         "67890",
         "Manual URL Target",
@@ -444,12 +377,11 @@ test("manual provider URL opens comparison in one round-trip and restores Load b
           type: "MANGA",
           score: 0.98,
         },
-        preview: candidatePreview(
-          "anilist",
-          "67890",
-          "Manual URL Target",
-          "Single round-trip manual preview"
-        ),
+        preview: candidatePreview({
+          providerSeriesId: "67890",
+          title: "Manual URL Target",
+          summary: "Single round-trip manual preview",
+        }),
       },
     })
   );

@@ -1,48 +1,20 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import {
-  downloadState,
-  type DownloadTask,
-} from "../../../server/src/contracts/downloads";
+import type { DownloadTask } from "../../../server/src/contracts/downloads";
 import type { DownloadEvent } from "../../src/lib/api/downloads";
 import { authenticate } from "./auth";
+import { downloadTask } from "./fixtures";
+import { renderStamp } from "./renderStamp";
 
-function download(
-  id: number,
-  overrides: Partial<DownloadTask> = {}
-): DownloadTask {
-  const task: DownloadTask = {
+const download = (id: number, overrides: Partial<DownloadTask> = {}) =>
+  downloadTask({
     id,
-    source: "hitomi",
     galleryId: String(id),
-    sourceUrl: null,
     title: `Gallery ${id}`,
     status: "queued",
-    progressCurrent: 0,
-    progressTotal: 20,
-    speed: null,
-    currentFile: null,
-    bytesCurrent: 0,
-    bytesTotal: 0,
-    outputFormat: "cbz",
-    outputPath: null,
-    mergeFolder: null,
-    chapterNumber: null,
-    priority: 0,
-    phase: null,
-    errorMessage: null,
-    errorCode: null,
-    retryAt: null,
-    retryCount: 0,
-    attempt: 1,
-    revision: 1,
     createdAt: "2026-10-01T10:00:00Z",
     startedAt: null,
-    finishedAt: null,
-    state: { type: "queued" },
     ...overrides,
-  };
-  return { ...task, state: downloadState(task) };
-}
+  });
 
 function completed(id: number): DownloadTask {
   return download(id, {
@@ -102,6 +74,20 @@ async function openManager(page: Page, tasks: DownloadTask[], history = tasks) {
   ).toBeVisible();
 }
 
+/** The completed downloads, served a page at a time. */
+const serveHistory = (page: Page, history: DownloadTask[]) =>
+  page.route("**/api/downloads/history?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get("offset"));
+    const limit = Number(params.get("limit"));
+    return route.fulfill({
+      json: {
+        items: history.slice(offset, offset + limit),
+        total: history.length,
+      },
+    });
+  });
+
 async function sendFrame(page: Page, frame: DownloadEvent) {
   await page.evaluate((detail) => {
     window.dispatchEvent(new CustomEvent("test-download-frame", { detail }));
@@ -127,42 +113,19 @@ test("progress ticks leave settled history sections untouched", async ({
   });
   await expect(settledHeadings).toHaveCount(3);
 
-  // Like the Libraries activity test, compare the props React committed on
-  // each section's heading so that an identical repaint is observable.
-  const stampHeadings = () =>
-    settledHeadings.evaluateAll((headings) => {
-      const stamps = headings.map((heading) => {
-        const key = Object.keys(heading).find((name) =>
-          name.startsWith("__reactProps$")
-        );
-        if (!key) throw new Error("Missing React props on section heading");
-        return { heading, key, props: Reflect.get(heading, key) as unknown };
-      });
-      Reflect.set(window, "__settledHeadingStamps", stamps);
-    });
-  const headingsUnchanged = () =>
-    page.evaluate(() => {
-      const stamps = Reflect.get(window, "__settledHeadingStamps") as {
-        heading: Element;
-        key: string;
-        props: unknown;
-      }[];
-      return stamps.every(
-        ({ heading, key, props }) =>
-          heading.isConnected && Reflect.get(heading, key) === props
-      );
-    });
+  const stamps = async () =>
+    Promise.all((await settledHeadings.all()).map(renderStamp));
   // The app shell re-renders once its sidebar status loads after sign-in; wait
   // until the sections hold still on their own before sending progress.
   await expect
     .poll(async () => {
-      await stampHeadings();
+      const before = await stamps();
       await page.waitForTimeout(300);
-      return headingsUnchanged();
+      return String(await stamps()) === String(before);
     })
     .toBe(true);
 
-  await stampHeadings();
+  const settled = await stamps();
   for (const current of [2, 3]) {
     await sendFrame(page, {
       type: "task",
@@ -170,7 +133,7 @@ test("progress ticks leave settled history sections untouched", async ({
     });
     await expect(progress).toHaveAttribute("aria-valuenow", String(current));
   }
-  expect(await headingsUnchanged()).toBe(true);
+  expect(await stamps()).toEqual(settled);
 });
 
 test("live downloads stay on the stream after browser reconnect", async ({
@@ -296,17 +259,7 @@ test("expanded completed history mounts a window and keeps keyboard actions avai
   const history = Array.from({ length: 151 }, (_, index) =>
     completed(151 - index)
   );
-  await page.route("**/api/downloads/history?*", (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const offset = Number(params.get("offset"));
-    const limit = Number(params.get("limit"));
-    return route.fulfill({
-      json: {
-        items: history.slice(offset, offset + limit),
-        total: history.length,
-      },
-    });
-  });
+  await serveHistory(page, history);
   await openManager(page, history.slice(0, 51), history);
   await page.getByRole("radio", { name: /^Completed/ }).click();
   const region = page.getByRole("region", { name: /^Completed/ });
@@ -663,17 +616,7 @@ test("Remove and Clear take history entries out without refetching completed dow
   page,
 }) => {
   const history = Array.from({ length: 8 }, (_, index) => completed(8 - index));
-  await page.route("**/api/downloads/history?*", (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const offset = Number(params.get("offset"));
-    const limit = Number(params.get("limit"));
-    return route.fulfill({
-      json: {
-        items: history.slice(offset, offset + limit),
-        total: history.length,
-      },
-    });
-  });
+  await serveHistory(page, history);
   const fetched: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());

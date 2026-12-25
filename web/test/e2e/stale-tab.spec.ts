@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { saveData } from "./chunks";
-import { seriesDetail } from "./fixtures";
+import { seriesDetail, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
+import { mockKavita } from "./libraryPage";
 
 const APP_FILES = "**/assets/*.js";
 
@@ -29,35 +30,7 @@ const sameDocument = (page: Page) =>
 test("Identify offers a reload when its files are gone, and works after it", async ({
   page,
 }) => {
-  await page.route("**/api/kavita/status", (route) =>
-    route.fulfill({ json: { configured: true, version: "0.9.0" } })
-  );
-  await page.route("**/api/kavita/libraries", (route) =>
-    route.fulfill({ json: [{ id: 7, name: "Manga" }] })
-  );
-  await page.route("**/api/kavita/libraries/7/series", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: 31,
-          name: "Shelf Series",
-          bookCount: 1,
-          pageCount: 100,
-          cover: null,
-          status: "unmatched",
-          providerId: null,
-          providerSeriesId: null,
-          matchScore: null,
-          confirmed: false,
-          lastSyncedAt: null,
-          dateAdded: null,
-          errorMessage: null,
-          artists: [],
-          tags: [],
-        },
-      ],
-    })
-  );
+  await mockKavita(page, [seriesRow({ id: 31, name: "Shelf Series" })]);
   await page.route("**/api/series/31", (route) =>
     route.fulfill({
       json: seriesDetail({
