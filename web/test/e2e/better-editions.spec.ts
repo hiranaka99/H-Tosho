@@ -605,7 +605,7 @@ test("while Kavita is unreachable the button says why, and stored finds are stil
   // A find from an earlier search.
   await runSearch(page, project, fixture.series.id);
   // Kavita stops answering.
-  await page.route("**/api/recommendations/libraries", (route) =>
+  await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({
       status: 502,
       json: { error: "Kavita did not answer at http://kavita.example" },

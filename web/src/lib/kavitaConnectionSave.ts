@@ -23,7 +23,6 @@ const KAVITA_QUERIES = new Set<string>(
     queryKeys.metadataHistoryDetail(),
     queryKeys.cbzRoots(),
     queryKeys.cbzSeriesFiles(),
-    queryKeys.recommendationLibraries(),
     queryKeys.homeMatches(),
     queryKeys.homeUpdates(),
     queryKeys.homeActivity(),

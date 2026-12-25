@@ -24,7 +24,7 @@ async function setUp(page: Page, project: string) {
     `/api/__test/better-editions/${project}`
   );
   expect(response.ok()).toBeTruthy();
-  await page.route("**/api/recommendations/libraries", (route) =>
+  await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({ json: LIBRARIES })
   );
   const saves: { libraryIds: number[]; route: Route }[] = [];

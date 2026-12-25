@@ -33,11 +33,7 @@ import {
 import type { KavitaClient } from "../../kavita/client.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { protectedMerge } from "../../merge/index.js";
-import {
-  parseJobCommand,
-  type JobPayloads,
-  type JobPayload,
-} from "../../contracts/jobs.js";
+import { parseJobCommand, type JobPayload } from "../../contracts/jobs.js";
 import { Hono } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
@@ -80,6 +76,7 @@ import {
 } from "../../services/librarySeriesListings.js";
 import {
   connectedClient,
+  enqueueWithContext,
   resolveJobContext,
   intParam,
   kavitaCoverUrl,
@@ -542,33 +539,15 @@ api.post("/series/:id/apply", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
   const body = await readJsonObject(c);
-  if (!body || !body.providerId || !body.providerSeriesId)
-    return c.json({ error: "providerId and providerSeriesId required" }, 400);
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
-  let commandPayload: JobPayloads["apply-series"];
+  let command;
   try {
-    const command = parseJobCommand("apply-series", { ...body, seriesId });
-    if (command.type !== "apply-series")
-      return c.json({ error: "Invalid apply command" }, 400);
-    commandPayload = command.payload;
+    command = parseJobCommand("apply-series", { ...body, seriesId });
   } catch (error) {
     return c.json({ error: errMsg(error) }, 400);
   }
-  const targetPayload: JobPayload = { seriesId };
-  const context = await resolveJobContext(targetPayload, client);
-  const id = jobQueue.enqueue("apply-series", {
-    seriesId,
-    context,
-    contextPendingSeriesIds: targetPayload.contextPendingSeriesIds,
-    providerId: commandPayload.providerId,
-    providerSeriesId: commandPayload.providerSeriesId,
-    selectedTitle: commandPayload.selectedTitle,
-    excludedFields: commandPayload.excludedFields,
-    cover: commandPayload.cover,
-    score: commandPayload.score,
-  });
-  return c.json({ id });
+  return c.json({ id: await enqueueWithContext(command, client) });
 });
 
 /** Remove the local match and metadata/cover that its latest successful sync applied. */

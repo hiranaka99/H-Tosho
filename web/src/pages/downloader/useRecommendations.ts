@@ -2,10 +2,10 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DismissReason } from "../../../../server/src/contracts/recommendationFeedback";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
+import { libraries } from "../../lib/api/libraries";
 import {
   dismissGallery,
   recommendationFeedback,
-  recommendationLibraries,
   recommendationSettings,
   refreshRecommendations,
   saveRecommendationFeedback,
@@ -230,8 +230,8 @@ export function useRecommendations(tab: DownloaderTab) {
 
   // Which Kavita libraries feed the recommendation profile (per-library opt-out).
   const { data: recLibs } = useQuery({
-    queryKey: queryKeys.recommendationLibraries(),
-    queryFn: recommendationLibraries,
+    queryKey: queryKeys.libraries(),
+    queryFn: libraries,
     enabled: tab === "recommend",
   });
   const { data: recSettings } = useQuery({

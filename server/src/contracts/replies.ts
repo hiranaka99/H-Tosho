@@ -648,11 +648,6 @@ export interface SaveRecommendationFeedbackReply {
   recommendations: RecommendationSet;
 }
 
-export interface RecommendationLibrary {
-  id: number;
-  name: string;
-}
-
 // ---------------------------------------------------------- Archive viewer
 
 export interface CbzRootsReply {

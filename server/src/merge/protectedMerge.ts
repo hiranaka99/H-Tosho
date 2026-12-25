@@ -1,11 +1,7 @@
 import fs from "node:fs";
 import { errnoCode, readField } from "../contracts/guards.js";
 import path from "node:path";
-import {
-  parseJobCommand,
-  validMergeChapter,
-  validateMergeDownloads,
-} from "../contracts/jobs.js";
+import { parseJobCommand } from "../contracts/jobs.js";
 import type {
   MergeProtectionPreview,
   MergeProtectionRequest,
@@ -30,7 +26,7 @@ import {
   archiveResourceAsync,
   libraryMutations,
 } from "../lib/mutations.js";
-import { lastSegment, pathContains, pathExists } from "../lib/paths.js";
+import { pathContains, pathExists } from "../lib/paths.js";
 import { inheritFieldPoliciesOwned } from "../services/fieldPolicies.js";
 import {
   withMetadataHistory,
@@ -99,26 +95,19 @@ async function validateExistingMergeChapters(
   const targetArchives = new Set(
     await mapLimit(await listCbzFilesAsync(targetDir), 16, archiveResourceAsync)
   );
-  for (const [file, number] of entries) {
+  for (const [file] of entries) {
     if (!targetArchives.has(await archiveResourceAsync(file)))
       throw new Error(
         `Chapter edit is not an existing target archive: ${file}`
-      );
-    if (!validMergeChapter(number))
-      throw new Error(
-        "Existing chapter edits must be positive numbers or blank"
       );
   }
   return entries;
 }
 
-const reviewRequestForJob = (
-  job: Job,
-  fallbackSourceFiles?: string[]
-): MergeProtectionRequest => ({
+const reviewRequestForJob = (job: Job): MergeProtectionRequest => ({
   seriesId: job.payload.seriesId,
   sourceSeriesIds: job.payload.sourceSeriesIds,
-  sourceFiles: job.payload.sourceFiles ?? fallbackSourceFiles,
+  sourceFiles: job.payload.sourceFiles,
   targetDir: job.payload.targetDir,
   seriesName: job.payload.seriesName?.trim() || undefined,
 });
@@ -560,36 +549,14 @@ export function createProtectedMerge(
     log: LogFn,
     signal: AbortSignal | undefined,
     journal: MetadataJournal | undefined,
-    review: ResolvedMergeAuthority,
+    checked: ResolvedMergeAuthority,
     authorityCache: MergeAuthorityCache
   ): Promise<MergeJobResult> {
-    let sourceFiles = job.payload.sourceFiles ?? [];
-    validateMergeDownloads(job.payload.downloads);
-    if (!sourceFiles.length && !job.payload.downloads?.length)
-      throw new Error("At least one .cbz file or gallery is required");
     checkCancelled(job.id, signal);
-    for (const file of sourceFiles) {
-      if (
-        !(await resolveExistingFileAsync(file)) ||
-        !file.toLowerCase().endsWith(".cbz")
-      )
-        throw new Error(`Source archive not found: ${file}`);
-    }
-    for (const number of Object.values(job.payload.chapters ?? {})) {
-      if (!validMergeChapter(number))
-        throw new Error(
-          "Incoming chapter numbers must be positive numbers or blank"
-        );
-    }
+    const sourceFiles = job.payload.sourceFiles ?? [];
     const renamedSeries = job.payload.seriesName?.trim();
-    const checked = review;
-    requireMergeAuthority(checked.preview);
     const targetDir = checked.targetDir;
     const stampName = checked.state.seriesName;
-    job.payload.mergeProtection = checked.state;
-    sourceFiles = checked.state.archives.map((archive) => archive.path);
-    job.payload.sourceFiles = sourceFiles;
-    persistMergeState(job.id, { mergeProtection: checked.state, sourceFiles });
     const knownSeries = checked.preview.series.map((series) => ({
       id: series.seriesId,
       name: series.name,
@@ -621,7 +588,7 @@ export function createProtectedMerge(
         session,
         deps.kavita,
         deps.settings,
-        reviewRequestForJob(job, sourceFiles),
+        reviewRequestForJob(job),
         job.payload.mergeProtection,
         authorityCache
       );
@@ -632,7 +599,6 @@ export function createProtectedMerge(
       persistMergeState(job.id, { mergeProtection: current.state });
     };
     const loopRecheck = () => recheck(true);
-    if (!targetDir) throw new Error("targetDir required");
     const existingEdits = await validateExistingMergeChapters(
       job.payload.existingChapters,
       targetDir
@@ -645,7 +611,7 @@ export function createProtectedMerge(
       ...new Set([...sourceFiles, ...(await listCbzFilesAsync(targetDir))]),
     ]);
     checkCancelled(job.id, signal);
-    const sourceSeriesIds = job.payload.mergeProtection.sourceSeriesIds.filter(
+    const sourceSeriesIds = currentProtection().sourceSeriesIds.filter(
       (id) => id !== currentProtection().targetSeriesId
     );
     checkCancelled(job.id, signal);
@@ -655,7 +621,7 @@ export function createProtectedMerge(
       sourceFiles,
       targetDir,
       chapters,
-      stampName ?? lastSegment(targetDir),
+      stampName,
       (source, destination) => {
         markPublished(currentProtection(), source, destination);
         job.payload.sourceFiles = (job.payload.sourceFiles ?? []).map((file) =>
@@ -755,7 +721,7 @@ export function createProtectedMerge(
     }
     log(
       "success",
-      `Moved ${r.moved.length} file(s) into one folder as "${stampName ?? lastSegment(targetDir)}"; stamped chapter numbers on ${r.chaptered.length}`
+      `Moved ${r.moved.length} file(s) into one folder as "${stampName}"; stamped chapter numbers on ${r.chaptered.length}`
     );
     if (!renamedSeries && !sourceSeriesIds.length) await recheck();
     await removeVacantSourceSeries(
@@ -780,8 +746,8 @@ export function createProtectedMerge(
       log,
       {
         jobId: job.id,
-        seriesId: job.payload.mergeProtection.targetSeriesId ?? null,
-        libraryId: job.payload.mergeProtection.libraryId ?? null,
+        seriesId: currentProtection().targetSeriesId ?? null,
+        libraryId: currentProtection().libraryId ?? null,
         seriesName: renamedSeries,
         signal,
         beforeRename: async (id) => {
@@ -794,22 +760,22 @@ export function createProtectedMerge(
         },
       }
     );
-    if (!verified && job.payload.mergeProtection.libraryId !== undefined) {
+    if (!verified && currentProtection().libraryId !== undefined) {
       throw new Error(
         "Merged archives were not verified in Kavita; retry to finish protection inheritance before syncing"
       );
     }
     if (verified) {
       await recheck();
+      const protection = currentProtection();
       if (
-        job.payload.mergeProtection.targetSeriesId !== verified.id ||
-        job.payload.mergeProtection.libraryId !== verified.libraryId
+        protection.targetSeriesId !== verified.id ||
+        protection.libraryId !== verified.libraryId
       ) {
         throw new Error(
           "Verified merge target ownership changed before protection inheritance"
         );
       }
-      const protection = job.payload.mergeProtection;
       const policy = inheritFieldPoliciesOwned(
         verified.id,
         protection.inheritedFields,
@@ -1030,20 +996,16 @@ export function createProtectedMerge(
   async function completeLateMerges(
     session: KavitaMergeSession,
     seriesId: number,
-    rows: IncompleteMergeRows,
+    rows: Awaited<ReturnType<typeof mergesOfSeries>>,
     onCompleted: () => void
   ): Promise<void> {
     const key = session.connectionKey;
     const paths = createPathTranslator(
       () => deps.settings.getDownloaderPaths().libraryPathMappings
     );
-    const candidates = rows.flatMap((item) => {
-      const state = item.decoded.payload.mergeProtection;
-      return state?.connectionKey === key &&
-        state.completedTargetSeriesId !== seriesId
-        ? [{ ...item, state }]
-        : [];
-    });
+    const candidates = rows.filter(
+      ({ state }) => state.completedTargetSeriesId !== seriesId
+    );
     const onDisk = await mapLimit(candidates, 4, ({ state }) =>
       hasPublishedArchive(state)
     );
@@ -1397,7 +1359,13 @@ export function createProtectedMerge(
           );
           requireMergeAuthority(current.preview);
           job.payload.mergeProtection = current.state;
-          persistMergeState(job.id, { mergeProtection: current.state });
+          job.payload.sourceFiles = current.state.archives.map(
+            (archive) => archive.path
+          );
+          persistMergeState(job.id, {
+            mergeProtection: current.state,
+            sourceFiles: job.payload.sourceFiles,
+          });
           const targetId = current.state.targetSeriesId;
           const result = targetId
             ? await withMetadataHistory(

@@ -7,8 +7,6 @@ import {
 import type { Job } from "./queue.js";
 import type { JobStateHydrator } from "./storage.js";
 
-export type JobStopReason = "cancelled" | "failed" | "interrupted";
-
 /** Thrown by the executor when a running job observes a cancellation request. */
 export class JobCancelled extends Error {
   constructor() {
@@ -29,7 +27,7 @@ export interface JobTypeLifecycleHook {
     payloadJson: string;
     stateJson: string;
   }): Promise<boolean>;
-  onStopped?(jobId: number, reason: JobStopReason): void;
+  onStopped?(jobId: number): void;
   onSettled?(
     jobId: number,
     status: Extract<JobStatus, "completed" | "cancelled" | "failed">,

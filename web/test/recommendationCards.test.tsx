@@ -128,7 +128,7 @@ function renderDiscoverTab(libraries: { id: number; name: string }[] = []) {
     mutedArtists: [],
     mutedTags: [],
   }));
-  serve("GET /api/recommendations/libraries", async () => libraries);
+  serve("GET /api/kavita/libraries", async () => libraries);
   serve("GET /api/recommendations/settings", async () => ({
     excludedLibraryIds: [],
   }));

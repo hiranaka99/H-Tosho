@@ -10,7 +10,6 @@ import type {
 import {
   parseJobCommand,
   needsDoujinFeatures,
-  validateMergeDownloads,
   type JobPayload,
 } from "../../contracts/jobs.js";
 import {
@@ -27,7 +26,7 @@ import {
   DOUJIN_FEATURES_OFF,
 } from "../../services/settings.js";
 import { errMsg } from "../../lib/errors.js";
-import { connectedClient, resolveJobContext, intParam } from "./helpers.js";
+import { connectedClient, enqueueWithContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
@@ -45,9 +44,6 @@ api.post("/jobs", async (c) => {
   let command;
   try {
     command = parseJobCommand(body.type, body);
-    validateMergeDownloads(
-      "downloads" in command.payload ? command.payload.downloads : undefined
-    );
   } catch (error) {
     return c.json({ error: errMsg(error) }, 400);
   }
@@ -96,12 +92,7 @@ api.post("/jobs", async (c) => {
       );
     }
   }
-  payload.context = await resolveJobContext(payload);
-  const id = jobQueue.enqueueCommand(command, {
-    context: payload.context,
-    contextPendingSeriesIds: payload.contextPendingSeriesIds,
-  });
-  return c.json({ id }, 202);
+  return c.json({ id: await enqueueWithContext(command) }, 202);
 });
 
 // Idle polls answer 304 from the Task revision before any Task row is read.
