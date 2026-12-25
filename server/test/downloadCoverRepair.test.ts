@@ -1,6 +1,6 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
@@ -9,7 +9,6 @@ import { readJson } from "./helpers/json.js";
 const output = path.join(dataDir, "downloads");
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const {
   DEFAULT_DOWNLOADER,
   setDownloaderSettings,
@@ -87,11 +86,7 @@ function fakeKavita(options: {
   const seriesId = nextSeriesId++;
   const folder = path.join(output, options.name);
   const downloadPath = path.join(folder, `${options.name}.cbz`);
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(
-    downloadPath,
-    buildZip([{ name: "001.png", data: firstPage }])
-  );
+  writeCbz(downloadPath, { pages: [{ name: "001.png", data: firstPage }] });
   const kavita: FakeKavita = {
     seriesId,
     name: options.name,

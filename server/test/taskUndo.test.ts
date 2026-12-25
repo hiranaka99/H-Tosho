@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { buildZip } from "../src/downloader/zip.js";
@@ -287,13 +288,7 @@ test("undo restores the matched title, file and metadata, skips a later edit and
   mkdirSync(path.join(folder, "71"));
   const file = path.join(folder, "71", "1.cbz");
   const xml = "<ComicInfo><Series>Series 71</Series></ComicInfo>";
-  writeFileSync(
-    file,
-    buildZip([
-      { name: "ComicInfo.xml", data: Buffer.from(xml) },
-      { name: "1.jpg", data: Buffer.from("page") },
-    ])
-  );
+  writeCbz(file, { comicInfo: xml });
   const { route, kavita } = await match([71, 72]);
   assert.match((await readComicInfo(file))!, /Series 71!/);
   const { items } = await readJson(await api.request(route + "/undo-preview"));
@@ -431,7 +426,7 @@ test("an archive-only change is undone even when Kavita refused the rename", asy
   const { readComicInfo } = await import("../src/lib/cbz.js");
   mkdirSync(path.join(folder, "96"));
   const file = path.join(folder, "96", "1.cbz");
-  writeFileSync(file, buildZip([{ name: "1.jpg", data: Buffer.from("page") }]));
+  writeCbz(file);
   const { route, kavita } = await match([96]);
   assert.match((await readComicInfo(file))!, /Series 96!/);
   const item = await first(route);

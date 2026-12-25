@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { readJobPayload } from "../src/jobs/storage.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,7 +9,6 @@ import Database from "better-sqlite3";
 import { MutationCoordinator } from "../src/lib/mutations.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
 import { migrateSchema } from "../src/db/migrations.js";
-import { buildZip } from "../src/downloader/zip.js";
 import { readComicInfo, setComicInfoFields } from "../src/lib/cbz.js";
 import { parseComicInfo } from "../src/downloader/comicinfo.js";
 import { waitForScan } from "../src/kavita/scans.js";
@@ -58,16 +58,9 @@ test("concurrent ComicInfo field edits preserve both changes and every image", a
   );
   try {
     const file = path.join(dir, "book.cbz");
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "001.jpg", data: Buffer.from("image") },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from("<ComicInfo><Series>Original</Series></ComicInfo>"),
-        },
-      ])
-    );
+    writeCbz(file, {
+      comicInfo: "<ComicInfo><Series>Original</Series></ComicInfo>",
+    });
     await Promise.all([
       setComicInfoFields(file, { Number: "3" }),
       setComicInfoFields(file, { Title: "Chapter" }),

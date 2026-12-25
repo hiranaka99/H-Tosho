@@ -1,11 +1,10 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
 
 const { initDb } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { runJob } = await import("../src/jobs/executor.js");
@@ -49,18 +48,10 @@ interface Options {
 /** Exercise the real queue, archive edit, and HTTP client with a virtual scan clock. */
 async function edit(t: TestContext, options: Options = {}) {
   const file = path.join(dataDir, `chapter-${jobQueue.list().length}.cbz`);
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "001.jpg", data: Buffer.from("image") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Series>Archive series name</Series><Number>4</Number></ComicInfo>"
-        ),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo:
+      "<ComicInfo><Series>Archive series name</Series><Number>4</Number></ComicInfo>",
+  });
   if (options.timeoutMs !== undefined)
     kavitaScanTiming.editVerifyTimeoutMs = options.timeoutMs;
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });

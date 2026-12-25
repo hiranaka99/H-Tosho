@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -43,12 +44,11 @@ const { DownloadQueue, downloadQueue } =
   await import("../src/downloader/engine.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { recordGalleryTags } =
   await import("../src/services/recommendations.js");
 import type { GalleryIdentity } from "../src/services/galleryDuplicates.js";
 import type { DoujinGallery } from "../src/downloader/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { kavitaLibrary } from "./helpers/kavita.js";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
 import { until } from "./helpers/waiting.js";
@@ -134,27 +134,17 @@ function archive(
   artist = "Sample Artist"
 ) {
   const file = path.join(folder, name);
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>${language}</LanguageISO></ComicInfo>`
-        ),
-      },
+  writeCbz(file, {
+    comicInfo: `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>${language}</LanguageISO></ComicInfo>`,
+    pages: [
       { name: "001.jpg", data: Buffer.from("image") },
       { name: "002.png", data: Buffer.from("image") },
-    ])
-  );
+    ],
+  });
   return file;
 }
 async function post(endpoint: string, body: unknown) {
-  return api.request(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return sendJson(api, "POST", endpoint, body);
 }
 
 test("merged Lovemare chapters show library ownership before download without fetching providers", async () => {
@@ -173,18 +163,9 @@ test("merged Lovemare chapters show library ownership before download without fe
     ],
     ["102", "Lovemare Ge", "https://hitomi.la/reader/102.html"],
   ]) {
-    fs.writeFileSync(
-      path.join(merged, `${title}.cbz`),
-      buildZip([
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Series>Lovemare</Series><Title>${title}</Title><Writer>akatsuki myuuto</Writer><Web>${web}</Web><LanguageISO>ja</LanguageISO></ComicInfo>`
-          ),
-        },
-        { name: "001.jpg", data: Buffer.from("image") },
-      ])
-    );
+    writeCbz(path.join(merged, `${title}.cbz`), {
+      comicInfo: `<ComicInfo><Series>Lovemare</Series><Title>${title}</Title><Writer>akatsuki myuuto</Writer><Web>${web}</Web><LanguageISO>ja</LanguageISO></ComicInfo>`,
+    });
   }
   const items = ["Jou", "Ge", "Extra"].map((part, index) => ({
     source: "hitomi" as const,
@@ -269,10 +250,7 @@ test("source links and generated filename IDs survive renamed metadata and rejec
 
 test("Discover flags a provider ID in a filename even when the CBZ has no ComicInfo", async () => {
   const file = path.join(folder, "Renamed [hitomi-301].cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([{ name: "001.jpg", data: Buffer.from("image") }])
-  );
+  writeCbz(file);
   const { mtimeMs, size } = fs.statSync(file);
   getDb()
     .insert(schema.untaggedArchives)
@@ -1124,10 +1102,7 @@ test("refresh removes stale local metadata and reports unreadable archives", asy
     ).reports[0].matches.length,
     1
   );
-  fs.writeFileSync(
-    file,
-    buildZip([{ name: "001.jpg", data: Buffer.from("image") }])
-  );
+  writeCbz(file);
   fs.writeFileSync(path.join(folder, "Broken.cbz"), "broken");
   const check = await findDuplicateReports(
     await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }], true)

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { SearchResult } from "../src/providers/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setDoujinFeatures, setKavitaConnection, setProviderSetting } =
@@ -387,11 +387,7 @@ test("scan requests deduplicate active jobs and reject invalid or stale dismissa
   assert.equal(first.id, second.id);
   assert.equal(second.alreadyRunning, true);
   const reject = (id: string, body: unknown) =>
-    api.request(`/home/matches/${id}/reject`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    sendJson(api, "POST", `/home/matches/${id}/reject`, body);
   assert.equal((await reject("bad", {})).status, 400);
   assert.equal(
     (await reject("1", { providerId: "anilist", providerSeriesId: "stale" }))

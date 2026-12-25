@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import Database from "better-sqlite3";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 
 delete process.env.DO_NOT_TRACK;
@@ -21,11 +21,7 @@ afterEach(() => {
 const account = { username: "reader", password: "example password" };
 async function signIn(action = "setup") {
   const app = asWebApp(createApp({ webDist: null }));
-  const response = await app.request(`/api/auth/${action}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(account),
-  });
+  const response = await sendJson(app, "POST", `/api/auth/${action}`, account);
   const cookie = response.headers.get("set-cookie")?.split(";", 1)[0];
   assert.ok(cookie);
   const headers = { cookie, "content-type": "application/json" };

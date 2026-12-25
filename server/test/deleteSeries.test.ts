@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +7,6 @@ import { afterEach, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 
 const { initDb } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { parseJobCommand } = await import("../src/contracts/jobs.js");
 const { api } = await import("../src/routes/api/archives.js");
@@ -38,10 +38,9 @@ function makeSeriesFolder(
   const dir = path.join(root, name);
   fs.mkdirSync(dir, { recursive: true });
   for (let n = 1; n <= archiveCount; n++) {
-    fs.writeFileSync(
-      path.join(dir, `Chapter ${n}.cbz`),
-      buildZip([{ name: "001.jpg", data: Buffer.from(`image-${n}`) }])
-    );
+    writeCbz(path.join(dir, `Chapter ${n}.cbz`), {
+      pages: [{ name: "001.jpg", data: Buffer.from(`image-${n}`) }],
+    });
   }
   return dir;
 }
@@ -115,17 +114,11 @@ test("delete-series removes the selected series in the secondary root and rescan
     downloadDirectory: SECONDARY_ROOT,
   });
   const file = path.join(dir, "Chapter 1.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Title>Promeia</Title><Artist>Sample</Artist></ComicInfo>"
-        ),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo:
+      "<ComicInfo><Title>Promeia</Title><Artist>Sample</Artist></ComicInfo>",
+    pages: [],
+  });
   const items = [
     {
       source: "nhentai",
@@ -244,10 +237,7 @@ test("delete-series reports an unavailable specific mapping without trying other
 test("delete-series refuses to delete a library root", async () => {
   fs.mkdirSync(LIBRARY_ROOT, { recursive: true });
   const keeper = path.join(LIBRARY_ROOT, "keep.cbz");
-  fs.writeFileSync(
-    keeper,
-    buildZip([{ name: "001.jpg", data: Buffer.from("x") }])
-  );
+  writeCbz(keeper);
   const { requests, fetchMock } = fakeKavita({
     id: 6,
     libraryId: 7,
@@ -356,11 +346,7 @@ const offered = async (seriesId: number) =>
   };
 
 const makeArchive = (file: string) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(
-    file,
-    buildZip([{ name: "001.jpg", data: Buffer.from("x") }])
-  );
+  writeCbz(file);
   return file;
 };
 
@@ -636,17 +622,11 @@ test("delete-series removes a linked series folder without deleting what it link
 test("delete-archive removes only the chosen file and rescans the series", async () => {
   const dir = makeSeriesFolder("One file", 3);
   const file = path.join(dir, "Chapter 2.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Title>One file</Title><Artist>Sample</Artist></ComicInfo>"
-        ),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo:
+      "<ComicInfo><Title>One file</Title><Artist>Sample</Artist></ComicInfo>",
+    pages: [],
+  });
   const { requests, fetchMock } = fakeKavita(
     { id: 20, libraryId: 7, name: "One file", folderPath: dir },
     [LIBRARY_ROOT],
@@ -819,10 +799,7 @@ test("the picker names files inside the series folder and offers only what the T
 test("nothing is deleted from a library root or outside the library's folders", async () => {
   fs.mkdirSync(LIBRARY_ROOT, { recursive: true });
   const loose = path.join(LIBRARY_ROOT, "loose.cbz");
-  fs.writeFileSync(
-    loose,
-    buildZip([{ name: "001.jpg", data: Buffer.from("x") }])
-  );
+  writeCbz(loose);
   const dir = makeSeriesFolder("Outside", 1, SECONDARY_ROOT);
   const outside = path.join(dir, "Chapter 1.cbz");
   for (const [folderPath, file] of [

@@ -2,7 +2,7 @@ import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { sql } from "drizzle-orm";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 import {
   fakeKavita,
@@ -329,14 +329,10 @@ test("installation IDs decide when both are known, whatever the user answered", 
 });
 
 test("an answer that is not yes or no is refused", async () => {
-  const response = await api.request("/kavita/connection", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      baseUrl: newAddress(),
-      apiKey: "key",
-      sameServer: "yes",
-    }),
+  const response = await sendJson(api, "POST", "/kavita/connection", {
+    baseUrl: newAddress(),
+    apiKey: "key",
+    sameServer: "yes",
   });
   assert.equal(response.status, 400);
 });

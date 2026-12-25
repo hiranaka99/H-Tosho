@@ -1,3 +1,4 @@
+import { onePageGallery } from "./helpers/downloads.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -56,14 +57,7 @@ doujinProviders.hitomi = {
   },
   async getGallery(idOrUrl) {
     claimed.push(idOrUrl);
-    return {
-      source: "hitomi",
-      galleryId: idOrUrl,
-      title: `Gallery ${idOrUrl}`,
-      tags: [],
-      artists: [],
-      pages: PAGES,
-    };
+    return onePageGallery(idOrUrl, { pages: PAGES });
   },
 };
 

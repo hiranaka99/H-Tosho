@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import dns from "node:dns";
@@ -1882,10 +1883,10 @@ test("the single-source search route pages past the first 50 E-Hentai results", 
   const ids = new Set<string>();
   let total = 0;
   for (let offset = 0; offset < 100; offset += 25) {
-    const response = await api.request("/doujin/search", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ source: "ehentai", query: "route", offset }),
+    const response = await sendJson(api, "POST", "/doujin/search", {
+      source: "ehentai",
+      query: "route",
+      offset,
     });
     assert.equal(response.status, 200);
     const page = (await response.json()) as {

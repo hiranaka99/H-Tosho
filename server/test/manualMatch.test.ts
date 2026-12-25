@@ -2,7 +2,7 @@ import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { parseManualProviderUrl } from "../src/match/manualMatch.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb } = await import("../src/db/index.js");
 initDb();
@@ -187,12 +187,8 @@ describe("POST /series/:id/manual-match", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof fetch;
 
-    const res = await api.request("/series/12/manual-match", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: `https://mangadex.org/title/${mangaId}/example-series`,
-      }),
+    const res = await sendJson(api, "POST", "/series/12/manual-match", {
+      url: `https://mangadex.org/title/${mangaId}/example-series`,
     });
     assert.equal(res.status, 200);
     const body = await readJson(res);

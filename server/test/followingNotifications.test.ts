@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { after, beforeEach, test, type TestContext } from "node:test";
@@ -188,17 +189,18 @@ test("Discord enablement, draft testing and settings revisions remain available 
     () => setNotificationSettings(settings, settings.revision - 1),
     NotificationSettingsConflict
   );
-  const removed = await settingsApi.request("/settings/notifications", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  const removed = await sendJson(
+    settingsApi,
+    "PUT",
+    "/settings/notifications",
+    {
       notifications: {
         ...settings,
         digest: { time: "09:00", timezone: "UTC" },
       },
       expectedRevision: settings.revision,
-    }),
-  });
+    }
+  );
   assert.equal(removed.status, 400);
   const watch = addWatchedSearch("hitomi", "artist:no-digest");
   assert.throws(

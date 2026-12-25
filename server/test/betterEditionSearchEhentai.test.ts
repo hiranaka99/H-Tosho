@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import { dataDir } from "./helpers/dataDir.js";
 /**
  * A Better Edition Search's E-Hentai lane, observed through the module's own
@@ -108,11 +109,7 @@ const ehentaiQuery = (artist: string, language = "english") =>
   `artist:"${artist}$" ~uncensored ~decensored language:"${language}$"`;
 
 const startTask = (command: Record<string, unknown>) =>
-  api.request("/jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "find-better-editions", ...command }),
-  });
+  sendJson(api, "POST", "/jobs", { type: "find-better-editions", ...command });
 
 async function startedTaskId(
   command: Record<string, unknown> = { seriesId: SERIES_ID }
@@ -633,16 +630,12 @@ test("an ExHentai find is listed with its own link and a cover from the cover pr
       pageCount: 2,
     })
   );
-  const download = await api.request("/downloads", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      source: "ehentai",
-      galleryId: "700001-abcdef0123",
-      title: "Work A [Uncensored]",
-      url: page.items[0].url,
-      allowDuplicate: true,
-    }),
+  const download = await sendJson(api, "POST", "/downloads", {
+    source: "ehentai",
+    galleryId: "700001-abcdef0123",
+    title: "Work A [Uncensored]",
+    url: page.items[0].url,
+    allowDuplicate: true,
   });
 
   assert.equal(download.status, 202, await download.clone().text());

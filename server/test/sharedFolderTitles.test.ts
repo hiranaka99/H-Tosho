@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +7,6 @@ import { after, before, test } from "node:test";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 
 const { initDb } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const {
@@ -67,17 +67,10 @@ const OLD_TITLE = "harbor lights";
 const OTHER_TITLE = "Quiet Orchard";
 
 function archive(file: string, series: string): string {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "001.jpg", data: Buffer.from(file) },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(`<ComicInfo><Series>${series}</Series></ComicInfo>`),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo: `<ComicInfo><Series>${series}</Series></ComicInfo>`,
+    pages: [{ name: "001.jpg", data: Buffer.from(file) }],
+  });
   return file;
 }
 const seriesOf = async (file: string) =>

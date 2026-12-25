@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -92,11 +93,12 @@ const EHENTAI_SKIPPED = {
 
 /** Start a search of the series the way the web does, and return its Task's ID. */
 async function startedTaskId(): Promise<number> {
-  const response = await api.request("/doujin/better-editions/search", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ seriesId: SERIES_ID }),
-  });
+  const response = await sendJson(
+    api,
+    "POST",
+    "/doujin/better-editions/search",
+    { seriesId: SERIES_ID }
+  );
   assert.equal(response.status, 202, await response.clone().text());
   const body = await readJson(response);
   assert.equal(typeof body.id, "number");

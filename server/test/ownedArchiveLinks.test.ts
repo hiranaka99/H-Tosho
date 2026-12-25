@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const tmpRoot = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-owned-archive-links-")
@@ -131,28 +131,20 @@ test("dismissing with Already have it and a local archive marks the gallery In l
   assert.equal(before.reports[0].matches.length, 0);
 
   // Refuses archivePath when reason is not "owned".
-  const badReason = await api.request("/recommendations/dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      source: "hitomi",
-      galleryId: "777001",
-      reason: "disliked",
-      archivePath: untaggedArchive,
-    }),
+  const badReason = await sendJson(api, "POST", "/recommendations/dismiss", {
+    source: "hitomi",
+    galleryId: "777001",
+    reason: "disliked",
+    archivePath: untaggedArchive,
   });
   assert.equal(badReason.status, 400);
 
   // Refuses missing or non-cbz archive paths without dismissing the gallery.
-  const missingFile = await api.request("/recommendations/dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      source: "hitomi",
-      galleryId: "777001",
-      reason: "owned",
-      archivePath: path.join(libraryDir, "does-not-exist.cbz"),
-    }),
+  const missingFile = await sendJson(api, "POST", "/recommendations/dismiss", {
+    source: "hitomi",
+    galleryId: "777001",
+    reason: "owned",
+    archivePath: path.join(libraryDir, "does-not-exist.cbz"),
   });
   assert.equal(missingFile.status, 400);
   assert.equal(
@@ -161,16 +153,17 @@ test("dismissing with Already have it and a local archive marks the gallery In l
   );
 
   // Valid link succeeds and persists both dismissal and archive link.
-  const linkedResponse = await api.request("/recommendations/dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  const linkedResponse = await sendJson(
+    api,
+    "POST",
+    "/recommendations/dismiss",
+    {
       source: "hitomi",
       galleryId: "777001",
       reason: "owned",
       archivePath: untaggedArchive,
-    }),
-  });
+    }
+  );
   assert.equal(linkedResponse.status, 200);
   const body = await readJson(linkedResponse);
   assert.equal(
@@ -198,10 +191,9 @@ test("dismissing with Already have it and a local archive marks the gallery In l
   assert.ok((await findOwnedWorkKeys([incoming])).has("hitomi:777001"));
 
   // Undoing the dismissal removes both the dismissal and the archive link.
-  const undo = await api.request("/recommendations/undo-dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "hitomi", galleryId: "777001" }),
+  const undo = await sendJson(api, "POST", "/recommendations/undo-dismiss", {
+    source: "hitomi",
+    galleryId: "777001",
   });
   assert.equal(undo.status, 200);
   assert.equal(getDb().select().from(schema.ownedArchiveLinks).all().length, 0);
@@ -221,15 +213,11 @@ test("a linked archive stops showing as In library if the .cbz file is deleted f
     },
   ]);
 
-  const res = await api.request("/recommendations/dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      source: "hitomi",
-      galleryId: "777002",
-      reason: "owned",
-      archivePath: archive,
-    }),
+  const res = await sendJson(api, "POST", "/recommendations/dismiss", {
+    source: "hitomi",
+    galleryId: "777002",
+    reason: "owned",
+    archivePath: archive,
   });
   assert.equal(res.status, 200);
 

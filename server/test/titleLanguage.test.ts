@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
@@ -7,11 +8,10 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 import type { MatchUpdate } from "../src/contracts/matchUpdates.js";
 import type { SeriesTitleChoices } from "../src/contracts/providerResults.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { asWebApp } from "./helpers/webApp.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { setKavitaConnection, setProviderSetting, setTitleLanguage } =
@@ -126,18 +126,10 @@ function library(name: string, tags: string[] = []): string[] {
   kavita = { name, tags, dir };
   return [1, 2].map((chapter) => {
     const file = path.join(dir, `${chapter}.cbz`);
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "page.jpg", data: Buffer.from(`image-${chapter}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${chapter}</Title><Series>${name}</Series></ComicInfo>`
-          ),
-        },
-      ])
-    );
+    writeCbz(file, {
+      comicInfo: `<ComicInfo><Title>Chapter ${chapter}</Title><Series>${name}</Series></ComicInfo>`,
+      pages: [{ name: "page.jpg", data: Buffer.from(`image-${chapter}`) }],
+    });
     return file;
   });
 }
@@ -258,11 +250,7 @@ for (const [language, title] of [
 test("Settings start with English on a new install and save only known title languages", async () => {
   assert.equal(newInstallLanguage, "english");
   const save = (titleLanguage: unknown) =>
-    api.request("/settings/title-language", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ titleLanguage }),
-    });
+    sendJson(api, "PUT", "/settings/title-language", { titleLanguage });
   assert.equal((await save("native")).status, 200);
   for (const unknown of ["french", "", null, undefined])
     assert.equal((await save(unknown)).status, 400);
@@ -367,18 +355,10 @@ test("a dismissed update comes back when the title language asks for another tit
 });
 
 const saveLibraryLanguage = (libraryId: number, titleLanguage: unknown) =>
-  api.request(`/libraries/${libraryId}/override`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ titleLanguage }),
-  });
+  sendJson(api, "PUT", `/libraries/${libraryId}/override`, { titleLanguage });
 
 const put = async (url: string, value: unknown) => {
-  const response = await api.request(url, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(value),
-  });
+  const response = await sendJson(api, "PUT", url, value);
   assert.equal(response.status, 200);
 };
 const readOverride = async (id: number) =>
@@ -448,10 +428,8 @@ for (const [scope, enableKeep] of [
   [
     "globally",
     async () =>
-      api.request("/settings/title-language", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ titleLanguage: "keep" }),
+      sendJson(api, "PUT", "/settings/title-language", {
+        titleLanguage: "keep",
       }),
   ],
   ["per library", () => saveLibraryLanguage(7, "keep")],

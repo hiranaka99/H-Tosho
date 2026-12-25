@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, describe, it, type TestContext } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import Database from "better-sqlite3";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 // Start with a pre-page-count feed to exercise the upgrade without losing old finds.
 const legacy = new Database(path.join(dataDir, "htosho.db"));
@@ -821,13 +821,7 @@ describe("watched inbox and history", () => {
       { items: [{ source: "hitomi", galleryId: "1" }], reviewed: "true" },
     ])
       assert.equal(
-        (
-          await api.request("/watched-searches/review", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          })
-        ).status,
+        (await sendJson(api, "POST", "/watched-searches/review", body)).status,
         400
       );
   });

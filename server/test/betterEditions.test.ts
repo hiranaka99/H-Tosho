@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -26,7 +27,6 @@ const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
 const { addWatchedSearch, checkWatchedSearches, listGalleryFeed } =
   await import("../src/services/watchedSearches.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
 
 const originalProviders = { ...doujinProviders };
@@ -47,18 +47,10 @@ function archive(name: string, title: string, tags = "", pages = 2) {
     name: `${String(index + 1).padStart(3, "0")}.jpg`,
     data: Buffer.from("image"),
   }));
-  fs.writeFileSync(
-    file,
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          `<ComicInfo><Title>${title}</Title><Artist>Sample Artist</Artist><LanguageISO>en</LanguageISO>${tags ? `<Tags>${tags}</Tags>` : ""}</ComicInfo>`
-        ),
-      },
-      ...images,
-    ])
-  );
+  writeCbz(file, {
+    comicInfo: `<ComicInfo><Title>${title}</Title><Artist>Sample Artist</Artist><LanguageISO>en</LanguageISO>${tags ? `<Tags>${tags}</Tags>` : ""}</ComicInfo>`,
+    pages: images,
+  });
   return file;
 }
 beforeEach(() => {

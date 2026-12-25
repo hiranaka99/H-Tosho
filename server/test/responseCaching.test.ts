@@ -7,7 +7,7 @@ import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import Database from "better-sqlite3";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import { apiCompression } from "../src/lib/httpCompress.js";
 import { asWebApp } from "./helpers/webApp.js";
 
@@ -597,13 +597,9 @@ test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible
   const origNhentaiSearchPage = doujinProviders.nhentai.searchPage;
 
   const app = asWebApp(createApp({ webDist: null }));
-  const setupRes = await app.request("/api/auth/setup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      username: "compress-test",
-      password: "compress-test-password",
-    }),
+  const setupRes = await sendJson(app, "POST", "/api/auth/setup", {
+    username: "compress-test",
+    password: "compress-test-password",
   });
   assert.equal(setupRes.status, 201);
   const cookie = setupRes.headers.get("set-cookie")!.split(";", 1)[0];
@@ -673,15 +669,13 @@ test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible
       items: [],
       total: 0,
     });
-    const ndjsonRes = await app.request("/api/doujin/search/unified", {
-      method: "POST",
-      headers: {
-        cookie,
-        "content-type": "application/json",
-        "Accept-Encoding": "br, gzip",
-      },
-      body: JSON.stringify({ query: "compress-ndjson-check", stream: true }),
-    });
+    const ndjsonRes = await sendJson(
+      app,
+      "POST",
+      "/api/doujin/search/unified",
+      { query: "compress-ndjson-check", stream: true },
+      { cookie, "Accept-Encoding": "br, gzip" }
+    );
     assert.equal(ndjsonRes.status, 200);
     assert.equal(ndjsonRes.headers.get("content-encoding"), null);
     assert.match(ndjsonRes.headers.get("content-type") ?? "", /ndjson/);

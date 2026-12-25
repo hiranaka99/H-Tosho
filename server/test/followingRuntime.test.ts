@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
-import type { FollowingFeedOptions } from "../src/contracts/following.js";
-import { readJson } from "./helpers/json.js";
+import type {
+  CheckWatchedSearchesCommand,
+  FollowingFeedOptions,
+} from "../src/contracts/following.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { getDb, schema } = await import("../src/db/index.js");
 const {
@@ -39,6 +42,17 @@ let respond: (
   limit?: number
 ) => Promise<DoujinSearchResult[]> = async () => [];
 const log = () => {};
+/** Check the given searches, or every one when none are named. */
+const check = (
+  watchIds?: number[],
+  command: CheckWatchedSearchesCommand = {}
+) =>
+  checkWatchedSearches(
+    log,
+    undefined,
+    undefined,
+    watchIds ? { ...command, watchIds } : command
+  );
 
 function gallery(id: string): DoujinSearchResult {
   return {
@@ -206,34 +220,22 @@ test("startup preserves future timestamps and staggers overdue work into bounded
 test("due execution rechecks pause, global-off and refreshed schedule before requesting a provider", async () => {
   const watch = addWatchedSearch("hitomi", "artist:due");
   const command = { mode: "due" as const, watchIds: [watch.id] };
-  assert.equal(
-    (await checkWatchedSearches(log, undefined, undefined, command)).checked,
-    0
-  );
+  assert.equal((await check(undefined, command)).checked, 0);
   initializeWatchedSchedule(now + 15 * 60_000);
   now += 15 * 60_000;
   setWatchedSearchIntervalMinutes(0);
-  assert.equal(
-    (await checkWatchedSearches(log, undefined, undefined, command)).checked,
-    0
-  );
+  assert.equal((await check(undefined, command)).checked, 0);
   setWatchedSearchIntervalMinutes(15);
   updateWatchedSearch(watch.id, {
     expectedRevision: watch.revision,
     paused: true,
   });
-  assert.equal(
-    (await checkWatchedSearches(log, undefined, undefined, command)).checked,
-    0
-  );
+  assert.equal((await check(undefined, command)).checked, 0);
   updateWatchedSearch(watch.id, {
     expectedRevision: watch.revision + 1,
     paused: false,
   });
-  assert.equal(
-    (await checkWatchedSearches(log, undefined, undefined, command)).checked,
-    0
-  );
+  assert.equal((await check(undefined, command)).checked, 0);
   assert.deepEqual(searches, []);
 });
 
@@ -241,9 +243,7 @@ test("bulk checks skip paused watches while explicit Check once retains in-app f
   const messages = captureDiscord(t);
   const target = addWatchedSearch("hitomi", "artist:target");
   respond = async () => [gallery("seed")];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [target.id],
-  });
+  await check([target.id]);
   assert.deepEqual(messages, []);
   const paused = updateWatchedSearch(target.id, {
     expectedRevision: target.revision,
@@ -251,16 +251,14 @@ test("bulk checks skip paused watches while explicit Check once retains in-app f
   });
   const other = addWatchedSearch("hitomi", "artist:other");
   searches = [];
-  await checkWatchedSearches(log);
+  await check();
   assert.deepEqual(
     searches.map((call) => call.query),
     [other.query]
   );
   searches = [];
   respond = async () => [gallery("new")];
-  const checked = await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [target.id],
-  });
+  const checked = await check([target.id]);
   assert.deepEqual(searches, [{ query: target.query, limit: 50 }]);
   assert.equal(checked.newGalleries, 1);
   assert.equal(checked.notified, 0);
@@ -288,26 +286,9 @@ test("per-watch ownership prevents overlapping due/manual work but allows indepe
     .set({ nextCheckAt: new Date(now).toISOString() })
     .where(eq(schema.watchedSearches.id, target.id))
     .run();
-  const first = checkWatchedSearches(log, undefined, undefined, {
-    mode: "due",
-    watchIds: [target.id],
-  });
-  assert.equal(
-    (
-      await checkWatchedSearches(log, undefined, undefined, {
-        watchIds: [target.id],
-      })
-    ).checked,
-    0
-  );
-  assert.equal(
-    (
-      await checkWatchedSearches(log, undefined, undefined, {
-        watchIds: [other.id],
-      })
-    ).checked,
-    1
-  );
+  const first = check([target.id], { mode: "due" });
+  assert.equal((await check([target.id])).checked, 0);
+  assert.equal((await check([other.id])).checked, 1);
   assert.deepEqual(dueWatchedSearchIds(now), []);
   gate.resolve([gallery("seed")]);
   assert.equal((await first).checked, 1);
@@ -316,14 +297,7 @@ test("per-watch ownership prevents overlapping due/manual work but allows indepe
     [target.query, other.query]
   );
   respond = async () => [];
-  assert.equal(
-    (
-      await checkWatchedSearches(log, undefined, undefined, {
-        watchIds: [target.id],
-      })
-    ).checked,
-    1
-  );
+  assert.equal((await check([target.id])).checked, 1);
 });
 
 for (const change of ["pause", "rename", "delete"] as const) {
@@ -331,15 +305,11 @@ for (const change of ["pause", "rename", "delete"] as const) {
     const messages = captureDiscord(t);
     const watch = addWatchedSearch("hitomi", `artist:race-${change}`);
     respond = async () => [gallery("seed")];
-    await checkWatchedSearches(log, undefined, undefined, {
-      watchIds: [watch.id],
-    });
+    await check([watch.id]);
     const before = getWatchedSearch(watch.id)!;
     const gate = Promise.withResolvers<DoujinSearchResult[]>();
     respond = async () => gate.promise;
-    const pending = checkWatchedSearches(log, undefined, undefined, {
-      watchIds: [watch.id],
-    });
+    const pending = check([watch.id]);
     if (change === "delete") removeWatchedSearch(watch.id, before.revision);
     else
       updateWatchedSearch(watch.id, {
@@ -375,10 +345,7 @@ test("in-flight due work cannot commit after global-off or rescheduling", async 
       .run();
     const gate = Promise.withResolvers<DoujinSearchResult[]>();
     respond = async () => gate.promise;
-    const pending = checkWatchedSearches(log, undefined, undefined, {
-      mode: "due",
-      watchIds: [watch.id],
-    });
+    const pending = check([watch.id], { mode: "due" });
     if (change === "off") setWatchedSearchIntervalMinutes(0);
     rescheduleWatchedSearches(now);
     const afterEdit = getWatchedSearch(watch.id)!;
@@ -407,23 +374,14 @@ test("cancellation after success or rejection never records seen/discovery/error
     assert.equal(listGalleryFeed({ searchId: watch.id }).items.length, 0);
   }
   respond = async () => [];
-  assert.equal(
-    (
-      await checkWatchedSearches(log, undefined, undefined, {
-        watchIds: [watch.id],
-      })
-    ).checked,
-    1
-  );
+  assert.equal((await check([watch.id])).checked, 1);
 });
 
 test("obsolete provider failures cannot overwrite a newer edit", async () => {
   const watch = addWatchedSearch("hitomi", "artist:obsolete-failure");
   const gate = Promise.withResolvers<DoujinSearchResult[]>();
   respond = async () => gate.promise;
-  const pending = checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  const pending = check([watch.id]);
   const edited = updateWatchedSearch(watch.id, {
     expectedRevision: watch.revision,
     intervalMinutes: 60,
@@ -436,17 +394,13 @@ test("obsolete provider failures cannot overwrite a newer edit", async () => {
 test("provider failures schedule one next attempt and retain last failure through later success", async () => {
   const watch = addWatchedSearch("hitomi", "artist:failure");
   respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   const lastSuccess = getWatchedSearch(watch.id)!.lastCheckedAt;
   now += 60_000;
   respond = async () => {
     throw new Error("Provider unavailable");
   };
-  const result = await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  const result = await check([watch.id]);
   const failed = getWatchedSearch(watch.id)!;
   assert.equal(result.failed, 1);
   assert.equal(failed.lastCheckedAt, lastSuccess);
@@ -457,9 +411,7 @@ test("provider failures schedule one next attempt and retain last failure throug
   assert.equal(searches.length, 2, "no provider retry loop");
   now += 60_000;
   respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   const recovered = getWatchedSearch(watch.id)!;
   assert.equal(recovered.lastError, null);
   assert.equal(recovered.lastFailedAt, failed.lastFailedAt);
@@ -470,9 +422,7 @@ test("discoveries commit before notification and a pause at the dispatch boundar
   const messages = captureDiscord(t);
   const watch = addWatchedSearch("hitomi", "artist:dispatch");
   respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   respond = async () => [gallery("durable")];
   const result = await checkWatchedSearches(
     (level) => {
@@ -565,13 +515,9 @@ test("the slim watch listing leaves out latest finds and keeps every other field
   const quiet = addWatchedSearch("hitomi", "artist:quiet");
   const busy = addWatchedSearch("hitomi", "artist:busy");
   respond = async () => [gallery("slim-1")];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [busy.id],
-  });
+  await check([busy.id]);
   respond = async () => [gallery("slim-1"), gallery("slim-2")];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [busy.id],
-  });
+  await check([busy.id]);
   const list = async (query = "") => {
     const response = await api.request(`/watched-searches${query}`);
     assert.equal(response.status, 200);
@@ -627,11 +573,12 @@ test("watch HTTP mutations validate shape and reject stale revisions and missing
     ["DELETE", id, at(0), 409],
     ["DELETE", id, at(1), 200],
   ] as const) {
-    const response = await api.request(`/watched-searches/${watch}`, {
+    const response = await sendJson(
+      api,
       method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+      `/watched-searches/${watch}`,
+      body
+    );
     assert.equal(
       response.status,
       status,
@@ -641,11 +588,7 @@ test("watch HTTP mutations validate shape and reject stale revisions and missing
 });
 
 const request = (body: unknown) =>
-  api.request("/watched-searches/check", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "POST", "/watched-searches/check", body);
 
 test("HTTP derives manual mode, validates targets and refuses to misidentify unrelated active Tasks", async () => {
   const a = addWatchedSearch("hitomi", "artist:api-a"),
@@ -720,9 +663,7 @@ test("Hitomi watches check up to three at a time while other providers stay seri
       return track("nhentai");
     },
   };
-  const result = await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [...hitomi, ...nhentai].map((watch) => watch.id),
-  });
+  const result = await check([...hitomi, ...nhentai].map((watch) => watch.id));
   assert.equal(result.checked, 8);
   assert.equal(peak.hitomi, 3, "Hitomi checks three watches at a time");
   assert.equal(peak.nhentai, 1, "other providers keep a serial lane");
@@ -760,9 +701,7 @@ test("concurrent Hitomi checks record the same finds, seen rows and notification
     addWatchedSearch("hitomi", `artist:same-${n}`)
   );
   respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: watches.map((watch) => watch.id),
-  });
+  await check(watches.map((watch) => watch.id));
   // Later targets finish first; overlapping watches share one find.
   const delays = [20, 10, 5, 0];
   respond = async (query) => {
@@ -772,9 +711,7 @@ test("concurrent Hitomi checks record the same finds, seen rows and notification
       ? [gallery("shared"), gallery(`own-${n}`)]
       : [gallery("shared")];
   };
-  const result = await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: watches.map((watch) => watch.id),
-  });
+  const result = await check(watches.map((watch) => watch.id));
   assert.equal(result.checked, 4);
   assert.equal(result.newGalleries, 6);
   assert.equal(messages.length, 3);
@@ -794,25 +731,19 @@ test("concurrent Hitomi checks record the same finds, seen rows and notification
 test("enrichment fills only missing artists or language and leaves complete finds alone", async () => {
   const watch = addWatchedSearch("hitomi", "artist:enrich");
   respond = async () => [];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   respond = async () => [
     gallery("bare"),
     { ...gallery("partial"), artists: ["Known Artist"] },
     { ...gallery("complete"), artists: ["Original"], language: "Japanese" },
   ];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   respond = async () => [
     { ...gallery("bare"), artists: ["Late Artist"], language: "English" },
     { ...gallery("partial"), artists: ["Other Artist"], language: "Korean" },
     { ...gallery("complete"), artists: ["Changed"], language: "Chinese" },
   ];
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   const byId = new Map(
     listGalleryFeed({ searchId: watch.id }).items.map((item) => [
       item.galleryId,
@@ -953,16 +884,14 @@ test("history count stays correct across checks, reviews, restores and watch rem
   const watch = addWatchedSearch("hitomi", "artist:history-count");
   const other = addWatchedSearch("hitomi", "artist:history-other");
   respond = async () => [];
-  await checkWatchedSearches(log);
+  await check();
   assert.deepEqual(inboxCounts(), [0, 0]);
   respond = async (query) =>
     query === watch.query
       ? [gallery("h-1"), gallery("h-2")]
       : [gallery("h-2"), gallery("h-3")];
   now += 60_000;
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id, other.id],
-  });
+  await check([watch.id, other.id]);
   assert.deepEqual(inboxCounts(), [3, 3]);
   assert.deepEqual(inboxCounts({ searchId: watch.id }), [2, 2]);
   setGalleriesReviewed([{ source: "hitomi", galleryId: "h-2" }], true);
@@ -975,9 +904,7 @@ test("history count stays correct across checks, reviews, restores and watch rem
       ? [gallery("h-1"), gallery("h-2"), gallery("h-4")]
       : [gallery("h-2"), gallery("h-3")];
   now += 60_000;
-  await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [watch.id],
-  });
+  await check([watch.id]);
   assert.deepEqual(inboxCounts(), [4, 4]);
   assert.deepEqual(inboxCounts({ searchId: watch.id }), [3, 3]);
   removeWatchedSearch(watch.id, getWatchedSearch(watch.id)!.revision);

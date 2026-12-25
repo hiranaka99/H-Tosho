@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import "./helpers/dataDir.js";
 /**
  * Doujin Provider capabilities, observed through the HTTP routes: every
@@ -16,7 +17,7 @@ import type {
   DoujinGallery,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
@@ -27,17 +28,12 @@ const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
 
 const post = (route: string, body: unknown) =>
-  api.request(route, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  sendJson(api, "POST", route, body);
 
 function saveAccount(): void {
   saveEhentaiAccount({
@@ -270,19 +266,14 @@ test("an updated E-Hentai gallery version is a possible duplicate of the owned e
   // The earlier version was downloaded into the library.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-library-"));
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: folder });
-  fs.writeFileSync(
-    path.join(folder, "Moth and Flame.cbz"),
-    buildZip([
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from(
-          "<ComicInfo><Title>Moth and Flame [English]</Title><Artist>Sample Artist</Artist><LanguageISO>en</LanguageISO><Web>https://e-hentai.org/g/500/0123456789/</Web></ComicInfo>"
-        ),
-      },
+  writeCbz(path.join(folder, "Moth and Flame.cbz"), {
+    comicInfo:
+      "<ComicInfo><Title>Moth and Flame [English]</Title><Artist>Sample Artist</Artist><LanguageISO>en</LanguageISO><Web>https://e-hentai.org/g/500/0123456789/</Web></ComicInfo>",
+    pages: [
       { name: "001.jpg", data: Buffer.from("image") },
       { name: "002.jpg", data: Buffer.from("image") },
-    ])
-  );
+    ],
+  });
   invalidateDuplicateLibrary();
   // E-Hentai gives the updated version a new gallery identity.
   const updated = {

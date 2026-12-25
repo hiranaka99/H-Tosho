@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
@@ -144,11 +145,12 @@ test("followed, muted and dismissed artists are not suggested; a liked pick coun
 test("following creates a named watch once, without checking or downloading anything", async () => {
   downloaded("nhentai", ["Kirin Kakeru"]);
   downloaded("nhentai", ["Kirin Kakeru"]);
-  const response = await api.request("/watched-searches/suggestions/follow", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ artist: "Kirin Kakeru", source: "nhentai" }),
-  });
+  const response = await sendJson(
+    api,
+    "POST",
+    "/watched-searches/suggestions/follow",
+    { artist: "Kirin Kakeru", source: "nhentai" }
+  );
   assert.equal(response.status, 201);
   const watch = (await response.json()) as {
     query: string;
@@ -170,11 +172,12 @@ test("following creates a named watch once, without checking or downloading anyt
     'artist:"Kirin Kakeru$" language:"english$"',
     "an E-Hentai artist watch names the language it checks"
   );
-  const bad = await api.request("/watched-searches/suggestions/follow", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ artist: 'a "b"', source: "hitomi" }),
-  });
+  const bad = await sendJson(
+    api,
+    "POST",
+    "/watched-searches/suggestions/follow",
+    { artist: 'a "b"', source: "hitomi" }
+  );
   assert.equal(bad.status, 400);
 });
 

@@ -1,3 +1,5 @@
+import { onePageGallery } from "./helpers/downloads.js";
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -41,12 +43,12 @@ function waitForStatus(
   });
 }
 
-function packingQueue(format: "cbz" | "folder") {
+function newQueue(format: "cbz" | "folder", maxImageConcurrency = 1) {
   return new DownloadQueue(() => ({
     downloadDirectory: outputDir,
     format,
     maxConcurrentDownloads: 1,
-    maxImageConcurrency: 8,
+    maxImageConcurrency,
     requestDelayMs: 0,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
@@ -98,7 +100,7 @@ test("packing a 200-page CBZ batches writes and preserves the archive bytes", as
       return handle;
     }
   );
-  const queue = packingQueue("cbz");
+  const queue = newQueue("cbz", 8);
   const id = queue.enqueue("hitomi", "buffered-archive", null, "cbz");
   const task = await settle(queue, id);
   assert.equal(task.status, "completed", task.errorMessage ?? undefined);
@@ -118,12 +120,8 @@ function stubFolderGallery() {
   doujinProviders.hitomi = {
     ...originalHitomi,
     async getGallery(galleryId) {
-      return {
-        source: "hitomi",
-        galleryId,
+      return onePageGallery(galleryId, {
         title: "Folder gallery",
-        tags: [],
-        artists: [],
         pages: ["https://example.test/1.jpg", "https://example.test/2.png"],
         async downloadPage(index, destPath) {
           downloaded++;
@@ -131,7 +129,7 @@ function stubFolderGallery() {
           await fs.promises.writeFile(destPath, bytes);
           return { bytes: bytes.length, ext: index === 0 ? "jpg" : "png" };
         },
-      };
+      });
     },
   };
   return () => downloaded;
@@ -161,7 +159,7 @@ async function assertPublishedFolder(folder: string): Promise<void> {
 
 test("a same-volume image folder is published with one rename and no page copies", async (t) => {
   stubFolderGallery();
-  const queue = packingQueue("folder");
+  const queue = newQueue("folder", 8);
   const galleryId = "same-volume-folder";
   const folder = path.join(
     outputDir,
@@ -192,7 +190,7 @@ test("an image folder copies pages when scratch and output are on different volu
     throw Object.assign(new Error("Different filesystems"), { code: "EXDEV" });
   });
   const copy = t.mock.method(fs.promises, "copyFile");
-  const queue = packingQueue("folder");
+  const queue = newQueue("folder", 8);
   const id = queue.enqueue("hitomi", "cross-volume-folder", null, "folder");
   const task = await settle(queue, id);
   assert.equal(task.status, "completed", task.errorMessage ?? undefined);
@@ -203,7 +201,7 @@ test("an image folder copies pages when scratch and output are on different volu
 
 test("a failed folder publish can be retried and broadcasts each terminal update once", async (t) => {
   const downloaded = stubFolderGallery();
-  const queue = packingQueue("folder");
+  const queue = newQueue("folder", 8);
   const galleryId = "retry-folder-publish";
   const folder = path.join(
     outputDir,
@@ -250,28 +248,11 @@ test("a failed folder publish can be retried and broadcasts each terminal update
 });
 
 test("a task keeps its enqueue-time output format when settings later change", async () => {
-  const queue = new DownloadQueue(() => ({
-    downloadDirectory: outputDir,
-    format: "folder",
-    maxConcurrentDownloads: 1,
-    maxImageConcurrency: 1,
-    requestDelayMs: 0,
-    nhentaiApiKey: "",
-    nhentaiBannedTags: [],
-    hitomiBannedTags: [],
-    ehentaiBannedTags: [],
-  }));
+  const queue = newQueue("folder");
   doujinProviders.hitomi = {
     ...originalHitomi,
     async getGallery(idOrUrl) {
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title: "Format",
-        tags: [],
-        artists: [],
-        pages: ["https://example.test/page.jpg"],
-      };
+      return onePageGallery(idOrUrl, { title: "Format" });
     },
   };
   const originalFetch = globalThis.fetch;
@@ -299,14 +280,7 @@ test("resuming a failed task clears its old failure before downloading again", a
     ...originalHitomi,
     async getGallery(idOrUrl) {
       await galleryGate;
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title: "Resumed",
-        tags: [],
-        artists: [],
-        pages: ["https://example.test/page.jpg"],
-      };
+      return onePageGallery(idOrUrl, { title: "Resumed" });
     },
   };
   const originalFetch = globalThis.fetch;
@@ -325,17 +299,7 @@ test("resuming a failed task clears its old failure before downloading again", a
       })
       .run().lastInsertRowid
   );
-  const queue = new DownloadQueue(() => ({
-    downloadDirectory: outputDir,
-    format: "cbz",
-    maxConcurrentDownloads: 1,
-    maxImageConcurrency: 1,
-    requestDelayMs: 0,
-    nhentaiApiKey: "",
-    nhentaiBannedTags: [],
-    hitomiBannedTags: [],
-    ehentaiBannedTags: [],
-  }));
+  const queue = newQueue("cbz");
   const completed = waitForStatus(queue, id, "completed");
   try {
     assert.equal(await queue.resume(id), true);
@@ -363,14 +327,7 @@ test("cancelling staged folder output preserves existing media and unrelated fil
   doujinProviders.hitomi = {
     ...originalHitomi,
     async getGallery(idOrUrl) {
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title: "Existing gallery",
-        tags: [],
-        artists: [],
-        pages: ["https://example.test/page.jpg"],
-      };
+      return onePageGallery(idOrUrl, { title: "Existing gallery" });
     },
   };
   const originalFetch = globalThis.fetch;
@@ -390,17 +347,7 @@ test("cancelling staged folder output preserves existing media and unrelated fil
   };
   globalThis.fetch = (async () =>
     new Response(Buffer.from("new image"))) as typeof fetch;
-  const queue = new DownloadQueue(() => ({
-    downloadDirectory: outputDir,
-    format: "folder",
-    maxConcurrentDownloads: 1,
-    maxImageConcurrency: 1,
-    requestDelayMs: 0,
-    nhentaiApiKey: "",
-    nhentaiBannedTags: [],
-    hitomiBannedTags: [],
-    ehentaiBannedTags: [],
-  }));
+  const queue = newQueue("folder");
   let unsubscribe = noop;
   const settled = new Promise<void>((resolve) => {
     unsubscribe = queue.subscribe((task) => {
@@ -457,14 +404,7 @@ test("re-download replaces an existing CBZ when the platform does not overwrite 
   doujinProviders.hitomi = {
     ...originalHitomi,
     async getGallery(idOrUrl) {
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title,
-        tags: [],
-        artists: [],
-        pages: ["https://example.test/page.jpg"],
-      };
+      return onePageGallery(idOrUrl, { title });
     },
   };
   const originalFetch = globalThis.fetch;
@@ -483,17 +423,7 @@ test("re-download replaces an existing CBZ when the platform does not overwrite 
     return rename(from, to);
   };
   try {
-    const queue = new DownloadQueue(() => ({
-      downloadDirectory: outputDir,
-      format: "cbz",
-      maxConcurrentDownloads: 1,
-      maxImageConcurrency: 1,
-      requestDelayMs: 0,
-      nhentaiApiKey: "",
-      nhentaiBannedTags: [],
-      hitomiBannedTags: [],
-      ehentaiBannedTags: [],
-    }));
+    const queue = newQueue("cbz");
     const id = queue.enqueue("hitomi", galleryId, null, "cbz");
     await waitForStatus(queue, id, "completed");
     assert.notEqual(fs.readFileSync(targetFile, "utf8"), "old archive");
@@ -541,20 +471,11 @@ test("startup restores durable retry deadlines and does not duplicate timers on 
 });
 
 test("retry output ownership protects edits until a cancelled download unwinds", async () => {
-  const { buildZip } = await import("../src/downloader/zip.js");
   const { editComicInfo, readComicInfo } = await import("../src/lib/cbz.js");
   const previous = path.join(outputDir, "owned-before-retry.cbz");
-  fs.mkdirSync(outputDir, { recursive: true });
-  fs.writeFileSync(
-    previous,
-    buildZip([
-      { name: "001.jpg", data: Buffer.from("old image") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from("<ComicInfo><Series>Old</Series></ComicInfo>"),
-      },
-    ])
-  );
+  writeCbz(previous, {
+    comicInfo: "<ComicInfo><Series>Old</Series></ComicInfo>",
+  });
   const row = getDb()
     .insert(schema.downloadQueue)
     .values({
@@ -566,17 +487,7 @@ test("retry output ownership protects edits until a cancelled download unwinds",
     })
     .run();
   const id = Number(row.lastInsertRowid);
-  const queue = new DownloadQueue(() => ({
-    downloadDirectory: outputDir,
-    format: "cbz",
-    maxConcurrentDownloads: 1,
-    maxImageConcurrency: 1,
-    requestDelayMs: 0,
-    nhentaiApiKey: "",
-    nhentaiBannedTags: [],
-    hitomiBannedTags: [],
-    ehentaiBannedTags: [],
-  }));
+  const queue = newQueue("cbz");
   const originalFetch = globalThis.fetch;
   const entered = Promise.withResolvers<void>(),
     release = Promise.withResolvers<void>(),
@@ -647,14 +558,7 @@ test("a long Japanese title with a chapter number downloads and re-downloads und
   doujinProviders.hitomi = {
     ...originalHitomi,
     async getGallery(idOrUrl) {
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title,
-        tags: [],
-        artists: [],
-        pages: ["https://example.test/page.jpg"],
-      };
+      return onePageGallery(idOrUrl, { title });
     },
   };
   const originalFetch = globalThis.fetch;
@@ -674,17 +578,7 @@ test("a long Japanese title with a chapter number downloads and re-downloads und
     return mkdir(p, options);
   }) as typeof fs.promises.mkdir;
   try {
-    const queue = new DownloadQueue(() => ({
-      downloadDirectory: outputDir,
-      format: "cbz",
-      maxConcurrentDownloads: 1,
-      maxImageConcurrency: 1,
-      requestDelayMs: 0,
-      nhentaiApiKey: "",
-      nhentaiBannedTags: [],
-      hitomiBannedTags: [],
-      ehentaiBannedTags: [],
-    }));
+    const queue = newQueue("cbz");
     const first = await settle(
       queue,
       queue.enqueue("hitomi", galleryId, null, "cbz", undefined, 1000)
@@ -722,14 +616,7 @@ test("a re-download writes into the folder the 220-character rule created", asyn
   doujinProviders.hitomi = {
     ...originalHitomi,
     async getGallery(idOrUrl) {
-      return {
-        source: "hitomi",
-        galleryId: idOrUrl,
-        title,
-        tags: [],
-        artists: [],
-        pages: ["https://example.test/page.jpg"],
-      };
+      return onePageGallery(idOrUrl, { title });
     },
   };
   const originalFetch = globalThis.fetch;
@@ -739,17 +626,7 @@ test("a re-download writes into the folder the 220-character rule created", asyn
     return new Response(Buffer.from("image"));
   }) as typeof fetch;
   try {
-    const queue = new DownloadQueue(() => ({
-      downloadDirectory: outputDir,
-      format: "folder",
-      maxConcurrentDownloads: 1,
-      maxImageConcurrency: 1,
-      requestDelayMs: 0,
-      nhentaiApiKey: "",
-      nhentaiBannedTags: [],
-      hitomiBannedTags: [],
-      ehentaiBannedTags: [],
-    }));
+    const queue = newQueue("folder");
     const task = await settle(
       queue,
       queue.enqueue("hitomi", galleryId, null, "folder")

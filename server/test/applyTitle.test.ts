@@ -1,3 +1,4 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import type { JobPayload } from "../src/contracts/jobs.js";
 import assert from "node:assert/strict";
@@ -6,13 +7,12 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { desc, eq } from "drizzle-orm";
 import type { Job } from "../src/jobs/queue.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const seriesDir = path.join(dataDir, "Live!");
 fs.mkdirSync(seriesDir);
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const {
@@ -158,18 +158,10 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
   const files = ["Chapter 1.cbz", "Chapter 2.cbz"].map((name, index) => {
     const file = path.join(seriesDir, name);
     const rating = index === 0 ? "<AgeRating>Adults Only 18+</AgeRating>" : "";
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "page.jpg", data: Buffer.from(`image-${index}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>${oldName}</Series>${rating}</ComicInfo>`
-          ),
-        },
-      ])
-    );
+    writeCbz(file, {
+      comicInfo: `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>${oldName}</Series>${rating}</ComicInfo>`,
+      pages: [{ name: "page.jpg", data: Buffer.from(`image-${index}`) }],
+    });
     return file;
   });
   setNotificationSettings({
@@ -640,16 +632,10 @@ test("a rejected selectedTitle fails the job without touching files or the match
   const rejDir = path.join(dataDir, "Rejected Title");
   fs.mkdirSync(rejDir);
   const file = path.join(rejDir, "Chapter 1.cbz");
-  fs.writeFileSync(
-    file,
-    buildZip([
-      { name: "page.jpg", data: Buffer.from("image") },
-      {
-        name: "ComicInfo.xml",
-        data: Buffer.from("<ComicInfo><Series>Old Name</Series></ComicInfo>"),
-      },
-    ])
-  );
+  writeCbz(file, {
+    comicInfo: "<ComicInfo><Series>Old Name</Series></ComicInfo>",
+    pages: [{ name: "page.jpg", data: Buffer.from("image") }],
+  });
   const state = { requests: [] as RequestLog[] };
   globalThis.fetch = (async (
     input: string | URL | Request,
@@ -721,17 +707,13 @@ test("POST /series/:id/apply enqueues an apply-series job and rejects concurrent
     "Original target"
   );
   try {
-    const res = await api.request("/series/42/apply", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        providerId: "mangadex",
-        providerSeriesId: "001f1dae-a245-4125-9ee3-f8e80c634990",
-        selectedTitle: "Demon-Hentai - Shrine of One Hundred Wives",
-        excludedFields: ["genres"],
-        cover: false,
-        score: 0.97,
-      }),
+    const res = await sendJson(api, "POST", "/series/42/apply", {
+      providerId: "mangadex",
+      providerSeriesId: "001f1dae-a245-4125-9ee3-f8e80c634990",
+      selectedTitle: "Demon-Hentai - Shrine of One Hundred Wives",
+      excludedFields: ["genres"],
+      cover: false,
+      score: 0.97,
     });
     assert.equal(res.status, 200);
     const { id } = await readJson(res);
@@ -741,13 +723,9 @@ test("POST /series/:id/apply enqueues an apply-series job and rejects concurrent
       { id: 42, name: "Original target" },
     ]);
     // A second apply for the same series while one is active is refused.
-    const again = await api.request("/series/42/apply", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        providerId: "mangadex",
-        providerSeriesId: "001f1dae-a245-4125-9ee3-f8e80c634990",
-      }),
+    const again = await sendJson(api, "POST", "/series/42/apply", {
+      providerId: "mangadex",
+      providerSeriesId: "001f1dae-a245-4125-9ee3-f8e80c634990",
     });
     assert.equal(again.status, 409);
   } finally {
@@ -766,18 +744,10 @@ function labelledSeriesFiles(folder: string): string[] {
   fs.mkdirSync(dir, { recursive: true });
   return ["Chapter 1.cbz", "Chapter 2.cbz"].map((name, index) => {
     const file = path.join(dir, name);
-    fs.writeFileSync(
-      file,
-      buildZip([
-        { name: "page.jpg", data: Buffer.from(`image-${index}`) },
-        {
-          name: "ComicInfo.xml",
-          data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>${DOWNLOADED_NAME}</Series></ComicInfo>`
-          ),
-        },
-      ])
-    );
+    writeCbz(file, {
+      comicInfo: `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>${DOWNLOADED_NAME}</Series></ComicInfo>`,
+      pages: [{ name: "page.jpg", data: Buffer.from(`image-${index}`) }],
+    });
     return file;
   });
 }

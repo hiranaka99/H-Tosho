@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
@@ -55,11 +55,7 @@ const localDate = (daysAgo = 0) => {
 };
 
 const post = async (route: string, body: unknown) => {
-  const response = await api.request(route, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await sendJson(api, "POST", route, body);
   return { status: response.status, body: await readJson(response) };
 };
 

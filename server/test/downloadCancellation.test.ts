@@ -1,3 +1,4 @@
+import { onePageGallery } from "./helpers/downloads.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -34,14 +35,11 @@ test(
     const original = doujinProviders.hitomi;
     doujinProviders.hitomi = {
       ...original,
-      getGallery: async (id) => ({
-        source: "hitomi",
-        galleryId: id,
-        title: id,
-        artists: [],
-        tags: [],
-        pages: [`http://127.0.0.1:${address.port}/${id}.jpg`],
-      }),
+      getGallery: async (id) =>
+        onePageGallery(id, {
+          title: id,
+          pages: [`http://127.0.0.1:${address.port}/${id}.jpg`],
+        }),
     };
     const queue = new DownloadQueue(() => ({
       ...DEFAULT_DOWNLOADER,

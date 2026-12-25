@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import {
   archiveMutations,
   archiveResourceAsync,
@@ -84,10 +84,9 @@ test("enqueuing E-Hentai accepts a gallery from one gdata request", async (t) =>
     return undefined;
   });
 
-  const response = await api.request("/downloads", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source: "ehentai", galleryId }),
+  const response = await sendJson(api, "POST", "/downloads", {
+    source: "ehentai",
+    galleryId,
   });
   const result = await readJson(response);
   assert.equal(response.status, 202, JSON.stringify(result));

@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -48,13 +49,9 @@ function json(method: string, body?: unknown): RequestInit {
 }
 
 test("setup (once for the whole file)", async () => {
-  const response = await app.request("/api/auth/setup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      username: "ehentai-test",
-      password: "ehentai-test-password",
-    }),
+  const response = await sendJson(app, "POST", "/api/auth/setup", {
+    username: "ehentai-test",
+    password: "ehentai-test-password",
   });
   assert.equal(response.status, 201);
   const setCookie = response.headers.get("set-cookie");

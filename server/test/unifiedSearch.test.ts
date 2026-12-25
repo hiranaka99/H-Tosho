@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -1643,11 +1644,7 @@ test("the unified route streams NDJSON events and keeps JSON errors for bad quer
   nhentaiItems = [item("nhentai", "4500", { title: "nh only" })];
   const { api } = await import("../src/routes/api/doujin.js");
   const post = (body: unknown) =>
-    api.request("/doujin/search/unified", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    sendJson(api, "POST", "/doujin/search/unified", body);
 
   const res = await post({ query: "route stream", stream: true });
   assert.equal(res.status, 200);
@@ -1778,11 +1775,7 @@ test("the unified route takes an All sources sort but still refuses typed sort d
   nhentaiItems = [];
   const { api } = await import("../src/routes/api/doujin.js");
   const post = (body: unknown) =>
-    api.request("/doujin/search/unified", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    sendJson(api, "POST", "/doujin/search/unified", body);
 
   hitomiSorts.length = 0;
   const ok = await post({ query: "route sort", sort: "popular-today" });
@@ -2471,14 +2464,10 @@ test("the streamed route sends nHentai cards before their tags, then completes t
   ];
   const release = lateNhentaiDetails(t);
   const { api } = await import("../src/routes/api/doujin.js");
-  const res = await api.request("/doujin/search/unified", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query: "late details",
-      sort: "popular-today",
-      stream: true,
-    }),
+  const res = await sendJson(api, "POST", "/doujin/search/unified", {
+    query: "late details",
+    sort: "popular-today",
+    stream: true,
   });
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffered = "";

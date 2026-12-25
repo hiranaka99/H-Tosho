@@ -4,7 +4,7 @@ import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
@@ -104,16 +104,14 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
       };
     },
   };
-  const response = await api.request("/doujin/search", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "hitomi", query: "sample" }),
+  const response = await sendJson(api, "POST", "/doujin/search", {
+    source: "hitomi",
+    query: "sample",
   });
   assert.equal(response.status, 200);
-  const gallery = await api.request("/doujin/gallery", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "hitomi", idOrUrl: "123" }),
+  const gallery = await sendJson(api, "POST", "/doujin/gallery", {
+    source: "hitomi",
+    idOrUrl: "123",
   });
   assert.equal(gallery.status, 200);
   const body = await readJson(gallery);
@@ -135,10 +133,9 @@ test("downloads reject missing output folders before queuing or fetching gallery
   try {
     for (const downloadDirectory of ["", "   "]) {
       settings.setDownloaderSettings({ ...previous, downloadDirectory });
-      const response = await api.request("/downloads", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ source: "hitomi", galleryId: "no-folder" }),
+      const response = await sendJson(api, "POST", "/downloads", {
+        source: "hitomi",
+        galleryId: "no-folder",
       });
       assert.equal(response.status, 400);
       assert.match((await readJson(response)).error, /output folder/);
@@ -167,10 +164,9 @@ test("downloads preflight source metadata without checking Kavita, including whe
       KavitaClient.prototype.getLibraries = async () => {
         throw new Error("HTTP 503");
       };
-    const response = await api.request("/downloads", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ source: "hitomi", galleryId: "123" }),
+    const response = await sendJson(api, "POST", "/downloads", {
+      source: "hitomi",
+      galleryId: "123",
     });
     assert.equal(response.status, 202);
     assert.deepEqual(await readJson(response), { id: 100, status: "queued" });
@@ -396,11 +392,7 @@ test("paged search exposes full totals, validates page bounds and avoids bulk hy
     limit: 25,
     sort: "popular-month",
   };
-  const response = await api.request("/doujin/search", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await sendJson(api, "POST", "/doujin/search", body);
   assert.equal(response.status, 200);
   const page = await readJson(response);
   assert.equal(page.total, 1500);
@@ -412,10 +404,9 @@ test("paged search exposes full totals, validates page bounds and avoids bulk hy
     { limit: 101 },
     { limit: "25" },
   ]) {
-    const secondResponse = await api.request("/doujin/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, ...invalid }),
+    const secondResponse = await sendJson(api, "POST", "/doujin/search", {
+      ...body,
+      ...invalid,
     });
     assert.equal(secondResponse.status, 400);
   }

@@ -1,3 +1,4 @@
+import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -170,10 +171,9 @@ test("changing servers while a library job is queued is rejected without changin
     .insert(schema.jobs)
     .values({ type: "apply-series", payloadJson: "{}", status: "queued" })
     .run();
-  const response = await api.request("/kavita/connection", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ baseUrl: "https://c.test", apiKey: "key" }),
+  const response = await sendJson(api, "POST", "/kavita/connection", {
+    baseUrl: "https://c.test",
+    apiKey: "key",
   });
   assert.equal(response.status, 409);
   assert.equal(getKavitaConnection().baseUrl, "https://b.test");

@@ -1,3 +1,5 @@
+import { onePageGallery } from "./helpers/downloads.js";
+import { sendJson } from "./helpers/json.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -2635,14 +2637,11 @@ test("the download engine publishes a legacy merged download only through the in
   const release = Promise.withResolvers<void>();
   doujinProviders.hitomi = {
     ...originalProvider,
-    getGallery: async (galleryId) => ({
-      source: "hitomi",
-      galleryId,
-      title: "Incoming",
-      artists: [],
-      tags: [],
-      pages: ["https://image.merge/page.jpg"],
-    }),
+    getGallery: async (galleryId) =>
+      onePageGallery(galleryId, {
+        title: "Incoming",
+        pages: ["https://image.merge/page.jpg"],
+      }),
   };
   globalThis.fetch = async (input) => {
     if (!String(input).startsWith("https://image.merge/"))
@@ -2740,14 +2739,11 @@ test("the download engine hands every publication, CBZ and folder, to the guard 
   });
   doujinProviders.hitomi = {
     ...originalProvider,
-    getGallery: async (galleryId) => ({
-      source: "hitomi",
-      galleryId,
-      title: galleryId,
-      artists: [],
-      tags: [],
-      pages: ["https://image.guard/page.jpg"],
-    }),
+    getGallery: async (galleryId) =>
+      onePageGallery(galleryId, {
+        title: galleryId,
+        pages: ["https://image.guard/page.jpg"],
+      }),
   };
   globalThis.fetch = async (input) => {
     if (!String(input).startsWith("https://image.guard/"))
@@ -2820,40 +2816,36 @@ test("HTTP routes: /merge-protection/preview, /jobs validation, /series/:id/fiel
   };
 
   // Preview route is read-only and rejects forged state.
-  const previewRes = await previewApi.request("/merge-protection/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  const previewRes = await sendJson(
+    previewApi,
+    "POST",
+    "/merge-protection/preview",
+    {
       targetDir: f.targetDir,
       sourceFiles: [f.source],
       sourceSeriesIds: [f.sourceId],
-    }),
-  });
+    }
+  );
   assert.equal(previewRes.status, 200);
   assert.equal(
     ((await previewRes.json()) as { canQueue: boolean }).canQueue,
     false
   );
 
-  const forgedRes = await previewApi.request("/merge-protection/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ targetDir: f.targetDir, mergeProtection: {} }),
-  });
+  const forgedRes = await sendJson(
+    previewApi,
+    "POST",
+    "/merge-protection/preview",
+    { targetDir: f.targetDir, mergeProtection: {} }
+  );
   assert.equal(forgedRes.status, 400);
 
   // /jobs rejects malformed seriesName and downloads.
-  const badNameRes = await rootApi.request("/jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: "merge-series",
-      seriesId: f.targetId,
-      seriesName: "   ",
-      downloads: [
-        { source: "hitomi", galleryId: "x", title: "X", chapter: "1" },
-      ],
-    }),
+  const badNameRes = await sendJson(rootApi, "POST", "/jobs", {
+    type: "merge-series",
+    seriesId: f.targetId,
+    seriesName: "   ",
+    downloads: [{ source: "hitomi", galleryId: "x", title: "X", chapter: "1" }],
   });
   assert.equal(badNameRes.status, 400);
 
@@ -2892,14 +2884,11 @@ test("HTTP routes: /merge-protection/preview, /jobs validation, /series/:id/fiel
   const release = Promise.withResolvers<void>();
   doujinProviders.hitomi = {
     ...originalProvider,
-    getGallery: async (galleryId) => ({
-      source: "hitomi",
-      galleryId,
-      title: galleryId,
-      artists: [],
-      tags: [],
-      pages: ["https://img.smoke/p.jpg"],
-    }),
+    getGallery: async (galleryId) =>
+      onePageGallery(galleryId, {
+        title: galleryId,
+        pages: ["https://img.smoke/p.jpg"],
+      }),
   };
   const baseFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
@@ -2909,26 +2898,22 @@ test("HTTP routes: /merge-protection/preview, /jobs validation, /series/:id/fiel
     }
     return baseFetch(input);
   };
-  const mergedRes = await downloadsApi.request("/downloads/merged", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      mergeFolder: "Target",
-      items: [
-        {
-          source: "hitomi",
-          galleryId: "smoke-a",
-          chapter: 1,
-          allowDuplicate: true,
-        },
-        {
-          source: "hitomi",
-          galleryId: "smoke-b",
-          chapter: 2,
-          allowDuplicate: true,
-        },
-      ],
-    }),
+  const mergedRes = await sendJson(downloadsApi, "POST", "/downloads/merged", {
+    mergeFolder: "Target",
+    items: [
+      {
+        source: "hitomi",
+        galleryId: "smoke-a",
+        chapter: 1,
+        allowDuplicate: true,
+      },
+      {
+        source: "hitomi",
+        galleryId: "smoke-b",
+        chapter: 2,
+        allowDuplicate: true,
+      },
+    ],
   });
   assert.equal(mergedRes.status, 202);
   const { items } = (await mergedRes.json()) as { items: { id: number }[] };

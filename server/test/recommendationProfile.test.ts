@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import type { DoujinGallery } from "../src/downloader/types.js";
 import type { KavitaSeriesSignal } from "../src/services/recommendationSignals.js";
-import { readJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { buildProfile, buildLocalProfile } =
@@ -226,10 +226,10 @@ test("the preferred length comes from galleries, not from manga series", () => {
 });
 
 const postDismissal = (reason: string) =>
-  api.request("/recommendations/dismiss", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "hitomi", galleryId: "1", reason }),
+  sendJson(api, "POST", "/recommendations/dismiss", {
+    source: "hitomi",
+    galleryId: "1",
+    reason,
   });
 
 test("the dismiss route saves why, names the closest copy and refuses other reasons", async () => {
