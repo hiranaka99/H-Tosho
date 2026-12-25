@@ -61,12 +61,12 @@ const DEFAULT_APP_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const RUNNING_TS_SOURCE = import.meta.filename.endsWith(".ts");
 
 export class AppUpdateError extends Error {
-  constructor(
-    message: string,
-    public readonly status: 400 | 409 | 502 = 400
-  ) {
+  public readonly status: 400 | 409 | 502;
+
+  constructor(message: string, status: 400 | 409 | 502 = 400) {
     super(message);
     this.name = "AppUpdateError";
+    this.status = status;
   }
 }
 

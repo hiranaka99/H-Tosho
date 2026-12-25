@@ -17,9 +17,11 @@ class FakeStream extends EventTarget {
   static opened: FakeStream[] = [];
 
   readyState: number = FakeStream.CONNECTING;
+  readonly url: string;
 
-  constructor(readonly url: string) {
+  constructor(url: string) {
     super();
+    this.url = url;
     FakeStream.opened.push(this);
   }
 

@@ -6,17 +6,23 @@
  */
 export class BoundedTtlCache<V> {
   private readonly entries = new Map<string, { expiresAt: number; value: V }>();
+  private readonly options: {
+    ttlMs: number;
+    maxEntries: number;
+    /** Only `trim` reads these two. */
+    maxWeight?: number;
+    /** An entry's share of `maxWeight` (e.g. the rows it retains). */
+    weight?: (value: V) => number;
+  };
 
-  constructor(
-    private readonly options: {
-      ttlMs: number;
-      maxEntries: number;
-      /** Only `trim` reads these two. */
-      maxWeight?: number;
-      /** An entry's share of `maxWeight` (e.g. the rows it retains). */
-      weight?: (value: V) => number;
-    }
-  ) {}
+  constructor(options: {
+    ttlMs: number;
+    maxEntries: number;
+    maxWeight?: number;
+    weight?: (value: V) => number;
+  }) {
+    this.options = options;
+  }
 
   /** The fresh value for `key`, now the most recently used; expired values
    *  are dropped. */

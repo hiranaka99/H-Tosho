@@ -1,18 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { saveData } from "./chunks";
 import { seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 const APP_FILES = "**/assets/*.js";
 
 async function signIn(page: Page, path: string) {
   // Data Saver skips the idle warm-up, so parts load only when they are opened.
   await page.addInitScript(saveData);
+  await authenticate(page);
   await page.goto(path);
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 /** What an update does to an open tab: the files its bundle names are gone. */

@@ -3,6 +3,8 @@ import { recommendationSet } from "./fixtures";
 import path from "node:path";
 import { startApp } from "../../../server/test/helpers/startApp";
 
+test.describe.configure({ mode: "serial" });
+
 test("after account creation, ask once about adult content and remember changes in Sources", async ({
   page,
 }, testInfo) => {

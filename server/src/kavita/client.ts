@@ -74,7 +74,7 @@ function isVersionAtLeast(actual: string, minimum: string): boolean {
   return true;
 }
 
-const LIBRARY_MEDIA_FORMATS: Record<KavitaLibraryType, MediaFormat> = {
+const LIBRARY_MEDIA_FORMATS: Partial<Record<number, MediaFormat>> = {
   [KavitaLibraryType.Manga]: "manga",
   [KavitaLibraryType.Comic]: "comic",
   [KavitaLibraryType.Book]: "book",

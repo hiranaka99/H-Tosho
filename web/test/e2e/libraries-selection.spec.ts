@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { SeriesRow } from "../../src/lib/api/libraries";
 import { recommendationSet } from "./fixtures";
+import { authenticate } from "./auth";
 
 /** Selecting many series at once, and unmatching them with visible progress. */
 
@@ -69,15 +70,7 @@ async function openShelf(page: Page, rows: SeriesRow[]) {
   await page.route("**/api/series/needs-review", (route) =>
     route.fulfill({ json: [] })
   );
-  await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
+  await authenticate(page);
   await page.goto(`/libraries/${MANGA}`);
   await page
     .getByRole("combobox", { name: "Sort series" })

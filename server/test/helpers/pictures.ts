@@ -33,6 +33,9 @@ export function drawing(seed: number): Buffer {
   );
 }
 
+const pictureCache = new Map<string, Promise<Buffer>>();
+const nearlyBlankCache = new Map<number, Promise<Buffer>>();
+
 /** A generated picture as a file, optionally resized and in another format. */
 export function picture(
   seed: number,
@@ -46,21 +49,32 @@ export function picture(
     width?: number;
   } = {}
 ): Promise<Buffer> {
-  const drawn = sharp(drawing(seed)).resize({ width });
-  // GIF has no quality setting.
-  return (
-    format === "gif" ? drawn.gif() : drawn.toFormat(format, { quality })
-  ).toBuffer();
+  const key = `${seed}:${format}:${quality}:${width}`;
+  let cached = pictureCache.get(key);
+  if (!cached) {
+    const drawn = sharp(drawing(seed)).resize({ width });
+    // GIF has no quality setting.
+    cached = (
+      format === "gif" ? drawn.gif() : drawn.toFormat(format, { quality })
+    ).toBuffer();
+    pictureCache.set(key, cached);
+  }
+  return cached;
 }
 
 /** A page with nothing on it but a faint line, whose place `seed` decides: covers and pages left blank. */
 export function nearlyBlank(seed: number): Promise<Buffer> {
-  const y = 100 + ((seed * 131) % (HEIGHT - 200));
-  return sharp(
-    Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}"><rect width="100%" height="100%" fill="#fff"/><rect x="60" y="${y}" width="${WIDTH - 120}" height="8" fill="#999"/></svg>`
+  let cached = nearlyBlankCache.get(seed);
+  if (!cached) {
+    const y = 100 + ((seed * 131) % (HEIGHT - 200));
+    cached = sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}"><rect width="100%" height="100%" fill="#fff"/><rect x="60" y="${y}" width="${WIDTH - 120}" height="8" fill="#999"/></svg>`
+      )
     )
-  )
-    .jpeg()
-    .toBuffer();
+      .jpeg()
+      .toBuffer();
+    nearlyBlankCache.set(seed, cached);
+  }
+  return cached;
 }

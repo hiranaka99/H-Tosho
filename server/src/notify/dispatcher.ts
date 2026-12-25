@@ -70,13 +70,18 @@ export function formatPushedFields(pushed: string[]): string {
 export type NotificationOutcome =
   { status: "disabled" } | { status: "delivered"; receiptId: string | null };
 export class NotificationFailure extends Error {
+  readonly outcome: "failed" | "unknown";
+  /** Set only when Discord refused the message with a 429: the wait it asked for. */
+  readonly retryAfterMs?: number;
+
   constructor(
     message: string,
-    readonly outcome: "failed" | "unknown",
-    /** Set only when Discord refused the message with a 429: the wait it asked for. */
-    readonly retryAfterMs?: number
+    outcome: "failed" | "unknown",
+    retryAfterMs?: number
   ) {
     super(message);
+    this.outcome = outcome;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 /**

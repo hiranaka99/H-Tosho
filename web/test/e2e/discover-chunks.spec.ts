@@ -1,14 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { holdChunk, saveData } from "./chunks";
 import { downloaderSettings, recommendationSet } from "./fixtures";
+import { authenticate } from "./auth";
 
 async function signIn(page: Page) {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

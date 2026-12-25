@@ -4,6 +4,7 @@ import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
 } from "../../../server/src/contracts/following";
+import { authenticate } from "./auth";
 
 const TOTALS = { inbox: 30, history: 40 } as const;
 
@@ -47,11 +48,7 @@ const feedRequest = (request: Request) => {
 test("Following keeps the current finds on screen while paging and filtering", async ({
   page,
 }) => {
-  await expect(
-    await page.request.post("/api/auth/login", {
-      data: { username: "upgrade-test", password: "upgrade-test-password" },
-    })
-  ).toBeOK();
+  await authenticate(page);
   const requested: string[] = [];
   let releaseHistory!: () => void;
   const historyHeld = new Promise<void>((resolve) => {

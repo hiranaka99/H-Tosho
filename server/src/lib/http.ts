@@ -219,13 +219,18 @@ const RETRYABLE_STATUS: Record<number, true> = {
 
 /** HTTP status error carrying any server-advised Retry-After delay (ms). */
 export class HttpStatusError extends Error {
+  public readonly status: number;
+  public readonly retryAfterMs: number | null;
+
   constructor(
     message: string,
-    public readonly status: number,
-    public readonly retryAfterMs: number | null = null
+    status: number,
+    retryAfterMs: number | null = null
   ) {
     super(message);
     this.name = "HttpStatusError";
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { authenticate } from "./auth";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -85,12 +86,8 @@ test.beforeEach(async ({ page }) => {
       },
     })
   );
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

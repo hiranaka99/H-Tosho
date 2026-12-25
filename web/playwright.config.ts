@@ -8,8 +8,9 @@ import {
 
 export default defineConfig({
   testDir: "./test/e2e",
-  // A file's tests stay in one worker, in order, unless the file opts out.
-  fullyParallel: false,
+  // Specs that share server-side fixture state opt into `mode: "serial"`;
+  // stateless route-mocked specs run and shard at test granularity.
+  fullyParallel: true,
   workers: E2E_WORKERS,
   reporter: "list",
   use: {
@@ -22,7 +23,7 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 7"] } },
   ],
   webServer: E2E_PORTS.map((port) => ({
-    command: "node --import tsx test/e2e-server.ts",
+    command: "node --import ../scripts/ts-resolve-hook.mjs test/e2e-server.ts",
     env: { E2E_PORT: String(port) },
     url: `${e2eOrigin(port)}/api/auth/status`,
     reuseExistingServer: false,

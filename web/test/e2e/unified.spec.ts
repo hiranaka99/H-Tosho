@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { authenticate } from "./auth";
 
 // Unified-search surface over the harness's deterministic provider fixtures
 // (web/test/e2e-server.ts): `artist:e2e-unified` returns one cross-provider
@@ -37,12 +38,8 @@ test.beforeEach(async ({ page }) => {
       },
     })
   );
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

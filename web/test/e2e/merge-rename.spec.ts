@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { MergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
 import type { FieldPolicy } from "../../../server/src/contracts/metadata";
 import { seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/settings/downloader", async (route) => {
@@ -109,15 +110,7 @@ test.beforeEach(async ({ page }) => {
       },
     });
   });
-  await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
+  await authenticate(page);
   await page.goto("/downloader?tab=watched");
   await page
     .getByRole("button", { name: "Select galleries", exact: true })

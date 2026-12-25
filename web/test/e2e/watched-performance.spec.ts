@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { jobFixture } from "./fixtures";
+import { authenticate } from "./auth";
 
 test("Watched keeps large saved lists cheap and follows checks promptly", async ({
   page,
@@ -86,12 +87,8 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     active = true;
     return route.fulfill({ json: { id: 9000 } });
   });
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
@@ -114,7 +111,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     savedRows: document.querySelectorAll("[data-watched-search-id]").length,
   }));
   const initialRequests = jobsRequests;
-  await page.waitForTimeout(8000);
+  await page.clock.fastForward(8000);
   const idlePolls = jobsRequests - initialRequests;
   const openStart = Date.now();
   await manage.click();
@@ -226,7 +223,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     .toContain("/api/watched-searches");
   await page.getByRole("tab", { name: "Search", exact: true }).click();
   const requestsAfterLeaving = jobsRequests;
-  await page.waitForTimeout(3000);
+  await page.clock.fastForward(3000);
   // Idle again, the global Task poll is the only one left, and it is slow.
   expect(jobsRequests).toBe(requestsAfterLeaving);
 });

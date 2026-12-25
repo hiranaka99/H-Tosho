@@ -1,9 +1,11 @@
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { setCookie } from "hono/cookie";
 import { eq, like } from "drizzle-orm";
 import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
 import { WEB_APP_HEADER } from "../../server/src/contracts/webApp.js";
@@ -349,6 +351,22 @@ const webDist = fileURLToPath(new URL("../dist/", import.meta.url));
 if (!fs.existsSync(path.join(webDist, "index.html")))
   throw new Error("Run npm run build before the browser tests.");
 const app = new Hono();
+// Fast test-only session issuer: inserts a valid session row without scrypt so
+// specs that aren't testing the login form skip UI sign-in overhead.
+app.post("/__fixture/auth-session", (c) => {
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  db.insert(schema.authSessions)
+    .values({ tokenHash, expiresAt: Date.now() + 30 * 24 * 60 * 60_000 })
+    .run();
+  setCookie(c, "htosho_session", token, {
+    httpOnly: true,
+    sameSite: "Strict",
+    path: "/",
+    maxAge: 30 * 24 * 60 * 60,
+  });
+  return c.json({ ok: true });
+});
 const { requireAuth } = await import("../../server/src/services/auth.js");
 app.use("/api/__test/*", requireAuth);
 // Deferred imports preserve the temporary DB module-loading boundary above.

@@ -19,6 +19,7 @@ import {
   seriesDetail,
 } from "./fixtures";
 import { navigate } from "./navigation";
+import { authenticate } from "./auth";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -189,12 +190,8 @@ test.beforeEach(async ({ page }) => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="${colors[index]}"/><circle cx="235" cy="112" r="92" fill="#fff5df" opacity=".25"/><path d="M0 300 L180 160 L300 290 L300 400 L0 400Z" fill="#182b29" opacity=".3"/><text x="24" y="310" fill="#fff5df" font-family="Georgia" font-size="25">${titles[index].split(" ").slice(0, 3).join(" ")}</text><text x="24" y="346" fill="#fff5df" font-family="sans-serif" font-size="12">SAMPLE COVER · ${index + 1}</text></svg>`;
     return route.fulfill({ contentType: "image/svg+xml", body: svg });
   });
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
@@ -2969,6 +2966,18 @@ test.describe("waiting Better Editions", () => {
     const project = testInfo.project.name;
 
     // Nothing is waiting, and Home shows no entry.
+    await page.clock.install();
+    const initialJobs = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/jobs" && response.ok()
+    );
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Home", exact: true })
+    ).toBeVisible();
+    // Advance past the 150ms deferred startup timer so the Task tracker arms its idle poll.
+    await page.clock.runFor(500);
+    await initialJobs;
     const counted = await page.request.get("/api/doujin/better-editions/count");
     expect(counted.ok()).toBeTruthy();
     expect(await counted.json()).toEqual({ count: 0 });
@@ -2998,6 +3007,8 @@ test.describe("waiting Better Editions", () => {
       )
       .toBe("completed");
 
+    // Advance the browser's idle Task poll so it detects the settled search at once.
+    await page.clock.fastForward(31_000);
     // Once the search has settled the entry appears, without a reload.
     const one = entry(page, "1 better edition waiting");
     await expect(one).toBeVisible({ timeout: 30_000 });

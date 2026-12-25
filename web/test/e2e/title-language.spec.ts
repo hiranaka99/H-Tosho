@@ -1,13 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 async function signInToLibrary(page: import("@playwright/test").Page) {
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 test("Library tools saves a per-library title language override and Keep current title", async ({

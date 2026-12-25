@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seriesDetail } from "./fixtures";
+import { authenticate } from "./auth";
 
 function mockSeriesIdentify(
   page: import("@playwright/test").Page,
@@ -131,12 +132,8 @@ test("Field Policy toggles respond optimistically and chain server revisions wit
     });
   });
 
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page
     .getByRole("button", {
@@ -198,12 +195,8 @@ test("Field Policy conflict rolls back optimistic state and shows an error toast
     });
   });
 
+  await authenticate(page);
   await page.goto("/libraries/7");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page
     .getByRole("button", {

@@ -78,14 +78,21 @@ export type EhentaiFailureKind =
 /** Typed upstream failure. The message is safe to surface to the user: no
  *  cookies, query strings, or upstream bodies. */
 export class EhentaiUpstreamError extends Error {
+  public readonly kind: EhentaiFailureKind;
+  public readonly status: number | null;
+  public readonly retryAfterMs: number | null;
+
   constructor(
     message: string,
-    public readonly kind: EhentaiFailureKind,
-    public readonly status: number | null = null,
-    public readonly retryAfterMs: number | null = null
+    kind: EhentaiFailureKind,
+    status: number | null = null,
+    retryAfterMs: number | null = null
   ) {
     super(message);
     this.name = "EhentaiUpstreamError";
+    this.kind = kind;
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 

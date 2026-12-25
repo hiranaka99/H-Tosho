@@ -3,16 +3,17 @@ import type { FileHandle } from "node:fs/promises";
 
 /** Sequential positional writer that coalesces small writes into large ones. */
 export class BufferedWriter {
+  private readonly file: FileHandle;
+  private readonly label: string;
+  private readonly hash?: Hash;
   private readonly buffer: Buffer;
   private used = 0;
   private flushed = 0;
 
-  constructor(
-    private readonly file: FileHandle,
-    private readonly label: string,
-    capacity: number,
-    private readonly hash?: Hash
-  ) {
+  constructor(file: FileHandle, label: string, capacity: number, hash?: Hash) {
+    this.file = file;
+    this.label = label;
+    this.hash = hash;
     this.buffer = Buffer.allocUnsafe(capacity);
   }
 

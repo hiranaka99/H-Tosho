@@ -63,13 +63,14 @@ export function awaitWithSignal<V>(
 export class ProviderLookupCache<V> {
   private readonly entries = new Map<string, CacheEntry<V>>();
   private readonly inflight = new Map<string, InflightEntry<V>>();
+  private readonly options: {
+    ttlMs: number;
+    maxEntries: number;
+  };
 
-  constructor(
-    private readonly options: {
-      ttlMs: number;
-      maxEntries: number;
-    }
-  ) {}
+  constructor(options: { ttlMs: number; maxEntries: number }) {
+    this.options = options;
+  }
 
   private read(key: string): V | undefined {
     const hit = this.entries.get(key);

@@ -1,13 +1,16 @@
 /** Pure metadata rules shared by preview and application. No I/O dependencies. */
 import { arrayOf, isNumber, isOneOf, objectOf, type Guard } from "./guards.js";
 
-export enum KavitaPublicationStatus {
-  Ongoing = 0,
-  Hiatus = 1,
-  Completed = 2,
-  Cancelled = 3,
-  Ended = 4,
-}
+export const KavitaPublicationStatus = {
+  Ongoing: 0,
+  Hiatus: 1,
+  Completed: 2,
+  Cancelled: 3,
+  Ended: 4,
+} as const;
+
+export type KavitaPublicationStatus =
+  (typeof KavitaPublicationStatus)[keyof typeof KavitaPublicationStatus];
 
 export const PUBLICATION_STATUS = {
   ONGOING: KavitaPublicationStatus.Ongoing,

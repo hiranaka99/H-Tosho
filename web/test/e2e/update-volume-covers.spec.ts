@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { seriesDetail } from "./fixtures";
 import { renderStamp } from "./renderStamp";
+import { authenticate } from "./auth";
 
 const cover = (name: string) => `/__test__/volume-cover.svg?name=${name}`;
 const applied = [1, 2, 3, 4].map((number) => ({
@@ -123,12 +124,8 @@ test("a provider update shows which volume covers changed beside Kavita's curren
     }
   );
 
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page
     .getByRole("button", {
@@ -295,12 +292,8 @@ test("collapsed volume covers stay unmounted until opened, paginate long lists, 
     })
   );
 
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page
     .getByRole("button", {

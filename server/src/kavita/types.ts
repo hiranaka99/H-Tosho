@@ -28,33 +28,39 @@ export const KAVITA_MIN_SERVER_VERSION = "0.9.0";
 /** Reference OpenAPI contract the DTOs were generated from (not a server version). */
 export const KAVITA_OPENAPI_VERSION = "0.9.0.22";
 
-export enum KavitaLibraryType {
-  Manga = 0,
-  Comic = 1,
-  Book = 2,
-  Image = 3,
-  LightNovel = 4,
-  ComicVine = 5,
-}
+export const KavitaLibraryType = {
+  Manga: 0,
+  Comic: 1,
+  Book: 2,
+  Image: 3,
+  LightNovel: 4,
+  ComicVine: 5,
+} as const;
 
-export enum KavitaAgeRating {
-  NotApplicable = -1,
-  Unknown = 0,
-  RatingPending = 1,
-  EarlyChildhood = 2,
-  Everyone = 3,
-  G = 4,
-  Everyone10Plus = 5,
-  PG = 6,
-  KidsToAdults = 7,
-  Teen = 8,
-  Mature15Plus = 9,
-  Mature17Plus = 10,
-  Mature = 11,
-  R18Plus = 12,
-  AdultsOnly = 13,
-  X18Plus = 14,
-}
+export type KavitaLibraryType =
+  (typeof KavitaLibraryType)[keyof typeof KavitaLibraryType];
+
+export const KavitaAgeRating = {
+  NotApplicable: -1,
+  Unknown: 0,
+  RatingPending: 1,
+  EarlyChildhood: 2,
+  Everyone: 3,
+  G: 4,
+  Everyone10Plus: 5,
+  PG: 6,
+  KidsToAdults: 7,
+  Teen: 8,
+  Mature15Plus: 9,
+  Mature17Plus: 10,
+  Mature: 11,
+  R18Plus: 12,
+  AdultsOnly: 13,
+  X18Plus: 14,
+} as const;
+
+export type KavitaAgeRating =
+  (typeof KavitaAgeRating)[keyof typeof KavitaAgeRating];
 
 export interface KavitaServerInfoDto {
   /** Checked by the caller, which names the missing version in its error. */
@@ -75,7 +81,7 @@ export interface KavitaLibraryDto {
   id: number;
   name?: string | null;
   /** Absent on some replies; such a library reads as media format "other". */
-  type?: KavitaLibraryType;
+  type?: number;
   folders?: string[] | null;
   folderWatching?: boolean;
   lastScanned?: string;
@@ -163,12 +169,12 @@ export interface KavitaSeriesMetadataDto {
   translators?: KavitaPersonDto[] | null;
   teams?: KavitaPersonDto[] | null;
   locations?: KavitaPersonDto[] | null;
-  ageRating?: KavitaAgeRating;
+  ageRating?: number;
   releaseYear?: number;
   language?: string | null;
   maxCount?: number;
   totalCount?: number;
-  publicationStatus?: KavitaPublicationStatus;
+  publicationStatus?: number;
   webLinks?: string | null;
   languageLocked?: boolean;
   summaryLocked?: boolean;

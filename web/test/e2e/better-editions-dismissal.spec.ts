@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { downloaderSettings, recommendationSet } from "./fixtures";
+import { authenticate } from "./auth";
 
 /** A stored find as the list route returns it. */
 const find = (n: number) => ({
@@ -108,12 +109,8 @@ async function standInServer(page: Page, waiting: number, dismissed = 0) {
 }
 
 async function signIn(page: Page) {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

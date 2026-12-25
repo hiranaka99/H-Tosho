@@ -16,15 +16,15 @@ concurrency:
 env:
   HUSKY: "0"
 
-# The jobs run in parallel. The `check` job at the end is the status check the
-# "Protect main" ruleset requires, so it must keep that name.
+# All check jobs start immediately in parallel (no serial pre-filter gate on
+# the critical path). Docs-only pull requests short-circuit right after checkout
+# while still running the format check. The `check` job at the end is the
+# status check the "Protect main" ruleset requires, so it must keep that name.
 jobs:
-  changes:
-    name: Find what changed
+  static:
+    name: Format, lint, typecheck, build
     runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,9 +33,6 @@ jobs:
 
       - name: Check for changes beyond the docs
         id: diff
-        # The checkout is the pull request merged into main; its first parent is main.
-        # Only Markdown, docs/ and LICENSE count as docs: a pull request that
-        # changes nothing else gets the format check but skips the other checks.
         run: |
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           echo "$changed"
@@ -46,45 +43,84 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
-  static:
-    name: Format, lint, typecheck, build
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
-          cache: npm
-          cache-dependency-path: package-lock.json
+
+      - name: Cache node_modules
+        id: node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            server/node_modules
+            web/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm install -g npm@12 && npm ci
 
-      - name: Format check
-        run: npm run format:check
+      - name: Format check (docs-only)
+        if: steps.diff.outputs.code != 'true'
+        run: |
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR HEAD^1 HEAD)
+          if [ "${#files[@]}" -gt 0 ]; then
+            npx prettier --experimental-cli --ignore-unknown --check "${files[@]}"
+          fi
 
-      - name: Lint
-        if: needs.changes.outputs.code == 'true'
-        # GitHub format turns findings into inline annotations on the PR diff.
-        run: npm run lint -- --format github
+      - name: Format, lint, typecheck, and build in parallel
+        if: steps.diff.outputs.code == 'true'
+        run: |
+          set +e
+          log_dir=$(mktemp -d)
 
-      - name: Typecheck
-        if: needs.changes.outputs.code == 'true'
-        run: npm run typecheck
+          # Check only changed files with Prettier unless formatting config itself changed.
+          (
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            if grep -qE '(^\.prettierrc|^\.prettierignore|^package\.json$)' <<< "$changed"; then
+              npm run format:check
+            else
+              mapfile -t files < <(git diff --name-only --diff-filter=ACMR HEAD^1 HEAD)
+              if [ "${#files[@]}" -gt 0 ]; then
+                npx prettier --experimental-cli --ignore-unknown --check "${files[@]}"
+              fi
+            fi
+          ) >"$log_dir/format.log" 2>&1 &
+          pid_format=$!
 
-      - name: Build
-        if: needs.changes.outputs.code == 'true'
-        run: npm run build
+          # GitHub format turns findings into inline annotations on the PR diff.
+          npm run lint -- --format github >"$log_dir/lint.log" 2>&1 &
+          pid_lint=$!
+
+          npm run typecheck >"$log_dir/typecheck.log" 2>&1 &
+          pid_typecheck=$!
+
+          # Typecheck runs alongside above, so skip web's duplicate tsc --noEmit here.
+          (
+            npm run build:vite --workspace @h-tosho/web &&
+              node web/scripts/precompress.mjs &&
+              npm run build --workspace @h-tosho/server
+          ) >"$log_dir/build.log" 2>&1 &
+          pid_build=$!
+
+          status=0
+          for pair in "Format:$pid_format:$log_dir/format.log" "Lint:$pid_lint:$log_dir/lint.log" "Typecheck:$pid_typecheck:$log_dir/typecheck.log" "Build:$pid_build:$log_dir/build.log"; do
+            IFS=":" read -r label pid logfile <<< "$pair"
+            wait "$pid"
+            rc=$?
+            echo "::group::$label (exit $rc)"
+            cat "$logfile"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::$label failed (exit $rc)"
+              status=1
+            fi
+          done
+          exit "$status"
 
   test:
     name: Unit tests (${{ matrix.workspace }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -95,51 +131,94 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check for changes beyond the docs
+        id: diff
+        run: |
+          if git diff --name-only --no-renames HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.diff.outputs.code == 'true'
         with:
           node-version: "26"
-          cache: npm
-          cache-dependency-path: package-lock.json
+
+      - name: Cache node_modules
+        id: node-modules
+        if: steps.diff.outputs.code == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            server/node_modules
+            web/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
+        if: steps.diff.outputs.code == 'true' && steps.node-modules.outputs.cache-hit != 'true'
         run: npm install -g npm@12 && npm ci
 
       - name: Test
+        if: steps.diff.outputs.code == 'true'
         run: npm test --workspace @h-tosho/${{ matrix.workspace }}
 
   e2e:
-    name: Browser tests (${{ matrix.shard }}/6)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    name: Browser tests (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       # Report every shard's failures, not just the first one's.
       fail-fast: false
       matrix:
-        # About 21 minutes of tests, split across parallel jobs. Each job runs
-        # three workers (E2E_WORKERS), and each worker has its own server.
-        shard: [1, 2, 3, 4, 5, 6]
+        # Split across 8 parallel jobs of 3 workers each (24 workers total).
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check for changes beyond the docs
+        id: diff
+        run: |
+          if git diff --name-only --no-renames HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.diff.outputs.code == 'true'
         with:
           node-version: "26"
-          cache: npm
-          cache-dependency-path: package-lock.json
+
+      - name: Cache node_modules
+        id: node-modules
+        if: steps.diff.outputs.code == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            server/node_modules
+            web/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
+        if: steps.diff.outputs.code == 'true' && steps.node-modules.outputs.cache-hit != 'true'
         run: npm install -g npm@12 && npm ci
 
       - name: Find the Playwright version
         id: playwright
-        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        if: steps.diff.outputs.code == 'true'
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium for Playwright
+        id: playwright-cache
+        if: steps.diff.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
@@ -149,11 +228,13 @@ jobs:
         # Headless runs only need the headless shell, not the full browser. No
         # --with-deps: it runs apt, which now and then took over ten minutes and
         # timed the job out, and the runner image already has Chrome's libraries.
+        if: steps.diff.outputs.code == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 3
         run: npx playwright install --only-shell chromium
 
       - name: Install missing system libraries
         # Only if a runner image update drops a library the browser needs.
+        if: steps.diff.outputs.code == 'true'
         timeout-minutes: 5
         run: |
           shell=$(find ~/.cache/ms-playwright -type f -name chrome-headless-shell | head -n 1)
@@ -163,11 +244,14 @@ jobs:
             npx playwright install-deps chromium
           fi
 
-      - name: Build
-        run: npm run build
+      - name: Build frontend for E2E
+        # Static job already checks TypeScript and server build; E2E server runs TS natively.
+        if: steps.diff.outputs.code == 'true'
+        run: npm run build:vite --workspace @h-tosho/web
 
       - name: Browser tests
-        run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/6
+        if: steps.diff.outputs.code == 'true'
+        run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/8
 
       - name: Upload Playwright report
         if: failure()
@@ -180,12 +264,10 @@ jobs:
           retention-days: 7
 
   image:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/docker-build.yml
 
   check:
-    needs: [changes, static, test, e2e, image]
+    needs: [static, test, e2e, image]
     # Run even when a needed job fails, so the required check reports failure
     # instead of being skipped (a skipped required check counts as passing).
     if: always()
@@ -193,14 +275,11 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Require every CI job to pass
-        # A job may be skipped only because the pull request changes nothing but docs.
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          DOCS_ONLY: ${{ needs.changes.result == 'success' && needs.changes.outputs.code == 'false' }}
         run: |
           for result in $RESULTS; do
             if [ "$result" = "success" ]; then continue; fi
-            if [ "$result" = "skipped" ] && [ "$DOCS_ONLY" = "true" ]; then continue; fi
             echo "::error::A CI job did not succeed (results: $RESULTS)"
             exit 1
           done

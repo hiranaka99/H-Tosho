@@ -57,7 +57,12 @@ beforeEach(() => {
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     if (url.endsWith("/Series/1"))
-      return Response.json({ id: 1, libraryId: 1, name: "Example" });
+      return Response.json({
+        id: 1,
+        libraryId: 1,
+        name: "Example",
+        coverImage: "series-1.png",
+      });
     if (url.includes("/Series/metadata?"))
       return Response.json({ seriesId: 1 });
     if (url.endsWith("/Series/update"))

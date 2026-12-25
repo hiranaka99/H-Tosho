@@ -190,10 +190,12 @@ test("a login still being checked when the password changes gets no session", as
       )
     )
   );
-  // Logins with the old password keep arriving until the change is done, so
+  // Logins with the old password keep arriving while the change runs, so
   // some of them are still being checked when the new password is stored.
+  // Cap the burst so the libuv threadpool isn't flooded with dozens of scrypt jobs.
   const logins: Promise<Response>[] = [];
   const tryLogin = () => {
+    if (logins.length >= 6) return;
     resetLoginThrottle();
     logins.push(
       Promise.resolve(
@@ -205,7 +207,8 @@ test("a login still being checked when the password changes gets no session", as
     );
   };
   tryLogin();
-  const timer = setInterval(tryLogin, 2);
+  tryLogin();
+  const timer = setInterval(tryLogin, 25);
   try {
     assert.equal((await change).status, 200);
   } finally {

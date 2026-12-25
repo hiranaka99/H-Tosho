@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
 import { navigate } from "./navigation";
+import { authenticate } from "./auth";
 
 // The longest files: their tests share nothing, so any worker may take each one.
 test.describe.configure({ mode: "parallel" });
@@ -23,16 +24,11 @@ test.beforeEach(async ({ page }) => {
       },
     })
   );
-  await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await authenticate(page);
+  await page.goto("/libraries");
   await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
+    page.getByRole("heading", { name: "Libraries", exact: true })
   ).toBeVisible();
-  await navigate(page, "Libraries");
 });
 
 test("a new Home tab starts primary requests during auth and defers secondary reads", async ({
@@ -544,6 +540,18 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
   ).toBeNull();
+  // Exercise the real Sign-in form + scrypt password verification end-to-end.
+  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("upgrade-test-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Discover galleries", exact: true })
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
+  ).toBe("1");
   expect(errors).toEqual([]);
 });
 

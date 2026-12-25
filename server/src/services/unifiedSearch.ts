@@ -106,12 +106,12 @@ const SOURCE_ORDER: readonly DoujinSource[] = DOUJIN_SOURCES;
 
 export class UnifiedQueryError extends Error {}
 export class UnifiedSessionError extends Error {
-  constructor(
-    message: string,
-    public readonly kind: "expired" | "invalidated" | "stale"
-  ) {
+  public readonly kind: "expired" | "invalidated" | "stale";
+
+  constructor(message: string, kind: "expired" | "invalidated" | "stale") {
     super(message);
     this.name = "UnifiedSessionError";
+    this.kind = kind;
   }
 }
 

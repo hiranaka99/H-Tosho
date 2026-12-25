@@ -9,7 +9,10 @@ export async function startApp(dataDir: string, webDist?: string) {
     path.join(import.meta.dirname, "appServer.ts"),
     webDist ? [webDist] : [],
     {
-      execArgv: ["--import", import.meta.resolve("tsx")],
+      execArgv: [
+        "--import",
+        import.meta.resolve("../../../scripts/ts-resolve-hook.mjs"),
+      ],
       env: { ...process.env, HTOSHO_DATA_DIR: dataDir },
     }
   );

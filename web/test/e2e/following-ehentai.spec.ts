@@ -2,6 +2,9 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { downloaderSettings } from "./fixtures";
+import { authenticate } from "./auth";
+
+test.describe.configure({ mode: "serial" });
 
 const WARNING =
   "E-Hentai limits how fast H-Tosho can send requests. Each check takes several seconds and shares that limit with downloads and searches, so many E-Hentai watches slow those down.";
@@ -30,12 +33,8 @@ async function watches(page: Page): Promise<WatchedSearch[]> {
 }
 
 async function signIn(page: Page) {
+  await authenticate(page);
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

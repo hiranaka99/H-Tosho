@@ -26,7 +26,7 @@ async function startServer(dataDir: string) {
   const child = fork(path.join(import.meta.dirname, "..", "src", "index.ts"), {
     execArgv: [
       "--import",
-      import.meta.resolve("tsx"),
+      import.meta.resolve("../../scripts/ts-resolve-hook.mjs"),
       "--import",
       import.meta.resolve("./helpers/outsideRequests.ts"),
     ],
