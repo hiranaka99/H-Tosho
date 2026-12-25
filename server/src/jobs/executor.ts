@@ -1,3 +1,4 @@
+import { errMsg } from "../lib/errors.js";
 import {
   archiveMutations,
   archiveResourceAsync,
@@ -89,6 +90,7 @@ import {
   pendingMatchSuggestionSeriesIds,
   saveMatchSuggestion,
   scanMatchSuggestions,
+  type MatchSuggestionTarget,
 } from "../services/matchSuggestions.js";
 import { kavitaEntries } from "../services/kavitaEntries.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
@@ -141,14 +143,7 @@ type MatchToApply = Pick<
 > & { score: number | null };
 
 /** A series a matching Task searches for. */
-interface MatchTarget {
-  id: number;
-  name: string;
-  libraryId: number;
-  cover?: string;
-  pages?: number;
-  providerEntries?: KavitaSeries["providerEntries"];
-}
+type MatchTarget = Omit<MatchSuggestionTarget, "libraryName">;
 
 const toTarget = ({
   id,
@@ -367,10 +362,7 @@ async function matchAndApply(
         success: result.errors.length === 0,
       },
       (e) =>
-        log?.(
-          "warn",
-          `Notification failed for ${series.name}: ${e instanceof Error ? e.message : String(e)}`
-        )
+        log?.("warn", `Notification failed for ${series.name}: ${errMsg(e)}`)
     );
     log?.(
       result.errors.length ? "warn" : "success",
@@ -378,7 +370,7 @@ async function matchAndApply(
     );
   } catch (e) {
     if (e instanceof JobCancelled) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = errMsg(e);
     base.errors.push(msg);
     upsertMatch({
       kavitaSeriesId: series.id,
@@ -1029,10 +1021,7 @@ async function runDeleteSeriesJob(
       `Requested Kavita rescan of "${lib.name}" so the series record is dropped`
     );
   } catch (e) {
-    log(
-      "warn",
-      `Kavita rescan failed: ${e instanceof Error ? e.message : String(e)}`
-    );
+    log("warn", `Kavita rescan failed: ${errMsg(e)}`);
   }
   return { deleted };
 }

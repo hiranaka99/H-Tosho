@@ -3,6 +3,7 @@ import { and, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { seriesRevision } from "../db/revisions.js";
 import type { JobLogEntry, LogFn } from "../jobs/queue.js";
+import { errMsg, toError } from "../lib/errors.js";
 import { mapLimit } from "../lib/http.js";
 import {
   fetchProviderMetadata,
@@ -525,7 +526,7 @@ export async function refreshMatchedSeries(options: {
         );
       } catch (error) {
         check();
-        const msg = error instanceof Error ? error.message : String(error);
+        const msg = errMsg(error);
         if (chunk.length === 1 || !/\b400\b/.test(msg)) {
           result.failed += chunk.length;
           logChunk(
@@ -560,10 +561,7 @@ export async function refreshMatchedSeries(options: {
             );
           } catch (error) {
             check();
-            fallback.set(
-              providerSeriesId,
-              error instanceof Error ? error : new Error(String(error))
-            );
+            fallback.set(providerSeriesId, toError(error));
           }
         }
       );
@@ -788,7 +786,7 @@ async function notifyNewUpdates(
     if (signal?.aborted && !(error instanceof NotificationFailure)) throw error;
     log(
       "warn",
-      `Discord notification for provider updates failed: ${error instanceof Error ? error.message : String(error)}`
+      `Discord notification for provider updates failed: ${errMsg(error)}`
     );
   }
 }

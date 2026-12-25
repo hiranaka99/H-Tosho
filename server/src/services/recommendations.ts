@@ -9,6 +9,7 @@ import {
   type ProfileTerm,
   type TasteProfile,
 } from "./recommendationProfile.js";
+import { errMsg } from "../lib/errors.js";
 import { MutationCoordinator } from "../lib/mutations.js";
 const recommendationMutations = new MutationCoordinator();
 import { and, asc, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
@@ -631,7 +632,7 @@ async function gatherCandidates(
     } catch (err) {
       console.warn(
         `[h-tosho] recommendations query failed (${spec.source} “${spec.query}”):`,
-        err instanceof Error ? err.message : err
+        errMsg(err)
       );
       return null;
     }
@@ -703,7 +704,7 @@ async function gatherPopular(
       } catch (err) {
         console.warn(
           `[h-tosho] recommendations popular fetch failed (${source}):`,
-          err instanceof Error ? err.message : err
+          errMsg(err)
         );
       }
     })

@@ -1,3 +1,4 @@
+import { errMsg } from "../lib/errors.js";
 import {
   fetchToFileStreaming,
   HttpStatusError,
@@ -201,7 +202,7 @@ export function classifyDownloadError(error: unknown): DownloadErrorCode {
     }
     return "download-failed";
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errMsg(error);
   if (/ENOSPC|EDQUOT|no space left|disk full/i.test(message))
     return "disk-full";
   if (/EACCES|EPERM|permission denied|read.only|EROFS/i.test(message))

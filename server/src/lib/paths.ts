@@ -26,6 +26,12 @@ export function pathContains(root: string, candidate: string): boolean {
   );
 }
 
+/** One spelling per file: Kavita's separators and, on Windows, letter case vary. */
+export function fileKey(file: string): string {
+  const resolved = path.resolve(file);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 const unreachablePathCodes = new Set([
   "EACCES",
   "EPERM",

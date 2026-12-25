@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { errMsg } from "../lib/errors.js";
 
 /** The database copies written before an upgrade. */
 
@@ -12,7 +13,7 @@ const PARTIAL_SUFFIX = ".partial";
 /** The copy could not be written, and the database has not been touched. */
 export class UpgradeCopyError extends Error {
   constructor(folder: string, cause: unknown) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
+    const reason = errMsg(cause);
     super(
       `H-Tosho stopped because it could not copy the database to ${folder} before upgrading it: ${reason}. ` +
         "The database has not been changed. Make sure the folder is writable and the disk has free space, then start H-Tosho again.",

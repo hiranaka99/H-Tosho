@@ -3,7 +3,7 @@ import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync } from "../lib/cbz.js";
 import { errMsg } from "../lib/errors.js";
-import { isPathUnreachable } from "../lib/paths.js";
+import { fileKey, isPathUnreachable } from "../lib/paths.js";
 import {
   createPathTranslator,
   discoverSeriesHostDirectory,
@@ -82,12 +82,6 @@ export function resolveSeriesArchives(
   depth: SeriesArchiveDepth
 ): Promise<SeriesArchives> {
   return seriesArchives(libraries, series, depth, { discover: false });
-}
-
-/** One spelling per file: Kavita's separators and, on Windows, letter case vary. */
-export function fileKey(file: string): string {
-  const resolved = path.resolve(file);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
 /** The host files Kavita records for a series, as `fileKey()` spells them. */

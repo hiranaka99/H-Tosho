@@ -6,6 +6,7 @@ import { kavitaNormalizeName } from "../kavita/client.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { waitForScan } from "../kavita/scans.js";
 import type { KavitaChapterDto } from "../kavita/types.js";
+import { errMsg } from "../lib/errors.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
 import { onceEach } from "../lib/onceEach.js";
@@ -48,7 +49,7 @@ export async function removeVacantSourceSeries(
       if (error instanceof JobCancelled) throw error;
       log(
         "warn",
-        `Could not verify vacant source series ${id}: ${error instanceof Error ? error.message : String(error)}`
+        `Could not verify vacant source series ${id}: ${errMsg(error)}`
       );
       continue;
     }
@@ -63,10 +64,7 @@ export async function removeVacantSourceSeries(
       );
     } catch (error) {
       if (error instanceof JobCancelled) throw error;
-      log(
-        "warn",
-        `Could not delete Kavita series ${id}: ${error instanceof Error ? error.message : String(error)}`
-      );
+      log("warn", `Could not delete Kavita series ${id}: ${errMsg(error)}`);
     }
   }
   if (deleted.length > 0) {
@@ -329,7 +327,7 @@ export async function rescanAndVerifyMerge(
   } catch (error) {
     if (error instanceof JobCancelled) throw error;
     throw new Error(
-      `Archives were merged, but Kavita could not verify their target identity. Retry the merge: ${error instanceof Error ? error.message : String(error)}`,
+      `Archives were merged, but Kavita could not verify their target identity. Retry the merge: ${errMsg(error)}`,
       { cause: error }
     );
   }

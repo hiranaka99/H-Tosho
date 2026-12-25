@@ -17,6 +17,7 @@ import {
 import { needsAttentionSql } from "../db/jobAttention.js";
 import { batches, deleteOldest } from "../lib/collections.js";
 import { createEmitter } from "../lib/emitter.js";
+import { errMsg } from "../lib/errors.js";
 import { topicRevision } from "../db/revisions.js";
 import { onTaskRowChange } from "./revision.js";
 
@@ -157,25 +158,10 @@ function latestHistoryNames(seriesIds: number[]): Map<number, string> {
   );
 }
 
-interface JobRow {
-  id: number;
-  type: string;
-  payloadJson: string;
-  stateJson?: string;
-  status: string;
-  progressCurrent: number;
-  progressTotal: number;
-  resultJson: string | null;
-  errorMessage: string | null;
-  errorCode?: string | null;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-  dismissedAt?: string | null;
-}
+type JobRow = typeof schema.jobs.$inferSelect;
 
 function rowToJob(row: JobRow, payload: JobPayload): Job {
-  const errorCode = storedJobErrorCode(row.errorCode ?? null);
+  const errorCode = storedJobErrorCode(row.errorCode);
   return {
     id: row.id,
     type: oneOf(JOB_TYPES, row.type, "job type"),
@@ -189,7 +175,7 @@ function rowToJob(row: JobRow, payload: JobPayload): Job {
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
-    dismissedAt: row.dismissedAt ?? null,
+    dismissedAt: row.dismissedAt,
     recovery: jobRecovery({
       status: row.status,
       type: row.type,
@@ -1006,7 +992,7 @@ class JobQueue {
         terminalStatus = "cancelled";
         this.log(job.id, "info", `Cancelled ${job.type}`);
       } else {
-        const message = e instanceof Error ? e.message : String(e);
+        const message = errMsg(e);
         db.update(schema.jobs)
           .set({
             status: "failed",

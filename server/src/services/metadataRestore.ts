@@ -35,6 +35,7 @@ import {
 import { captureMetadataSnapshot } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { currentConnectionKey } from "./settings.js";
+import { errMsg } from "../lib/errors.js";
 import { RESTORABLE_COMICINFO_FIELDS } from "../lib/comicInfoRestore.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { mapLimit } from "../lib/http.js";
@@ -436,11 +437,7 @@ export async function createMetadataRestorePreview(
       if (!archive.available)
         conflicts.push(`${archive.target}: ${archive.reason}`);
   } catch (error) {
-    conflicts.push(
-      error instanceof Error
-        ? error.message
-        : "Could not verify current archive identity"
-    );
+    conflicts.push(errMsg(error));
   }
   const db = getDb();
   const createdAt = now();
@@ -920,16 +917,8 @@ async function executeApprovedMetadataRestore(
         ? "unverified"
         : "completed";
   const message =
-    [
-      failed
-        ? failure instanceof Error
-          ? failure.message
-          : String(failure)
-        : "",
-      ...problems,
-    ]
-      .filter(Boolean)
-      .join("; ") || null;
+    [failed ? errMsg(failure) : "", ...problems].filter(Boolean).join("; ") ||
+    null;
   const finishedAt = now();
   db.transaction((tx) => {
     if (journaled)

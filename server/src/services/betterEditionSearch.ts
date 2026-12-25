@@ -70,9 +70,11 @@ import type {
 } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
+import { errMsg } from "../lib/errors.js";
 import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
 import { onceEach } from "../lib/onceEach.js";
+import { fileKey } from "../lib/paths.js";
 import { fileOnDisk, folderHoldsEntries } from "../lib/storageLookups.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
@@ -202,16 +204,10 @@ const findsTable = schema.betterEditionFinds;
 /** A write transaction: everything a query stores goes through one. */
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
-function pathKey(file: string): string {
-  const resolved = path.resolve(file);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
 /** Kavita's failure to answer, as the reason a search could not start. */
 const kavitaDidNotAnswer = (what: string, error: unknown) =>
   new Error(
-    `Kavita did not answer, so ${what} could not be found. Check that Kavita is running, then start the search again. (${error instanceof Error ? error.message : String(error)})`,
+    `Kavita did not answer, so ${what} could not be found. Check that Kavita is running, then start the search again. (${errMsg(error)})`,
     { cause: error }
   );
 
@@ -244,8 +240,8 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
     "root"
   );
   if (archives.dir === null) throw new Error(archives.reason);
-  const keys = new Set(archives.files.map(pathKey));
-  return (archivePath) => keys.has(pathKey(archivePath));
+  const keys = new Set(archives.files.map(fileKey));
+  return (archivePath) => keys.has(fileKey(archivePath));
 }
 
 /**
@@ -357,8 +353,8 @@ function ownedCopiesIn(
   }
   // The scan stores archives in no fixed order; a run should not depend on it.
   const inPathOrder = eligible.toSorted((a, b) => {
-    const ka = pathKey(a.path ?? ""),
-      kb = pathKey(b.path ?? "");
+    const ka = fileKey(a.path ?? ""),
+      kb = fileKey(b.path ?? "");
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
   return { eligible: inPathOrder, missingMetadata };
@@ -1444,7 +1440,7 @@ async function runLane(
         failed++;
         search.log(
           "warn",
-          `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`
+          `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${errMsg(outcome.error)}`
         );
         markQuerySent(index);
         stopReason = stopReasonAfter(++failedInARow, outcome.error);
@@ -1517,9 +1513,7 @@ async function comparisonFor(
     return await openImageComparison((file) => stamps.get(file), signal);
   } catch (error) {
     // The decoder's message goes on with installation advice, line after line.
-    const [reason] = String(
-      error instanceof Error ? error.message : error
-    ).split("\n", 1);
+    const [reason] = errMsg(error).split("\n", 1);
     log("warn", `${IMAGES_NOT_COMPARED}: ${reason}`);
     return null;
   }
@@ -1648,7 +1642,7 @@ function acquiredRule(): (find: {
 
 /**
  * The archives that a find the user acquired or queued improves on, by
- * `pathKey()`, each with the keys of those finds. It reads every find of the
+ * `fileKey()`, each with the keys of those finds. It reads every find of the
  * current Kavita server, whichever view it is in and however its title is
  * written. A failed or cancelled download is not queued any more.
  */
@@ -1677,11 +1671,11 @@ function archivesTaken(): ReadonlyMap<string, ReadonlySet<string>> {
   return taken;
 }
 
-/** The archives a stored find improves on, by `pathKey()`. */
+/** The archives a stored find improves on, by `fileKey()`. */
 function archivesNamed(ownedCopiesJson: string): string[] {
   const copies = parseJson(ownedCopiesJson);
   return (isImprovedCopies(copies) ? copies : []).flatMap((copy) =>
-    copy.path ? [pathKey(copy.path)] : []
+    copy.path ? [fileKey(copy.path)] : []
   );
 }
 
@@ -1802,7 +1796,7 @@ export async function listBetterEditionFinds(
     const key = keyOf(find);
     const hasAnother = ({ path: file }: ImprovedCopy) => {
       if (!file) return true;
-      const others = taken.get(pathKey(file));
+      const others = taken.get(fileKey(file));
       return others !== undefined && (others.size > 1 || !others.has(key));
     };
     // A copy that was found to be uncensored since is not improved on.

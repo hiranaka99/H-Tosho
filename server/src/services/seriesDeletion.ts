@@ -8,9 +8,9 @@ import {
   canonicalPathAsync,
   isPathUnreachable,
   pathContains,
+  fileKey,
 } from "../lib/paths.js";
 import {
-  fileKey,
   noRecordedFiles,
   recordedFiles,
   resolveSeriesArchives,

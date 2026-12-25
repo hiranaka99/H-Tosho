@@ -124,8 +124,10 @@ export async function repairSeriesCoverWithinLock(
 }
 
 export interface AutomaticCoverRepairOptions {
+  /** Receives the repair's outcome: `info` when repaired, `warn` when it failed. */
   log: (level: "info" | "warn", message: string) => void;
   signal?: AbortSignal;
+  /** The Task the repair's Metadata history entry belongs to. */
   jobId?: number;
 }
 

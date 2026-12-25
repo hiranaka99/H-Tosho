@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
 import { errnoCode } from "../contracts/guards.js";
+import { errMsg } from "../lib/errors.js";
 import { toUint8Array } from "../lib/httpCompress.js";
 import {
   BROWSER_USER_AGENT,
@@ -722,9 +723,7 @@ async function loadMediaUncached(
     try {
       out = await ehentaiPreviewBytes(target, signal);
     } catch (error) {
-      return unavailable(
-        error instanceof Error ? error.message : "E-Hentai preview unavailable"
-      );
+      return unavailable(errMsg(error));
     }
     return storeMedia(key, file, out.type, out.buf, keep);
   }

@@ -1,14 +1,30 @@
+import {
+  anyOf,
+  arrayOf,
+  isNumber,
+  isString,
+  maybe,
+  objectOf,
+  optional,
+  type Guarded,
+} from "../contracts/guards.js";
+
 /** Fields used from the MangaDex /cover collection. */
-export interface CoverListItem {
-  id: string;
-  attributes?: {
-    volume?: string | number | null;
-    fileName?: string;
-    locale?: string | null;
-    updatedAt?: string;
-  };
-  relationships?: Array<{ id?: string; type?: string }>;
-}
+export const isCoverListItem = objectOf({
+  id: isString,
+  attributes: optional(
+    objectOf({
+      volume: maybe(anyOf(isString, isNumber)),
+      fileName: optional(isString),
+      locale: maybe(isString),
+      updatedAt: optional(isString),
+    })
+  ),
+  relationships: optional(
+    arrayOf(objectOf({ id: optional(isString), type: optional(isString) }))
+  ),
+});
+type CoverListItem = Guarded<typeof isCoverListItem>;
 
 interface RankedCover {
   fileName: string;

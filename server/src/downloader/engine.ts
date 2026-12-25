@@ -1,4 +1,5 @@
 import type { DownloadedGallery } from "../contracts/replies.js";
+import { errMsg } from "../lib/errors.js";
 import { pathContains } from "../lib/paths.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { downloadPages } from "./transfer.js";
@@ -908,7 +909,7 @@ export class DownloadQueue {
    */
   private failRun(id: number, error: unknown): DownloadTask | null {
     const failure = {
-      errorMessage: error instanceof Error ? error.message : String(error),
+      errorMessage: errMsg(error),
       errorCode: classifyDownloadError(error),
     };
     const retryCount = (this.get(id)?.retryCount ?? 0) + 1;
@@ -1201,7 +1202,7 @@ export class DownloadQueue {
     } catch (error) {
       console.warn(
         "[h-tosho] Could not queue download match discovery:",
-        error instanceof Error ? error.message : error
+        errMsg(error)
       );
     }
   }

@@ -1,5 +1,6 @@
 import { getNotificationSettings } from "../services/settings.js";
 import { getProvider } from "../providers/registry.js";
+import { errMsg } from "../lib/errors.js";
 import { parseRetryAfterMs, sleep } from "../lib/http.js";
 import { readField } from "../contracts/guards.js";
 
@@ -291,7 +292,7 @@ export async function testNotification(
       }
       out.discord = "ok";
     } catch (e) {
-      out.discord = e instanceof Error ? e.message : "failed";
+      out.discord = errMsg(e);
     }
   }
   return out;

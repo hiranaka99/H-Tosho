@@ -6,19 +6,16 @@ import {
 import path from "node:path";
 import { KavitaClient } from "./client.js";
 import type { KavitaChapterDto, KavitaSeries } from "./types.js";
-import { lastSegment, pathContains, realpathJs } from "../lib/paths.js";
+import { errMsg } from "../lib/errors.js";
+import { lastSegment, pathContains, safeRealpathAsync } from "../lib/paths.js";
 import { createPathTranslator } from "./libraryPaths.js";
 import { mapLimit, sleep } from "../lib/http.js";
 import { type LogFn } from "../jobs/queue.js";
 import { throwIfJobCancelled } from "../jobs/context.js";
 import { connectedClient } from "../services/kavitaClient.js";
-async function safeRealpathAsync(targetPath: string): Promise<string> {
-  try {
-    return await realpathJs(targetPath);
-  } catch {
-    return path.resolve(targetPath);
-  }
-}
+
+const realLocalPath = (targetPath: string) =>
+  safeRealpathAsync(path.resolve(targetPath));
 
 function normLocalPath(targetPath: string): string {
   const clean = path
@@ -39,7 +36,7 @@ export async function rescanLibraryContainingDir(
     const client = connectedClient();
     if (!client) return;
     const libraries = await client.getLibraries();
-    const realDir = await safeRealpathAsync(dir);
+    const realDir = await realLocalPath(dir);
     const normDir = normLocalPath(dir);
     const folderNames = new Set(
       [dir, realDir].map((p) => lastSegment(p).toLowerCase())
@@ -59,7 +56,7 @@ export async function rescanLibraryContainingDir(
     }
     const paths = createPathTranslator();
     const mappedLocalRoots = await Promise.all(
-      paths.hostRoots().map(safeRealpathAsync)
+      paths.hostRoots().map(realLocalPath)
     );
     const inMappedRoot = mappedLocalRoots.some((root) =>
       pathContains(root, realDir)
@@ -68,7 +65,7 @@ export async function rescanLibraryContainingDir(
     const evaluated = await Promise.all(
       libraries.map(async (lib) => {
         const rootPaths = await Promise.all(
-          lib.paths.map((root) => safeRealpathAsync(paths.toHost(root)))
+          lib.paths.map((root) => realLocalPath(paths.toHost(root)))
         );
         const directLibrary = rootPaths.some((root) =>
           pathContains(root, realDir)
@@ -115,7 +112,7 @@ export async function rescanLibraryContainingDir(
           checks.push({ series: s, mapped });
       }
       const resolved = await mapLimit(checks, 16, ({ mapped }) =>
-        safeRealpathAsync(mapped)
+        realLocalPath(mapped)
       );
       const hit =
         checks.find((_, i) => resolved[i] === realDir)?.series ?? direct;
@@ -142,10 +139,7 @@ export async function rescanLibraryContainingDir(
       "No Kavita library contains this folder — rescan skipped, the periodic scan will pick it up"
     );
   } catch (e) {
-    log(
-      "warn",
-      `Kavita rescan failed: ${e instanceof Error ? e.message : String(e)}`
-    );
+    log("warn", `Kavita rescan failed: ${errMsg(e)}`);
   }
 }
 const SCAN_WAIT_TIMEOUT_MS = 30 * 60_000;
@@ -327,7 +321,7 @@ export async function rescanAndVerifyChapter(
       // A deleted/recreated series can return 401 here even with a valid key.
       // Another scan against the same stale ID cannot repair that lookup.
       throw new Error(
-        `Could not verify chapter indexing for Kavita series ${seriesId}: ${error instanceof Error ? error.message : String(error)}. ComicInfo.xml was saved — refresh the library and check the current series in Kavita`,
+        `Could not verify chapter indexing for Kavita series ${seriesId}: ${errMsg(error)}. ComicInfo.xml was saved — refresh the library and check the current series in Kavita`,
         { cause: error }
       );
     }
@@ -382,10 +376,7 @@ export async function rescanAfterArchiveDeletion(
     if (emptied) await client.scanLibrary(library.id);
     else await client.scanSeries(library.id, series.id);
   } catch (e) {
-    log(
-      "warn",
-      `Kavita rescan failed: ${e instanceof Error ? e.message : String(e)}`
-    );
+    log("warn", `Kavita rescan failed: ${errMsg(e)}`);
     return false;
   }
   const name = emptied ? library.name : series.name;

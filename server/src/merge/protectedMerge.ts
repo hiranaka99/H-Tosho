@@ -13,6 +13,7 @@ import { jobQueue, type Job, type LogFn } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { DEFAULT_SCAN_SETTLE_MS } from "../kavita/scans.js";
+import { errMsg } from "../lib/errors.js";
 import {
   hashArchiveFile,
   listCbzFilesAsync,
@@ -26,7 +27,7 @@ import {
   archiveResourceAsync,
   libraryMutations,
 } from "../lib/mutations.js";
-import { pathContains, pathExists } from "../lib/paths.js";
+import { fileKey, pathContains, pathExists } from "../lib/paths.js";
 import { inheritFieldPoliciesOwned } from "../services/fieldPolicies.js";
 import {
   withMetadataHistory,
@@ -127,12 +128,6 @@ type RetainedMergeState = NonNullable<
   IncompleteMergeRows[number]["decoded"]["payload"]["mergeProtection"]
 >;
 
-/** A path's identity without touching the disk, folded like `archiveResourceAsync`. */
-const lexicalResource = (file: string) => {
-  const absolute = path.resolve(file);
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
-};
-
 /** Every series a merge names: its target, its sources, and their identities. */
 const seriesNamedBy = (state: RetainedMergeState): number[] => [
   ...(state.targetSeriesId ? [state.targetSeriesId] : []),
@@ -147,14 +142,14 @@ const seriesNamedBy = (state: RetainedMergeState): number[] => [
 
 /** True when `folder` is, holds, or sits inside the merge target or a source folder. */
 function sharesMergeFolder(state: RetainedMergeState, folder: string): boolean {
-  const key = lexicalResource(folder);
+  const key = fileKey(folder);
   return [
     state.targetDir,
     ...state.identities.flatMap((identity) =>
       identity.folderPath ? [identity.folderPath] : []
     ),
   ].some((dir) => {
-    const dirKey = lexicalResource(dir);
+    const dirKey = fileKey(dir);
     return pathContains(dirKey, key) || pathContains(key, dirKey);
   });
 }
@@ -743,7 +738,7 @@ export function createProtectedMerge(
         chapterEditFailures += 1;
         log(
           "warn",
-          `Could not update existing chapter ${file}: ${error instanceof Error ? error.message : String(error)}`
+          `Could not update existing chapter ${file}: ${errMsg(error)}`
         );
       }
     }
@@ -849,10 +844,7 @@ export function createProtectedMerge(
       try {
         deps.libraryIndex.queueMatchDiscovery(targetDir, renamedSeries);
       } catch (error) {
-        log(
-          "warn",
-          `Could not queue match discovery: ${error instanceof Error ? error.message : String(error)}`
-        );
+        log("warn", `Could not queue match discovery: ${errMsg(error)}`);
       }
     }
     return {

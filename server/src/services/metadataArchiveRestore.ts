@@ -16,7 +16,7 @@ import { archiveResourceAsync } from "../lib/mutations.js";
 import { batches } from "../lib/collections.js";
 import { errMsg } from "../lib/errors.js";
 import { mapLimit } from "../lib/http.js";
-import { pathContains, safeRealpathAsync } from "../lib/paths.js";
+import { fileKey, pathContains, safeRealpathAsync } from "../lib/paths.js";
 import {
   createPathTranslator,
   type PathTranslator,
@@ -139,11 +139,6 @@ export function archiveProtectedFields(
   ];
 }
 
-function realpathResourceKey(real: string): string {
-  const normalized = path.resolve(real);
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-}
-
 /**
  * The files Kavita records for the other series of a library whose folder is,
  * holds or lies in `directory`, as resource keys.
@@ -154,10 +149,10 @@ async function otherSeriesFiles(
   directory: string,
   paths: PathTranslator
 ): Promise<Set<string>> {
-  const root = realpathResourceKey(directory);
+  const root = fileKey(directory);
   const neighbours = (await client.getSeries(libraryId)).filter((series) => {
     if (series.id === id || !series.folderPath) return false;
-    const folder = realpathResourceKey(paths.toHost(series.folderPath));
+    const folder = fileKey(paths.toHost(series.folderPath));
     return pathContains(root, folder) || pathContains(folder, root);
   });
   const files = (
@@ -173,7 +168,7 @@ async function otherSeriesFiles(
   );
   return new Set(
     await mapLimit(files, 16, async (file) =>
-      realpathResourceKey(await safeRealpathAsync(file))
+      fileKey(await safeRealpathAsync(file))
     )
   );
 }
@@ -258,10 +253,10 @@ export async function resolveRestoreArchiveTargets(
         throw new Error(
           "Indexed archive lies outside the current series folder"
         );
-      return realpathResourceKey(target);
+      return fileKey(target);
     })
   );
-  const keyed = files.map((file) => ({ file, key: realpathResourceKey(file) }));
+  const keyed = files.map((file) => ({ file, key: fileKey(file) }));
   const actual = new Set(keyed.map((item) => item.key));
   const extras = [...actual].filter((file) => !indexed.has(file));
   const others = extras.length
