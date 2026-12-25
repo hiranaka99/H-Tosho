@@ -32,7 +32,12 @@ import {
   type KavitaMergePort,
   type KavitaMergeSession,
 } from "./types.js";
-import { errnoCode, isPositiveId, isRecord } from "../contracts/guards.js";
+import {
+  errnoCode,
+  hasOnlyKeys,
+  isPositiveId,
+  isRecord,
+} from "../contracts/guards.js";
 
 /** Resolve existing ancestors too: a not-yet-created child can still escape through a symlink. */
 export async function canonicalMergePath(file: string): Promise<string> {
@@ -70,16 +75,13 @@ export function parseMergeProtectionRequest(
     throw new ProtectedMergeError("Invalid merge protection request", 400);
   const body = value;
   if (
-    Object.keys(body).some(
-      (key) =>
-        ![
-          "seriesId",
-          "sourceSeriesIds",
-          "sourceFiles",
-          "targetDir",
-          "seriesName",
-        ].includes(key)
-    )
+    !hasOnlyKeys(body, [
+      "seriesId",
+      "sourceSeriesIds",
+      "sourceFiles",
+      "targetDir",
+      "seriesName",
+    ])
   ) {
     throw new ProtectedMergeError("Unknown merge protection field", 400);
   }

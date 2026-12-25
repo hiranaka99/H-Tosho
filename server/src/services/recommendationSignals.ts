@@ -47,8 +47,6 @@ export function onRecommendationSeriesChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export { invalidateSeriesArtists as invalidateRecommendationSeries } from "./seriesArtists.js";
-
 onSeriesArtistsInvalidated((seriesId) => {
   // One series' sync can rename it, but leaves the rest of the listing valid.
   if (listing) staleListingSeries.add(seriesId);

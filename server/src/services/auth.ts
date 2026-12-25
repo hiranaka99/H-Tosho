@@ -125,16 +125,13 @@ export function resetLoginThrottle(): void {
  */
 export function credentials(): StoredCredentials | null {
   const stored = parseJson(readStoredValue(AUTH_KEY));
-  if (
-    !hasFields(stored, {
-      username: "string",
-      salt: "string",
-      passwordHash: "string",
-    })
-  )
-    return null;
-  const { username, salt, passwordHash } = stored;
-  return { username, salt, passwordHash };
+  return hasFields(stored, {
+    username: "string",
+    salt: "string",
+    passwordHash: "string",
+  })
+    ? stored
+    : null;
 }
 
 /** Every stored password has its own random salt, so the salt identifies it. */

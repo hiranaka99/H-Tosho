@@ -23,13 +23,15 @@ import {
   type RestoreMetadataCommand,
   type ArchiveRestoreSelection,
   type RestorePreviewRequest,
-  type RestorableMetadataField,
 } from "../contracts/metadataRestore.js";
 import {
+  hasOnlyKeys,
+  isBoolean,
+  isNumber,
   isOneOf,
   isPositiveId,
   isRecord,
-  isStringArray,
+  objectOf,
   parseJson,
 } from "../contracts/guards.js";
 import { captureMetadataSnapshot } from "./metadataHistory.js";
@@ -81,49 +83,42 @@ function validKey(value: unknown, label: string): asserts value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(value))
     throw new MetadataRestoreError(`Invalid ${label}`, 400);
 }
-const hasOnlyKeys = (
-  value: Record<string, unknown>,
-  keys: readonly string[]
-): boolean => Object.keys(value).every((key) => keys.includes(key));
 const allDistinct = (items: readonly unknown[]): boolean =>
   new Set(items).size === items.length;
 
-/** One archive in a preview request, or null when it is malformed. */
-function parseArchiveSelection(item: unknown): ArchiveRestoreSelection | null {
-  if (
-    !isRecord(item) ||
-    !hasOnlyKeys(item, ["id", "mode", "fields"]) ||
-    !isPositiveId(item.id)
-  )
-    return null;
-  const { id, mode, fields } = item;
-  if (mode === "document") return fields === undefined ? { id, mode } : null;
-  if (
-    mode !== "fields" ||
-    !isStringArray(fields) ||
-    !fields.length ||
-    fields.length > RESTORABLE_COMICINFO_FIELDS.length ||
-    !allDistinct(fields) ||
-    !fields.every((field) => isOneOf(RESTORABLE_COMICINFO_FIELDS, field))
-  )
-    return null;
-  return { id, mode, fields };
-}
-
-/** Up to 2000 selections, every one well formed and distinct by `key`; otherwise null. */
-function parseSelections<T>(
+/** A list of at most `max` distinct values that all pass `guard`. */
+const isDistinctList = <T>(
   value: unknown,
-  parse: (item: unknown) => T | null,
-  key: (selection: T) => unknown
-): T[] | null {
-  if (!Array.isArray(value) || value.length > 2000) return null;
-  const selections: T[] = [];
-  for (const item of value as unknown[]) {
-    const selection = parse(item);
-    if (selection === null) return null;
-    selections.push(selection);
-  }
-  return allDistinct(selections.map(key)) ? selections : null;
+  guard: (item: unknown) => item is T,
+  max: number
+): value is T[] =>
+  Array.isArray(value) &&
+  value.length <= max &&
+  (value as unknown[]).every((item) => guard(item)) &&
+  allDistinct(value);
+
+const isComicInfoField = (value: unknown): value is string =>
+  isOneOf(RESTORABLE_COMICINFO_FIELDS, value);
+
+/** One archive in a preview request: the whole document, or some of its fields. */
+function isArchiveSelection(value: unknown): value is ArchiveRestoreSelection {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["id", "mode", "fields"]) ||
+    !isPositiveId(value.id)
+  )
+    return false;
+  const { mode, fields } = value;
+  if (mode === "document") return fields === undefined;
+  return (
+    mode === "fields" &&
+    isDistinctList(
+      fields,
+      isComicInfoField,
+      RESTORABLE_COMICINFO_FIELDS.length
+    ) &&
+    fields.length > 0
+  );
 }
 
 const invalid = () =>
@@ -137,28 +132,19 @@ function restoredTitle(desired: ExactMetadataRestoreValues): string {
   return title;
 }
 
+const isPreviewApproval = objectOf({
+  canRestore: isBoolean,
+  policyRevision: isNumber,
+  effectiveFields: isRestorableFieldList,
+  nativeLockFields: isRestorableFieldList,
+});
+
 /** The approval evidence a stored preview holds. Previews are written only by this app, so a malformed one throws. */
-function parsePreviewApproval(json: string): {
-  canRestore: boolean;
-  policyRevision: number;
-  effectiveFields: RestorableMetadataField[];
-  nativeLockFields: RestorableMetadataField[];
-} {
+function parsePreviewApproval(json: string) {
   const value = parseJson(json);
-  if (
-    !isRecord(value) ||
-    typeof value.canRestore !== "boolean" ||
-    typeof value.policyRevision !== "number" ||
-    !isRestorableFieldList(value.effectiveFields) ||
-    !isRestorableFieldList(value.nativeLockFields)
-  )
+  if (!isPreviewApproval(value))
     throw new Error("Stored restore preview is malformed");
-  return {
-    canRestore: value.canRestore,
-    policyRevision: value.policyRevision,
-    effectiveFields: value.effectiveFields,
-    nativeLockFields: value.nativeLockFields,
-  };
+  return value;
 }
 
 /** Check a client's restore preview request field by field. */
@@ -171,39 +157,33 @@ function parseRestorePreviewRequest(
     !hasOnlyKeys(value, ["snapshot", "fields", "nativeLockFields", "archives"])
   )
     throw invalid();
-  const { snapshot, fields, nativeLockFields } = value;
+  const { snapshot, fields, nativeLockFields, archives } = value;
   if (
     (snapshot !== "before" && snapshot !== "after") ||
-    !Array.isArray(fields) ||
-    fields.length > RESTORABLE_METADATA_FIELDS.length ||
-    !fields.every(isRestorableMetadataField) ||
-    !allDistinct(fields)
+    !isDistinctList(
+      fields,
+      isRestorableMetadataField,
+      RESTORABLE_METADATA_FIELDS.length
+    ) ||
+    (nativeLockFields !== undefined &&
+      (!isDistinctList(
+        nativeLockFields,
+        isRestorableMetadataField,
+        fields.length
+      ) ||
+        !nativeLockFields.every((field) => fields.includes(field)))) ||
+    (archives !== undefined &&
+      (!isDistinctList(archives, isArchiveSelection, 2000) ||
+        !allDistinct(archives.map((archive) => archive.id)))) ||
+    (!allowEmpty && !fields.length && !archives?.length)
   )
     throw invalid();
-  const request: RestorePreviewRequest = { snapshot, fields };
-  if (nativeLockFields !== undefined) {
-    if (
-      !Array.isArray(nativeLockFields) ||
-      nativeLockFields.length > fields.length ||
-      !nativeLockFields.every(isRestorableMetadataField) ||
-      !nativeLockFields.every((field) => fields.includes(field)) ||
-      !allDistinct(nativeLockFields)
-    )
-      throw invalid();
-    request.nativeLockFields = nativeLockFields;
-  }
-  if (value.archives !== undefined) {
-    const archives = parseSelections(
-      value.archives,
-      parseArchiveSelection,
-      (archive) => archive.id
-    );
-    if (!archives) throw invalid();
-    request.archives = archives;
-  }
-  if (!allowEmpty && !fields.length && !request.archives?.length)
-    throw invalid();
-  return request;
+  return {
+    snapshot,
+    fields,
+    ...(nativeLockFields ? { nativeLockFields } : {}),
+    ...(archives ? { archives } : {}),
+  };
 }
 async function capture(
   client: KavitaClient,

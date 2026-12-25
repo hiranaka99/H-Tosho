@@ -1,9 +1,5 @@
-import {
-  isJobType,
-  type JobPayload,
-  type JobType,
-  type JobStatus,
-} from "../contracts/jobs.js";
+import { isJobType, type JobPayload, type JobType } from "../contracts/jobs.js";
+import type { JobStatus } from "../contracts/jobStatus.js";
 import type { Job } from "./queue.js";
 import type { JobStateHydrator } from "./storage.js";
 

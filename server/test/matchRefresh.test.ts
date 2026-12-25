@@ -18,7 +18,7 @@ const { saveFieldPolicy, getFieldPolicy } =
 const { diffMatchedMetadata } =
   await import("../src/contracts/matchUpdates.js");
 const { api } = await import("../src/routes/api.js");
-const { JobCancelled } = await import("../src/jobs/queue.js");
+const { JobCancelled } = await import("../src/jobs/lifecycle.js");
 initDb();
 
 const provider = getProvider("anilist")!;

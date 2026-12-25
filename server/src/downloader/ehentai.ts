@@ -54,7 +54,7 @@ import { awaitWithSignal } from "../lib/abort.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
-import { isRecord } from "../contracts/guards.js";
+import { isRecord, parseJson } from "../contracts/guards.js";
 
 /** E-Hentai reads this much of a query and drops the terms after it without saying so. */
 const QUERY_MAX_LENGTH = 200;
@@ -1320,15 +1320,12 @@ async function readTagSuggestions(
     signal,
     maxWaitMs: 2500,
   });
-  let data: unknown;
-  try {
-    data = JSON.parse(response.body);
-  } catch {
+  const data = parseJson(response.body);
+  if (data === undefined)
     throw new EhentaiUpstreamError(
       "E-Hentai tag suggestions could not be read.",
       "parse"
     );
-  }
   // An API error is a failed lookup, not "no tags": it must not be cached.
   if (isRecord(data) && data.error !== undefined)
     throw new EhentaiUpstreamError(

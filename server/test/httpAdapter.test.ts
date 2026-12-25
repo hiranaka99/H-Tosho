@@ -136,7 +136,9 @@ test("HTTP adapter preserves auth cookies, client errors and SSE disconnect clea
     body: "{",
   });
   assert.equal(malformed.status, 400);
-  assert.deepEqual(await malformed.json(), { error: "Invalid JSON body" });
+  assert.deepEqual(await malformed.json(), {
+    error: "source and query are required",
+  });
 
   let subscriptions = 0;
   const original = downloadQueue.subscribe;

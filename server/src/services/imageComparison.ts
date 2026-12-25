@@ -51,8 +51,6 @@ export interface ImageVerdict {
   pages?: ImageAnswer;
 }
 
-export { noImageRequests, type ImageRequests } from "./comparedImages.js";
-
 /**
  * Whether an image that could not be fetched or read kept a comparison from
  * settling. One that failed beside others that settled it did no harm.

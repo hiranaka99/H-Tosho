@@ -1,4 +1,5 @@
 import { inArray } from "drizzle-orm";
+import { parseJsonRecord } from "../contracts/guards.js";
 import { getDb, schema } from "../db/index.js";
 import { batches } from "../lib/collections.js";
 
@@ -26,17 +27,8 @@ const stringList = (values: unknown): string[] =>
     : [];
 
 function parseMatchMeta(metadataJson: string | null): MatchMeta {
-  if (!metadataJson) return { artists: [], tags: [] };
-  try {
-    const raw = JSON.parse(metadataJson) as unknown;
-    if (raw && typeof raw === "object") {
-      const meta = raw as { artists?: unknown; tags?: unknown };
-      return { artists: stringList(meta.artists), tags: stringList(meta.tags) };
-    }
-  } catch {
-    /* ignore malformed metadata */
-  }
-  return { artists: [], tags: [] };
+  const meta = parseJsonRecord(metadataJson);
+  return { artists: stringList(meta?.artists), tags: stringList(meta?.tags) };
 }
 
 /** The artists and tags of the matched series, by series id. */

@@ -13,8 +13,6 @@ import type {
   KavitaSeries,
 } from "../kavita/types.js";
 
-export type { DownloadPublicationTarget };
-
 export type ProtectedMergeErrorStatus = 400 | 409 | 502 | 503;
 
 /** Domain error with HTTP status semantics for route callers. */

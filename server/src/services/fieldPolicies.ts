@@ -1,16 +1,15 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { PROTECTABLE_FIELDS, type FieldPolicy } from "../contracts/metadata.js";
+import {
+  isProtectedField,
+  PROTECTABLE_FIELDS,
+  type FieldPolicy,
+} from "../contracts/metadata.js";
 import { libraryMutations } from "../lib/mutations.js";
 import { currentConnectionKey } from "./settings.js";
 import { batches } from "../lib/collections.js";
 
 export class FieldPolicyConflict extends Error {}
-
-const isProtectable = (
-  field: unknown
-): field is (typeof PROTECTABLE_FIELDS)[number] =>
-  typeof field === "string" && PROTECTABLE_FIELDS.some((f) => f === field);
 
 function parseFieldPolicyRow(
   row: typeof schema.seriesFieldPolicies.$inferSelect
@@ -18,7 +17,7 @@ function parseFieldPolicyRow(
   const fields: unknown = JSON.parse(row.lockedFieldsJson);
   if (
     !Array.isArray(fields) ||
-    !(fields as unknown[]).every(isProtectable) ||
+    !(fields as unknown[]).every(isProtectedField) ||
     row.revision < 1
   )
     throw new Error(
@@ -95,7 +94,7 @@ export function saveFieldPolicy(
 ): Promise<FieldPolicy> {
   if (
     !Array.isArray(fields) ||
-    !(fields as unknown[]).every(isProtectable) ||
+    !(fields as unknown[]).every(isProtectedField) ||
     !Number.isSafeInteger(expectedRevision) ||
     Number(expectedRevision) < 0
   )

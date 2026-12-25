@@ -72,6 +72,7 @@ import {
   TITLE_LANGUAGES,
 } from "../../contracts/titleLanguage.js";
 import {
+  hasOnlyKeys,
   isNonNegativeInteger,
   isNumber,
   isRecord,
@@ -231,9 +232,7 @@ api.put("/settings/notifications", async (c) => {
   if (
     !parsed ||
     !isNonNegativeInteger(expectedRevision) ||
-    Object.keys(body ?? {}).some(
-      (key) => !["notifications", "expectedRevision"].includes(key)
-    )
+    !hasOnlyKeys(body ?? {}, ["notifications", "expectedRevision"])
   )
     return c.json(
       { error: "Provide notification settings and expectedRevision." },
@@ -361,10 +360,7 @@ api.get("/settings/ehentai", (c) => {
 api.put("/settings/ehentai", async (c) => {
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "Invalid request body" }, 400);
-  const unknownKeys = Object.keys(body).some(
-    (key) => !["site", "session", "expectedRevision"].includes(key)
-  );
-  if (unknownKeys)
+  if (!hasOnlyKeys(body, ["site", "session", "expectedRevision"]))
     return c.json({ error: "Unsupported E-Hentai account fields" }, 400);
   try {
     return c.json(

@@ -62,7 +62,8 @@ const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo, hashArchiveFile } = await import("../src/lib/cbz.js");
 const { archiveMutations, archiveResourceAsync, libraryMutations } =
   await import("../src/lib/mutations.js");
-const { jobQueue, JobCancelled } = await import("../src/jobs/queue.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { JobCancelled } = await import("../src/jobs/lifecycle.js");
 const { registerDownloadPublicationGuard } =
   await import("../src/downloader/publishGuard.js");
 const { registerJobLifecycleHook } = await import("../src/jobs/lifecycle.js");

@@ -32,6 +32,7 @@ import {
 } from "../../services/listingMatches.js";
 import type { KavitaClient } from "../../kavita/client.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { hasFields, hasOnlyKeys } from "../../contracts/guards.js";
 import { protectedMerge } from "../../merge/index.js";
 import { parseJobCommand, type JobPayload } from "../../contracts/jobs.js";
 import { Hono } from "hono";
@@ -136,21 +137,12 @@ api.post("/series/:id/metadata-restore", async (c) => {
     return c.json({ error: "Invalid series id" }, 400);
   if (!connectedClient())
     return c.json({ error: "Kavita not configured" }, 503);
-  const body: unknown = await c.req.json().catch(() => null);
+  const body = await readJsonObject(c);
   if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    Object.keys(body).some(
-      (key) => !["previewId", "idempotencyKey"].includes(key)
-    ) ||
-    !("previewId" in body) ||
-    typeof body.previewId !== "string" ||
-    !("idempotencyKey" in body) ||
-    typeof body.idempotencyKey !== "string"
-  ) {
+    !hasFields(body, { previewId: "string", idempotencyKey: "string" }) ||
+    !hasOnlyKeys(body, ["previewId", "idempotencyKey"])
+  )
     return c.json({ error: "Invalid restore approval request" }, 400);
-  }
   // The library the series is in, so its Settle refreshes only that shelf.
   // Resolved before approval, whose transaction must not wait on Kavita.
   const target: JobPayload = { seriesId: id };

@@ -1,21 +1,11 @@
 import { readStoredValue, writeStoredValue } from "../db/keyValue.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
-import { isRecord } from "../contracts/guards.js";
+import { isRecord, isString, parseJsonRecord } from "../contracts/guards.js";
 import {
   applyFeedback,
   normalizeArtist,
   normalizeTag,
-  type FeedbackAction,
-} from "../contracts/recommendationFeedback.js";
-
-export {
-  DISMISS_REASONS,
-  FEEDBACK_ACTIONS,
-  foldArtist,
-  normalizeArtist,
-  normalizeTag,
-  type DismissReason,
   type FeedbackAction,
 } from "../contracts/recommendationFeedback.js";
 
@@ -41,30 +31,17 @@ export const isStoredResult = (item: unknown): item is DoujinSearchResult => {
   );
 };
 
+const listOf = <T>(value: unknown, guard: (item: unknown) => item is T): T[] =>
+  Array.isArray(value) ? (value as unknown[]).filter(guard) : [];
+
 export function getRecommendationFeedback(): RecommendationFeedback {
-  try {
-    const parsedJson: unknown = JSON.parse(
-      readStoredValue(RECOMMENDATION_FEEDBACK_KEY) ?? "{}"
-    );
-    const stored = isRecord(parsedJson) ? parsedJson : {};
-    return {
-      liked: Array.isArray(stored.liked)
-        ? (stored.liked as unknown[]).filter(isStoredResult)
-        : [],
-      mutedArtists: Array.isArray(stored.mutedArtists)
-        ? (stored.mutedArtists as unknown[]).filter(
-            (a): a is string => typeof a === "string"
-          )
-        : [],
-      mutedTags: Array.isArray(stored.mutedTags)
-        ? (stored.mutedTags as unknown[]).filter(
-            (t): t is string => typeof t === "string"
-          )
-        : [],
-    };
-  } catch {
-    return { liked: [], mutedArtists: [], mutedTags: [] };
-  }
+  const stored =
+    parseJsonRecord(readStoredValue(RECOMMENDATION_FEEDBACK_KEY)) ?? {};
+  return {
+    liked: listOf(stored.liked, isStoredResult),
+    mutedArtists: listOf(stored.mutedArtists, isString),
+    mutedTags: listOf(stored.mutedTags, isString),
+  };
 }
 
 export function saveRecommendationFeedback(

@@ -18,18 +18,18 @@ import {
   currentConnectionKey,
   getKavitaConnection,
 } from "../services/settings.js";
-import {
-  createProtectedMerge,
-  type KavitaMergePort,
-  type MergeCoverPort,
-  type KavitaMergeSession,
-  type MergeLibraryIndexPort,
-  type MergeDownloadPort,
-} from "./protectedMerge.js";
+import { createProtectedMerge } from "./protectedMerge.js";
+import type {
+  KavitaMergePort,
+  MergeCoverPort,
+  KavitaMergeSession,
+  MergeLibraryIndexPort,
+  MergeDownloadPort,
+} from "./types.js";
 import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
-export { createProtectedMerge, ProtectedMergeError } from "./protectedMerge.js";
-export type * from "./types.js";
+export { createProtectedMerge } from "./protectedMerge.js";
+export * from "./types.js";
 
 /** Production HTTP adapter over live Kavita connection settings. */
 function createHttpKavitaMergeAdapter(): KavitaMergePort {

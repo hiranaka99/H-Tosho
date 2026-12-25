@@ -19,11 +19,11 @@ import {
   RecommendationTargetError,
 } from "../../services/recommendations.js";
 import { isDoujinSource } from "../../contracts/doujin.js";
+import { getRecommendationFeedback } from "../../services/recommendationFeedback.js";
 import {
   DISMISS_REASONS,
   FEEDBACK_ACTIONS,
-  getRecommendationFeedback,
-} from "../../services/recommendationFeedback.js";
+} from "../../contracts/recommendationFeedback.js";
 import { isOneOf } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { getRecommendationSettings } from "../../services/settings.js";

@@ -14,7 +14,8 @@ initDb();
 (await import("../src/services/settings.js")).setDoujinFeatures(true);
 
 const { isJobType } = await import("../src/contracts/jobs.js");
-const { jobQueue, JobCancelled } = await import("../src/jobs/queue.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { JobCancelled } = await import("../src/jobs/lifecycle.js");
 const { testNotification } = await import("../src/notify/dispatcher.js");
 const {
   MAX_POLL_INTERVAL_HOURS,

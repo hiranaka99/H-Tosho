@@ -27,18 +27,14 @@ import {
   type MetadataHistoryDetail,
   type ArchiveHistory,
 } from "../contracts/metadataHistory.js";
-import {
-  hasFields,
-  isStringArray,
-  parseJson,
-  readField,
-} from "../contracts/guards.js";
+import { isStringArray, readField } from "../contracts/guards.js";
 import {
   RESTORABLE_METADATA_FIELDS,
   RESTORE_FIELD_MAPPINGS,
   getMetadataRestoreFieldAvailability,
   changedMetadataFields,
 } from "../contracts/metadataRestore.js";
+import { parseSavedArchive } from "./metadataArchiveRestore.js";
 import { matchSnapshot } from "./matchRecords.js";
 import { getKavitaConnection, currentConnectionKey } from "./settings.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
@@ -644,19 +640,11 @@ function publicSnapshot(value: MetadataSnapshot): MetadataSnapshot {
   return { ...value, series };
 }
 
-/** The ComicInfo.xml held by a stored archive snapshot. */
-function parseArchiveXml(json: string): { xml: string | null } {
-  const value = parseJson(json);
-  if (!hasFields(value, { xml: "string | null" }))
-    throw new Error("Stored archive snapshot is malformed");
-  return { xml: value.xml };
-}
-
 function archiveDetail(
   row: typeof schema.metadataOperationSteps.$inferSelect
 ): ArchiveHistory {
-  const before = parseArchiveXml(row.beforeJson);
-  const after = row.afterJson ? parseArchiveXml(row.afterJson) : null;
+  const before = parseSavedArchive(row.beforeJson);
+  const after = row.afterJson ? parseSavedArchive(row.afterJson) : null;
   const beforeFields =
     before.xml === null ? {} : parseComicInfo(before.xml).fields;
   const afterFields =

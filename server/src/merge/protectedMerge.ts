@@ -56,7 +56,6 @@ import {
 import {
   ProtectedMergeError,
   type AttachedMergeDownload,
-  type DownloadPublicationTarget,
   type KavitaMergeSession,
   type MergeJobResult,
   type MergedDownloadRegistration,
@@ -66,12 +65,11 @@ import {
   type ResolvedMergeTiming,
   type SyncOnly,
 } from "./types.js";
+import type { DownloadPublicationTarget } from "../downloader/publishGuard.js";
 import {
   removeVacantSourceSeries,
   rescanAndVerifyMerge,
 } from "./verification.js";
-
-export * from "./types.js";
 
 const DEFAULT_TIMING: ResolvedMergeTiming = {
   kavitaCacheTtlMs: 5_000,

@@ -21,21 +21,18 @@ import { errMsg } from "../lib/errors.js";
 import { topicRevision } from "../db/revisions.js";
 import { onTaskRowChange } from "./revision.js";
 
-export { JobCancelled };
-
 import {
   JOB_LOG_LIMIT,
-  JOB_STATUSES,
   JOB_TYPES,
   isSampledContext,
   parseJobCommand,
   type JobType,
-  type JobStatus,
   type JobContext,
   type JobPayload,
   type JobPayloads,
   type JobExecutionState,
 } from "../contracts/jobs.js";
+import { JOB_STATUSES, type JobStatus } from "../contracts/jobStatus.js";
 
 export interface Job {
   id: number;

@@ -19,8 +19,11 @@ import {
 import { connectedClient } from "../../services/kavitaClient.js";
 import { intParam, kavitaCoverUrl } from "./helpers.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
-import { hasFields, textList } from "../../contracts/guards.js";
-import { parseHistoryDetails } from "../../services/unmatch.js";
+import {
+  hasFields,
+  parseJsonRecord,
+  textList,
+} from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { topicRevision } from "../../db/revisions.js";
 import {
@@ -35,7 +38,7 @@ export const api = new Hono();
 
 /** The first recorded error of a failed sync, so Home can say why without opening the series. */
 function firstHistoryError(detailsJson: string | null): string | null {
-  const errors = parseHistoryDetails(detailsJson)?.errors;
+  const errors = parseJsonRecord(detailsJson)?.errors;
   return textList(errors)[0] ?? null;
 }
 

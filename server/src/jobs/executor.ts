@@ -100,7 +100,8 @@ import {
   formatPushedFields,
   providerName,
 } from "../notify/dispatcher.js";
-import { jobQueue, JobCancelled, type Job, type LogFn } from "./queue.js";
+import { jobQueue, type Job, type LogFn } from "./queue.js";
+import { JobCancelled } from "./lifecycle.js";
 import {
   deleteArchive,
   editComicInfo,

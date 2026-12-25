@@ -72,8 +72,13 @@ import { similarity } from "../match/normalize.js";
 import {
   errnoCode,
   hasFields,
+  isNullableString,
+  isNumber,
+  isString,
   isStringArray,
+  objectOf,
   parseJson,
+  pickValid,
   readField,
 } from "../contracts/guards.js";
 
@@ -171,52 +176,41 @@ function parseGalleryIdentity(json: string): GalleryIdentity {
   return validGalleryIdentity(parseJson(json));
 }
 
+const isIdentityBase = objectOf({
+  source: isString,
+  galleryId: isString,
+  title: isString,
+  artists: isStringArray,
+});
+
 /**
  * The identity a stored row reads back as: only its known, well-typed fields,
  * in a fixed order. Saving keeps this rather than parsing its own JSON again.
  */
 function validGalleryIdentity(value: unknown): GalleryIdentity {
-  const artists = readField(value, "artists");
-  if (
-    !hasFields(value, {
-      source: "string",
-      galleryId: "string",
-      title: "string",
-    }) ||
-    !isStringArray(artists)
-  )
+  if (!isIdentityBase(value))
     throw new Error("Stored gallery identity is malformed");
-  const read = (key: string) => readField(value, key);
-  const titleAlt = read("titleAlt"),
-    language = read("language"),
-    pageCount = read("pageCount"),
-    storedPath = read("path"),
-    stamp = read("stamp"),
-    storedSourceKeys = read("sourceKeys"),
-    tags = read("tags"),
-    edition = read("edition"),
-    cutOffKey = read("cutOffFrom");
+  const known = pickValid(value, {
+    titleAlt: isString,
+    language: isNullableString,
+    // JSON cannot hold NaN or Infinity, so neither reads back as a page count.
+    pageCount: isNumber,
+    path: isString,
+    stamp: isString,
+    sourceKeys: isStringArray,
+    tags: isStringArray,
+    edition: isStatedEdition,
+    cutOffFrom: isNullableString,
+  });
+  // Saving passes a live identity, whose lists must not be shared.
+  if (known.sourceKeys) known.sourceKeys = [...known.sourceKeys];
+  if (known.tags) known.tags = [...known.tags];
   return {
     source: value.source,
     galleryId: value.galleryId,
     title: value.title,
-    artists: [...artists],
-    ...(typeof titleAlt === "string" ? { titleAlt } : {}),
-    ...(language === null || typeof language === "string" ? { language } : {}),
-    // JSON cannot hold NaN or Infinity, so neither reads back as a page count.
-    ...(typeof pageCount === "number" && Number.isFinite(pageCount)
-      ? { pageCount }
-      : {}),
-    ...(typeof storedPath === "string" ? { path: storedPath } : {}),
-    ...(typeof stamp === "string" ? { stamp } : {}),
-    ...(isStringArray(storedSourceKeys)
-      ? { sourceKeys: [...storedSourceKeys] }
-      : {}),
-    ...(isStringArray(tags) ? { tags: [...tags] } : {}),
-    ...(isStatedEdition(edition) ? { edition } : {}),
-    ...(cutOffKey === null || typeof cutOffKey === "string"
-      ? { cutOffFrom: cutOffKey }
-      : {}),
+    artists: [...value.artists],
+    ...known,
   };
 }
 
@@ -1774,26 +1768,18 @@ const tagRows = (db: ReturnType<typeof getDb>) =>
     );
 /** A row's comparable identity, or null when its artists are unreadable. */
 function tagProfile(row: TagRow): GalleryIdentity | null {
-  try {
-    const artists: unknown = JSON.parse(row.artistsJson);
-    if (
-      !Array.isArray(artists) ||
-      !artists.every((artist): artist is string => typeof artist === "string")
-    )
-      return null;
-    return withEdition(
-      {
-        source: row.source,
-        galleryId: row.galleryId,
-        title: row.title ?? "",
-        artists,
-        language: row.language,
-      },
-      row.edition
-    );
-  } catch {
-    return null;
-  }
+  const artists = parseJson(row.artistsJson);
+  if (!isStringArray(artists)) return null;
+  return withEdition(
+    {
+      source: row.source,
+      galleryId: row.galleryId,
+      title: row.title ?? "",
+      artists,
+      language: row.language,
+    },
+    row.edition
+  );
 }
 function setTagProfile(index: TagIndex, row: TagRow): void {
   const key = identityKey(row);

@@ -21,6 +21,7 @@ import {
 } from "../contracts/titleLanguage.js";
 import {
   hasFields,
+  hasOnlyKeys,
   isRecord,
   isStringArray,
   parseJson,
@@ -51,7 +52,9 @@ export interface LibraryOverride {
 }
 
 /** The stored Kavita connection; a malformed record reads as not configured. */
-function parseKavitaConnection(json: string | undefined): KavitaConnection {
+export function parseKavitaConnection(
+  json: string | undefined
+): KavitaConnection {
   const stored = parseJson(json);
   if (!hasFields(stored, { baseUrl: "string", apiKey: "string" }))
     return { baseUrl: "", apiKey: "" };
@@ -591,18 +594,12 @@ export function parseNotificationSettings(
 ): NotificationSettings | null {
   if (!isRecord(v)) return null;
   const o = v;
-  if (
-    Object.keys(o).some(
-      (key) => !["discord", "revision", "destinationIdentity"].includes(key)
-    )
-  )
+  if (!hasOnlyKeys(o, ["discord", "revision", "destinationIdentity"]))
     return null;
   const discord = o.discord;
   if (
     !isRecord(discord) ||
-    Object.keys(discord).some(
-      (key) => !["enabled", "webhookUrl"].includes(key)
-    ) ||
+    !hasOnlyKeys(discord, ["enabled", "webhookUrl"]) ||
     typeof discord.enabled !== "boolean" ||
     typeof discord.webhookUrl !== "string"
   )

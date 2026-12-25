@@ -4,8 +4,10 @@ import { test } from "node:test";
 
 const { getKavitaConnection, setKavitaConnection } =
   await import("../src/services/settings.js");
-const { buildKavitaSignals, invalidateRecommendationSeries } =
+const { buildKavitaSignals } =
   await import("../src/services/recommendationSignals.js");
+const { invalidateSeriesArtists } =
+  await import("../src/services/seriesArtists.js");
 const { buildProfile } =
   await import("../src/services/recommendationProfile.js");
 const { kavitaSeriesSearchMetadata } =
@@ -92,7 +94,7 @@ test("large libraries share the sample and a metadata edit refetches only its se
     await buildKavitaSignals();
     assert.equal(metadataCalls.length, before);
     edited = true;
-    invalidateRecommendationSeries(900);
+    invalidateSeriesArtists(900);
     const listingsBefore = listings;
     const updated = await buildKavitaSignals();
     assert.deepEqual(metadataCalls.slice(before), [900]);
@@ -198,7 +200,7 @@ test("taste signals start from saved series search metadata and build the same p
     );
 
     // Discard the signal batch so only library browsing seeds this restart.
-    for (const id of [1, 2, 3]) invalidateRecommendationSeries(id);
+    for (const id of [1, 2, 3]) invalidateSeriesArtists(id);
     forgetKavitaMemory();
     await kavitaSeriesSearchMetadata(
       new KavitaClient(baseUrl, "secret"),
@@ -226,7 +228,7 @@ test("series search metadata saved before genres were kept is read from Kavita a
     const { getDb, schema } = await import("../src/db/index.js");
     const { kavitaConnectionKey } =
       await import("../src/kavita/connectionKey.js");
-    for (const id of [1, 2, 3]) invalidateRecommendationSeries(id);
+    for (const id of [1, 2, 3]) invalidateSeriesArtists(id);
     for (const seriesId of [1, 2, 3])
       getDb()
         .insert(schema.seriesSearchMetadata)

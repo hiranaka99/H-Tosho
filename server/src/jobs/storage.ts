@@ -41,24 +41,15 @@ export function readJobPayload(
   state: Record<string, unknown>;
   invalidState: boolean;
 } {
-  let raw: Record<string, unknown> = {};
-  let objectPayload = false;
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (isRecord(parsed)) {
-      raw = parsed;
-      objectPayload = true;
-    }
-  } catch {
-    /* Recorded as a validation failure below. */
-  }
+  const parsedPayload = parseJsonRecord(json);
+  const raw = parsedPayload ?? {};
   const parsedState = parseJsonRecord(stateJson);
   const persistedState = parsedState ?? {};
   const state = { ...raw, ...persistedState };
   let payload: JobPayload;
   let validationError: string | undefined;
   try {
-    if (!objectPayload) throw new Error("Job payload must be an object");
+    if (!parsedPayload) throw new Error("Job payload must be an object");
     payload = parseJobCommand(type, raw).payload;
   } catch (error) {
     validationError = errMsg(error);

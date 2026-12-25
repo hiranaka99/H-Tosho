@@ -1,4 +1,4 @@
-import type { JobStatus } from "./jobs.js";
+import type { JobStatus } from "./jobStatus.js";
 
 /**
  * Which Tasks need the user's attention. Shared by the server (dismiss

@@ -69,15 +69,28 @@ import {
 import type { Candidate } from "./recommendationRanking.js";
 import {
   getRecommendationFeedback,
-  normalizeArtist,
-  normalizeTag,
   saveRecommendationFeedback,
-  type DismissReason,
-  type FeedbackAction,
   type RecommendationFeedback,
 } from "./recommendationFeedback.js";
-import { splitReason } from "../contracts/recommendationFeedback.js";
-import { isOneOf, parseJson, textList } from "../contracts/guards.js";
+import {
+  splitReason,
+  normalizeArtist,
+  normalizeTag,
+  type DismissReason,
+  type FeedbackAction,
+} from "../contracts/recommendationFeedback.js";
+import {
+  arrayOf,
+  isNullableString,
+  isNumber,
+  isString,
+  isStringArray,
+  literal,
+  objectOf,
+  parseJson,
+  pickValid,
+  textList,
+} from "../contracts/guards.js";
 
 /**
  * Daily doujinshi recommendations based on the user's downloaded library.
@@ -1188,69 +1201,43 @@ const SERVED_ELIGIBILITY: EligibilityOptions = {
 
 const cacheKey = (date: string) => `recommendations-v2:${date}`;
 
+const isCachedSet = objectOf({
+  date: isString,
+  generatedAt: isString,
+  mode: literal(...RECOMMENDATION_MODES),
+  profile: objectOf({
+    artists: isStringArray,
+    tags: isStringArray,
+    series: isStringArray,
+    language: isNullableString,
+  }),
+  items: arrayOf(isRecommendationItem),
+});
+
 function parseCachedSet(valueJson: string): CachedRecommendationSet | null {
-  try {
-    const parsed: unknown = JSON.parse(valueJson);
-    if (!parsed || typeof parsed !== "object") return null;
-    const set = parsed as Partial<CachedRecommendationSet>;
-    if (!Array.isArray(set.items) || !set.items.every(isRecommendationItem))
-      return null;
-    const reserve = Array.isArray(set.reserve)
-      ? set.reserve.filter(isRecommendationItem)
-      : [];
-    const profile = set.profile;
-    if (
-      !profile ||
-      !Array.isArray(profile.artists) ||
-      !Array.isArray(profile.tags) ||
-      !Array.isArray(profile.series)
-    )
-      return null;
-    if (
-      ![...profile.artists, ...profile.tags, ...profile.series].every(
-        (value) => typeof value === "string"
-      )
-    )
-      return null;
-    if (profile.language !== null && typeof profile.language !== "string")
-      return null;
-    const { date, generatedAt, mode } = set;
-    if (
-      typeof date !== "string" ||
-      typeof generatedAt !== "string" ||
-      !isOneOf(RECOMMENDATION_MODES, mode)
-    )
-      return null;
-    const repeatedCount =
-      typeof set.repeatedCount === "number" ? set.repeatedCount : 0;
-    const degradedReason =
-      set.degradedReason === "same-day-pool-exhausted" ||
-      set.degradedReason === "insufficient-eligible"
-        ? set.degradedReason
-        : null;
-    if (
-      set.items.length < TOTAL_PICKS &&
-      degradedReason !== "insufficient-eligible"
-    )
-      return null;
-    return {
-      date,
-      generatedAt,
-      mode,
-      profile: {
-        artists: profile.artists,
-        tags: profile.tags,
-        series: profile.series,
-        language: profile.language,
-      },
-      items: set.items,
-      reserve,
-      repeatedCount,
-      degradedReason,
-    };
-  } catch {
+  const set = parseJson(valueJson);
+  if (!isCachedSet(set)) return null;
+  const { reserve, repeatedCount, degradedReason } = pickValid(set, {
+    reserve: Array.isArray,
+    repeatedCount: isNumber,
+    degradedReason: literal("same-day-pool-exhausted", "insufficient-eligible"),
+  });
+  if (
+    set.items.length < TOTAL_PICKS &&
+    degradedReason !== "insufficient-eligible"
+  )
     return null;
-  }
+  const { date, generatedAt, mode, profile, items } = set;
+  return {
+    date,
+    generatedAt,
+    mode,
+    profile,
+    items,
+    reserve: (reserve ?? []).filter(isRecommendationItem),
+    repeatedCount: repeatedCount ?? 0,
+    degradedReason: degradedReason ?? null,
+  };
 }
 
 function readCached(date: string): CachedRecommendationSet | null {

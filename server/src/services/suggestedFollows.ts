@@ -19,18 +19,20 @@ import {
   compileNhentai,
 } from "./unifiedQuery.js";
 import {
-  foldArtist,
   getRecommendationFeedback,
-  normalizeArtist,
   RECOMMENDATION_FEEDBACK_KEY,
 } from "./recommendationFeedback.js";
+import {
+  foldArtist,
+  normalizeArtist,
+} from "../contracts/recommendationFeedback.js";
 import { WATCHABLE_DOUJIN_SOURCES } from "../contracts/doujinProviders/index.js";
 import {
   addWatchedSearch,
   FollowingError,
   updateWatchedSearch,
 } from "./watchedSearches.js";
-import { parseJson } from "../contracts/guards.js";
+import { isString, parseJsonArray } from "../contracts/guards.js";
 
 /**
  * Suggested follows: artists behind several downloaded galleries (or liked
@@ -50,16 +52,9 @@ const PLACEHOLDER_ARTISTS = new Set([
   "none",
 ]);
 
-function parseList(json: string | null | undefined): unknown[] {
-  const value = parseJson(json);
-  return Array.isArray(value) ? value : [];
-}
-
 function dismissedArtists(): Set<string> {
   return new Set(
-    parseList(readStoredValue(DISMISSED_KEY)).filter(
-      (name): name is string => typeof name === "string"
-    )
+    parseJsonArray(readStoredValue(DISMISSED_KEY)).filter(isString)
   );
 }
 
@@ -239,7 +234,7 @@ function computeSuggestedFollows(): SuggestedFollow[] {
     .all();
   for (const row of ownedRows) {
     const seen = new Set<string>();
-    for (const raw of parseList(row.artistsJson)) {
+    for (const raw of parseJsonArray(row.artistsJson)) {
       if (typeof raw !== "string") continue;
       const { key } = nameOf(raw);
       if (seen.has(key)) continue;
