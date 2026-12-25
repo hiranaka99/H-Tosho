@@ -5,15 +5,6 @@
  * I/O dependencies.
  */
 import type { VolumeCover } from "../providers/types.js";
-import {
-  arrayOf,
-  isNumber,
-  isString,
-  nullable,
-  objectOf,
-  optional,
-  type Guard,
-} from "./guards.js";
 
 /** The parts of a Kavita volume the pairing reads. */
 export interface NumberedVolume {
@@ -65,12 +56,6 @@ export interface SeriesVolumeCovers {
   /** Changes whenever this series' metadata or covers are synced/restored/unmatched. */
   coverVersion?: string | null;
 }
-
-export const isSeriesVolumeCovers: Guard<SeriesVolumeCovers> = objectOf({
-  volumes: arrayOf(objectOf({ id: isNumber, number: nullable(isNumber) })),
-  applied: nullable(arrayOf(objectOf({ number: isNumber, url: isString }))),
-  coverVersion: optional(nullable(isString)),
-});
 
 /** How a proposed cover compares with the last apply (null: no earlier apply to compare). */
 export type VolumeCoverChange = "new" | "updated" | "same" | null;

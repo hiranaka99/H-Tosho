@@ -1,8 +1,4 @@
-import { isBoolean, objectOf, optional, type Guard } from "./guards.js";
-import {
-  isAutomaticCoverRepair,
-  type AutomaticCoverRepair,
-} from "./coverRepair.js";
+import type { AutomaticCoverRepair } from "./coverRepair.js";
 
 export interface UnmatchResult {
   removed: boolean;
@@ -13,9 +9,4 @@ export interface UnmatchResult {
   coverRepair?: AutomaticCoverRepair;
 }
 
-export const isUnmatchResponse: Guard<UnmatchResult & { ok: boolean }> =
-  objectOf({
-    ok: isBoolean,
-    removed: isBoolean,
-    coverRepair: optional(isAutomaticCoverRepair),
-  });
+export type UnmatchReply = UnmatchResult & { ok: boolean };

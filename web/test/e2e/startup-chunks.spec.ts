@@ -27,18 +27,18 @@ async function openStartup(page: Page) {
   return paths;
 }
 
-// Distinct response fields from restore, updates, Better Editions and CBZ
-// validators, plus the volume cover endpoint used by Identify.
+// Endpoints only the restore, updates, Better Editions, archive, Protected Merge,
+// E-Hentai account and Identify code asks for.
 const featureCode =
-  /nativeLockFields:|updateAvailable:|ownedCopies:|chapterNumbers:|\/volume-covers/;
+  /\/restore-preview|\/app-update\/status|\/better-editions\/dismiss|\/cbz\/browse|\/merge-protection\/preview|\/settings\/ehentai|\/volume-covers/;
 
-test("AuthScreen loads without feature validators", async ({ page }) => {
+test("AuthScreen loads without feature code", async ({ page }) => {
   const paths = await openStartup(page);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   expect(chunksMatching(paths, featureCode)).toEqual([]);
 });
 
-test("signed-in Home loads without feature validators", async ({ page }) => {
+test("signed-in Home loads without feature code", async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({ json: recommendationSet() })
   );
@@ -52,6 +52,6 @@ test("signed-in Home loads without feature validators", async ({ page }) => {
   expect(chunksMatching(paths, featureCode)).toEqual([]);
   await page.clock.runFor(1000);
   await expect
-    .poll(() => chunksMatching(paths, /updateAvailable:/))
+    .poll(() => chunksMatching(paths, /\/app-update\/status/))
     .not.toEqual([]);
 });

@@ -1,8 +1,6 @@
 import { JobConflict } from "../jobs/queue.js";
 import { Hono } from "hono";
-import fs from "node:fs";
-import path from "node:path";
-import { readField } from "../contracts/guards.js";
+import { APP_VERSION } from "../lib/appVersion.js";
 import { api as kavita } from "./api/kavita.js";
 import { api as series } from "./api/series.js";
 import { api as settings } from "./api/settings.js";
@@ -33,25 +31,6 @@ api.onError((error, c) => {
 api.get("/health", (c) =>
   c.json({ ok: true, name: "h-tosho", time: new Date().toISOString() })
 );
-
-/** App version shown in the UI; read once at startup (static per deployment). */
-const APP_VERSION: string | null = (() => {
-  try {
-    // <server>/<src|dist>/routes/ → two levels up is the server package root.
-    const version = readField(
-      JSON.parse(
-        fs.readFileSync(
-          path.join(import.meta.dirname, "..", "..", "package.json"),
-          "utf8"
-        )
-      ),
-      "version"
-    );
-    return typeof version === "string" ? version : null;
-  } catch {
-    return null;
-  }
-})();
 
 api.get("/version", (c) => c.json({ version: APP_VERSION }));
 

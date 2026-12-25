@@ -1,3 +1,15 @@
+import type {
+  DownloaderSettings,
+  LibraryPathMappingsReply,
+  ProviderInfo,
+  SaveDownloaderSettingsReply,
+  SaveNotificationsReply,
+  SaveProviderReply,
+  Settings,
+  TestEhentaiAccountReply,
+  TestNotificationsReply,
+  TestProviderReply,
+} from "../../contracts/replies.js";
 import { Hono } from "hono";
 import { getProvider } from "../../providers/registry.js";
 import {
@@ -84,7 +96,7 @@ function accountErrorMessage(error: unknown): string {
 }
 export const api = new Hono();
 /** One Metadata Provider as the Settings page shows it. */
-function providerView(id: string, s: ProviderSetting) {
+function providerView(id: string, s: ProviderSetting): ProviderInfo {
   const p = getProvider(id);
   return {
     id,
@@ -123,7 +135,7 @@ api.put("/providers/:id", async (c) => {
   }
   setProviderSetting(id, { enabled, credentials });
   // The saved entry lets the client update its providers list without a refetch.
-  return c.json({
+  return c.json<SaveProviderReply>({
     ok: true,
     provider: providerView(id, getProviderSettings()[id]),
   });
@@ -139,12 +151,12 @@ api.post("/providers/:id/test", async (c) => {
     await p.testConnection();
     return c.json({ ok: true });
   } catch (e) {
-    return c.json({ ok: false, error: errMsg(e) });
+    return c.json<TestProviderReply>({ ok: false, error: errMsg(e) });
   }
 });
 
 api.get("/settings", (c) => {
-  return c.json({
+  return c.json<Settings>({
     priorities: getProviderPriorities(),
     notifications: getNotificationSettings(),
     pollIntervalHours: getPollIntervalHours(),
@@ -226,7 +238,7 @@ api.put("/settings/notifications", async (c) => {
       400
     );
   try {
-    return c.json({
+    return c.json<SaveNotificationsReply>({
       ok: true,
       notifications: setNotificationSettings(parsed, expectedRevision),
     });
@@ -241,7 +253,7 @@ api.put("/settings/notifications/test", async (c) => {
   const body = await readJsonObject(c);
   const settings = parseNotificationSettings(body?.notifications);
   if (!settings) return c.json({ error: "Invalid notification settings" }, 400);
-  return c.json(await testNotification(settings));
+  return c.json<TestNotificationsReply>(await testNotification(settings));
 });
 
 api.put("/settings/poll-interval", async (c) => {
@@ -298,7 +310,9 @@ api.put("/settings/watched-search-interval", async (c) => {
 
 // ---------------- Doujinshi downloader ----------------
 
-api.get("/settings/downloader", (c) => c.json(getDownloaderSettings()));
+api.get("/settings/downloader", (c) =>
+  c.json<DownloaderSettings>(getDownloaderSettings())
+);
 
 api.put("/settings/downloader", async (c) => {
   const raw: unknown = await c.req.json<unknown>().catch(() => null);
@@ -319,11 +333,11 @@ api.put("/settings/downloader", async (c) => {
     return c.json({ error: "Invalid downloader settings" }, 400);
   }
   setDownloaderSettings(settings);
-  return c.json({ ok: true, settings });
+  return c.json<SaveDownloaderSettingsReply>({ ok: true, settings });
 });
 
 api.get("/settings/library-path-mappings", (c) =>
-  c.json({
+  c.json<LibraryPathMappingsReply>({
     libraryPathMappings: getDownloaderSettings().libraryPathMappings ?? [],
   })
 );
@@ -341,7 +355,9 @@ api.put("/settings/library-path-mappings", async (c) => {
   if (!settings)
     return c.json({ error: "Invalid library folder mappings" }, 400);
   setDownloaderSettings(settings);
-  return c.json({ libraryPathMappings: settings.libraryPathMappings });
+  return c.json<LibraryPathMappingsReply>({
+    libraryPathMappings: settings.libraryPathMappings ?? [],
+  });
 });
 
 // ---------------- E-Hentai / ExHentai account ----------------
@@ -471,7 +487,7 @@ api.post("/settings/ehentai/test", async (c) => {
       exHentai: siteAccess(result.exHentai),
     };
     if (body.mode === "saved") recordAccess(access);
-    return c.json(
+    return c.json<TestEhentaiAccountReply>(
       {
         ...access,
         testedAt: result.testedAt,

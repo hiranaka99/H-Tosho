@@ -1,3 +1,11 @@
+import type {
+  DismissReply,
+  LibraryArchiveSearchReply,
+  RecommendationFeedback,
+  RecommendationLibrary,
+  RecommendationSet,
+  SaveRecommendationFeedbackReply,
+} from "../../contracts/replies.js";
 import {
   ArchiveLinkError,
   rememberDuplicateLibraryRoots,
@@ -38,7 +46,10 @@ api.onError((error, c) => {
 api.on(["GET", "POST"], "/recommendations", async (c) => {
   try {
     const set = await getRecommendations({ generate: c.req.method === "POST" });
-    return c.json({ ...set, items: set.items.map(publicCover) });
+    return c.json<RecommendationSet>({
+      ...set,
+      items: set.items.map(publicCover),
+    });
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }
@@ -48,7 +59,10 @@ api.on(["GET", "POST"], "/recommendations", async (c) => {
 api.post("/recommendations/refresh", async (c) => {
   try {
     const set = await refreshRecommendations();
-    return c.json({ ...set, items: set.items.map(publicCover) });
+    return c.json<RecommendationSet>({
+      ...set,
+      items: set.items.map(publicCover),
+    });
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }
@@ -84,7 +98,10 @@ api.post("/recommendations/dismiss", async (c) => {
     archivePath = rawArchivePath.trim();
   }
   const set = await dismissAndReplace(source, galleryId, reason, archivePath);
-  return c.json({ ...set, items: set.items.map(publicCover) });
+  return c.json<DismissReply>({
+    ...set,
+    items: set.items.map(publicCover),
+  });
 });
 
 /** Local .cbz archives to choose from when linking an already-owned pick. */
@@ -96,7 +113,7 @@ api.get("/recommendations/library-archives", async (c) => {
   const galleryId = c.req.query("galleryId")?.trim() || undefined;
   const query = c.req.query("q") ?? "";
   try {
-    return c.json(
+    return c.json<LibraryArchiveSearchReply>(
       await findOwnedArchiveCandidates({ source, galleryId, query })
     );
   } catch (e) {
@@ -113,7 +130,10 @@ api.post("/recommendations/undo-dismiss", async (c) => {
   if (!isDoujinSource(source) || !galleryId)
     return c.json({ error: "source and galleryId are required" }, 400);
   const set = await undoDismiss(source, galleryId);
-  return c.json({ ...set, items: set.items.map(publicCover) });
+  return c.json<RecommendationSet>({
+    ...set,
+    items: set.items.map(publicCover),
+  });
 });
 
 /** Which Kavita libraries feed the recommendation profile. */
@@ -122,7 +142,7 @@ api.get("/recommendations/settings", (c) =>
 );
 
 api.get("/recommendations/feedback", (c) =>
-  c.json(getRecommendationFeedback())
+  c.json<RecommendationFeedback>(getRecommendationFeedback())
 );
 api.post("/recommendations/feedback", async (c) => {
   const body = await readJsonObject(c);
@@ -149,7 +169,7 @@ api.post("/recommendations/feedback", async (c) => {
       artist,
       tag,
     });
-    return c.json({
+    return c.json<SaveRecommendationFeedbackReply>({
       ...result,
       recommendations: {
         ...result.recommendations,
@@ -184,7 +204,9 @@ api.get("/recommendations/libraries", async (c) => {
   try {
     const libs = await client.getLibraries();
     rememberDuplicateLibraryRoots(libs);
-    return c.json(libs.map((l) => ({ id: l.id, name: l.name })));
+    return c.json<RecommendationLibrary[]>(
+      libs.map((l) => ({ id: l.id, name: l.name }))
+    );
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }

@@ -1,3 +1,4 @@
+import type { LibraryOverrideReply } from "../../contracts/replies.js";
 import { Hono } from "hono";
 import {
   getLibraryOverride,
@@ -23,7 +24,7 @@ api.get("/libraries/:id/override", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid library id" }, 400);
   const ov = getLibraryOverride(id);
-  return c.json(
+  return c.json<LibraryOverrideReply>(
     ov ?? {
       libraryId: id,
       priority: getProviderPriorities(),

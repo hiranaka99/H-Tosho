@@ -1,7 +1,26 @@
 /* oxlint-disable unicorn/require-post-message-target-origin -- BroadcastChannel is origin-scoped and takes one argument. */
-import { isRecord, parseJson } from "../../../server/src/contracts/guards";
+import { isDownloadTask } from "../../../server/src/contracts/downloads";
+import {
+  anyOf,
+  arrayOf,
+  isNumber,
+  isRecord,
+  literal,
+  objectOf,
+  parseJson,
+  type Guard,
+} from "../../../server/src/contracts/guards";
 import type { DownloadEvent, DownloadTask } from "./api/downloads";
-import { isDownloadEvent } from "./api/responses/downloads";
+
+/**
+ * One frame of the download stream. Checked because tabs of different versions
+ * share frames over the BroadcastChannel.
+ */
+const isDownloadEvent: Guard<DownloadEvent> = anyOf(
+  objectOf({ type: literal("snapshot"), tasks: arrayOf(isDownloadTask) }),
+  objectOf({ type: literal("task"), task: isDownloadTask }),
+  objectOf({ type: literal("removed"), ids: arrayOf(isNumber) })
+);
 
 const CHANNEL = "h-tosho:download-events";
 const CONNECT_TIMEOUT_MS = 1_350;

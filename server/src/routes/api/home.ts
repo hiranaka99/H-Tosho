@@ -1,3 +1,8 @@
+import type {
+  HomeActivity,
+  HomeMatches,
+  HomeUpdates,
+} from "../../contracts/replies.js";
 import { Hono } from "hono";
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
@@ -67,7 +72,7 @@ api.get("/home/matches", (c) =>
         ),
         connectionState()
       ),
-    () => {
+    (): HomeMatches => {
       const items = listMatchSuggestions().map((item) => ({
         ...item,
         cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
@@ -162,7 +167,7 @@ api.get("/home/updates", (c) =>
         ),
         { ...connectionState(), titleLanguage: getTitleLanguage() }
       ),
-    () => {
+    (): HomeUpdates => {
       const items = listMatchUpdates().map((item) => ({
         ...item,
         cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
@@ -231,7 +236,7 @@ api.get("/home/activity", (c) =>
 );
 
 /** The latest syncs and completed downloads, newest first. */
-function recentActivity() {
+function recentActivity(): HomeActivity[] {
   const db = getDb();
   const history = db
     .select({

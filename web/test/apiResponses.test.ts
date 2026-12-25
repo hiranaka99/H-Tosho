@@ -24,37 +24,7 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "htoshoAuthPromise");
 });
 
-test("shelves and detailed matches validate the same match fields with distinct IDs", async () => {
-  const identity = {
-    id: 5,
-    name: "Books",
-    libraryId: 7,
-    slug: "books",
-    bookCount: 1,
-  };
-  const fields = {
-    status: "matched",
-    confirmed: true,
-    providerId: null,
-    matchScore: 0.9,
-  };
-  const shelf = { ...identity, ...fields };
-  const match = { kavitaSeriesId: 5, ...fields };
-  const detail = { series: identity, match, metadata: null, kavita: null };
-  globalThis.fetch = async () => Response.json([shelf]);
-  assert.deepEqual(await librarySeries(7), [shelf]);
-  globalThis.fetch = async () => Response.json(detail);
-  assert.deepEqual(await series(5), detail);
-  for (const invalid of [{ confirmed: null }, { matchScore: "0.9" }]) {
-    globalThis.fetch = async () => Response.json([{ ...shelf, ...invalid }]);
-    await assert.rejects(librarySeries(7), ApiError);
-    globalThis.fetch = async () =>
-      Response.json({ ...detail, match: { ...match, ...invalid } });
-    await assert.rejects(series(5), ApiError);
-  }
-});
-
-test("a reply that matches its contract reaches the caller", async () => {
+test("a reply reaches the caller as the server sent it", async () => {
   globalThis.fetch = async () =>
     Response.json({
       setupRequired: false,
@@ -68,35 +38,6 @@ test("a reply that matches its contract reaches the caller", async () => {
     username: "a",
     doujinFeatures: "off",
   });
-});
-
-test("a session with an unknown doujinshi choice cannot open the app", async () => {
-  globalThis.fetch = async () =>
-    Response.json({
-      setupRequired: false,
-      authenticated: true,
-      username: "a",
-      doujinFeatures: "yes",
-    });
-  await assert.rejects(authStatus(), ApiError);
-});
-
-test("a reply that breaks its contract fails as an ApiError naming the field", async () => {
-  // e.g. a browser still running an older bundle against an updated server
-  globalThis.fetch = async () =>
-    Response.json({
-      setupRequired: false,
-      authenticated: "yes",
-      username: "a",
-    });
-  await assert.rejects(
-    () => authStatus(),
-    (error: unknown) =>
-      error instanceof ApiError &&
-      error.status === 200 &&
-      /unexpected response/i.test(error.message) &&
-      error.details.field === "authenticated"
-  );
 });
 
 /** A fetch that refuses every request with `body` as a 409. */
@@ -237,20 +178,6 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
   const second = await authStatus();
   assert.equal(second.authenticated, false);
   assert.equal(fetchCalls, 1);
-
-  // Contract violation in bootstrap promise is still caught by checkedReply.
-  (globalThis as Record<string, unknown>).htoshoAuthPromise = Promise.resolve(
-    Response.json({
-      setupRequired: false,
-      authenticated: "bad",
-      username: null,
-    })
-  );
-  await assert.rejects(
-    () => authStatus(),
-    (error: unknown) =>
-      error instanceof ApiError && error.details.field === "authenticated"
-  );
 
   // Rejected bootstrap promise falls back cleanly to fetch.
   (globalThis as Record<string, unknown>).htoshoAuthPromise = Promise.reject(

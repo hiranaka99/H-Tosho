@@ -8,17 +8,7 @@
  */
 
 import { isEhentaiSite, type EhentaiSite } from "./doujin.js";
-import {
-  isBoolean,
-  isNumber,
-  isOneOf,
-  isRecord,
-  isString,
-  nullable,
-  objectOf,
-  optional,
-  type Guard,
-} from "./guards.js";
+import { isOneOf, isRecord } from "./guards.js";
 
 /** Session cookies the user copies from their own logged-in browser.
  *  `ipb_member_id` + `ipb_pass_hash` are the authenticated session pair;
@@ -159,19 +149,3 @@ export function parseEhentaiSite(
   if (isEhentaiSite(raw)) return { site: raw };
   return { error: 'site must be "e-hentai" or "exhentai"' };
 }
-
-export const isEhentaiSiteAccess: Guard<EhentaiSiteAccess> = objectOf({
-  state: isEhentaiAccessState,
-  testedAt: nullable(isString),
-  message: optional(isString),
-});
-
-export const isEhentaiAccountView: Guard<EhentaiAccountView> = objectOf({
-  site: isEhentaiSite,
-  revision: isNumber,
-  configured: isBoolean,
-  hasIgneous: isBoolean,
-  sessionError: nullable(isString),
-  eHentai: isEhentaiSiteAccess,
-  exHentai: isEhentaiSiteAccess,
-});

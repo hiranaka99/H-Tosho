@@ -1,3 +1,8 @@
+import type {
+  AuthStatus,
+  LoggedOutReply,
+  SignedInReply,
+} from "../contracts/replies.js";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, gt, lte, notInArray } from "drizzle-orm";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -5,6 +10,8 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { getDb, schema } from "../db/index.js";
 import { hasFields } from "../contracts/guards.js";
+import { VERSION_HEADER } from "../contracts/webApp.js";
+import { APP_VERSION } from "../lib/appVersion.js";
 import { readJsonObject } from "../lib/requestBody.js";
 import { getDoujinFeatures } from "./settings.js";
 import { showUsageNotice } from "./usageReport.js";
@@ -314,6 +321,8 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
   if (!credentials()) return c.json({ error: "Setup required" }, 403);
   if (!authenticatedUsername(c))
     return c.json({ error: "Authentication required" }, 401);
+  // Lets an open tab notice that the server was updated.
+  if (APP_VERSION) c.header(VERSION_HEADER, APP_VERSION);
   await next();
   return undefined;
 };
@@ -325,7 +334,7 @@ export function currentPrincipal(c: Context): string | null {
 }
 
 /** What a signed-in browser learns with its session, so the app can open on it. */
-const signedIn = (username: string) => ({
+const signedIn = (username: string): SignedInReply => ({
   authenticated: true,
   username,
   doujinFeatures: getDoujinFeatures(),
@@ -334,7 +343,7 @@ const signedIn = (username: string) => ({
 export function authStatus(c: Context) {
   const stored = credentials();
   const username = authenticatedUsername(c);
-  return c.json({
+  return c.json<AuthStatus>({
     setupRequired: stored === null,
     ...(stored === null ? { showUsageNotice: showUsageNotice() } : {}),
     ...(username === null
@@ -386,7 +395,7 @@ export async function login(c: Context) {
 
 export function logout(c: Context) {
   clearSession(c);
-  return c.json({ authenticated: false });
+  return c.json<LoggedOutReply>({ authenticated: false });
 }
 
 export async function changeCredentials(c: Context) {

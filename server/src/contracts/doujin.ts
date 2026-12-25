@@ -9,21 +9,7 @@
  * live page resolvers, provider closures) lives in the downloader
  * implementation, never here.
  */
-import {
-  anyOf,
-  arrayOf,
-  isBoolean,
-  isNumber,
-  isOneOf,
-  isString,
-  isStringArray,
-  literal,
-  nullable,
-  objectOf,
-  oneOf,
-  optional,
-  type Guard,
-} from "./guards.js";
+import { isOneOf, isStringArray, oneOf } from "./guards.js";
 
 // ---------------------------------------------------------------------------
 // Registered sources
@@ -326,82 +312,3 @@ export type UnifiedSearchStreamEvent =
   | { type: "page"; page: UnifiedSearchPage }
   | ({ type: "details" } & UnifiedSearchDetails)
   | { type: "error"; error: string; status: number; kind?: string };
-
-const isPublicSearchResult: Guard<PublicDoujinSearchResult> = objectOf({
-  source: isDoujinSource,
-  galleryId: isString,
-  title: isString,
-  titleAlt: optional(isString),
-  groups: optional(isStringArray),
-  coverUrl: nullable(isString),
-  language: nullable(isString),
-  tags: isStringArray,
-  artists: isStringArray,
-  pageCount: nullable(isNumber),
-  url: nullable(isString),
-  uploadedAt: nullable(isString),
-  site: optional(isEhentaiSite),
-  detailsPending: optional(isBoolean),
-});
-
-const isGalleryVariant: Guard<GalleryVariant> = objectOf({
-  source: isDoujinSource,
-  galleryId: isString,
-  site: optional(isEhentaiSite),
-  title: isString,
-  titleAlt: optional(isString),
-  groups: optional(isStringArray),
-  coverUrl: nullable(isString),
-  url: nullable(isString),
-  artists: isStringArray,
-  language: nullable(isString),
-  pageCount: nullable(isNumber),
-  uploadedAt: nullable(isString),
-  providerPosition: isNumber,
-});
-
-const isUnifiedSearchEntry: Guard<UnifiedSearchEntry> = objectOf({
-  entryId: isString,
-  primary: isPublicSearchResult,
-  variants: arrayOf(isGalleryVariant),
-});
-
-const isProviderSearchStatus: Guard<ProviderSearchStatus> = objectOf({
-  source: isDoujinSource,
-  status: literal(...PROVIDER_LANE_STATUSES),
-  message: optional(isString),
-  retryable: isBoolean,
-  watchQuery: optional(isString),
-});
-
-const progressFields = {
-  items: arrayOf(isUnifiedSearchEntry),
-  updates: arrayOf(isUnifiedSearchEntry),
-  loadedUniqueCount: isNumber,
-  providers: arrayOf(isProviderSearchStatus),
-};
-
-export const isUnifiedSearchPage: Guard<UnifiedSearchPage> = objectOf({
-  ...progressFields,
-  nextCursor: nullable(isString),
-  hasMore: isBoolean,
-  totalUnique: optional(isNumber),
-});
-
-export const isUnifiedSearchStreamEvent: Guard<UnifiedSearchStreamEvent> =
-  anyOf(
-    objectOf({ type: literal("progress"), ...progressFields }),
-    objectOf({ type: literal("page"), page: isUnifiedSearchPage }),
-    objectOf({
-      type: literal("details"),
-      updates: arrayOf(isUnifiedSearchEntry),
-      removed: isStringArray,
-      loadedUniqueCount: isNumber,
-    }),
-    objectOf({
-      type: literal("error"),
-      error: isString,
-      status: isNumber,
-      kind: optional(isString),
-    })
-  );

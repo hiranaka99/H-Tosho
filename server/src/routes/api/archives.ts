@@ -1,3 +1,13 @@
+import type {
+  CbzBrowseReply,
+  CbzComicInfoReply,
+  CbzImagesReply,
+  CbzRootsReply,
+  CbzSeriesFilesReply,
+  DeletableArchivesReply,
+  DeletionRefusal,
+  SeriesDeletionReply,
+} from "../../contracts/replies.js";
 import { Hono, type Context } from "hono";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -51,7 +61,7 @@ api.get("/cbz/roots", async (c) => {
       }
     })
   );
-  return c.json({ roots: unique.filter((_, i) => ok[i]) });
+  return c.json<CbzRootsReply>({ roots: unique.filter((_, i) => ok[i]) });
 });
 
 /** List subdirectories and .cbz files of a directory for the file browser. */
@@ -77,7 +87,7 @@ api.get("/cbz/browse", async (c) => {
     .map((e) => e.name)
     .toSorted((a, b) => a.localeCompare(b));
   const parent = path.dirname(full);
-  return c.json({
+  return c.json<CbzBrowseReply>({
     path: full,
     parent: parent === full ? null : parent,
     dirs,
@@ -101,7 +111,7 @@ api.get("/cbz/comicinfo", async (c) => {
     await archive?.handle?.close();
   }
   if (!xml)
-    return c.json({
+    return c.json<CbzComicInfoReply>({
       path: archive.path,
       hasEntry: false,
       fields: {},
@@ -109,7 +119,7 @@ api.get("/cbz/comicinfo", async (c) => {
       raw: null,
     });
   const doc = parseComicInfo(xml);
-  return c.json({
+  return c.json<CbzComicInfoReply>({
     path: archive.path,
     hasEntry: true,
     fields: doc.fields,
@@ -127,7 +137,7 @@ api.get("/cbz/images", async (c) => {
       return c.json({ error: "Path must point to an existing .cbz file" }, 400);
     if (!archive.handle) throw archive.error;
     const images = await listCbzImages(archive);
-    return c.json({ path: archive.path, images });
+    return c.json<CbzImagesReply>({ path: archive.path, images });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 500);
   } finally {
@@ -238,7 +248,9 @@ async function requestedDeletion(c: Context) {
     await client.getLibraries({ fresh: true }),
     series
   );
-  return folder.dir === null ? c.json(folder) : { id, client, folder };
+  return folder.dir === null
+    ? c.json<DeletionRefusal>(folder)
+    : { id, client, folder };
 }
 
 /** What "Delete files" would delete of a series, or why nothing may be deleted. */
@@ -247,9 +259,10 @@ api.get("/cbz/series/:id/deletion", async (c) => {
   if (request instanceof Response) return request;
   const { id, client, folder } = request;
   const plan = await planSeriesFilesDeletion(client, id, folder);
-  if (plan.reason !== null) return c.json({ dir: null, reason: plan.reason });
+  if (plan.reason !== null)
+    return c.json<SeriesDeletionReply>({ dir: null, reason: plan.reason });
   const { own, sideFiles, unlisted, wholeFolder } = plan;
-  return c.json({
+  return c.json<SeriesDeletionReply>({
     dir: folder.dir,
     reason: null,
     own,
@@ -264,7 +277,7 @@ api.get("/cbz/series/:id/deletable-archives", async (c) => {
   const request = await requestedDeletion(c);
   if (request instanceof Response) return request;
   const { id, client, folder } = request;
-  return c.json({
+  return c.json<DeletableArchivesReply>({
     dir: folder.dir,
     reason: null,
     ...(await deletableArchives(client, id, folder)),
@@ -319,7 +332,7 @@ api.get("/cbz/series/:id", async (c) => {
     includeFirstImages && firstFile
       ? await listCbzImages(firstFile).catch(() => null)
       : null;
-  return c.json({
+  return c.json<CbzSeriesFilesReply>({
     seriesId: id,
     name: series.name,
     dir,

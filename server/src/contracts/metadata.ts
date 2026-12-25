@@ -1,5 +1,5 @@
 /** Pure metadata rules shared by preview and application. No I/O dependencies. */
-import { arrayOf, isNumber, isOneOf, objectOf, type Guard } from "./guards.js";
+import { isOneOf } from "./guards.js";
 
 export const KavitaPublicationStatus = {
   Ongoing: 0,
@@ -77,11 +77,6 @@ export interface FieldPolicy {
   lockedFields: ProtectedField[];
   revision: number;
 }
-
-export const isFieldPolicy: Guard<FieldPolicy> = objectOf({
-  lockedFields: arrayOf(isProtectedField),
-  revision: isNumber,
-});
 
 export function releaseYear(meta: {
   year?: number;
