@@ -1607,21 +1607,27 @@ const sameKeys = (a: RecommendationItem[], b: RecommendationItem[]) =>
 /**
  * Revalidate visible cards and promote spares using one policy for every
  * feedback action. Returns the displayed set and its eligible picks; a set
- * whose picks and spares are unchanged (a like, say) is left as stored.
+ * whose picks and spares are unchanged (a like, say) is left as stored. Cards
+ * whose recheck failed stay in the set, hidden until a recheck succeeds.
  */
 async function reconcileDisplayedSet(
   cached: CachedRecommendationSet,
   restore: RecommendationItem | undefined,
   context: EligibilityContext
 ): Promise<{ set: CachedRecommendationSet; eligible: RecommendationItem[] }> {
+  const unchecked = new Set<string>();
   const eligible = await eligibleRecommendations(
     [...cached.items, ...cached.reserve, ...(restore ? [restore] : [])],
     context,
-    SERVED_ELIGIBILITY
+    { ...SERVED_ELIGIBILITY, unchecked }
   );
   const eligibleKeys = new Set(eligible.map(keyOf));
-  let items = cached.items.filter((item) => eligibleKeys.has(keyOf(item)));
-  if (restore && eligibleKeys.has(keyOf(restore))) {
+  const isEligible = (item: RecommendationItem) =>
+    eligibleKeys.has(keyOf(item));
+  const isKept = (item: RecommendationItem) =>
+    isEligible(item) || unchecked.has(keyOf(item));
+  let items = cached.items.filter(isKept);
+  if (restore && isKept(restore)) {
     const remaining = items.filter((item) => keyOf(item) !== keyOf(restore));
     items = [
       restore,
@@ -1635,10 +1641,10 @@ async function reconcileDisplayedSet(
   }
   const keys = new Set(items.map(keyOf));
   const reserve = [...cached.items, ...cached.reserve].filter(
-    (item) => eligibleKeys.has(keyOf(item)) && !keys.has(keyOf(item))
+    (item) => isKept(item) && !keys.has(keyOf(item))
   );
   const promoted = selectRecommendations(
-    reserve.map((item) => ({
+    reserve.filter(isEligible).map((item) => ({
       result: item,
       score: 1,
       reasons: item.reasons,
@@ -1652,7 +1658,7 @@ async function reconcileDisplayedSet(
   const used = new Set(items.map(keyOf));
   const spares = reserve.filter((item) => !used.has(keyOf(item)));
   if (sameKeys(items, cached.items) && sameKeys(spares, cached.reserve))
-    return { set: cached, eligible: items };
+    return { set: cached, eligible: items.filter(isEligible) };
   const updated: CachedRecommendationSet = {
     ...cached,
     items,
@@ -1666,7 +1672,7 @@ async function reconcileDisplayedSet(
           : null,
   };
   commitDisplayedSet(updated, promoted);
-  return { set: updated, eligible: items };
+  return { set: updated, eligible: items.filter(isEligible) };
 }
 
 /** Commit the displayed snapshot and its serve history as one local transaction. */
