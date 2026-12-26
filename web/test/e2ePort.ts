@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { availableParallelism } from "node:os";
 
 /**
@@ -7,9 +8,20 @@ import { availableParallelism } from "node:os";
  */
 export const E2E_WORKERS = Math.min(3, availableParallelism());
 
+/**
+ * This checkout's own ports, worked out from its path, so browser tests can run
+ * from several worktrees at once. They stay below the ports Windows reserves.
+ */
+function checkoutPort(): number {
+  const hash = createHash("sha256")
+    .update(import.meta.url)
+    .digest();
+  return 20_000 + (hash.readUInt32BE() % 8_000) * 3;
+}
+
 // The first E2E server's port; each further worker's server takes the next one.
-// Set E2E_PORT to run browser tests from several worktrees at once.
-const raw = process.env.E2E_PORT ?? "18787";
+// Set E2E_PORT to choose it yourself, for a second run from the same checkout.
+const raw = process.env.E2E_PORT ?? String(checkoutPort());
 const firstPort = Number(raw);
 if (
   !Number.isInteger(firstPort) ||

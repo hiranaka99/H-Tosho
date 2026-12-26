@@ -64,3 +64,6 @@ downloads/
 Thumbs.db
 desktop.ini
 .codex/hooks.json
+
+# ---- Local agent evals -----------------------------------------------------
+/evals/
