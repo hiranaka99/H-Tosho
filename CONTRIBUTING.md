@@ -63,9 +63,8 @@ npm run build
 The pre-commit hook lints and formats the staged files. The pre-push hook runs
 lint and typecheck; run the tests that cover your change yourself before
 pushing (`npm test`, or single files with
-`npx tsx --test test/<name>.test.ts` inside `server/`, and
-`npx tsx --tsconfig tsconfig.node.json --test test/<name>.test.tsx` inside
-`web/`), and CI runs them all. `npm run typecheck` covers the test files as well
+`npm run test:file -- test/<name>.test.ts` inside `server/` or `web/`, which
+also stops a test that hangs), and CI runs them all. `npm run typecheck` covers the test files as well
 as the app.
 
 Web component and hook tests are `web/test/*.test.tsx` files rendered with
@@ -76,8 +75,9 @@ Chromium once with
 `npm exec --workspace @h-tosho/web -- playwright install chromium`. They build
 the app and start up to three isolated servers, one per Playwright worker, each
 with a fresh temporary database and without download workers or scheduled jobs.
-They use ports 18787 to 18789; to run them from several checkouts at once, set
-`E2E_PORT` to another first port, at least three apart. `npm run screenshots`
+Each checkout uses three ports of its own, so several can run them at once; for
+a second run from the same checkout, set `E2E_PORT` to another first port.
+`npm run screenshots`
 regenerates the README screenshots from one such server, using fictional sample
 data.
 

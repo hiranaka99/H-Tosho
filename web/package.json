@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p tsconfig.e2e-server.json",
     "test": "node --import ../scripts/ts-resolve-hook.mjs --test --test-concurrency=4 test/*.test.ts test/*.test.tsx",
+    "test:file": "node --import ../scripts/ts-resolve-hook.mjs --test --test-timeout=30000 --test-force-exit",
     "test:e2e": "playwright test",
     "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
