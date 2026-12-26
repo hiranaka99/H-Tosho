@@ -170,9 +170,18 @@ export interface EligibilityOptions {
    * current banned-tag list. Only for already-served cards and spares.
    */
   reuseProviderVerdicts?: boolean;
+  /**
+   * Collects the galleries left out only because their Doujin Provider's
+   * recheck failed, so a caller can hide them without discarding them.
+   */
+  unchecked?: Set<string>;
 }
 
-/** One Doujin Provider's banned-tag recheck, adding the galleries it rejects to `rejected`. */
+/**
+ * One Doujin Provider's banned-tag recheck, adding the galleries it rejects to
+ * `rejected`. A failed recheck is not permission to recommend excluded content,
+ * so it rejects every gallery it couldn't judge.
+ */
 async function recheckProviderItems(
   source: string,
   items: DoujinSearchResult[],
@@ -193,7 +202,18 @@ async function recheckProviderItems(
     else if (!verdict) rejected.add(key);
   }
   if (!own.length) return;
-  const kept = new Set((await provider.filterRecommendations(own)).map(keyOf));
+  let kept: Set<string>;
+  try {
+    kept = new Set((await provider.filterRecommendations(own)).map(keyOf));
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    console.warn("[recommendations] exclusion check unavailable:", error);
+    for (const item of own) {
+      rejected.add(keyOf(item));
+      options.unchecked?.add(keyOf(item));
+    }
+    return;
+  }
   for (const item of own) {
     const key = keyOf(item);
     // Re-adding moves a fresh verdict to the end, so trimming drops the oldest.
@@ -272,25 +292,18 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   );
   if (allowed.length === 0 || settings.hitomiBannedTags.length === 0)
     return allowed;
-  try {
-    // Each recommending Doujin Provider rechecks its own items.
-    const rejected = new Set<string>();
-    const banned = JSON.stringify(settings.hitomiBannedTags);
-    for (const source of new Set(allowed.map((item) => item.source))) {
-      options.signal?.throwIfAborted();
-      await recheckProviderItems(
-        source,
-        allowed.filter((item) => item.source === source),
-        banned,
-        options,
-        rejected
-      );
-    }
-    return allowed.filter((item) => !rejected.has(keyOf(item)));
-  } catch (error) {
+  // Each recommending Doujin Provider rechecks its own items.
+  const rejected = new Set<string>();
+  const banned = JSON.stringify(settings.hitomiBannedTags);
+  for (const source of new Set(allowed.map((item) => item.source))) {
     options.signal?.throwIfAborted();
-    // A failed exclusion lookup is not permission to recommend excluded content.
-    console.warn("[recommendations] exclusion check unavailable:", error);
-    return [];
+    await recheckProviderItems(
+      source,
+      allowed.filter((item) => item.source === source),
+      banned,
+      options,
+      rejected
+    );
   }
+  return allowed.filter((item) => !rejected.has(keyOf(item)));
 }

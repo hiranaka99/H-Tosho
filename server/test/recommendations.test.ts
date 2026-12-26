@@ -1356,6 +1356,89 @@ test("a changed banned-tag list rechecks the cached daily set", async (t) => {
   assert.ok(!second.items.some((item) => item.galleryId === newlyBanned));
 });
 
+test("a dismissal keeps today's picks when the banned-tag recheck fails", async (t) => {
+  const { rolled, provider, previousSettings } = await rollWithBannedTags(
+    t,
+    "failed-recheck"
+  );
+  const recheck = provider.filterRecommendations;
+  provider.filterRecommendations = async () => {
+    throw new Error("Hitomi is down");
+  };
+  setDownloaderSettings({
+    ...previousSettings,
+    hitomiBannedTags: ["blocked", "newly blocked"],
+  });
+  const [dismissed, ...others] = rolled.items;
+  const during = await recs.dismissAndReplace(
+    dismissed.source,
+    dismissed.galleryId
+  );
+  assert.deepEqual(during.items, [], "an unchecked pick was shown");
+
+  provider.filterRecommendations = recheck;
+  const recovered = await recs.getRecommendations();
+  assert.deepEqual(
+    recovered.items.map((item) => item.galleryId),
+    others.map((item) => item.galleryId)
+  );
+  const next = await recs.dismissAndReplace(
+    others[0].source,
+    others[0].galleryId
+  );
+  assert.equal(next.items.length, 12, "the kept spares fill both gaps");
+});
+
+test("undoing a dismissal while the banned-tag recheck fails brings the pick back later", async (t) => {
+  const { rolled, provider, previousSettings } = await rollWithBannedTags(
+    t,
+    "failed-undo"
+  );
+  const [pick] = rolled.items;
+  await recs.dismissAndReplace(pick.source, pick.galleryId);
+  const recheck = provider.filterRecommendations;
+  provider.filterRecommendations = async () => {
+    throw new Error("Hitomi is down");
+  };
+  setDownloaderSettings({
+    ...previousSettings,
+    hitomiBannedTags: ["blocked", "newly blocked"],
+  });
+  assert.deepEqual(
+    (await recs.undoDismiss(pick.source, pick.galleryId)).items,
+    []
+  );
+  provider.filterRecommendations = recheck;
+  const recovered = await recs.getRecommendations();
+  assert.equal(recovered.items.length, 12);
+  assert.equal(recovered.items[0].galleryId, pick.galleryId);
+});
+
+test("checked picks stay visible when only the spares' recheck fails", async (t) => {
+  const { rolled, provider, previousSettings } = await rollWithBannedTags(
+    t,
+    "failed-spares"
+  );
+  setDownloaderSettings({
+    ...previousSettings,
+    hitomiBannedTags: ["blocked", "newly blocked"],
+  });
+  // Loading the page rechecks the visible picks, not the spares.
+  await recs.getRecommendations();
+  provider.filterRecommendations = async () => {
+    throw new Error("Hitomi is down");
+  };
+  const [dismissed, ...others] = rolled.items;
+  const during = await recs.dismissAndReplace(
+    dismissed.source,
+    dismissed.galleryId
+  );
+  assert.deepEqual(
+    during.items.map((item) => item.galleryId),
+    others.map((item) => item.galleryId)
+  );
+});
+
 const settle = async () => {
   for (let i = 0; i < 5; i++)
     await new Promise<void>((resolve) => setImmediate(resolve));
