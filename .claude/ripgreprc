@@ -1,0 +1,3 @@
+# Loaded through .claude/hooks/session-env.sh.
+# Forward slashes on Windows too, so paths survive xargs and shell loops.
+--path-separator=/
