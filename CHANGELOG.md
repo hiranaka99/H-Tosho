@@ -1,5 +1,21 @@
 # Changelog
 
+## v6.0.1
+
+This patch fixes **For you** picks disappearing for the rest of the day when Hitomi couldn't be reached at the wrong moment. It only affected you if you have banned tags set.
+
+- **A failed Hitomi check no longer empties your picks.** H-Tosho checks picks against your banned tags on Hitomi. When that check failed, it could save an empty list for the day.
+  - When you hide, like, mute or undo, picks that couldn't be checked are hidden and come back once Hitomi responds. Picks that were already checked stay visible.
+  - **Refresh picks** keeps your current picks and tells you to try again in a few minutes.
+  - If the day's first picks can't be checked, H-Tosho tries again every minute instead of leaving the day empty.
+- **Updated dependencies**, including Hono 5.0.3 and React Router 8.5.5.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+- There are no database changes.
+- If today's picks are already empty, use **Refresh picks** after updating.
+
 ## v6.0.0
 
 **Better Edition Search** is faster on nHentai and E-Hentai, and actions on one series no longer touch other series' files when several share a folder. This release also makes H-Tosho simpler: updating from inside the app, cover history and folders for followed searches are gone. Please read the upgrade notes first.
