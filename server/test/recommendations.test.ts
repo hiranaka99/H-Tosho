@@ -1439,6 +1439,42 @@ test("checked picks stay visible when only the spares' recheck fails", async (t)
   );
 });
 
+test("a refresh keeps today's picks when the banned-tag check fails", async (t) => {
+  const { rolled, provider } = await rollWithBannedTags(t, "failed-refresh");
+  const recheck = provider.filterRecommendations;
+  provider.filterRecommendations = async () => {
+    throw new Error("Hitomi is down");
+  };
+  await assert.rejects(
+    recs.refreshRecommendations(),
+    /couldn’t be checked against your banned tags/
+  );
+  assert.deepEqual((await recs.getRecommendations()).items, rolled.items);
+
+  provider.filterRecommendations = recheck;
+  const refreshed = await recs.refreshRecommendations();
+  assert.equal(refreshed.items.length, 12);
+  assert.notDeepEqual(refreshed.items, rolled.items);
+});
+
+test("the day's first set isn't saved while the banned-tag check fails", async (t) => {
+  const { rolled, provider } = await rollWithBannedTags(t, "failed-first");
+  getDb()
+    .delete(schema.keyValueStore)
+    .where(eq(schema.keyValueStore.key, `recommendations-v2:${rolled.date}`))
+    .run();
+  const recheck = provider.filterRecommendations;
+  provider.filterRecommendations = async () => {
+    throw new Error("Hitomi is down");
+  };
+  await assert.rejects(
+    recs.getRecommendations(),
+    /couldn’t be checked against your banned tags/
+  );
+  provider.filterRecommendations = recheck;
+  assert.equal((await recs.getRecommendations()).items.length, 12);
+});
+
 const settle = async () => {
   for (let i = 0; i < 5; i++)
     await new Promise<void>((resolve) => setImmediate(resolve));

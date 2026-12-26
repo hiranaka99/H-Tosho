@@ -960,6 +960,7 @@ async function doGenerate(
   // Recheck the retained pool once per roll. A fresh library result replaces
   // its old metadata and verdict; popular top-ups defer to library results.
   const eligibleKeys = new Set<string>();
+  const unchecked = new Set<string>();
   const checkBatch = async (batch: DoujinSearchResult[]) => {
     const fresh = new Map<string, DoujinSearchResult>();
     for (const result of batch) {
@@ -972,7 +973,7 @@ async function doGenerate(
     for (const result of await eligibleRecommendations(
       [...fresh.values()],
       eligibility,
-      { signal }
+      { signal, unchecked }
     ))
       eligibleKeys.add(keyOf(result));
   };
@@ -1105,7 +1106,7 @@ async function doGenerate(
       const eligible = await eligibleRecommendations(
         batch.map((entry) => entry.item),
         eligibility,
-        { signal }
+        { signal, unchecked }
       );
       const allowed = new Set(eligible);
       for (const entry of batch) {
@@ -1116,6 +1117,13 @@ async function doGenerate(
         if (items.length >= TOTAL_PICKS) break;
       }
     }
+  }
+  // A set left short by a failed recheck would replace good picks for the day.
+  if (items.length < TOTAL_PICKS && unchecked.size > 0) {
+    signal?.throwIfAborted();
+    throw new Error(
+      "New picks couldn’t be checked against your banned tags. Try again in a few minutes."
+    );
   }
   // Reserves are ordered highest-scored first so card dismissals promote strong spares.
   const visibleKeys = new Set(items.map(keyOf));
