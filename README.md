@@ -6,7 +6,7 @@ H-Tosho matches your manga and light novels against AniList, MangaDex, and
 MyAnimeList, shows you what would change, and applies only what you approve. It
 also finds and downloads doujinshi into your library.
 
-Works with Kavita v0.9 or newer · Current version: **v6.0.0** ·
+Works with Kavita v0.9 or newer · Current version: **v6.0.1** ·
 [Changelog](CHANGELOG.md)
 
 ![H-Tosho Libraries page showing five sample series with generated covers and their match status](docs/screenshots/libraries.png)
@@ -148,7 +148,7 @@ Without Docker, stop H-Tosho and run this in the `H-Tosho` folder, with the
 number of the new version:
 
 ```bash
-git fetch --tags && git checkout v6.0.0 && npm ci
+git fetch --tags && git checkout v6.0.1 && npm ci
 npm start
 ```
 
