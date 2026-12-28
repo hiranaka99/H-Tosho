@@ -2471,6 +2471,7 @@ export function Jobs() {
       <React.Suspense fallback={null}>
         {clearTarget !== null && clearTarget === deferredTarget && (
           <TaskHistoryAlert
+            target={clearTarget}
             title={
               clearTarget === "all"
                 ? "Clear all failed tasks?"

@@ -203,6 +203,37 @@ test("Remove from history closes the task before the server answers", async ({
   await expect(row(page, 302)).toHaveCount(0);
 });
 
+test("Cancelling returns to Remove and deleting the last failed task focuses the tab", async ({
+  page,
+}) => {
+  const server = await serveTasks(
+    page,
+    fixture().filter((job) => job.id !== 302)
+  );
+  await page.goto("/jobs?filter=failed");
+  await row(page, 303).locator("[data-task-open]").click();
+  const remove = taskPanel(page).getByRole("button", {
+    name: "Remove from history",
+  });
+  const dialog = page.getByRole("alertdialog", {
+    name: "Remove failed task #303?",
+  });
+  await remove.click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeFocused();
+  expect(server.requests).toEqual([]);
+
+  await remove.press("Enter");
+  await dialog
+    .getByRole("button", { name: "Remove task", exact: true })
+    .press("Enter");
+  await expect(row(page, 303)).toHaveCount(0);
+  await expect(page).not.toHaveURL(/job=303/);
+  await expect(page.locator("#jobs-panel-tab-failed")).toBeFocused();
+  expect(server.requests).toEqual(["remove 303"]);
+});
+
 test("Retry finishes without waiting for the Task list to refresh", async ({
   page,
 }) => {
