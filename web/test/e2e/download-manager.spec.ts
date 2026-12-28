@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import type { DownloadTask } from "../../../server/src/contracts/downloads";
 import type { DownloadEvent } from "../../src/lib/api/downloads";
 import { authenticate } from "./auth";
-import { downloadTask } from "./fixtures";
+import { downloaderSettings, downloadTask } from "./fixtures";
 import { renderStamp } from "./renderStamp";
 
 const download = (id: number, overrides: Partial<DownloadTask> = {}) =>
@@ -93,6 +93,36 @@ async function sendFrame(page: Page, frame: DownloadEvent) {
     window.dispatchEvent(new CustomEvent("test-download-frame", { detail }));
   }, frame);
 }
+
+test("a narrow deep link reveals Downloads and offers the missing folder setup", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route("**/api/settings/downloader", (route) =>
+    route.fulfill({ json: downloaderSettings({ downloadDirectory: "" }) })
+  );
+  await openManager(page, []);
+  const downloads = page.getByRole("tab", {
+    name: /^Downloads/,
+    selected: true,
+  });
+  await expect(downloads).toBeInViewport({ ratio: 1 });
+  await page.getByRole("link", { name: "Set output folder" }).click();
+  await expect(page).toHaveURL(/settings\?tab=downloads$/);
+});
+
+test("an empty configured queue links straight to gallery search", async ({
+  page,
+}) => {
+  await page.route("**/api/settings/downloader", (route) =>
+    route.fulfill({ json: downloaderSettings() })
+  );
+  await openManager(page, []);
+  await page.getByRole("link", { name: "Search galleries" }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Search galleries" })
+  ).toBeVisible();
+});
 
 test("progress ticks leave settled history sections untouched", async ({
   page,

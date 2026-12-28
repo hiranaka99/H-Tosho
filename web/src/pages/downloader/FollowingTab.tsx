@@ -234,42 +234,41 @@ export function FollowingTab({
     <div className="flex flex-col gap-4">
       <section aria-label="Watched discoveries" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <SegmentedControl
-                items={[
-                  {
-                    id: "inbox" as const,
-                    label: `Inbox${galleryFeed ? ` (${galleryFeed.inboxCount})` : ""}`,
-                  },
-                  {
-                    id: "history" as const,
-                    label: `All finds${galleryFeed ? ` (${galleryFeed.historyCount})` : ""}`,
-                  },
-                ]}
-                value={feedView}
-                onChange={(view) => {
-                  setFeedView(view);
-                  setFeedPage(1);
-                }}
-                label="Discovery view"
-                itemClassName="min-h-11"
-              />
-              <Button
-                size="sm"
-                className="h-11"
-                variant={selectMode ? "default" : "outline"}
-                aria-pressed={selectMode}
-                onClick={onToggleSelectMode}
-                disabled={!feedItems.length && !selectedKeys.size}
-              >
-                <CheckSquare className="h-3.5 w-3.5" />
-                {selectMode ? "Done selecting" : "Select galleries"}
-              </Button>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              items={[
+                {
+                  id: "inbox" as const,
+                  label: `Inbox${galleryFeed ? ` (${galleryFeed.inboxCount})` : ""}`,
+                },
+                {
+                  id: "history" as const,
+                  label: `All finds${galleryFeed ? ` (${galleryFeed.historyCount})` : ""}`,
+                },
+              ]}
+              value={feedView}
+              onChange={(view) => {
+                setFeedView(view);
+                setFeedPage(1);
+              }}
+              label="Discovery view"
+              className="max-sm:w-full"
+              itemClassName="min-h-11"
+            />
             <Button
               size="sm"
-              className="h-11"
+              className="h-auto min-h-11 max-sm:flex-1 max-sm:px-1.5"
+              variant={selectMode ? "default" : "outline"}
+              aria-pressed={selectMode}
+              onClick={onToggleSelectMode}
+              disabled={!feedItems.length && !selectedKeys.size}
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              {selectMode ? "Done selecting" : "Select galleries"}
+            </Button>
+            <Button
+              size="sm"
+              className="ml-auto h-auto min-h-11 max-sm:flex-1 max-sm:px-1.5"
               variant="outline"
               onClick={openManageWatches}
             >

@@ -16,7 +16,7 @@ import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { useSelectionIndicator } from "../lib/useSelectionIndicator";
 
 const buttonVariants = cva(
-  "ui-button inline-flex min-w-0 select-none items-center justify-center gap-2 rounded-lg text-center text-sm font-medium leading-tight " +
+  "ui-button inline-flex min-w-0 select-none [&>svg]:shrink-0 items-center justify-center gap-2 rounded-lg text-center text-sm font-medium leading-tight " +
     "disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
@@ -602,14 +602,14 @@ export function SegmentedTabs<T extends string>({
       role="tablist"
       aria-label={label}
       className={cn(
-        "ui-tablist relative flex w-full max-w-full flex-nowrap overflow-x-auto border-b border-border p-1",
+        "ui-tablist relative flex w-full max-w-full flex-nowrap overflow-x-auto overscroll-x-contain border-b border-border px-1 pt-1",
         className
       )}
     >
       <span
         ref={indicatorRef}
         aria-hidden="true"
-        className="ui-tab-indicator pointer-events-none absolute bottom-1 left-0 h-0.5 rounded-full bg-primary"
+        className="ui-tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-primary"
         style={indicatorStyle}
       />
       {items.map((item) => (
@@ -633,17 +633,17 @@ export function SegmentedTabs<T extends string>({
             )
           }
           className={cn(
-            "ui-choice relative min-h-9 shrink-0 border-b-2 border-transparent px-1 text-xs font-medium transition-colors duration-150 min-[360px]:px-1.5 sm:px-3 sm:text-sm",
+            "ui-choice relative min-h-9 shrink-0 rounded-t-md border-b-2 border-transparent px-1 text-xs font-medium transition-colors duration-150 min-[380px]:px-1.5 min-[410px]:px-2 sm:px-3 sm:text-sm",
             value === item.id
               ? "text-primary"
-              : "text-muted hover:text-foreground"
+              : "text-muted hover:bg-surface-2/60 hover:text-foreground"
           )}
         >
           {item.label}
           {item.count !== undefined && (
             <CountPill
               count={item.count}
-              className="ml-1.5"
+              className="ml-1 sm:ml-1.5"
               tone={
                 item.alert
                   ? "bg-danger/15 text-danger"
@@ -759,7 +759,7 @@ export function SegmentedControl<T extends string | number>({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        "relative flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-surface-2 p-0.5",
+        "relative flex min-w-0 max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain rounded-lg bg-surface-2 p-0.5",
         className
       )}
     >
@@ -976,18 +976,30 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex animate-fade-in flex-col items-center justify-center gap-2 px-3 text-center",
-        compact ? "py-5" : "py-12 sm:py-16"
+        "flex min-w-0 animate-fade-in flex-col items-center justify-center gap-1.5 px-4 text-center",
+        compact ? "py-5" : "py-10 sm:py-14"
       )}
     >
       {icon && (
-        <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 text-muted">
+        <div
+          aria-hidden="true"
+          className="mb-2 flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary [&>svg]:size-6"
+        >
           {icon}
         </div>
       )}
-      <p className="text-sm font-medium">{title}</p>
+      <p
+        className={cn(
+          "font-heading font-semibold tracking-tight text-balance",
+          compact ? "text-sm" : "text-base"
+        )}
+      >
+        {title}
+      </p>
       {description && (
-        <p className="max-w-sm break-words text-sm text-muted">{description}</p>
+        <p className="max-w-sm text-pretty break-words text-sm text-muted">
+          {description}
+        </p>
       )}
       {action && (
         <div className="mt-2 flex flex-wrap justify-center gap-2">{action}</div>
@@ -1011,21 +1023,22 @@ export function PageHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-      <div className="flex min-w-0 items-start gap-3 sm:items-center">
+    <div className="flex min-w-0 flex-col items-start justify-between gap-x-3 gap-y-1 sm:flex-row sm:flex-wrap sm:items-center">
+      <div className="flex min-w-0 items-center gap-3">
         {icon && (
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <div
+            aria-hidden="true"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
+          >
             {icon}
           </div>
         )}
-        <div className="min-w-0">
-          <h1 className="break-words text-2xl font-semibold tracking-tight">
-            {title}
-          </h1>
-        </div>
+        <h1 className="min-w-0 text-2xl font-semibold tracking-tight text-balance">
+          {title}
+        </h1>
       </div>
       {children ? (
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {children}
         </div>
       ) : null}

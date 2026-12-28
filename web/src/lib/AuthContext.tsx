@@ -145,7 +145,7 @@ function DoujinFeaturesQuestion() {
   const { setDoujinFeatures } = useAuth();
   const answer = useMutation({ mutationFn: setDoujinFeatures });
   return (
-    <main className="flex h-full items-center justify-center overflow-y-auto p-4">
+    <main className="flex h-full items-center-safe justify-center overflow-y-auto p-4">
       <Card className="w-full max-w-md shadow-lg">
         <CardContent className="flex flex-col gap-4">
           <h1 className="text-xl font-semibold tracking-tight">
@@ -224,9 +224,9 @@ function AuthScreen({
   };
 
   return (
-    <main className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-3 sm:p-4">
+    <main className="flex h-full min-h-0 items-center-safe justify-center overflow-y-auto p-3 sm:p-4">
       <Card className="w-full max-w-md overflow-hidden shadow-lg">
-        <div className="flex flex-col items-center gap-3 border-b border-border bg-surface-2/50 px-6 py-7 text-center">
+        <div className="flex flex-col items-center gap-3 border-b border-border bg-surface-2/50 px-6 py-5 text-center sm:py-7">
           <img
             src="/h-tosho-icon.webp?v=4e877074"
             alt="H-Tosho"
@@ -246,7 +246,7 @@ function AuthScreen({
             </p>
           </div>
         </div>
-        <CardContent>
+        <CardContent className="p-4 sm:p-6">
           <form
             className="flex flex-col gap-4"
             onSubmit={(event) => {

@@ -435,10 +435,7 @@ export const GalleryCard = React.memo(function GalleryCard({
           )}
         >
           <p
-            className={cn(
-              "overflow-hidden text-sm font-medium leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]",
-              !compact && "min-h-10"
-            )}
+            className="overflow-hidden text-sm font-semibold leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
             title={item.title}
           >
             {item.title}

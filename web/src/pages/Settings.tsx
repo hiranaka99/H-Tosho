@@ -1906,7 +1906,7 @@ function ProviderRow({
         draggable
         onDragStart={dragProps.onDragStart}
         onDragEnd={dragProps.onDragEnd}
-        className="flex min-w-0 items-center gap-2 sm:gap-3"
+        className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3"
       >
         <GripVertical
           className="hidden h-4 w-4 shrink-0 cursor-grab text-muted active:cursor-grabbing sm:block"
@@ -1936,8 +1936,10 @@ function ProviderRow({
             label={`${provider.name} credential`}
           />
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {!hasFields && <span className="mr-1">{testButton}</span>}
+        <div className="flex shrink-0 items-center justify-end gap-1 max-[420px]:w-full max-[420px]:pl-[2.875rem]">
+          {!hasFields && (
+            <span className="mr-1 max-[420px]:mr-auto">{testButton}</span>
+          )}
           <Button
             size="icon"
             variant="ghost"
@@ -3251,7 +3253,7 @@ export function Settings() {
   return (
     <RevealContext.Provider value={revealed}>
       <NavigationGuard />
-      <div className="flex flex-col gap-4">
+      <div className="flex max-w-5xl flex-col gap-4">
         <PageHeader
           icon={<SlidersHorizontal className="h-5 w-5" />}
           title="Settings"

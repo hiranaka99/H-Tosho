@@ -235,7 +235,7 @@ export const FollowingSection = React.memo(function FollowingSection({
         </p>
       ) : (
         <>
-          <ul className="mt-4 divide-y divide-border">
+          <ul className="mt-3 divide-y divide-border border-t border-border [&>li:last-child]:pb-0">
             {items.map((item, index) => {
               const key = `${item.source}:${item.galleryId}`;
               return (

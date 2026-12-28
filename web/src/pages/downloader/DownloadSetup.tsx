@@ -12,7 +12,7 @@ import {
 export function DownloadDestination({ setup }: { setup: DownloadSetup }) {
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted"
       role="status"
     >
       {setup.status === "loading" ? (
@@ -28,7 +28,7 @@ export function DownloadDestination({ setup }: { setup: DownloadSetup }) {
         </>
       ) : setup.status === "missing" ? (
         <>
-          <span>Choose where downloads will be saved.</span>
+          <span>No download folder selected.</span>
           <Link
             className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4"
             to={DOWNLOADER_SETTINGS_URL}

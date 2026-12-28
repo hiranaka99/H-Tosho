@@ -50,7 +50,7 @@ export function LibraryChip({
       onClick={onToggle}
       title={title}
       className={cn(
-        "min-h-9 max-w-full",
+        "h-auto min-h-9 max-w-full py-1.5",
         on
           ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
           : "text-muted"

@@ -367,7 +367,7 @@ export function UnifiedSearchTab({
       <GallerySearchCard
         draft={draft}
         source="unified"
-        placeholder="Keyword, tag, artist or gallery URL…"
+        placeholder="Keyword, tag, artist or URL…"
         busy={busy}
         sort={sort}
         sorts={UNIFIED_SORTS}

@@ -1380,6 +1380,9 @@ const JobListRow = React.memo(function JobListRow({
           >
             {jobLabel(job.type, job.payload)}
           </button>{" "}
+          <span aria-hidden className="mx-1 text-muted">
+            ·
+          </span>{" "}
           <span className="text-muted">{target}</span>
         </h2>
         {summary && (
@@ -1424,8 +1427,8 @@ const JobListRow = React.memo(function JobListRow({
           />
         )}
       </div>
-      <div className="col-start-2 flex min-w-0 items-center justify-between gap-3 sm:col-start-auto sm:justify-end">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:min-w-24 sm:flex-col sm:items-end sm:gap-y-0.5">
+      <div className="flex min-w-0 items-center justify-end gap-2 max-[380px]:col-span-2 min-[380px]:col-start-2 sm:col-start-auto sm:gap-3 max-sm:[&>button]:shrink-0">
+        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:mr-0 sm:min-w-24 sm:flex-col sm:items-end sm:gap-y-0.5">
           <RowStatus job={job} />
           <CreatedAgo job={job} />
         </div>
@@ -1753,11 +1756,14 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted sm:px-5">
           {failed ? (
             <>
-              <span>Remove this failed task and its logs from history.</span>
+              <span className="text-pretty">
+                Remove this failed task and its logs from history.
+              </span>
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={retryPending}
+                className="h-auto min-h-9 shrink-0 px-2 py-2 max-sm:max-w-[45%] hover:bg-danger/10 hover:text-danger"
                 onClick={() => actions.requestClear(job.id)}
               >
                 <Trash2 className="h-4 w-4" /> Remove from history

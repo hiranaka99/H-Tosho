@@ -80,7 +80,7 @@ function DialogPanel({
       {children}
       <DialogPrimitive.Close
         aria-label="Close dialog"
-        className="ui-button ui-button-icon absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
+        className="ui-button ui-button-icon absolute right-2 top-2 z-10 sm:right-3 sm:top-3 flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
       >
         <X className="h-4 w-4" />
       </DialogPrimitive.Close>
@@ -106,7 +106,7 @@ export const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-sm text-muted", className)}
+    className={cn("text-pretty text-sm text-muted", className)}
     {...props}
   />
 ));
@@ -139,7 +139,7 @@ export function ConfirmDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-w-md flex-col">
         {/* The text scrolls when it does not fit; the buttons always show. */}
-        <div className="min-h-0 overflow-y-auto p-4 pb-0 pr-12 sm:p-5 sm:pb-0 sm:pr-12">
+        <div className="min-h-0 overflow-y-auto p-4 pb-0 pr-14 sm:p-5 sm:pb-0 sm:pr-16">
           <div className="flex items-start gap-3">
             <div
               className={cn(
@@ -168,7 +168,7 @@ export function ConfirmDialog({
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2 p-4 pr-12 sm:pb-5 sm:pr-12">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 p-4 sm:p-5">
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}

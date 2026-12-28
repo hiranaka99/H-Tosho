@@ -61,9 +61,9 @@ import {
   SegmentedControl,
   InlineConfirm,
 } from "../../components/ui";
-import { DownloadFailure } from "./DownloadSetup";
+import { DownloadDestination, DownloadFailure } from "./DownloadSetup";
 import { DownloadPhaseBadge, SourceBadge } from "./GalleryCard";
-import { SOURCE_LABELS } from "./state";
+import { SOURCE_LABELS, type DownloadSetup } from "./state";
 import { useListMotion } from "../../lib/listMotion";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useDownloadLibrary } from "./useDownloadLibrary";
@@ -1070,7 +1070,7 @@ const ActiveSection = React.memo(function ActiveSection({
   );
 });
 
-export function ManagerTab() {
+export function ManagerTab({ setup }: { setup: DownloadSetup }) {
   const {
     data: selectedTasks = EMPTY_MANAGER_TASKS,
     isPending: downloadsLoading,
@@ -1218,8 +1218,8 @@ export function ManagerTab() {
             value={filter}
             onChange={setFilter}
             label="Show downloads"
-            className="max-w-full"
-            itemClassName="min-h-9 px-2.5 text-xs sm:px-3 sm:text-sm"
+            className="max-w-full max-sm:w-full"
+            itemClassName="min-h-9 gap-1 px-1 text-xs min-[360px]:px-2 sm:gap-2 sm:px-3 sm:text-sm"
           />
           <span role="status" className="sr-only">
             {downloadsLoading ? "" : statusText}
@@ -1246,7 +1246,16 @@ export function ManagerTab() {
           <EmptyState
             icon={<DownloadIcon className="h-8 w-8" />}
             title="No downloads yet"
-            description="Choose Download on any gallery in Search, For you or Following to queue it here. Set the output folder in Settings first."
+            description="Choose Download on a gallery in Search, For you or Following to queue it here."
+            action={
+              setup.status === "ready" ? (
+                <Button asChild variant="outline">
+                  <Link to="/downloader?tab=search">Search galleries</Link>
+                </Button>
+              ) : (
+                <DownloadDestination setup={setup} />
+              )
+            }
           />
         ) : filterEmpty ? (
           <EmptyState
