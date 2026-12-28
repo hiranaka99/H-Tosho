@@ -1,3 +1,5 @@
+import { Checkbox } from "./checkbox";
+import { ButtonGroup } from "./button-group";
 import {
   type FieldPolicy,
   distinctNames,
@@ -294,6 +296,7 @@ const FieldRow = React.memo(function FieldRow({
       aria-labelledby={labelId}
       className={cn(
         ROW_GRID,
+        !skipped && "bg-primary/5",
         "border-b border-border py-3 transition-colors last:border-0 hover:bg-surface-2/40"
       )}
     >
@@ -303,8 +306,7 @@ const FieldRow = React.memo(function FieldRow({
             id={labelId}
             className="flex min-h-11 cursor-pointer items-center gap-2 py-1 text-xs font-medium uppercase tracking-wider text-muted sm:min-h-9 pointer-coarse:min-h-11"
           >
-            <input
-              type="checkbox"
+            <Checkbox
               checked={!!checked}
               onChange={() => onToggle?.(field)}
               className="h-4 w-4 shrink-0"
@@ -1451,10 +1453,9 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                     </h3>
                   )}
                 {!selected && !browseArtists && tabProviders.length > 1 && (
-                  <div
-                    role="group"
+                  <ButtonGroup
                     aria-label="Filter matches by provider"
-                    className="flex flex-wrap items-center gap-1.5"
+                    className="flex-wrap"
                   >
                     {["all", ...tabProviders].map((id) => {
                       const active = tab === id;
@@ -1472,7 +1473,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                           aria-pressed={active}
                           onClick={() => setTab(id)}
                           className={cn(
-                            "min-h-9 rounded-full border px-3 text-xs transition-colors",
+                            "min-h-9 rounded-lg border px-3 text-xs tabular-nums transition-colors",
                             active
                               ? "border-primary bg-primary/15 font-medium text-primary"
                               : "border-border text-muted hover:bg-surface-2"
@@ -1482,7 +1483,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                         </button>
                       );
                     })}
-                  </div>
+                  </ButtonGroup>
                 )}
                 {!selected && !browseArtists && outcome && (
                   <div ref={candidateList}>
@@ -1799,8 +1800,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                   </p>
                                 )}
                                 <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm sm:min-h-9 pointer-coarse:min-h-11">
-                                  <input
-                                    type="checkbox"
+                                  <Checkbox
                                     checked={coverEnabled}
                                     onChange={(e) =>
                                       setCoverChoice(e.target.checked)
@@ -1982,8 +1982,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                   key={field}
                                   className="flex min-h-11 items-center gap-2 text-sm"
                                 >
-                                  <input
-                                    type="checkbox"
+                                  <Checkbox
                                     checked={protectedKeys.has(field)}
                                     disabled={apply.isPending}
                                     onChange={() => toggleProtection(field)}

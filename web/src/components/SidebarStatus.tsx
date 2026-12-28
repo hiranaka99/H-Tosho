@@ -96,16 +96,18 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
         )}
       </div>
       {running && (
-        <ProgressBar
-          value={job.progressCurrent}
-          max={job.progressTotal}
-          className="h-1.5"
-        />
-      )}
-      {running && job.progressTotal > 0 && (
-        <span className="text-xs leading-none text-muted">
-          {job.progressCurrent}/{job.progressTotal}
-        </span>
+        <div className="flex items-center gap-2">
+          <ProgressBar
+            value={job.progressCurrent}
+            max={job.progressTotal}
+            className="h-1.5"
+          />
+          <span className="shrink-0 text-xs tabular-nums text-muted">
+            {job.progressTotal > 0
+              ? job.progressCurrent + "/" + job.progressTotal
+              : "Running"}
+          </span>
+        </div>
       )}
     </div>
   );
@@ -158,7 +160,7 @@ const DownloadRow = React.memo(function DownloadRow({
       {isWorking(phase) && (
         <>
           <ProgressBar {...downloadBar(task)} className="h-1.5" />
-          <span className="text-xs leading-none text-muted">
+          <span className="text-xs tabular-nums leading-none text-muted">
             {!counted ? (
               DOWNLOAD_PHASE_LOOK[phase].label
             ) : (

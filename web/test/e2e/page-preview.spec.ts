@@ -24,7 +24,7 @@ function serveImage(route: Route, height = 800) {
   });
 }
 
-async function openSeriesPreview(page: Page) {
+async function openSeriesPreview(page: Page, images = imageNames) {
   await mockKavita(page, [seriesRow({ id: 50, name: title })]);
   await page.route(/\/api\/cbz\/series\/50(?:\?|$)/, (route) =>
     route.fulfill({
@@ -36,7 +36,7 @@ async function openSeriesPreview(page: Page) {
         files: [archive],
         unlisted: [],
         chapterNumbers: {},
-        firstImages: imageNames,
+        firstImages: images,
       },
     })
   );
@@ -137,7 +137,15 @@ for (const [entryPoint, open, routePattern] of [
     await expect(
       reader.getByRole("img", { name: /^Page 1 of 5/ })
     ).toHaveJSProperty("naturalWidth", 600);
-    await reader.getByTitle("Fit the page to the width").click();
+    const fit = reader.getByRole("button", { name: "Fit width" });
+    if (!test.info().project.use.isMobile) {
+      await fit.focus();
+      await expect(page.getByRole("tooltip")).toHaveText("Fit width");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      await expect(fit).toBeFocused();
+    }
+    await fit.click();
     await reader.getByRole("button", { name: "Zoom in", exact: true }).click();
     await animationsSettled(page);
     // Drop Playwright's Fetch interception once the preload is cached: Chromium
@@ -276,4 +284,71 @@ test("Gallery Detail uses the alternate image and can retry a failed page", asyn
   await expect(
     reader.getByRole("img", { name: /^Page 3 of 5/ })
   ).toHaveJSProperty("naturalWidth", 600);
+});
+
+test("Scrubbing requests only the committed page and neighbours", async ({
+  page,
+}) => {
+  let requests = 0;
+  await page.route("**/api/cbz/page?**", (route) => {
+    requests++;
+    return serveImage(route);
+  });
+  const reader = await openSeriesPreview(
+    page,
+    Array.from({ length: 60 }, (_, i) => i + ".png")
+  );
+  const thumb = reader.getByRole("slider", { name: "Go to page" });
+  await expect(thumb).toHaveAttribute("aria-valuenow", "1");
+  const track = thumb.locator("../..");
+  const box = await track.boundingBox();
+  if (!box) throw new Error("Missing page track");
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 8, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 2, y, { steps: 40 });
+  await expect(thumb).toHaveAttribute("aria-valuenow", "60");
+  await expect(
+    reader.getByRole("combobox", { name: "Preview page" })
+  ).toHaveValue("0");
+  await page.mouse.up();
+  await expect(
+    reader.getByRole("combobox", { name: "Preview page" })
+  ).toHaveValue("59");
+  expect(requests).toBeLessThan(12);
+  await thumb.press("ArrowLeft");
+  await expect(
+    reader.getByRole("combobox", { name: "Preview page" })
+  ).toHaveValue("58");
+});
+
+test("Cancelling a touch drag leaves the preview on its original page", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Touch gesture");
+  await page.route("**/api/cbz/page?**", (route) => serveImage(route));
+  const reader = await openSeriesPreview(page);
+  const thumb = reader.getByRole("slider", { name: "Go to page" });
+  const box = await thumb.locator("../..").boundingBox();
+  if (!box) throw new Error("Missing page track");
+  const y = box.y + box.height / 2;
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: box.x + 8, y }],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: box.x + box.width - 4, y }],
+  });
+  await expect(thumb).toHaveAttribute("aria-valuenow", "5");
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchCancel",
+    touchPoints: [],
+  });
+  await expect(thumb).toHaveAttribute("aria-valuenow", "1");
+  await expect(
+    reader.getByRole("combobox", { name: "Preview page" })
+  ).toHaveValue("0");
 });

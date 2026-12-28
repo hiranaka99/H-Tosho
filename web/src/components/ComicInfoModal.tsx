@@ -1,3 +1,4 @@
+import { Field } from "./field";
 import * as React from "react";
 import { useBlocker } from "react-router";
 import {
@@ -250,12 +251,9 @@ export function ComicInfoEditor({
     const id = fieldId(field);
     const changed = changedFields.includes(field);
     return (
-      <div
+      <Field
         key={field}
-        className={cn(
-          "flex min-w-0 flex-col gap-1.5",
-          field === "Summary" && "sm:col-span-2"
-        )}
+        className={field === "Summary" ? "sm:col-span-2" : undefined}
       >
         <Label
           htmlFor={id}
@@ -277,7 +275,7 @@ export function ComicInfoEditor({
             }
             rows={4}
             className={cn(
-              "w-full rounded-lg border bg-surface-2 px-3 py-2 text-base lg:text-sm",
+              "ui-field min-h-28 max-h-[min(22rem,40dvh)] w-full resize-y rounded-lg border bg-surface-2 px-3 py-2 text-base [field-sizing:content] lg:text-sm",
               changed ? "border-warning/60" : "border-border-2"
             )}
           />
@@ -293,7 +291,7 @@ export function ComicInfoEditor({
             className={changed ? "border-warning/60 bg-warning/10" : undefined}
           />
         )}
-      </div>
+      </Field>
     );
   };
 

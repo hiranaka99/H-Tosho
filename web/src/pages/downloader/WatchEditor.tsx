@@ -1,3 +1,4 @@
+import { Field } from "../../components/field";
 import * as React from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -94,9 +95,10 @@ export function WatchEditor({
       className="mt-3 flex flex-col gap-3 border-t border-border pt-3"
     >
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
-        <label className="flex min-w-0 flex-col gap-1 text-xs text-muted">
-          Watch name
+        <Field className="text-xs text-muted">
+          <label htmlFor={id + "-Watch-name"}>Watch name</label>
           <Input
+            id={id + "-Watch-name"}
             autoFocus
             aria-label="Watch name"
             className="h-11"
@@ -109,10 +111,11 @@ export function WatchEditor({
             aria-invalid={nameInvalid}
           />
           <span id={`${id}-name-hint`}>Defaults to query.</span>
-        </label>
-        <label className="flex min-w-0 flex-col gap-1 text-xs text-muted">
-          Check interval
+        </Field>
+        <Field className="text-xs text-muted">
+          <label htmlFor={id + "-Check-interval"}>Check interval</label>
           <Select
+            id={id + "-Check-interval"}
             aria-label="Check interval"
             className="h-11"
             value={interval}
@@ -130,11 +133,14 @@ export function WatchEditor({
               </option>
             ))}
           </Select>
-        </label>
+        </Field>
       </div>
-      <label className="flex flex-col gap-1 text-xs text-muted">
-        Notification delivery
+      <Field className="text-xs text-muted">
+        <label htmlFor={id + "-Notification-delivery"}>
+          Notification delivery
+        </label>
         <Select
+          id={id + "-Notification-delivery"}
           aria-label="Notification delivery"
           className="min-h-11 sm:max-w-xs"
           value={notificationMode}
@@ -147,7 +153,7 @@ export function WatchEditor({
           <option value="in-app">In-app only</option>
           <option value="immediate">Immediate Discord</option>
         </Select>
-      </label>
+      </Field>
       <p className="-mt-2 text-xs text-muted">
         Discord delivery uses the webhook in{" "}
         <Link

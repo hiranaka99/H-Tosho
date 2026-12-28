@@ -1,25 +1,21 @@
+import { InputGroup } from "../components/input-group";
+import { ButtonGroup } from "../components/button-group";
 import * as React from "react";
 import { useAuth } from "../lib/AuthContext";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
-  Search,
   RefreshCw,
   Play,
   BookOpen,
   Unlink,
-  FileText,
-  FileX,
   Combine,
   Check,
   CheckSquare,
   EllipsisVertical,
-  Trash2,
-  Eye,
   X,
   Settings2,
   ListChecks,
-  Sparkles,
 } from "lucide-react";
 import { deletableArchives, seriesDeletion } from "../lib/api/cbz";
 import { countOf, notListedReason } from "../../../server/src/contracts/counts";
@@ -77,7 +73,6 @@ import {
   librarySeriesQuery,
   nextPageCovers,
   prefetchLibrary,
-  seriesPreviewQuery,
   warmCovers,
   seriesQuery,
   fieldPolicyQuery,
@@ -96,12 +91,7 @@ const ConfirmDialog = lazyDialog(
     import("../components/dialog").then((m) => ({ default: m.ConfirmDialog })),
   (props) => (props.open ? () => props.onOpenChange(false) : null)
 );
-import {
-  buildTagSearchFragment,
-  cn,
-  sourceDisplayName,
-  errorMessage,
-} from "../lib/utils";
+import { buildTagSearchFragment, cn, errorMessage } from "../lib/utils";
 import { toast, notifyError } from "../lib/toast";
 import {
   patchShelfSeries,
@@ -127,7 +117,7 @@ import {
   normalizeStatusFilter,
   sortLibraryRows,
 } from "../lib/libraryShelf";
-import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
+
 import {
   isNumber,
   isString,
@@ -351,263 +341,11 @@ function MatchingTags({ matches }: { matches: readonly string[] }) {
   );
 }
 
-/** Site icons for "More by this artist"; names come from the descriptors. */
-const ARTIST_SOURCE_ICONS: Record<DoujinSource, string> = {
-  hitomi: "hitomi.png",
-  nhentai: "nhentai.png",
-  ehentai: "ehentai.svg",
-};
-
-function CardActionMenu({
-  row,
-  deleteDisabled,
-  onPreview,
-  onEdit,
-  onUnmatch,
-  onDeleteArchive,
-  onDelete,
-  onFindBetterEditions,
-  onSearchArtist,
-}: {
-  row: SeriesRow;
-  deleteDisabled: boolean;
-  onPreview: () => void;
-  onEdit: () => void;
-  onUnmatch: () => void;
-  onDeleteArchive: () => void;
-  onDelete: () => void;
-  onFindBetterEditions: () => void;
-  onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
-}) {
-  const galleries = useAuth().doujinFeatures === "on";
-  const queryClient = useQueryClient();
-  const [open, setOpen] = React.useState(false);
-  const root = React.useRef<HTMLDivElement>(null);
-  const trigger = React.useRef<HTMLButtonElement>(null);
-  const menuId = React.useId();
-  const focusLast = React.useRef(false);
-
-  React.useEffect(() => {
-    if (!open) return undefined;
-    const menu = root.current?.querySelector<HTMLElement>('[role="menu"]');
-    if (menu) {
-      const bounds = menu.getBoundingClientRect();
-      const offset =
-        bounds.left < 8
-          ? 8 - bounds.left
-          : Math.min(0, window.innerWidth - 8 - bounds.right);
-      menu.style.transform = `translateX(${offset}px)`;
-    }
-    const items =
-      root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
-    (focusLast.current ? items?.[items.length - 1] : items?.[0])?.focus();
-    const close = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node) || !root.current?.contains(target))
-        setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    const resize = () => setOpen(false);
-    window.addEventListener("resize", resize);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      window.removeEventListener("resize", resize);
-    };
-  }, [open]);
-
-  const searchArtist = (source: DoujinSource) => {
-    setOpen(false);
-    onSearchArtist(row, source);
-  };
-  /** Close the menu, hand focus back to its button, then act. */
-  const choose = (action: () => void) => () => {
-    setOpen(false);
-    trigger.current?.focus();
-    action();
-  };
-
-  const menuKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      trigger.current?.focus();
-      return;
-    }
-    const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')
-    );
-    const active = document.activeElement;
-    const index = active instanceof HTMLElement ? items.indexOf(active) : -1;
-    let next = -1;
-    if (event.key === "ArrowDown") next = (index + 1) % items.length;
-    if (event.key === "ArrowUp")
-      next = (index + items.length - 1) % items.length;
-    if (event.key === "Home") next = 0;
-    if (event.key === "End") next = items.length - 1;
-    if (
-      event.key.length === 1 &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey
-    ) {
-      const match = [
-        ...items.slice(index + 1),
-        ...items.slice(0, index + 1),
-      ].find((item) =>
-        item.textContent
-          ?.trim()
-          .toLowerCase()
-          .startsWith(event.key.toLowerCase())
-      );
-      if (match) next = items.indexOf(match);
-    }
-    if (next >= 0) {
-      event.preventDefault();
-      items[next]?.focus();
-    }
-  };
-
-  return (
-    <div
-      ref={root}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
-      className="absolute right-1.5 top-1.5 z-30"
-    >
-      <button
-        ref={trigger}
-        type="button"
-        aria-label={`Actions for ${row.name}`}
-        aria-haspopup="menu"
-        aria-controls={open ? menuId : undefined}
-        aria-expanded={open}
-        onClick={() => {
-          focusLast.current = false;
-          setOpen((value) => !value);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            focusLast.current = event.key === "ArrowUp";
-            setOpen(true);
-          }
-        }}
-        className="ui-button-icon flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface/90 text-foreground transition-colors duration-150 hover:border-primary hover:bg-surface"
-      >
-        <EllipsisVertical className="h-5 w-5" />
-      </button>
-      {open && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={`Actions for ${row.name}`}
-          onKeyDown={menuKeys}
-          className="absolute right-0 top-full mt-1 w-52 overflow-hidden rounded-md border border-border bg-surface p-1 text-foreground shadow-xl"
-        >
-          <MenuItem
-            onPointerEnter={() =>
-              void queryClient.prefetchQuery(seriesPreviewQuery(row.id))
-            }
-            onSelect={choose(onPreview)}
-          >
-            <Eye className="h-4 w-4" /> Preview pages
-          </MenuItem>
-          <div role="separator" className="mx-1 my-1 h-px bg-border" />
-          {galleries && (
-            <>
-              {row.artists.length ? (
-                <>
-                  <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
-                    More by this artist
-                  </p>
-                  {DOUJIN_SOURCES.map((source) => (
-                    <MenuItem
-                      key={source}
-                      onSelect={() => searchArtist(source)}
-                    >
-                      <img
-                        src={`/${ARTIST_SOURCE_ICONS[source]}`}
-                        alt=""
-                        width={20}
-                        height={20}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-5 w-5 rounded object-contain"
-                        aria-hidden="true"
-                      />
-                      {sourceDisplayName(source)}
-                    </MenuItem>
-                  ))}
-                </>
-              ) : null}
-              <MenuItem onSelect={choose(onFindBetterEditions)}>
-                <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
-                editions
-              </MenuItem>
-              <div role="separator" className="mx-1 my-1 h-px bg-border" />
-            </>
-          )}
-          <MenuItem onSelect={choose(onEdit)}>
-            <FileText className="h-4 w-4" /> Edit ComicInfo.xml
-          </MenuItem>
-          {row.providerId && (
-            <MenuItem onSelect={choose(onUnmatch)}>
-              <Unlink className="h-4 w-4" /> Unmatch series
-            </MenuItem>
-          )}
-          <div role="separator" className="mx-1 my-1 h-px bg-border" />
-          <MenuItem
-            danger
-            disabled={deleteDisabled}
-            onSelect={choose(onDeleteArchive)}
-          >
-            <FileX className="h-4 w-4" /> Delete one file
-          </MenuItem>
-          <MenuItem
-            danger
-            disabled={deleteDisabled}
-            onSelect={choose(onDelete)}
-          >
-            <Trash2 className="h-4 w-4" /> Delete files
-          </MenuItem>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MenuItem({
-  danger = false,
-  disabled = false,
-  onSelect,
-  onPointerEnter,
-  children,
-}: {
-  danger?: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-  onPointerEnter?: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      aria-disabled={disabled || undefined}
-      onClick={disabled ? undefined : onSelect}
-      onPointerEnter={onPointerEnter}
-      className={cn(
-        "flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
-        danger && "text-danger"
-      )}
-    >
-      {children}
-    </button>
-  );
-}
+import { coverMenu, type MenuIntent } from "./libraries/SeriesContextMenu";
+const SeriesActionMenu = lazyDialog(
+  () => import("./libraries/SeriesActionMenu"),
+  ({ close }) => close
+);
 
 /** Rarely-used library maintenance lives behind one button so the toolbar stays on a single task. */
 function LibraryToolsMenu({
@@ -659,6 +397,7 @@ function LibraryToolsMenu({
           id={panelId}
           role="group"
           aria-label="Library tools"
+          data-library-tools=""
           className="absolute right-0 top-full z-40 mt-1 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-md border border-border bg-surface p-3 shadow-xl"
         >
           {children(() => setOpen(false))}
@@ -711,7 +450,8 @@ interface SeriesCardProps {
   checked: boolean;
   flashed: boolean;
   deletePending: boolean;
-  deleteDisabled: boolean;
+  menuOpen: boolean;
+  onMenu: (intent: MenuIntent) => void;
   matchingTags: readonly string[];
   priority?: boolean;
   /** Below the fold: the browser may skip rendering it until it nears the viewport. */
@@ -720,13 +460,6 @@ interface SeriesCardProps {
   onPrefetch?: (row: SeriesRow) => void;
   /** `range`: Shift+click, toggling every series from the last toggled one. */
   onToggle: (id: number, range: boolean) => void;
-  onPreview: (row: SeriesRow) => void;
-  onEdit: (row: SeriesRow) => void;
-  onUnmatch: (row: SeriesRow) => void;
-  onDeleteArchive: (row: SeriesRow) => void;
-  onDelete: (row: SeriesRow) => void;
-  onFindBetterEditions: (row: SeriesRow) => void;
-  onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
 }
 
 /** Memoized: polls keep unchanged rows referentially equal, and checking one card re-renders only that card. */
@@ -738,20 +471,14 @@ const SeriesCard = React.memo(function SeriesCard({
   checked,
   flashed,
   deletePending,
-  deleteDisabled,
+  menuOpen,
+  onMenu,
   matchingTags,
   priority = false,
   contained = false,
   onOpen,
   onPrefetch,
   onToggle,
-  onPreview,
-  onEdit,
-  onUnmatch,
-  onDeleteArchive,
-  onDelete,
-  onFindBetterEditions,
-  onSearchArtist,
 }: SeriesCardProps) {
   const action = cardAction(r, bucket);
   const intent = usePrefetchIntent(selectMode ? undefined : onPrefetch);
@@ -773,6 +500,7 @@ const SeriesCard = React.memo(function SeriesCard({
       <button
         type="button"
         data-grid-cell
+        {...(!selectMode && coverMenu(r.id, onMenu))}
         className="flex w-full flex-col rounded-xl text-left"
         {...(!selectMode && buttonIntent)}
         onMouseDown={(event) => {
@@ -913,17 +641,26 @@ const SeriesCard = React.memo(function SeriesCard({
         )}
       </div>
       {!selectMode && (
-        <CardActionMenu
-          row={r}
-          deleteDisabled={deleteDisabled}
-          onPreview={() => onPreview(r)}
-          onEdit={() => onEdit(r)}
-          onUnmatch={() => onUnmatch(r)}
-          onDeleteArchive={() => onDeleteArchive(r)}
-          onDelete={() => onDelete(r)}
-          onFindBetterEditions={() => onFindBetterEditions(r)}
-          onSearchArtist={onSearchArtist}
-        />
+        <button
+          type="button"
+          className="ui-button-icon absolute right-1.5 top-1.5 z-30 flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface/90 text-foreground transition-colors hover:border-primary hover:bg-surface"
+          aria-label={"Actions for " + r.name}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => onMenu({ id: r.id, opener: event.currentTarget })}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              onMenu({
+                id: r.id,
+                opener: event.currentTarget,
+                last: event.key === "ArrowUp",
+              });
+            }
+          }}
+        >
+          <EllipsisVertical className="size-5" />
+        </button>
       )}
     </Card>
   );
@@ -1598,6 +1335,66 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }
   );
 
+  const galleries = useAuth().doujinFeatures === "on";
+  const scope = JSON.stringify([review, selected, currentPage, linkKey]);
+  const [menu, setMenu] = React.useState<
+    (MenuIntent & { scope: string }) | null
+  >(null);
+  // Keep cancellation immediate while React loads the menu in the background.
+  const deferredMenu = React.useDeferredValue(menu);
+  const menuRow =
+    menu &&
+    menu.scope === scope &&
+    !selectMode &&
+    !identify &&
+    !comicInfoId &&
+    !preview &&
+    !deleteTarget &&
+    !deleteArchiveTarget &&
+    !unmatchTarget
+      ? visibleRows.find(({ row }) => row.id === menu.id)?.row
+      : null;
+  if (menu && !menuRow) setMenu(null);
+  const openMenu = useStableCallback((intent: MenuIntent) => {
+    intent.opener.focus({ preventScroll: true });
+    setMenu((current) =>
+      current?.opener === intent.opener &&
+      !intent.context &&
+      intent.last === undefined
+        ? null
+        : { ...intent, scope }
+    );
+  });
+  React.useEffect(() => {
+    if (!menu) return undefined;
+    const close = () => setMenu(null);
+    const outside = (event: Event) => {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest('[role="menu"],dialog[open]') &&
+        !menu.opener.contains(event.target)
+      )
+        close();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !document.querySelector('[role="menu"],dialog[open]')
+      )
+        close();
+    };
+    window.addEventListener("keydown", escape);
+    window.addEventListener("resize", close);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", close);
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+    };
+  }, [menu]);
   const hasSeries = series.data !== undefined;
   React.useEffect(
     () => (hasSeries ? scheduleIdlePreload(LIBRARY_DIALOG_LOADERS) : undefined),
@@ -1613,10 +1410,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
             icon={<BookOpen className="h-8 w-8" />}
             title="Connect your Kavita library"
             description="Connect Kavita to browse your series, identify matches, and keep metadata up to date."
+            compact
+            action={
+              <Button asChild>
+                <Link to="/settings#kavita-connection">Connect Kavita</Link>
+              </Button>
+            }
           />
-          <Button asChild>
-            <Link to="/settings#kavita-connection">Connect Kavita</Link>
-          </Button>
         </Card>
       </div>
     );
@@ -1624,6 +1424,27 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   return (
     <div ref={motionRef} className="flex min-w-0 flex-col gap-4">
+      <React.Suspense fallback={null}>
+        {menu && menu === deferredMenu && menuRow && (
+          <SeriesActionMenu
+            key={menu.id}
+            intent={menu}
+            row={menuRow}
+            galleries={galleries}
+            deleteDisabled={preparingDeleteId !== null}
+            close={() => setMenu(null)}
+            commands={{
+              preview: previewCard,
+              edit: editCard,
+              unmatch: setUnmatchTarget,
+              deleteArchive: deleteArchiveCard,
+              deleteFiles: deleteCard,
+              findBetter: findBetterEditionsCard,
+              artist: searchArtistCard,
+            }}
+          />
+        )}
+      </React.Suspense>
       <PageHeader
         icon={<BookOpen className="h-5 w-5" />}
         title={review ? "Review queue" : "Libraries"}
@@ -1837,28 +1658,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
         {(review || selected !== null) && (
           <div className="flex flex-col gap-3 p-3 sm:p-4">
             <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-2 sm:flex sm:flex-wrap sm:items-center">
-              <div className="relative col-span-2 min-w-0 flex-1 sm:basis-64">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+              <InputGroup
+                className="col-span-2 flex-1 sm:basis-64"
+                clearLabel="Clear series search"
+                onClear={query ? () => setQuery("") : undefined}
+              >
                 <Input
                   aria-label="Filter series, artists or tags"
                   placeholder="Search series, artists or tags…"
                   title="Use tag:romance to search tags only"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  className="w-full pl-8 pr-11 sm:min-h-9"
                 />
-                {query && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="absolute right-0 top-1/2 -translate-y-1/2"
-                    aria-label="Clear series search"
-                    onClick={() => setQuery("")}
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
+              </InputGroup>
+
               {!review && (
                 <Select
                   aria-label="Sort series"
@@ -1909,10 +1722,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 </p>
               )}
               {!review && series.data && rows.length > 0 && (
-                <div
-                  role="group"
+                <ButtonGroup
                   aria-label="Filter by match status"
-                  className="flex min-w-0 flex-wrap items-center gap-1.5"
+                  className="flex-wrap"
                 >
                   {STATUS_CHIPS.map((chip) => {
                     const count =
@@ -1936,18 +1748,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
                         }
                         onClick={() => showFilter(chip.id)}
                         className={cn(
-                          "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-150",
+                          "inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors duration-150",
                           active
                             ? "border-primary bg-primary/10 text-primary-hover"
                             : "border-border-2 bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
                         )}
                       >
                         {chip.label}{" "}
-                        <span className="tabular-nums">{count}</span>
+                        <Badge className="bg-transparent px-1 text-inherit">
+                          {count}
+                        </Badge>
                       </button>
                     );
                   })}
-                </div>
+                </ButtonGroup>
               )}
               <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
                 {!review && shelf.counts.unmatched > 0 && (
@@ -2001,29 +1815,31 @@ export function Libraries({ review = false }: { review?: boolean }) {
           >
             {checked.size} selected
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            className="sm:min-h-9"
-            onClick={() => checkAll(visibleRows.map(({ row }) => row.id))}
-            disabled={visibleRows.every(({ row }) => checked.has(row.id))}
-            title={`Select the ${visibleRows.length} series on this page`}
-          >
-            <span>Select page</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="sm:min-h-9"
-            aria-label="Select all matching"
-            onClick={() => checkAll(filteredIds)}
-            disabled={filteredIds.every((id) => checked.has(id))}
-            title={`Select all ${filteredIds.length} series matching the search and filter`}
-          >
-            <span>
-              Select all<span className="hidden sm:inline"> matching</span>
-            </span>
-          </Button>
+          <ButtonGroup aria-label="Select series">
+            <Button
+              size="sm"
+              variant="outline"
+              className="sm:min-h-9"
+              onClick={() => checkAll(visibleRows.map(({ row }) => row.id))}
+              disabled={visibleRows.every(({ row }) => checked.has(row.id))}
+              title={`Select the ${visibleRows.length} series on this page`}
+            >
+              <span>Select page</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="sm:min-h-9"
+              aria-label="Select all matching"
+              onClick={() => checkAll(filteredIds)}
+              disabled={filteredIds.every((id) => checked.has(id))}
+              title={`Select all ${filteredIds.length} series matching the search and filter`}
+            >
+              <span>
+                Select all<span className="hidden sm:inline"> matching</span>
+              </span>
+            </Button>
+          </ButtonGroup>
           <Button
             size="sm"
             className="sm:min-h-9"
@@ -2192,6 +2008,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 {Array.from({ length: 12 }, (_, index) => (
                   <Card key={index} className="overflow-hidden">
                     <Skeleton className="aspect-[3/4] w-full rounded-none" />
+                    <div className="space-y-3 p-3">
+                      <Skeleton className="h-4 w-4/5" />
+                      <Skeleton className="h-5 w-20 rounded-full" />
+                      <Skeleton className="h-9 w-full" />
+                    </div>
                   </Card>
                 ))}
               </div>
@@ -2212,16 +2033,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
                         ? "Refresh from Kavita to look for new series. If books are missing, check your Kavita connection and library setup."
                         : "Try another search or clear the filters to see your series."
                   }
+                  compact
+                  action={
+                    isFiltering &&
+                    !(review && rows.length === 0) && (
+                      <Button
+                        variant="outline"
+                        className="sm:min-h-9"
+                        onClick={clearFilters}
+                      >
+                        Clear filters
+                      </Button>
+                    )
+                  }
                 />
-                {isFiltering && !(review && rows.length === 0) && (
-                  <Button
-                    variant="outline"
-                    className="sm:min-h-9"
-                    onClick={clearFilters}
-                  >
-                    Clear filters
-                  </Button>
-                )}
                 {!review && rows.length === 0 && (
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button
@@ -2250,20 +2075,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     checked={checked.has(r.id)}
                     flashed={flashIds.has(r.id)}
                     deletePending={preparingDeleteId === r.id}
-                    deleteDisabled={preparingDeleteId !== null}
+                    menuOpen={menu?.id === r.id && !menu.context}
+                    onMenu={openMenu}
                     matchingTags={matchingTags}
                     priority={index < 6}
                     contained={index >= SERIES_CONTAINED_FROM}
                     onOpen={openCard}
                     onPrefetch={prefetchCard}
                     onToggle={toggleCheck}
-                    onPreview={previewCard}
-                    onEdit={editCard}
-                    onUnmatch={setUnmatchTarget}
-                    onDeleteArchive={deleteArchiveCard}
-                    onDelete={deleteCard}
-                    onFindBetterEditions={findBetterEditionsCard}
-                    onSearchArtist={searchArtistCard}
                   />
                 ))}
               </div>

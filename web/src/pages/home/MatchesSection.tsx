@@ -1,3 +1,4 @@
+import { Kbd } from "../../components/kbd";
 import * as React from "react";
 import {
   AlertTriangle,
@@ -207,7 +208,7 @@ export const MatchesSection = React.memo(function MatchesSection({
         <div className="flex flex-wrap items-center gap-2">
           {items.length > 0 && (
             <Button size="sm" onClick={onReviewNext} title="Review next (R)">
-              Review next
+              Review next {keyboard && <Kbd>R</Kbd>}
               <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
             </Button>
           )}
@@ -348,9 +349,11 @@ export const MatchesSection = React.memo(function MatchesSection({
               count={pageCount}
               onPageChange={setPage}
             />
-            <span className="hidden text-xs text-muted lg:inline">
-              Keys: R review next · J/K move · Enter open
-            </span>
+            {keyboard && (
+              <span className="hidden text-xs text-muted lg:inline pointer-coarse:hidden">
+                <Kbd>J</Kbd> <Kbd>K</Kbd> Move · <Kbd>Enter</Kbd> Open
+              </span>
+            )}
           </div>
         </>
       )}

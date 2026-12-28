@@ -1,6 +1,7 @@
+import { InputGroup } from "./input-group";
 import * as React from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Search, X } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import {
   doujinSuggestions,
   type DoujinSource,
@@ -235,68 +236,64 @@ export function GallerySearchInput({
 
   return (
     <div className="relative min-w-0 flex-1">
-      <Search
-        aria-hidden="true"
-        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-      />
-      <Input
-        ref={inputRef}
-        id={id ?? generatedId}
-        role="combobox"
-        aria-label={label}
-        aria-describedby={describedBy}
-        aria-autocomplete="list"
-        aria-expanded={showDropdown}
-        aria-controls={listId}
-        aria-activedescendant={
-          showDropdown && highlight >= 0 ? `${listId}-${highlight}` : undefined
-        }
-        autoComplete="off"
-        spellCheck={false}
+      <InputGroup
+        clearLabel={clearLabel}
         disabled={disabled}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => {
-          onChange(event.target.value);
-          setCaret(event.target.selectionStart ?? event.target.value.length);
-          setClosed(false);
-        }}
-        onSelect={(event) =>
-          setCaret(event.currentTarget.selectionStart ?? value.length)
+        onClear={
+          value
+            ? () => {
+                onChange("");
+                setCaret(0);
+                setClosed(false);
+              }
+            : undefined
         }
-        onClick={(event) =>
-          setCaret(event.currentTarget.selectionStart ?? value.length)
-        }
-        onKeyUp={(event) =>
-          setCaret(event.currentTarget.selectionStart ?? value.length)
-        }
-        onKeyDown={onKeyDown}
-        onFocus={() => {
-          setFocused(true);
-          setClosed(false);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          setHighlight(-1);
-        }}
-        className={cn("shrink-0 pl-9 pr-11", className)}
-      />
-      {value && (
-        <button
-          type="button"
+      >
+        <Input
+          ref={inputRef}
+          id={id ?? generatedId}
+          role="combobox"
+          aria-label={label}
+          aria-describedby={describedBy}
+          aria-autocomplete="list"
+          aria-expanded={showDropdown}
+          aria-controls={listId}
+          aria-activedescendant={
+            showDropdown && highlight >= 0
+              ? `${listId}-${highlight}`
+              : undefined
+          }
+          autoComplete="off"
+          spellCheck={false}
           disabled={disabled}
-          aria-label={clearLabel}
-          onClick={() => {
-            onChange("");
-            setCaret(0);
+          value={value}
+          placeholder={placeholder}
+          onChange={(event) => {
+            onChange(event.target.value);
+            setCaret(event.target.selectionStart ?? event.target.value.length);
             setClosed(false);
-            inputRef.current?.focus();
           }}
-          className="ui-button-icon absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded text-muted hover:text-foreground disabled:opacity-50"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      )}
+          onSelect={(event) =>
+            setCaret(event.currentTarget.selectionStart ?? value.length)
+          }
+          onClick={(event) =>
+            setCaret(event.currentTarget.selectionStart ?? value.length)
+          }
+          onKeyUp={(event) =>
+            setCaret(event.currentTarget.selectionStart ?? value.length)
+          }
+          onKeyDown={onKeyDown}
+          onFocus={() => {
+            setFocused(true);
+            setClosed(false);
+          }}
+          onBlur={() => {
+            setFocused(false);
+            setHighlight(-1);
+          }}
+          className={className}
+        />
+      </InputGroup>
       {showDropdown && (
         <div
           id={listId}

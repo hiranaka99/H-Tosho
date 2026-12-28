@@ -240,16 +240,22 @@ export function MissingProposedCover() {
   );
 }
 
-export function LoadingRows() {
+export function LoadingRows({ activity = false }: { activity?: boolean }) {
   return (
     <div
-      aria-label="Loading galleries"
+      aria-label={activity ? "Loading recent activity" : "Loading galleries"}
       role="status"
       className="space-y-4 py-4"
     >
       {[0, 1, 2].map((i) => (
         <div key={i} className="flex gap-3">
-          <Skeleton className="h-24 w-16 shrink-0 rounded-md sm:h-36 sm:w-24" />
+          <Skeleton
+            className={
+              activity
+                ? "size-8 rounded-full"
+                : "h-24 w-16 shrink-0 rounded-md sm:h-36 sm:w-24"
+            }
+          />
           <div className="flex-1 space-y-2 pt-1">
             <Skeleton className="h-4 w-3/4" />
             <Skeleton className="h-3 w-1/2" />

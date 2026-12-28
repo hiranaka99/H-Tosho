@@ -1,3 +1,7 @@
+import * as Slider from "@radix-ui/react-slider";
+import { Hint, HintProvider } from "./tooltip";
+import { ButtonGroup } from "./button-group";
+import { Kbd as Key } from "./kbd";
 import * as React from "react";
 import {
   ChevronLeft,
@@ -23,14 +27,64 @@ const pageMemory = new Map<string, number>();
 /** Last fit mode, so a reader who prefers fit-width keeps it from gallery to gallery. */
 let preferredFit: Fit = "page";
 
-function Key({ children }: { children: React.ReactNode }) {
+function PageSlider({
+  page,
+  count,
+  showPage,
+}: {
+  page: number;
+  count: number;
+  showPage: (index: number) => void;
+}) {
+  const [draft, setDraft] = React.useState<number | null>(null);
+  const cancelled = React.useRef(false);
+  const value = draft ?? page + 1;
+  const label = "Page " + value + " of " + count;
   return (
-    <kbd className="inline-flex min-w-5 items-center justify-center rounded border border-border-2 bg-surface-2 px-1 font-sans text-xs leading-4 text-foreground">
-      {children}
-    </kbd>
+    <div className="relative w-full px-1">
+      {draft !== null && (
+        <span
+          aria-hidden
+          className="absolute bottom-full left-1/2 -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-xs tabular-nums text-background"
+        >
+          {label}
+        </span>
+      )}
+      <Slider.Root
+        min={1}
+        max={count}
+        step={1}
+        value={[value]}
+        onValueChange={([next]) => setDraft(next)}
+        onPointerDown={() => {
+          cancelled.current = false;
+        }}
+        onKeyDown={() => {
+          cancelled.current = false;
+        }}
+        onPointerCancel={() => {
+          cancelled.current = true;
+          setDraft(null);
+        }}
+        onPointerUp={() => setDraft(null)}
+        onValueCommit={([next]) => {
+          setDraft(null);
+          if (!cancelled.current) showPage(next - 1);
+        }}
+        className="relative flex h-6 w-full touch-pan-y select-none items-center pointer-coarse:h-11 max-lg:h-11"
+      >
+        <Slider.Track className="relative h-1.5 grow rounded-full bg-border">
+          <Slider.Range className="absolute h-full rounded-full bg-primary" />
+        </Slider.Track>
+        <Slider.Thumb
+          aria-label="Go to page"
+          aria-valuetext={label}
+          className="block size-4 rounded-full border-2 border-primary bg-surface shadow-sm"
+        />
+      </Slider.Root>
+    </div>
   );
 }
-
 export interface PagePreviewHandle {
   /** Drop back to the unzoomed view. Returns false when there was nothing to reset. */
   resetZoom: () => boolean;
@@ -394,106 +448,124 @@ export const PagePreview = React.memo(function PagePreview({
         )}
       </div>
       {pages.length > 0 && (
-        <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-2 sm:gap-x-3 rounded-lg bg-surface px-1 py-1 lg:static lg:bg-transparent">
-          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              className="min-w-11"
-              disabled={currentPage === 0}
-              onClick={() => turnPage(-1)}
-              aria-label="Previous page"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">Previous</span>
-            </Button>
-            <label className="flex min-w-0 items-center gap-1 text-sm text-muted sm:gap-1.5">
-              <span className="sr-only sm:not-sr-only">Page</span>
-              <Select
-                aria-label="Preview page"
-                value={currentPage}
-                onChange={(event) => showPage(Number(event.target.value))}
-                className="w-auto min-w-14 py-0 pl-2 pr-7 text-sm"
+        <HintProvider>
+          <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-center sm:justify-between gap-x-1.5 gap-y-2 sm:gap-x-3 rounded-lg bg-surface px-1 py-1 lg:static lg:bg-transparent">
+            {pages.length > 1 && (
+              <PageSlider
+                key={memoryKey ?? name}
+                page={currentPage}
+                count={pages.length}
+                showPage={showPage}
+              />
+            )}
+            <ButtonGroup aria-label="Turn pages">
+              <Button
+                size="sm"
+                variant="outline"
+                className="min-w-11"
+                disabled={currentPage === 0}
+                onClick={() => turnPage(-1)}
+                aria-label="Previous page"
               >
-                {options}
-              </Select>
-              <span className="whitespace-nowrap tabular-nums">
-                of {pages.length}
-              </span>
-            </label>
-            <Button
-              size="sm"
-              variant="outline"
-              className="min-w-11"
-              disabled={currentPage === lastPage}
-              onClick={() => turnPage(1)}
-              aria-label="Next page"
+                <ChevronLeft className="h-4 w-4" />
+                <span className="hidden sm:inline">Previous</span>
+              </Button>
+              <label className="flex min-w-0 border-y border-border-2 px-2 items-center gap-1 text-sm text-muted sm:gap-1.5">
+                <span className="sr-only sm:not-sr-only">Page</span>
+                <Select
+                  aria-label="Preview page"
+                  value={currentPage}
+                  onChange={(event) => showPage(Number(event.target.value))}
+                  className="w-auto min-w-14 py-0 pl-2 pr-7 text-sm"
+                >
+                  {options}
+                </Select>
+                <span className="whitespace-nowrap tabular-nums">
+                  of {pages.length}
+                </span>
+              </label>
+              <Button
+                size="sm"
+                variant="outline"
+                className="min-w-11"
+                disabled={currentPage === lastPage}
+                onClick={() => turnPage(1)}
+                aria-label="Next page"
+              >
+                <span className="hidden sm:inline">Next</span>
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </ButtonGroup>
+            <div
+              className="flex items-center sm:gap-1.5"
+              role="group"
+              aria-label="Page view"
             >
-              <span className="hidden sm:inline">Next</span>
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+              <Hint label={fit === "width" ? "Fit whole page" : "Fit width"}>
+                <Button
+                  size="sm"
+                  variant={fit === "width" ? "secondary" : "ghost"}
+                  className="min-w-11"
+                  aria-label={fit === "width" ? "Fit whole page" : "Fit width"}
+                  aria-pressed={fit === "width"}
+                  onClick={() => setFit(fit === "width" ? "page" : "width")}
+                >
+                  <MoveHorizontal className="h-4 w-4" />
+                  <span className="hidden sm:inline">
+                    {fit === "width" ? "Fit whole page" : "Fit width"}
+                  </span>
+                </Button>
+              </Hint>
+
+              <ButtonGroup aria-label="Zoom">
+                <Hint label="Zoom out (−)">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="min-w-11"
+                    aria-label="Zoom out"
+                    disabled={zoomIndex === 0}
+                    onClick={() => stepZoom(-1)}
+                  >
+                    <ZoomOut className="h-4 w-4" />
+                  </Button>
+                </Hint>
+
+                <Hint label="Reset zoom (0)">
+                  <button
+                    type="button"
+                    className="ui-button inline-flex h-9 min-w-12 items-center justify-center rounded-lg px-1 text-sm tabular-nums text-muted hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none"
+                    aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`}
+                    disabled={zoomIndex === 0}
+                    onClick={() => setZoomIndex(0)}
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                </Hint>
+
+                <Hint label="Zoom in (+)">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="min-w-11"
+                    aria-label="Zoom in"
+                    disabled={zoomIndex === ZOOM_STEPS.length - 1}
+                    onClick={() => stepZoom(1)}
+                  >
+                    <ZoomIn className="h-4 w-4" />
+                  </Button>
+                </Hint>
+              </ButtonGroup>
+            </div>
+            <p className="hidden w-full text-xs text-muted lg:pointer-fine:block">
+              <Key>←</Key> <Key>→</Key> turn pages · <Key>+</Key> <Key>−</Key>{" "}
+              zoom ·{" "}
+              {scrollable
+                ? "drag the page to move around"
+                : "or click either half of the page"}
+            </p>
           </div>
-          <div
-            className="flex items-center sm:gap-1.5"
-            role="group"
-            aria-label="Page view"
-          >
-            <Button
-              size="sm"
-              variant={fit === "width" ? "secondary" : "ghost"}
-              className="min-w-11"
-              aria-pressed={fit === "width"}
-              onClick={() => setFit(fit === "width" ? "page" : "width")}
-              title={
-                fit === "width"
-                  ? "Fit the whole page"
-                  : "Fit the page to the width"
-              }
-            >
-              <MoveHorizontal className="h-4 w-4" />
-              <span className="hidden sm:inline">Fit width</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="min-w-11"
-              aria-label="Zoom out"
-              title="Zoom out (−)"
-              disabled={zoomIndex === 0}
-              onClick={() => stepZoom(-1)}
-            >
-              <ZoomOut className="h-4 w-4" />
-            </Button>
-            <button
-              type="button"
-              className="ui-button hidden h-9 min-w-12 rounded-lg px-1 text-sm tabular-nums text-muted hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none sm:inline-flex sm:items-center sm:justify-center"
-              aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`}
-              title="Reset zoom (0)"
-              disabled={zoomIndex === 0}
-              onClick={() => setZoomIndex(0)}
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="min-w-11"
-              aria-label="Zoom in"
-              title="Zoom in (+)"
-              disabled={zoomIndex === ZOOM_STEPS.length - 1}
-              onClick={() => stepZoom(1)}
-            >
-              <ZoomIn className="h-4 w-4" />
-            </Button>
-          </div>
-          <p className="hidden w-full text-xs text-muted lg:pointer-fine:block">
-            <Key>←</Key> <Key>→</Key> turn pages · <Key>+</Key> <Key>−</Key>{" "}
-            zoom ·{" "}
-            {scrollable
-              ? "drag the page to move around"
-              : "or click either half of the page"}
-          </p>
-        </div>
+        </HintProvider>
       )}
     </div>
   );

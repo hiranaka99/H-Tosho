@@ -75,9 +75,15 @@ test("Edit and Pause work by keyboard and touch and keep focus", async ({
   const edit = actions.getByRole("button", { name: /^Edit watch/ });
   const pause = actions.getByRole("button", { name: /^Pause watch/ });
   await expect(edit).toHaveText("");
-  await expect(edit).toHaveAttribute("title", "Edit watch");
+  if (!isMobile) {
+    await edit.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Edit watch");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await expect(edit).toBeVisible();
+  }
   await expect(pause).toHaveText("");
-  await expect(pause).toHaveAttribute("title", "Pause watch");
+  await expect(pause).toBeVisible();
   const placement = await row.evaluate((element) => ({
     top: element.getBoundingClientRect().top,
     actions: element
@@ -89,7 +95,7 @@ test("Edit and Pause work by keyboard and touch and keep focus", async ({
   await pause.press("Enter");
   const resume = actions.getByRole("button", { name: /^Resume watch/ });
   await expect(resume).toHaveAttribute("aria-pressed", "true");
-  await expect(resume).toHaveAttribute("title", "Resume watch");
+  await expect(resume).toBeVisible();
   await expect
     .poll(async () => (await currentWatch(page)).pausedAt)
     .not.toBeNull();

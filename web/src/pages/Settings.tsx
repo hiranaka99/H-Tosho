@@ -1,3 +1,9 @@
+import * as Accordion from "@radix-ui/react-accordion";
+
+import { Item } from "../components/item";
+import { Field } from "../components/field";
+import { InputGroup } from "../components/input-group";
+import { Kbd } from "../components/kbd";
 import * as React from "react";
 import { usePendingSet } from "../lib/usePendingSet";
 import { useLocation, useSearchParams } from "react-router";
@@ -9,6 +15,7 @@ import {
 } from "@tanstack/react-query";
 import {
   GripVertical,
+  ChevronDown as ExpandSection,
   Plug,
   FolderTree,
   Languages,
@@ -316,10 +323,13 @@ function SettingsInput({
   );
   if (!label) return field;
   return (
-    <div className={cn("flex flex-col gap-1", wrapperClassName)}>
+    <Field
+      inline={props.type === "number" && !wrapperClassName}
+      className={wrapperClassName}
+    >
       <Label htmlFor={id}>{label}</Label>
       {field}
-    </div>
+    </Field>
   );
 }
 
@@ -491,6 +501,8 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
+        event.defaultPrevented ||
+        document.querySelector('[role="dialog"],dialog[open]') ||
         !(event.ctrlKey || event.metaKey) ||
         event.key.toLowerCase() !== "s" ||
         event.altKey ||
@@ -589,7 +601,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
             ) : (
               <Save className="h-4 w-4" />
             )}{" "}
-            Save changes
+            Save changes <Kbd>{isMac ? "⌘S" : "Ctrl+S"}</Kbd>
           </Button>
         </div>
       )}
@@ -1885,7 +1897,7 @@ function ProviderRow({
   // Indent detail content to the provider name: grip + number + colour dot on wide screens.
   const indent = "pl-[2.875rem] sm:pl-[5.125rem]";
   return (
-    <li
+    <Item
       className="flex min-w-0 flex-col py-2"
       onDragOver={(e) => e.preventDefault()}
       onDrop={dragProps.onDrop}
@@ -2013,7 +2025,7 @@ function ProviderRow({
           </div>
         </Disclosure>
       )}
-    </li>
+    </Item>
   );
 }
 
@@ -2072,7 +2084,11 @@ function BannedTagsEditor({
           ))}
         </ul>
       )}
-      <div className="flex items-center gap-2">
+      <InputGroup
+        search={false}
+        onClear={draft ? () => setDraft("") : undefined}
+        clearLabel="Clear tag entry"
+      >
         <Input
           id={id}
           aria-describedby={`${id}-hint`}
@@ -2096,7 +2112,7 @@ function BannedTagsEditor({
         >
           <Plus className="h-3.5 w-3.5" /> Add
         </Button>
-      </div>
+      </InputGroup>
     </div>
   );
 }
@@ -2127,6 +2143,30 @@ const appendTags = (tags: string[], input: string) =>
     ...input.split(",").map((tag) => tag.trim().replace(/^"+|"+$/g, "")),
   ]);
 
+function DownloadSection({
+  title,
+  value,
+  children,
+}: {
+  title: React.ReactNode;
+  value: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Accordion.Item value={value} className="border-t border-border py-2">
+      <Accordion.Header>
+        <Accordion.Trigger className="group flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-left text-sm font-medium hover:text-primary">
+          {title}
+          <ExpandSection
+            aria-hidden
+            className="size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"
+          />
+        </Accordion.Trigger>
+      </Accordion.Header>
+      <Accordion.Content>{children}</Accordion.Content>
+    </Accordion.Item>
+  );
+}
 const BANNED_TAG_SOURCES = [
   {
     key: "nhentaiBannedTags",
@@ -2228,7 +2268,8 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     () => (dl.data ? toDraft(dl.data) : undefined),
     [dl.data]
   );
-  const revealed = useRevealed("downloader");
+  const revealRequests = React.useContext(RevealContext);
+  const revealed = revealRequests.has("downloader");
   const { touched, onBlur } = useFieldTouched();
   const downloader = useSettingsDraft({
     id: "downloader",
@@ -2288,7 +2329,7 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
   // Invalid advanced fields open the section once, then it can be closed again.
   const advancedCheckChanged = useDepsChanged([
     advancedInvalid,
-    revealed,
+    revealRequests,
     downloader.dirty,
   ]);
   if (
@@ -2381,82 +2422,88 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
           in the background. Review the matches on Home before applying
           metadata.
         </p>
-        <Disclosure
-          label={
-            <span>
-              Content exclusions{" "}
-              <span className="font-normal text-muted">
-                ·{" "}
-                {tagCount === 0
-                  ? "none"
-                  : `${tagCount} banned ${tagCount === 1 ? "tag" : "tags"}`}
-              </span>
-            </span>
-          }
-          open={exclusionsOpen}
-          onToggle={(event) => setExclusionsOpen(event.currentTarget.open)}
-          className="border-t border-border pt-2"
-          summaryClassName="px-0 text-foreground"
+        <Accordion.Root
+          type="multiple"
+          value={[
+            ...(exclusionsOpen ? ["tags"] : []),
+            ...(advancedOpen ? ["performance"] : []),
+          ]}
+          onValueChange={(values) => {
+            setExclusionsOpen(values.includes("tags"));
+            setAdvancedOpen(values.includes("performance"));
+          }}
         >
-          <div className="flex flex-col gap-4 pt-3">
-            {BANNED_TAG_SOURCES.map(({ key, inputKey, ...field }) => (
-              <BannedTagsEditor
-                key={key}
-                {...field}
-                value={dlSettings[key]}
-                onChange={(tags) => setField(key, tags)}
-                draft={dlSettings[inputKey]}
-                setDraft={(input) => setField(inputKey, input)}
-              />
-            ))}
-          </div>
-        </Disclosure>
-        <Disclosure
-          label={
-            <span>
-              Performance{" "}
-              <span
-                className={cn(
-                  "font-normal",
-                  advancedInvalid ? "text-danger" : "text-muted"
-                )}
-              >
-                · {advancedInvalid ? "needs a fix" : perf}
+          <DownloadSection
+            value="tags"
+            title={
+              <span>
+                Content exclusions{" "}
+                <span className="font-normal text-muted">
+                  ·{" "}
+                  {tagCount === 0
+                    ? "none"
+                    : `${tagCount} banned ${tagCount === 1 ? "tag" : "tags"}`}
+                </span>
               </span>
-            </span>
-          }
-          open={advancedOpen}
-          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-          className="border-t border-border pt-2"
-          summaryClassName="px-0 text-foreground"
-        >
-          <div className="grid grid-cols-1 gap-3 pt-3 sm:grid-cols-3">
-            {PERFORMANCE_FIELDS.map((field) => (
-              <SettingsInput
-                key={field.key}
-                label={field.label}
-                id={field.id}
-                type="number"
-                inputMode="numeric"
-                min={field.min}
-                max={field.max}
-                step={field.integer ? undefined : "any"}
-                value={dlSettings[field.key]}
-                onChange={(e) =>
-                  setField(
-                    field.key,
-                    e.target.value === "" ? "" : Number(e.target.value)
-                  )
-                }
-                onBlur={onBlur(field.key)}
-                hint={field.hint}
-                error={
-                  showError(field.key) && performanceError(dlSettings, field)
-                }
-              />
-            ))}
-          </div>
-        </Disclosure>
+            }
+          >
+            <div className="flex flex-col gap-4 pt-3">
+              {BANNED_TAG_SOURCES.map(({ key, inputKey, ...field }) => (
+                <BannedTagsEditor
+                  key={key}
+                  {...field}
+                  value={dlSettings[key]}
+                  onChange={(tags) => setField(key, tags)}
+                  draft={dlSettings[inputKey]}
+                  setDraft={(input) => setField(inputKey, input)}
+                />
+              ))}
+            </div>
+          </DownloadSection>
+          <DownloadSection
+            value="performance"
+            title={
+              <span>
+                Performance{" "}
+                <span
+                  className={cn(
+                    "font-normal",
+                    advancedInvalid ? "text-danger" : "text-muted"
+                  )}
+                >
+                  · {advancedInvalid ? "needs a fix" : perf}
+                </span>
+              </span>
+            }
+          >
+            <div className="grid grid-cols-1 gap-3 pt-3 sm:grid-cols-3">
+              {PERFORMANCE_FIELDS.map((field) => (
+                <SettingsInput
+                  key={field.key}
+                  label={field.label}
+                  id={field.id}
+                  type="number"
+                  inputMode="numeric"
+                  min={field.min}
+                  max={field.max}
+                  step={field.integer ? undefined : "any"}
+                  value={dlSettings[field.key]}
+                  onChange={(e) =>
+                    setField(
+                      field.key,
+                      e.target.value === "" ? "" : Number(e.target.value)
+                    )
+                  }
+                  onBlur={onBlur(field.key)}
+                  hint={field.hint}
+                  error={
+                    showError(field.key) && performanceError(dlSettings, field)
+                  }
+                />
+              ))}
+            </div>
+          </DownloadSection>
+        </Accordion.Root>
       </CardContent>
     </Card>
   );
@@ -3152,12 +3199,14 @@ export function Settings() {
       () => document.getElementById(id),
       (section) => {
         section.scrollIntoView({ block: "start" });
-        section
-          .querySelector<HTMLInputElement>("input")
-          ?.focus({ preventScroll: true });
+        const field = section.querySelector<HTMLElement>(
+          "input:not([disabled]),select:not([disabled]),button:not([disabled])"
+        );
+        if (!field) section.tabIndex = -1;
+        (field ?? section).focus({ preventScroll: true });
       }
     );
-  }, [settingsLoaded, location.hash, tab]);
+  }, [settingsLoaded, location.key, location.hash, tab]);
 
   const cancelJump = React.useRef<() => void>(undefined);
   React.useEffect(() => () => cancelJump.current?.(), []);

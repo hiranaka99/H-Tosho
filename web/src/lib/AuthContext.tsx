@@ -1,3 +1,4 @@
+import { Field } from "../components/field";
 import * as React from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { saveDoujinFeatures } from "./api/settings";
@@ -252,7 +253,7 @@ function AuthScreen({
               void submit(event);
             }}
           >
-            <div className="flex flex-col gap-1.5">
+            <Field>
               <Label htmlFor="auth-username">Username</Label>
               <Input
                 id="auth-username"
@@ -264,8 +265,8 @@ function AuthScreen({
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
+            </Field>
+            <Field>
               <Label htmlFor="auth-password">Password</Label>
               <Input
                 id="auth-password"
@@ -279,9 +280,9 @@ function AuthScreen({
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
-            </div>
+            </Field>
             {setupRequired && (
-              <div className="flex flex-col gap-1.5">
+              <Field>
                 <Label htmlFor="auth-confirm-password">Confirm password</Label>
                 <Input
                   id="auth-confirm-password"
@@ -293,7 +294,7 @@ function AuthScreen({
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                 />
-              </div>
+              </Field>
             )}
             {setupRequired && showUsageNotice && (
               <p className="text-sm text-muted">

@@ -439,8 +439,11 @@ test("hovering Next warms the next page's first six covers, and Next still works
     await page.keyboard.press("Enter");
   }
   await expect(page.getByText("Manga 41", { exact: true })).toBeVisible();
-  await expect(
-    pager.getByRole("button", { name: "2", exact: true })
-  ).toHaveAttribute("aria-current", "page");
+  if (await pager.getByRole("combobox").isVisible())
+    await expect(pager.getByRole("combobox")).toHaveValue("2");
+  else
+    await expect(
+      pager.getByRole("button", { name: "2", exact: true })
+    ).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main")).toHaveJSProperty("scrollTop", 0);
 });

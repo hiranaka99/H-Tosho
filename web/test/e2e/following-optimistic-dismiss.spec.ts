@@ -186,11 +186,15 @@ test("Following Inbox dismisses, undoes and rolls back before the server answers
   const last = await server.nextReview();
   await expect(dismissButton(page, 11)).toHaveCount(0);
   await expect(dismissButton(page, 12)).toBeFocused();
-  await pager.getByRole("button", { name: "2", exact: true }).click();
+  if (await pager.getByRole("combobox").isVisible())
+    await pager.getByRole("combobox").selectOption("2");
+  else await pager.getByRole("button", { name: "2", exact: true }).click();
   await expect(dismissButton(page, 13)).toBeVisible();
   await expect(dismissButton(page, 12)).toHaveCount(0);
   await expect(dismissButton(page, 11)).toHaveCount(0);
-  await pager.getByRole("button", { name: "1", exact: true }).click();
+  if (await pager.getByRole("combobox").isVisible())
+    await pager.getByRole("combobox").selectOption("1");
+  else await pager.getByRole("button", { name: "1", exact: true }).click();
   await expect(dismissButton(page, 12)).toBeVisible();
   await expect(dismissButton(page, 11)).toHaveCount(0);
   await last.answer(true);

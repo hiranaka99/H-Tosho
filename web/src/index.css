@@ -483,6 +483,9 @@ select {
 .dialog-overlay[data-state="closed"] {
   animation: fade-in 0.1s ease reverse both;
 }
+.dialog-content[data-state="open"]:not([aria-hidden="true"]) {
+  z-index: 51;
+}
 .dialog-content[data-state="open"] {
   animation: dialog-in 0.15s var(--ease-out-soft) both;
 }
@@ -735,9 +738,8 @@ select {
   animation: library-card-changed 2400ms var(--ease-out-soft) both;
 }
 
-/* Shelf books below the fold render only as they near the viewport. Containment
-   clips painting to the card, so a card with its action menu open drops it. */
-.library-card-contained:not(:has([role="menu"])),
+/* Menus portal outside these paint boundaries. */
+.library-card-contained,
 .cv-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 26rem;
@@ -873,4 +875,50 @@ select {
 .cv-log {
   content-visibility: auto;
   contain-intrinsic-size: auto 20px;
+}
+
+.ui-input-group > input.ui-field {
+  min-width: 0;
+  flex: 1;
+  padding-inline: 0.625rem;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.ui-input-group:has(> input:focus) {
+  border-color: var(--primary);
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+.ui-input-group input::-webkit-search-cancel-button {
+  display: none;
+}
+.ui-button-group > :is(button, select) {
+  border: 1px solid var(--border-2);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.ui-button-group > :not(:first-child) {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  margin-inline-start: -1px;
+}
+.ui-button-group > :not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.ui-button-group > :is(:focus-visible, [aria-pressed="true"]) {
+  position: relative;
+  z-index: 1;
+  border-color: var(--primary);
+}
+
+@media (min-width: 640px) {
+  .ui-field-inline {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    align-items: center;
+  }
+  .ui-field-inline p {
+    grid-column: 1/-1;
+  }
 }
