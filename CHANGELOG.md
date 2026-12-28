@@ -1,5 +1,33 @@
 # Changelog
 
+## v6.1.0
+
+This release makes H-Tosho quicker to get around. **Quick jump** takes you straight to any page or setting, series actions open with a right-click, and Libraries, Discover and Tasks fit properly on phones.
+
+- **Quick jump.** Press **Ctrl+K** (**⌘K** on Mac), choose **Quick jump** below the logo, or tap the magnifying glass on a phone. Type a page, Task status or setting, such as `failed` or `title language`, and press **Enter**. It finds places in H-Tosho, not titles.
+- **Series actions on right-click.** Right-click a cover in **Libraries**, or focus it and press **Shift+F10**, for the same actions as its **⋮** menu.
+- **Page slider in previews.** Drag it to see the page number and release to load that page. Phones now show the zoom level too; tap it to reset.
+- **Tasks.**
+  - The task type filter opens beside the search box and shows the type you picked.
+  - On wide screens, drag the divider next to an open Task to resize its details. Double-click it to go back to the normal width.
+  - On smaller screens, the details slide over the list.
+- **Find a watch by typing.** With more than ten watches to choose from, the **Watch** filter in **Following** can be searched by name or provider.
+- **Folder path when choosing an archive.** The ComicInfo editor's file browser shows the folders you came through, so you can jump back to any of them.
+- **Better on phones.**
+  - Status filters in **Libraries** and provider filters in **Identify** stay on one row, with counts below the labels.
+  - The selected tab in **Discover** always scrolls into view. **Downloads** could be cut off before.
+  - Page numbers are a list, so you can go straight to any page of results.
+  - The search box in **Discover** uses the full width, and the navigation menu has one close button instead of two.
+- **Clearer screens.**
+  - An empty download queue links to the next step: **Set output folder**, or **Search galleries** once a folder is set.
+  - **Settings**, **Home** and page previews show their keyboard shortcuts.
+  - Search boxes, empty pages, error messages and spacing are consistent across the app.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+- There are no database changes.
+
 ## v6.0.1
 
 This patch fixes **For you** picks disappearing for the rest of the day when Hitomi couldn't be reached at the wrong moment. It only affected you if you have banned tags set.
