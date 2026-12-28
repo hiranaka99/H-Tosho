@@ -597,20 +597,21 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   );
 
   const queues = (
-    <div className="grid min-w-0 items-start gap-6 lg:grid-flow-col lg:auto-cols-fr">
+    <div className="grid min-w-0 items-start gap-4 sm:gap-5 lg:grid-flow-col lg:auto-cols-fr">
       {kavitaMissing ? (
         <section
           aria-labelledby="home-kavita-setup"
           className="flex min-w-0 flex-col items-start self-start rounded-xl border border-primary/40 bg-surface p-4 sm:p-5"
         >
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <Link2 aria-hidden="true" className="h-5 w-5" />
-          </span>
           <h2
             id="home-kavita-setup"
             tabIndex={-1}
-            className="mt-4 rounded-md text-base font-semibold tracking-tight"
+            className="flex items-center gap-2 rounded-md text-base font-semibold tracking-tight"
           >
+            <Link2
+              aria-hidden="true"
+              className="size-5 shrink-0 text-primary"
+            />
             Connect your Kavita library
           </h2>
           <p className="mt-1 max-w-prose text-pretty text-sm text-muted">
@@ -651,7 +652,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
         />
       )}
 
-      <div className="flex min-w-0 flex-col gap-6 empty:hidden">
+      <div className="flex min-w-0 flex-col gap-4 empty:hidden sm:gap-5">
         {galleries && (
           <FollowingSection
             items={discoveryItems}
@@ -690,7 +691,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     hasVisibleWaiting && waiting.every((item) => item.mobileOnly);
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 sm:gap-8">
+    <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
       <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
         <PageHeader icon={<House className="h-5 w-5" />} title="Home" />
         <UsageNotice />

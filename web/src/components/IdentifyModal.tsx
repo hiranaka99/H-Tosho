@@ -1,5 +1,5 @@
 import { Checkbox } from "./checkbox";
-import { ButtonGroup } from "./button-group";
+import { FilterButton, FilterButtonGroup } from "./button-group";
 import {
   type FieldPolicy,
   distinctNames,
@@ -534,7 +534,7 @@ function UnchangedFields({ entries }: { entries: RowEntry[] }) {
   );
 }
 
-const reviewCover = "aspect-[2/3] h-48 rounded sm:h-72";
+const reviewCover = "aspect-[2/3] w-full rounded-md";
 
 type ReviewOrigin = "existing" | "list" | "manual";
 
@@ -1453,12 +1453,8 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                     </h3>
                   )}
                 {!selected && !browseArtists && tabProviders.length > 1 && (
-                  <ButtonGroup
-                    aria-label="Filter matches by provider"
-                    className="flex-wrap"
-                  >
+                  <FilterButtonGroup aria-label="Filter matches by provider">
                     {["all", ...tabProviders].map((id) => {
-                      const active = tab === id;
                       const label =
                         id === "all" ? "All" : (PROVIDER_NAMES[id] ?? id);
                       const count =
@@ -1467,23 +1463,16 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                           : alternatives.filter((c) => c.providerId === id)
                               .length;
                       return (
-                        <button
+                        <FilterButton
                           key={id}
-                          type="button"
-                          aria-pressed={active}
+                          label={label}
+                          count={count}
+                          active={tab === id}
                           onClick={() => setTab(id)}
-                          className={cn(
-                            "min-h-9 rounded-lg border px-3 text-xs tabular-nums transition-colors",
-                            active
-                              ? "border-primary bg-primary/15 font-medium text-primary"
-                              : "border-border text-muted hover:bg-surface-2"
-                          )}
-                        >
-                          {label} ({count})
-                        </button>
+                        />
                       );
                     })}
-                  </ButtonGroup>
+                  </FilterButtonGroup>
                 )}
                 {!selected && !browseArtists && outcome && (
                   <div ref={candidateList}>
@@ -1671,7 +1660,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       <>
                         {/* Summary: the covers a curator recognises a series by, and an honest count of what Apply will do. */}
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                          <div className="flex shrink-0 items-start gap-2.5">
+                          <div className="flex shrink-0 items-start gap-2.5 self-center text-center sm:self-start [--cover-width:min(8rem,35vw)] sm:[--cover-width:clamp(7rem,16dvh,12rem)] [&>figure]:w-(--cover-width)">
                             <figure className="m-0 flex flex-col gap-1.5">
                               <Cover
                                 url={
@@ -1693,6 +1682,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                   size="sm"
                                   variant="outline"
                                   disabled={repairCover.isPending}
+                                  className="h-auto min-h-9 px-1 py-1"
                                   onClick={() => repairCover.mutate()}
                                   title="Restore Kavita's cover from this series' files"
                                 >
@@ -1705,7 +1695,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                             </figure>
                             <ArrowRight
                               aria-hidden="true"
-                              className="mt-[5.5rem] h-4 w-4 shrink-0 text-muted sm:mt-[8.5rem]"
+                              className="mt-[calc(var(--cover-width)*0.75-0.5rem)] size-4 text-muted"
                             />
                             <figure className="m-0 flex flex-col gap-1.5">
                               <Cover

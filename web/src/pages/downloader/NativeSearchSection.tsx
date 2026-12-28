@@ -95,7 +95,7 @@ export function NativeSearchSection({
       <GallerySearchCard
         draft={query}
         source={source}
-        placeholder="Keyword, tag, artist, gallery ID or URL…"
+        placeholder="Keyword, tag, artist, ID or URL…"
         busy={isFetching}
         sort={sort}
         sorts={sortsFor(source)}

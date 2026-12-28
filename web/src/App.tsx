@@ -219,7 +219,7 @@ function Brand() {
         className="h-8 w-8 shrink-0 rounded-lg object-contain"
       />
       <div className="min-w-0">
-        <div className="truncate text-sm font-semibold leading-tight tracking-tight">
+        <div className="truncate font-heading text-base font-semibold leading-tight tracking-tight">
           H-Tosho
         </div>
         {APP_VERSION && (
@@ -363,9 +363,13 @@ function useQuickJump(
         aria-label="Quick jump"
         aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
         tabIndex={navOpen ? -1 : 0}
-        variant="outline"
+        variant={mobile ? "ghost" : "outline"}
         size={mobile ? "icon" : "sm"}
-        className={mobile ? "shrink-0" : "mx-3 mt-3 shrink-0 justify-start"}
+        className={
+          mobile
+            ? "shrink-0"
+            : "mx-3 mt-4 shrink-0 justify-start gap-2.5 px-3 text-sm text-muted hover:text-foreground"
+        }
         onClick={show}
       >
         <Search aria-hidden className="size-4" />
@@ -479,12 +483,20 @@ const AppSidebar = React.memo(function AppSidebar({
           ?.focus();
       }}
       className={cn(
-        "app-nav-drawer fixed bottom-0 left-0 top-14 z-40 flex w-[min(16rem,calc(100vw-2rem))] shrink-0 flex-col border-r border-border bg-sidebar pb-[env(safe-area-inset-bottom)] lg:static lg:inset-auto lg:w-60 lg:pb-0",
+        "app-nav-drawer fixed inset-y-0 left-0 z-40 flex w-[min(17rem,calc(100vw-3rem))] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-border bg-sidebar pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:static lg:inset-auto lg:w-60 lg:py-0",
         navOpen && "app-nav-open"
       )}
     >
-      <div className="flex justify-end px-3 pt-2 lg:hidden">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-border pl-4 pr-2 lg:h-16">
+        {isDesktop ? (
+          <Brand />
+        ) : (
+          <span className="font-heading text-base font-semibold tracking-tight">
+            Navigation
+          </span>
+        )}
         <Button
+          className="lg:hidden"
           size="icon"
           variant="ghost"
           aria-label="Close navigation"
@@ -492,9 +504,6 @@ const AppSidebar = React.memo(function AppSidebar({
         >
           <X className="h-5 w-5" />
         </Button>
-      </div>
-      <div className="hidden h-14 items-center border-b border-border px-4 lg:flex">
-        {isDesktop && <Brand />}
       </div>
       {isDesktop && jump}
       <nav
@@ -523,7 +532,7 @@ const AppSidebar = React.memo(function AppSidebar({
                   cn(
                     "app-nav-link ui-choice group flex h-9 items-center gap-2.5 rounded-lg px-3 pr-11 text-sm transition-colors duration-150",
                     isActive
-                      ? "font-medium text-primary"
+                      ? "font-semibold text-primary"
                       : "text-muted hover:bg-surface-2/70 hover:text-foreground"
                   )
                 }
@@ -551,9 +560,9 @@ const AppSidebar = React.memo(function AppSidebar({
           );
         })}
       </nav>
-      <div className="flex items-center gap-1 border-t border-border px-3 py-2">
+      <div className="flex shrink-0 items-center gap-1 border-t border-border pl-4 pr-3 py-2">
         <span
-          className="min-w-0 flex-1 truncate text-xs text-muted"
+          className="min-w-0 flex-1 truncate text-sm font-medium"
           title={username ?? undefined}
         >
           {username}
@@ -743,7 +752,7 @@ export default function App() {
       )}
       <header
         aria-hidden={navOpen ? true : undefined}
-        className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3 pt-[env(safe-area-inset-top)] sm:px-4 lg:hidden"
+        className="flex min-h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3 pt-[env(safe-area-inset-top)] sm:px-4 lg:hidden"
       >
         <Button
           ref={navToggleRef}
@@ -768,7 +777,7 @@ export default function App() {
       <div
         aria-hidden="true"
         data-state={navOpen ? "open" : "closed"}
-        className="app-nav-scrim fixed inset-x-0 bottom-0 top-14 z-30 bg-black/40 lg:hidden"
+        className="app-nav-scrim fixed inset-0 z-30 bg-black/40 lg:hidden"
         onClick={closeNav}
       />
       {jump.dialog}

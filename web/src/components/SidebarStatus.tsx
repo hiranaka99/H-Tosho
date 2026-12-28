@@ -271,7 +271,7 @@ export function SidebarStatus({
     return null;
 
   return (
-    <div className="flex max-h-1/2 min-h-0 flex-col gap-3 overflow-y-auto border-t border-border p-3">
+    <div className="flex max-h-1/2 shrink-0 flex-col gap-3 overflow-y-auto border-t border-border p-3">
       <nav aria-label="Activity shortcuts" className="flex flex-col gap-1">
         {activeJobs.length > 0 && (
           <Shortcut

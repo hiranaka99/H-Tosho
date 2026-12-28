@@ -27,7 +27,7 @@ export function SectionHeading({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div
         className={cn(
           "min-w-0",
@@ -56,7 +56,10 @@ export function SectionHeading({
         </h2>
         {description && (
           <p
-            className={cn("text-pretty text-sm text-muted", !inline && "mt-1")}
+            className={cn(
+              "max-w-prose text-pretty text-sm text-muted",
+              !inline && "mt-1"
+            )}
           >
             {description}
           </p>

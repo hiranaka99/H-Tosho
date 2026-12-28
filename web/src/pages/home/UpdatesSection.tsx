@@ -142,7 +142,7 @@ export const UpdatesSection = React.memo(function UpdatesSection({
       <TriageUndoBar triage={dismissed} label={dismissedUpdateSummary} />
       {visible.length > 0 && (
         <>
-          <ul className="mt-4 divide-y divide-border">
+          <ul className="mt-3 divide-y divide-border border-t border-border [&>li:last-child]:pb-0">
             {visible.map((item) => (
               <UpdateRow
                 key={item.seriesId}

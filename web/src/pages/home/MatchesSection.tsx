@@ -329,7 +329,7 @@ export const MatchesSection = React.memo(function MatchesSection({
         </p>
       ) : (
         <>
-          <ul className="mt-4 divide-y divide-border">
+          <ul className="mt-3 divide-y divide-border border-t border-border [&>li:last-child]:pb-0">
             {visible.map((item, index) => (
               <MatchRow
                 key={item.seriesId}

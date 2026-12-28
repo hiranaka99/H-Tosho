@@ -23,12 +23,22 @@ export function useSelectionIndicator(
 
   const measure = React.useCallback(() => {
     const indicator = indicatorRef.current;
-    if (!indicator) return;
-    const selected = ref.current?.querySelector<HTMLElement>(
+    const group = ref.current;
+    if (!indicator || !group) return;
+    const selected = group.querySelector<HTMLElement>(
       '[aria-selected="true"], [aria-checked="true"]'
     );
     const left = selected ? selected.offsetLeft : 0;
     const width = selected ? selected.offsetWidth : 0;
+    // Reveal a deep-linked selection or one shifted by a count change
+    // without scrolling the surrounding page or its sticky header.
+    const { clientWidth, scrollLeft } = group;
+    if (width && clientWidth) {
+      if (left < scrollLeft) group.scrollLeft = left;
+      else if (left + width > scrollLeft + clientWidth)
+        group.scrollLeft = left + width - clientWidth;
+    }
+
     indicator.style.transform = `translateX(${left}px)`;
     indicator.style.width = `${width}px`;
     indicator.style.opacity = width > 0 ? "1" : "0";

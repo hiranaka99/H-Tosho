@@ -76,7 +76,7 @@ export function UsageNotice() {
         <h2 id="usage-notice-title" className="font-semibold">
           Anonymous usage reports are on
         </h2>
-        <p className="mt-1 text-muted">
+        <p className="mt-1 max-w-[80ch] text-pretty text-muted">
           Once a day, H-Tosho sends its version, platform, sources and features
           in use, and approximate counts under a random ID. Reports never
           include titles, searches or API keys.{" "}
@@ -84,7 +84,7 @@ export function UsageNotice() {
             href="https://github.com/hiranaka99/H-Tosho#anonymous-usage-data"
             target="_blank"
             rel="noreferrer"
-            className="text-primary underline underline-offset-2"
+            className="inline-block text-primary underline underline-offset-2"
           >
             Full list of fields
             <span className="sr-only"> (opens in a new tab)</span>

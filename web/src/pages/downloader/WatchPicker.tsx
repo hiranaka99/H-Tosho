@@ -45,7 +45,7 @@ export default function WatchPicker({
             role="combobox"
             aria-label="Filter discoveries by watch"
             aria-description={label}
-            className="h-11 justify-between"
+            className="h-auto min-h-11 justify-between py-1.5"
           >
             <span className="truncate">{label}</span>
             <ChevronDown className="size-4 shrink-0" />

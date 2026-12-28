@@ -20,7 +20,7 @@ export function InputGroup({
   return (
     <div
       className={cn(
-        "ui-input-group relative flex min-w-0 items-center rounded-lg border border-border-2 bg-surface-2 focus-within:bg-surface",
+        "ui-input-group relative flex min-w-0 items-center rounded-lg bg-surface-2 inset-ring inset-ring-border-2 transition-colors focus-within:bg-surface",
         className
       )}
     >

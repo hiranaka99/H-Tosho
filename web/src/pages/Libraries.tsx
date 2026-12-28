@@ -1,11 +1,16 @@
 import { InputGroup } from "../components/input-group";
-import { ButtonGroup } from "../components/button-group";
+import {
+  ButtonGroup,
+  FilterButton,
+  FilterButtonGroup,
+} from "../components/button-group";
 import * as React from "react";
 import { useAuth } from "../lib/AuthContext";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
   RefreshCw,
+  ArrowLeft,
   Play,
   BookOpen,
   Unlink,
@@ -385,7 +390,7 @@ function LibraryToolsMenu({
       <Button
         ref={trigger}
         variant="ghost"
-        className="min-h-9"
+        className="min-h-9 max-sm:px-1.5"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
@@ -559,7 +564,7 @@ const SeriesCard = React.memo(function SeriesCard({
         </div>
         <div className="min-w-0 w-full px-3 pt-3">
           <p
-            className="min-h-10 overflow-hidden text-sm font-medium leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
+            className="overflow-hidden text-sm font-semibold leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
             title={r.name}
           >
             {r.name}
@@ -643,7 +648,7 @@ const SeriesCard = React.memo(function SeriesCard({
       {!selectMode && (
         <button
           type="button"
-          className="ui-button-icon absolute right-1.5 top-1.5 z-30 flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface/90 text-foreground transition-colors hover:border-primary hover:bg-surface"
+          className="ui-button-icon absolute right-2 top-2 z-30 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface/90 text-foreground transition-colors hover:border-primary hover:bg-surface"
           aria-label={"Actions for " + r.name}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -1472,7 +1477,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
           ) : libs.data && libs.data.length > 0 ? (
             review ? (
               <Button asChild variant="ghost">
-                <Link to="/libraries">Back to libraries</Link>
+                <Link to="/libraries">
+                  <ArrowLeft aria-hidden className="size-4" />
+                  Back to libraries
+                </Link>
               </Button>
             ) : (
               <>
@@ -1526,7 +1534,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             <Link
               to="/libraries/review"
               title={`Matches below ${thresholdPercent}% confidence, across every library`}
-              className="inline-flex min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-medium text-primary-hover hover:bg-primary/10"
+              className="inline-flex min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0 items-center gap-2 rounded-md px-1 sm:px-2 text-sm font-medium text-primary-hover hover:bg-primary/10"
             >
               <span>
                 Review queue
@@ -1708,7 +1716,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
               <h2
                 aria-live="polite"
                 aria-atomic="true"
-                className="font-sans text-sm font-semibold tabular-nums"
+                className={cn(
+                  "font-sans text-sm font-semibold tabular-nums",
+                  !review && "max-sm:order-1"
+                )}
               >
                 {series.data
                   ? isFiltering
@@ -1722,10 +1733,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 </p>
               )}
               {!review && series.data && rows.length > 0 && (
-                <ButtonGroup
-                  aria-label="Filter by match status"
-                  className="flex-wrap"
-                >
+                <FilterButtonGroup aria-label="Filter by match status">
                   {STATUS_CHIPS.map((chip) => {
                     const count =
                       chip.id === "all" ? rows.length : shelf.counts[chip.id];
@@ -1735,35 +1743,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       statusFilter !== chip.id
                     )
                       return null;
-                    const active = statusFilter === chip.id;
                     return (
-                      <button
+                      <FilterButton
                         key={chip.id}
-                        type="button"
-                        aria-pressed={active}
+                        label={chip.label}
+                        compactLabel={
+                          chip.id === "review" && shelf.counts.failed > 0
+                            ? "Review"
+                            : undefined
+                        }
+                        count={count}
+                        active={statusFilter === chip.id}
                         title={
                           chip.id === "review"
                             ? `Matches below ${thresholdPercent}% confidence`
                             : undefined
                         }
                         onClick={() => showFilter(chip.id)}
-                        className={cn(
-                          "inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors duration-150",
-                          active
-                            ? "border-primary bg-primary/10 text-primary-hover"
-                            : "border-border-2 bg-surface text-muted hover:bg-surface-2 hover:text-foreground"
-                        )}
-                      >
-                        {chip.label}{" "}
-                        <Badge className="bg-transparent px-1 text-inherit">
-                          {count}
-                        </Badge>
-                      </button>
+                      />
                     );
                   })}
-                </ButtonGroup>
+                </FilterButtonGroup>
               )}
-              <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 empty:hidden max-sm:order-2">
                 {!review && shelf.counts.unmatched > 0 && (
                   <Button
                     size="sm"

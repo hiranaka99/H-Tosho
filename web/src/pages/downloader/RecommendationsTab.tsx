@@ -75,7 +75,7 @@ export function RecommendationsTab({
   return (
     <div className="flex flex-col gap-4">
       <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {recLibs && recLibs.length > 0 && (
             <LibraryChips
               label="Libraries used for recommendations"
@@ -104,7 +104,7 @@ export function RecommendationsTab({
               })}
             </LibraryChips>
           )}
-          <div className="grid grid-cols-2 items-center gap-2 sm:ml-auto sm:flex sm:shrink-0 sm:flex-wrap">
+          <div className="grid w-full grid-cols-2 items-center gap-2 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap">
             {recs?.mode === "popular" && (
               <span className="col-span-2 w-fit">
                 <Badge tone="muted">Popular picks</Badge>
@@ -138,7 +138,10 @@ export function RecommendationsTab({
             <Button
               size="sm"
               variant="outline"
-              className="min-h-9 w-full sm:w-auto"
+              className={cn(
+                "min-h-9 w-full sm:w-auto",
+                feedbackQuery.data && "max-sm:col-span-2"
+              )}
               onClick={() => void doRefreshRecs()}
               disabled={busy || saving}
               title="Get a fresh selection of recommendations"

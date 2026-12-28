@@ -289,6 +289,7 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
+  caret-color: var(--primary);
 }
 
 @layer base {
@@ -377,7 +378,7 @@ body {
 /* Single source of keyboard-focus indication for every interactive element.
    Components must not add their own ring/outline classes on top of this. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--primary) 70%, transparent);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
@@ -392,7 +393,8 @@ body {
   outline: none;
 }
 
-/* Keep keyboard focus visible inside horizontally scrollable choice groups. */
+/* Keep keyboard focus inside clipped cards and horizontal choice groups. */
+:where(.ui-card-interactive) > button:focus-visible,
 :where([role="radiogroup"], [role="tablist"]) :focus-visible {
   outline-offset: -2px;
 }
@@ -886,7 +888,6 @@ select {
   outline: none;
 }
 .ui-input-group:has(> input:focus) {
-  border-color: var(--primary);
   outline: 2px solid var(--primary);
   outline-offset: -1px;
 }

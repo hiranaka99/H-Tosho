@@ -47,9 +47,9 @@ function SearchCard<Sort extends string>({
             onCommit(flush());
           }}
           onBlur={() => flush()}
-          className="flex flex-col gap-2 sm:flex-row"
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 sm:flex"
         >
-          <div className="flex min-w-0 flex-1 gap-2">
+          <div className="col-span-2 min-w-0 flex-1">
             <GallerySearchInput
               value={value}
               onChange={change}
@@ -60,19 +60,19 @@ function SearchCard<Sort extends string>({
               clearLabel="Clear search input"
               className="h-11"
             />
-            <Button
-              className="h-11 shrink-0"
-              type="submit"
-              disabled={busy || !value.trim()}
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Search className="h-4 w-4" />
-              )}{" "}
-              Search
-            </Button>
           </div>
+          <Button
+            className="h-11 shrink-0 last:col-span-2"
+            type="submit"
+            disabled={busy || !value.trim()}
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Search className="h-4 w-4" />
+            )}{" "}
+            Search
+          </Button>
           {sorts.length > 1 && (
             <Select
               value={sort}

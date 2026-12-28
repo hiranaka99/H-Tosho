@@ -1087,8 +1087,8 @@ export function Downloader() {
           value={scope}
           onChange={changeScope}
           label="Search in"
-          className="max-w-full"
-          itemClassName="min-h-9 px-3 text-xs sm:text-sm max-lg:min-h-11"
+          className="max-w-full max-sm:w-full"
+          itemClassName="min-h-9 px-1.5 text-xs min-[360px]:px-2 sm:px-3 sm:text-sm max-lg:min-h-11"
         />
       </div>
     ),
@@ -1137,13 +1137,12 @@ export function Downloader() {
       <PageHeader
         icon={<Compass className="h-5 w-5" />}
         title="Discover galleries"
-      />
-      {/* The folder is shown where downloads start (selection bar, gallery details);
-          up here it only appears when it needs fixing before anything can download. */}
-      {tab !== "manager" &&
-        (downloadStatus === "missing" || downloadStatus === "error") && (
-          <DownloadDestination setup={setup} />
-        )}
+      >
+        {tab !== "manager" &&
+          (downloadStatus === "missing" || downloadStatus === "error") && (
+            <DownloadDestination setup={setup} />
+          )}
+      </PageHeader>
 
       <DiscoverTabs
         tab={tab}
@@ -1236,7 +1235,7 @@ export function Downloader() {
         {/* Download manager — own component so live task ticks never re-render the page */}
         {tab === "manager" && (
           <React.Suspense fallback={<DownloadsSkeleton />}>
-            <ManagerTab />
+            <ManagerTab setup={setup} />
           </React.Suspense>
         )}
 
