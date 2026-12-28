@@ -42,6 +42,7 @@ import {
 import { lazyDialog, lazyPart } from "../../lib/lazyPart";
 import { keyOf } from "../../../../server/src/contracts/doujinProviders/reference";
 
+const WatchPicker = lazyPart(() => import("./WatchPicker"));
 const WatchedManagerDrawer = lazyDialog(
   () =>
     import("./WatchedSearchControls").then((m) => ({
@@ -113,7 +114,10 @@ export function FollowingTab({
   };
 
   // Filters appear once there is something to choose between, and stay put while narrowing.
-  const showWatchFilter = (watches?.length ?? 0) > 1 || feedWatch !== "";
+  const showWatchFilter =
+    (feedWatches?.length ?? 0) > 1 ||
+    (watches?.length ?? 0) > 1 ||
+    feedWatch !== "";
   const showSourceFilter =
     new Set((watches ?? []).map((watch) => watch.source)).size > 1 ||
     feedSource !== "";
@@ -279,28 +283,48 @@ export function FollowingTab({
         </div>
         {(showWatchFilter || showSourceFilter) && (
           <div className="flex min-w-0 flex-wrap items-end gap-3">
-            {showWatchFilter && (
-              <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-xs">
-                Watch
-                <Select
-                  className="h-11"
-                  aria-label="Filter discoveries by watch"
-                  value={feedWatch}
-                  onChange={(event) => {
-                    setFeedWatch(event.target.value);
-                    setFeedPage(1);
-                  }}
+            {showWatchFilter &&
+              (feedWatches && feedWatches.length > 10 ? (
+                <React.Suspense
+                  fallback={
+                    <div className="min-w-[9rem] flex-1">
+                      <span className="text-xs text-muted">
+                        Loading watches…
+                      </span>
+                    </div>
+                  }
                 >
-                  <option value="">All watches</option>
-                  {feedWatches?.map((watch) => (
-                    <option key={watch.id} value={watch.id}>
-                      {SOURCE_LABELS[watch.source]} · {watch.watchLabel}
-                      {watch.removed ? " (removed watch)" : ""}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
+                  <WatchPicker
+                    watches={feedWatches}
+                    value={feedWatch}
+                    choose={(id) => {
+                      setFeedWatch(id);
+                      setFeedPage(1);
+                    }}
+                  />
+                </React.Suspense>
+              ) : (
+                <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-xs">
+                  Watch
+                  <Select
+                    className="h-11"
+                    aria-label="Filter discoveries by watch"
+                    value={feedWatch}
+                    onChange={(event) => {
+                      setFeedWatch(event.target.value);
+                      setFeedPage(1);
+                    }}
+                  >
+                    <option value="">All watches</option>
+                    {feedWatches?.map((watch) => (
+                      <option key={watch.id} value={watch.id}>
+                        {SOURCE_LABELS[watch.source]} · {watch.watchLabel}
+                        {watch.removed ? " (removed watch)" : ""}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              ))}
             {showSourceFilter && (
               <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-[12rem]">
                 Source
@@ -318,7 +342,7 @@ export function FollowingTab({
                 </Select>
               </label>
             )}
-            {filtersActive && (
+            {filtersActive && feedItems.length > 0 && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -422,16 +446,19 @@ export function FollowingTab({
                       ? "Nothing in Inbox matches these filters."
                       : "No finds match these filters."
                   }
+                  compact
+                  action={
+                    <Button
+                      data-feed-empty-action
+                      variant="outline"
+                      className="min-h-11"
+                      onClick={clearFilters}
+                    >
+                      <FunnelX className="h-3.5 w-3.5" />
+                      Clear filters
+                    </Button>
+                  }
                 />
-                <Button
-                  data-feed-empty-action
-                  variant="outline"
-                  className="-mt-6 mb-10 min-h-11"
-                  onClick={clearFilters}
-                >
-                  <FunnelX className="h-3.5 w-3.5" />
-                  Clear filters
-                </Button>
               </>
             ) : watches?.length === 0 ? (
               <>

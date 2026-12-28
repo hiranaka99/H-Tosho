@@ -137,7 +137,10 @@ test("Clear failed removes the failed tasks before the server answers, and puts 
   await expect(row(page, 302)).toBeVisible();
 
   await page.getByRole("button", { name: "Clear failed", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Clear all failed tasks?" });
+  const dialog = page.getByRole("alertdialog", {
+    name: "Clear all failed tasks?",
+  });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await expect(dialog).toContainText("including dismissed ones");
   await dialog
     .getByRole("button", { name: "Clear failed tasks", exact: true })
@@ -147,6 +150,7 @@ test("Clear failed removes the failed tasks before the server answers, and puts 
   await expect(dialog).toHaveCount(0);
   await expect(row(page, 303)).toHaveCount(0);
   await expect(row(page, 302)).toHaveCount(0);
+  await expect(page.locator("#jobs-panel-tab-failed")).toBeFocused();
   expect(server.requests).toEqual(["clear failed"]);
 
   clear.resolve(failWith("Database is locked"));
@@ -173,7 +177,10 @@ test("Remove from history closes the task before the server answers", async ({
   await taskPanel(page)
     .getByRole("button", { name: "Remove from history" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Remove failed task #302?" });
+  const dialog = page.getByRole("alertdialog", {
+    name: "Remove failed task #302?",
+  });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await dialog
     .getByRole("button", { name: "Remove task", exact: true })
     .click();
@@ -183,6 +190,8 @@ test("Remove from history closes the task before the server answers", async ({
   await expect(page).not.toHaveURL(/job=302/);
   await expect(row(page, 303)).toBeVisible();
 
+  await expect(row(page, 303).locator("[data-task-open]")).toBeFocused();
+  expect(server.requests).toEqual(["remove 302"]);
   remove.resolve((route) => {
     server.jobs.splice(
       server.jobs.findIndex((job) => job.id === 302),

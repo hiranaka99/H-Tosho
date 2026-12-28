@@ -1,3 +1,4 @@
+import { Checkbox } from "./checkbox";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,9 +23,8 @@ function SeriesPreview({
   toggle: (field: ProtectedField) => void;
 }) {
   const control = (field: ProtectedField) => (
-    <label className="flex items-center gap-2 py-2">
-      <input
-        type="checkbox"
+    <label className="flex min-h-11 items-center gap-2 rounded-md px-2 py-2 has-checked:bg-primary/5">
+      <Checkbox
         checked={unlock.includes(field)}
         onChange={() => toggle(field)}
       />

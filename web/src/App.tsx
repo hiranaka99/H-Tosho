@@ -1,3 +1,6 @@
+import { Kbd } from "./components/kbd";
+import { mainRoutes } from "./lib/routes";
+import { onceVisible } from "./lib/onceVisible";
 import * as React from "react";
 import {
   Link,
@@ -6,10 +9,12 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   type Location,
 } from "react-router";
 import {
   House,
+  Search,
   Library,
   Settings as SettingsIcon,
   ListChecks,
@@ -35,7 +40,7 @@ import {
 } from "./lib/routeChunks";
 import { APP_VERSION } from "./lib/appVersion";
 import { QUERY_STALE_TIME, queryKeys } from "./lib/queryKeys";
-import { lazyPart } from "./lib/lazyPart";
+import { lazyPart, lazyDialog } from "./lib/lazyPart";
 // Route-level code splitting: each page (and the modals only it imports) loads
 // on first navigation instead of one upfront bundle.
 // main.tsx preloads the current route's chunk through the same loaders.
@@ -245,13 +250,140 @@ function ThemeToggle() {
   );
 }
 
-const NAV = [
-  { to: "/", label: "Home", icon: House },
-  { to: "/libraries", label: "Libraries", icon: Library },
-  { to: "/downloader", label: "Discover", icon: Compass },
-  { to: "/jobs", label: "Tasks", icon: ListChecks },
-  { to: "/settings", label: "Settings", icon: SettingsIcon },
-];
+const icons = {
+  Home: House,
+  Libraries: Library,
+  Discover: Compass,
+  Tasks: ListChecks,
+  Settings: SettingsIcon,
+};
+const NAV = mainRoutes.map((route) => ({ ...route, icon: icons[route.label] }));
+const QuickJump = lazyDialog(
+  () => import("./components/QuickJump"),
+  ({ close }) =>
+    () =>
+      close()
+);
+
+function useQuickJump(
+  location: Location,
+  navOpen: boolean,
+  galleries: boolean
+) {
+  const navigate = useNavigate();
+  const [key, setKey] = React.useState<string | null>(null);
+  const open = key === location.key;
+  if (key !== null && !open) setKey(null);
+  // Keep Escape responsive during the import, without committing a blank fallback.
+  const ready = React.useDeferredValue(open);
+  const opener = React.useRef<HTMLElement | null>(null);
+  const target = React.useRef<string | undefined>(undefined);
+  function close(to?: string) {
+    target.current = to;
+    setKey(null);
+  }
+  function show() {
+    if (
+      navOpen ||
+      open ||
+      document.querySelector(
+        '[role="dialog"],[role="alertdialog"],dialog[open],[role="menu"],[data-popover],[aria-haspopup="menu"][aria-expanded="true"],[data-library-tools]'
+      )
+    )
+      return false;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setKey(location.key);
+    return true;
+  }
+  const onKey = React.useEffectEvent((event: KeyboardEvent) => {
+    if (
+      open &&
+      event.key === "Escape" &&
+      !document.querySelector('[role="dialog"],dialog[open]')
+    ) {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.altKey ||
+      event.shiftKey ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.key.toLowerCase() !== "k" ||
+      navOpen ||
+      open
+    )
+      return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(
+        'input,textarea,select,[contenteditable],[role="textbox"],[role="combobox"]'
+      )
+    )
+      return;
+    if (show()) event.preventDefault();
+  });
+  React.useEffect(() => {
+    const handle = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, []);
+  React.useEffect(() => {
+    if (open) return;
+    if (key !== null) return;
+    const to = target.current;
+    target.current = undefined;
+    if (to) {
+      if (document.activeElement === document.body)
+        opener.current?.focus({ preventScroll: true });
+      void navigate(to, { state: "quick-jump" });
+    }
+  }, [key, open, navigate]);
+  React.useEffect(() => {
+    if (location.state !== "quick-jump" || location.hash) return undefined;
+    return onceVisible(
+      () => document.querySelector<HTMLElement>("main h1"),
+      (heading) => {
+        if (document.querySelector('[role="dialog"]')) return;
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    );
+  }, [location]);
+  const mac = /Mac|iPhone|iPad/i.test(navigator.platform);
+  return {
+    button: (mobile: boolean) => (
+      <Button
+        aria-label="Quick jump"
+        aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
+        tabIndex={navOpen ? -1 : 0}
+        variant="outline"
+        size={mobile ? "icon" : "sm"}
+        className={mobile ? "shrink-0" : "mx-3 mt-3 shrink-0 justify-start"}
+        onClick={show}
+      >
+        <Search aria-hidden className="size-4" />
+        {!mobile && (
+          <>
+            <span className="flex-1 text-left">Quick jump</span>
+            <Kbd>{mac ? "⌘K" : "Ctrl+K"}</Kbd>
+          </>
+        )}
+      </Button>
+    ),
+    dialog: (
+      <React.Suspense fallback={null}>
+        {open && ready && <QuickJump galleries={galleries} close={close} />}
+      </React.Suspense>
+    ),
+  };
+}
 
 /** Mount-time style only; later positions are written to the node directly. */
 const NAV_INDICATOR_INITIAL: React.CSSProperties = {
@@ -261,6 +393,7 @@ const NAV_INDICATOR_INITIAL: React.CSSProperties = {
 };
 
 interface AppSidebarProps {
+  jump: React.ReactNode;
   pathname: string;
   isDesktop: boolean;
   navOpen: boolean;
@@ -273,6 +406,7 @@ interface AppSidebarProps {
 }
 
 const AppSidebar = React.memo(function AppSidebar({
+  jump,
   pathname,
   isDesktop,
   navOpen,
@@ -362,6 +496,7 @@ const AppSidebar = React.memo(function AppSidebar({
       <div className="hidden h-14 items-center border-b border-border px-4 lg:flex">
         {isDesktop && <Brand />}
       </div>
+      {isDesktop && jump}
       <nav
         ref={navigationRef}
         aria-label="Primary navigation"
@@ -519,6 +654,7 @@ export default function App() {
   const [openRouteKey, setOpenRouteKey] = React.useState<string | null>(null);
   const isDesktop = useMediaQuery(DESKTOP_BREAKPOINT);
   const navOpen = !isDesktop && openRouteKey === location.key;
+  const jump = useQuickJump(location, navOpen, galleries);
 
   React.useEffect(() => {
     if (!openRouteKey) return undefined;
@@ -622,7 +758,12 @@ export default function App() {
         >
           {navOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </Button>
-        {!isDesktop && <Brand />}
+        {!isDesktop && (
+          <>
+            <Brand />
+            {jump.button(true)}
+          </>
+        )}
       </header>
       <div
         aria-hidden="true"
@@ -630,7 +771,9 @@ export default function App() {
         className="app-nav-scrim fixed inset-x-0 bottom-0 top-14 z-30 bg-black/40 lg:hidden"
         onClick={closeNav}
       />
+      {jump.dialog}
       <AppSidebar
+        jump={isDesktop ? jump.button(false) : null}
         pathname={location.pathname}
         isDesktop={isDesktop}
         navOpen={navOpen}

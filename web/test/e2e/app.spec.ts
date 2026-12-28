@@ -1505,7 +1505,9 @@ test("Hitomi pages browse the full result count and preserve selections across p
       exact: true,
     })
   ).toBeVisible();
-  await pages.getByRole("button", { name: "53", exact: true }).click();
+  if (await pages.getByRole("combobox").isVisible())
+    await pages.getByRole("combobox").selectOption("53");
+  else await pages.getByRole("button", { name: "53", exact: true }).click();
   await expect(
     page.getByText("Showing 1301–1301 of 1301 galleries on Hitomi.la", {
       exact: true,
@@ -1852,7 +1854,9 @@ test("Libraries searches saved tags across pages alongside titles and artists", 
     page.getByText("60 of 85 series", { exact: true })
   ).toBeVisible();
   const pages = page.getByRole("navigation", { name: "Pages", exact: true });
-  await pages.getByRole("button", { name: "2", exact: true }).click();
+  if (await pages.getByRole("combobox").isVisible())
+    await pages.getByRole("combobox").selectOption("2");
+  else await pages.getByRole("button", { name: "2", exact: true }).click();
   await expect(cards).toHaveCount(20);
   await expect(cards.first()).toContainText("Tags · Romance");
   const matchFilter = page.getByRole("group", {

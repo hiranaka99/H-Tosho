@@ -25,11 +25,39 @@ Turning the features off keeps your files, history and follows. Downloads
 already running finish. Queued downloads wait. Turning the features back on
 resumes the queue and background checks without restarting H-Tosho.
 
+## Move around H-Tosho
+
+Choose **Quick jump** below the desktop logo or tap the magnifying glass in
+the phone header. You can also press **Ctrl+K** (**⌘K** on Mac) outside a
+text field, menu or dialog. Type a page, Task status or setting, then use
+the arrow keys and **Enter** to go there. **Escape** closes the list.
+The search covers destinations available to your account. Use the search
+on Libraries or Discover for titles.
+
+Try **Title language** to go straight to that setting, or **failed** to
+open Tasks that need attention. With doujinshi features on, **Downloads**
+opens the queue and **Download settings** opens its configuration. Under
+**Settings → Downloads**, expand **Content exclusions** and **Performance**
+independently. Collapsing a section keeps your edits. **Show me** opens
+the section containing an invalid field. Save with **Ctrl+S** or **⌘S**.
+
+On **Tasks**, open the filter beside the search box to narrow the list by
+Task type. **Reset type** keeps your search and status. On wide screens,
+drag the divider beside an open Task or focus it and use the arrow keys.
+Double-click the divider or choose **Reset task details width** to return
+to 440 pixels. Leaving Tasks resets the width too. On smaller screens the
+details slide over the list. **Escape** closes the innermost open control.
+
 ## Use your library
 
 Opening another page from the navigation menu takes you to the top of that
 page. Use your browser's **Back** and **Forward** buttons to return to the
 spot where you left each page.
+
+Choose **⋮** on a series card, right-click its cover or focus the cover and
+press **Shift+F10** for the same actions. In selection mode the covers
+select series instead. On a phone, use the page selector between the arrows
+to jump to a particular results page.
 
 ### Identify a series and review the changes
 
@@ -38,6 +66,8 @@ spot where you left each page.
    opens the book separately.
    In library and Discover previews, click the right half of the page to go
    forward or the left half to go back. Arrow keys and page controls also work.
+   Drag the slider to see the page number, then release to load that page.
+   Use **+** and **−** to zoom and **0** to reset.
 2. Existing matches open directly in the comparison. Use **Back to matches**
    to select another candidate.
 3. Uncheck any fields you want to keep, and choose a title if alternatives are
@@ -380,6 +410,9 @@ attributes. Language name and language code are separate metadata fields.
 Use **Change archive** to switch files without losing their unsaved drafts. It
 lists the files Kavita records for this series, not those of other series in the
 same folder. To edit a file Kavita hasn't scanned yet, browse to it.
+Above the folder list, choose the root or a folder you previously visited
+to jump back. The **…** list holds earlier folders on a long path.
+**Up** goes one level at a time.
 If you close the editor, go Back (including a phone's back gesture) or follow an
 in-app link, **Keep editing** preserves your drafts in every open archive.
 **Discard changes** drops those drafts and continues where you were going.
@@ -587,6 +620,11 @@ or unmute artists. **Dismissed galleries** undoes dismissals. These choices surv
 Run a search, then choose **Watch** to save that query. Under **Following**,
 **Check now** checks active watches. Automatic checks follow the **Check every**
 setting; paused watches are excluded.
+
+When the feed has more than ten watch choices, open **Watch** and type
+part of the name or provider. **Enter** selects the highlighted watch and
+starts at the first page. **Escape** keeps the previous selection. Choose
+**All watches** to remove just this filter.
 
 **Suggested follows**, below the Following feed, lists artists credited on at
 least two galleries you downloaded (a **More like this** pick counts double)

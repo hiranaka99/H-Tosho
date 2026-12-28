@@ -1355,6 +1355,30 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- The signed-in shell owns **Quick jump**. `lib/routes.ts` supplies links
+  shared with the sidebar and `lib/quickJump.ts` adds aliases and applies
+  the doujinshi feature switch. The lazy dialog filters those destinations
+  locally. It closes before router navigation, so the existing draft guard
+  can cancel the move. Settings focuses the requested fragment on each
+  visit, including when its controls arrive after the route.
+- Libraries keeps one menu request for the current shelf and page. The ⋮
+  button and the cover's context handler capture the original gesture
+  before loading the dropdown. Touch keeps its native long press. Both
+  paths use `pages/libraries/seriesActions.ts` with the current row. A
+  card-relative anchor follows scrolling while the menu renders outside
+  the clipped card. Escape cancels a pending import's opening intent.
+  Library tools stays independent of the menu and dialog dependencies.
+- `components/ui.tsx` contains lightweight shared controls. Keep the command
+  list, popover and tooltip in separate modules imported by their consumers.
+  Following searches the loaded watch list only above ten choices. The
+  reader holds slider movement locally and sends a zero-based page index to
+  the existing frame loader on commit. Archive breadcrumbs use server roots
+  and visited ancestors, without fetching intermediate folders.
+- Below 1280px Tasks uses the same dialog-based sheet as Manage watches.
+  The desktop divider loads only with an open inspector. It updates the
+  existing grid's column width so the list, scroll position and detail
+  queries survive a drag. Width lives in the mounted page. Only failed
+  Task history removal uses a Cancel-first alert dialog.
 - `App.tsx` tracks the scroll position of `main` for each history entry.
   When the path changes, a new page starts at the top and Back or Forward
   restores the saved position as content loads. Pages handle their own

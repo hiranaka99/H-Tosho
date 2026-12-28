@@ -1,3 +1,5 @@
+import { Hint, HintProvider } from "../../components/tooltip";
+import { Item } from "../../components/item";
 import { useListMotion } from "../../lib/listMotion";
 import { Cover } from "../../components/Cover";
 import { GallerySearchInput } from "../../components/GallerySearchInput";
@@ -35,7 +37,7 @@ import {
 import {
   ConfirmDialog,
   Dialog,
-  DialogContent,
+  SheetContent,
   DialogTitle,
   DialogDescription,
 } from "../../components/dialog";
@@ -233,7 +235,7 @@ const WatchRow = React.memo(function WatchRow({
     if (editor && rows.closeEditor(editor)) editButton.current?.focus();
   };
   return (
-    <div
+    <Item
       data-watched-search-id={w.id}
       aria-busy={pending}
       className="cv-row border-b border-border py-3 text-xs last:border-b-0"
@@ -256,48 +258,56 @@ const WatchRow = React.memo(function WatchRow({
           aria-label={`Actions for ${w.displayName ?? w.query}`}
           className="flex shrink-0 items-center sm:gap-1"
         >
-          <Button
-            ref={editButton}
-            size="icon"
-            variant="ghost"
-            className="h-11 w-11"
-            title="Edit watch"
-            aria-label={`Edit watch ${w.displayName ?? w.query}`}
-            aria-expanded={!!editor}
-            aria-controls={`watch-edit-${w.id}`}
-            disabled={pending}
-            onClick={() => (editor ? closeEditor() : rows.openEditor(w.id))}
-          >
-            <Pencil aria-hidden="true" className="h-4 w-4" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-11 w-11"
-            title={w.pausedAt ? "Resume watch" : "Pause watch"}
-            aria-label={`${w.pausedAt ? "Resume" : "Pause"} watch ${w.displayName ?? w.query}`}
-            aria-pressed={w.pausedAt !== null}
-            disabled={watchesError}
-            // Shown at once; a click while it saves is ignored, so focus stays put.
-            onClick={() => actions.togglePause(w)}
-          >
-            {w.pausedAt ? (
-              <Play aria-hidden="true" className="h-4 w-4" />
-            ) : (
-              <Pause aria-hidden="true" className="h-4 w-4" />
-            )}
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-11 w-11"
-            title="Remove watch"
-            aria-label={`Remove watch ${w.displayName ?? w.query}`}
-            disabled={pending}
-            onClick={() => actions.requestRemove(w)}
-          >
-            <Trash2 aria-hidden="true" className="h-4 w-4" />
-          </Button>
+          <Hint label={"Edit watch"}>
+            <Button
+              ref={editButton}
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+
+              aria-label={`Edit watch ${w.displayName ?? w.query}`}
+              aria-expanded={!!editor}
+              aria-controls={`watch-edit-${w.id}`}
+              disabled={pending}
+              onClick={() => (editor ? closeEditor() : rows.openEditor(w.id))}
+            >
+              <Pencil aria-hidden="true" className="h-4 w-4" />
+            </Button>
+          </Hint>
+
+          <Hint label={w.pausedAt ? "Resume watch" : "Pause watch"}>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+
+              aria-label={`${w.pausedAt ? "Resume" : "Pause"} watch ${w.displayName ?? w.query}`}
+              aria-pressed={w.pausedAt !== null}
+              disabled={watchesError}
+              // Shown at once; a click while it saves is ignored, so focus stays put.
+              onClick={() => actions.togglePause(w)}
+            >
+              {w.pausedAt ? (
+                <Play aria-hidden="true" className="h-4 w-4" />
+              ) : (
+                <Pause aria-hidden="true" className="h-4 w-4" />
+              )}
+            </Button>
+          </Hint>
+
+          <Hint label={"Remove watch"}>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+
+              aria-label={`Remove watch ${w.displayName ?? w.query}`}
+              disabled={pending}
+              onClick={() => actions.requestRemove(w)}
+            >
+              <Trash2 aria-hidden="true" className="h-4 w-4" />
+            </Button>
+          </Hint>
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-1">
@@ -451,7 +461,7 @@ const WatchRow = React.memo(function WatchRow({
           )}
         </WatchedReveal>
       )}
-    </div>
+    </Item>
   );
 });
 
@@ -616,17 +626,19 @@ export function WatchedTab({
           <span className="sr-only">Loading watched searches…</span>
         </div>
       ) : watches && watches.length > 0 ? (
-        <div className="flex flex-col border-t border-border">
-          {watches.map((watch) => (
-            <WatchRow
-              key={watch.id}
-              watch={watch}
-              watchesError={watchesQuery.isError}
-              globalInterval={intervalMinutes}
-              actions={rowActions}
-            />
-          ))}
-        </div>
+        <HintProvider>
+          <ul className="flex flex-col border-t border-border">
+            {watches.map((watch) => (
+              <WatchRow
+                key={watch.id}
+                watch={watch}
+                watchesError={watchesQuery.isError}
+                globalInterval={intervalMinutes}
+                actions={rowActions}
+              />
+            ))}
+          </ul>
+        </HintProvider>
       ) : (
         watches?.length === 0 && (
           <p className="text-sm text-muted">
@@ -736,8 +748,8 @@ export function WatchedManagerDrawer({
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="sheet-content left-auto right-0 top-0 h-dvh max-h-dvh w-full max-w-xl translate-x-0 translate-y-0 overflow-y-auto rounded-none rounded-l-2xl border-y-0 border-r-0 p-4 sm:max-h-dvh sm:w-full"
+      <SheetContent
+        className="max-w-xl rounded-l-2xl"
         // Escape first closes an open suggestion list; only then the sheet.
         // Land on the title, not the first field: nothing changes until the user picks a control.
         onOpenAutoFocus={(event) => {
@@ -753,7 +765,7 @@ export function WatchedManagerDrawer({
             event.preventDefault();
         }}
       >
-        <div className="flex flex-col gap-1 pb-3 pr-10">
+        <div className="flex shrink-0 flex-col gap-1 border-b border-border p-4 pr-14">
           <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
             Manage watches
           </DialogTitle>
@@ -761,13 +773,15 @@ export function WatchedManagerDrawer({
             Add searches to follow and choose how often they are checked.
           </DialogDescription>
         </div>
-        <WatchedTab
-          onOpenSearch={(source, query) => {
-            onOpenChange(false);
-            onOpenSearch(source, query);
-          }}
-        />
-      </DialogContent>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+          <WatchedTab
+            onOpenSearch={(source, query) => {
+              onOpenChange(false);
+              onOpenSearch(source, query);
+            }}
+          />
+        </div>
+      </SheetContent>
     </Dialog>
   );
 }

@@ -1,3 +1,6 @@
+import type { PanelImperativeHandle } from "react-resizable-panels";
+import { PopoverPanel } from "../components/popover";
+import { InputGroup } from "../components/input-group";
 import * as React from "react";
 import { Cover } from "../components/Cover";
 import { useStableCallback } from "../lib/useStableCallback";
@@ -65,9 +68,8 @@ import {
   Disclosure,
 } from "../components/ui";
 import {
-  ConfirmDialog,
   Dialog,
-  DialogContent,
+  SheetContent,
   DialogDescription,
   DialogTitle,
 } from "../components/dialog";
@@ -119,9 +121,16 @@ import {
 import { isRecord } from "../../../server/src/contracts/guards";
 import { queryKeys } from "../lib/queryKeys";
 
-import { lazyPart } from "../lib/lazyPart";
+import { lazyPart, lazyDialog } from "../lib/lazyPart";
 import { DATE_TIME_FORMAT } from "../lib/format";
 
+const TaskHistoryAlert = lazyDialog(
+  () => import("./TaskHistoryAlert"),
+  ({ onOpenChange }) =>
+    () =>
+      onOpenChange(false)
+);
+const TaskDivider = lazyPart(() => import("./TaskDivider"));
 const TaskUndoPreview = lazyPart(() => import("../components/TaskUndoPreview"));
 
 type JobFilter = "active" | "failed" | "done" | "all";
@@ -1540,7 +1549,12 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
   const failed = job?.status === "failed";
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className="relative flex shrink-0 items-start gap-3 border-b border-border p-4 pr-16 sm:p-5 sm:pr-16">
+      <div
+        className={cn(
+          "relative flex shrink-0 items-start gap-3 border-b border-border p-4 sm:p-5",
+          mode === "inline" ? "pr-24 sm:pr-24" : "pr-16 sm:pr-16"
+        )}
+      >
         {job && (
           <JobCover
             job={job}
@@ -1787,6 +1801,7 @@ export function Jobs() {
       : null;
   const [search, setSearch] = React.useState("");
   const [type, setType] = React.useState("all");
+  const inlineFilter = useMediaQuery("(max-height: 340px), (max-width: 290px)");
   const [typeOpen, setTypeOpen] = React.useState(false);
   const [clearTarget, setClearTarget] = React.useState<number | "all" | null>(
     null
@@ -2145,7 +2160,7 @@ export function Jobs() {
 
   // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
   React.useEffect(() => {
-    if (!inspector || selectedId === null || clearTarget !== null)
+    if (typeOpen || !inspector || selectedId === null || clearTarget !== null)
       return undefined;
     const onKey = (event: KeyboardEvent) => {
       const target = eventElement(event.target);
@@ -2161,7 +2176,7 @@ export function Jobs() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [inspector, selectedId, clearTarget, panelActions]);
+  }, [typeOpen, inspector, selectedId, clearTarget, panelActions]);
 
   const renderDetails = (mode: PanelMode) =>
     selectedId !== null && (
@@ -2191,6 +2206,11 @@ export function Jobs() {
     );
 
   const showInspector = inspector && selectedId !== null;
+  const dividerReady = React.useDeferredValue(showInspector);
+  const deferredTarget = React.useDeferredValue(clearTarget);
+  const grid = React.useRef<HTMLDivElement>(null);
+  const width = React.useRef(440);
+  const panel = React.useRef<PanelImperativeHandle>(null);
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <p
@@ -2203,10 +2223,11 @@ export function Jobs() {
       </p>
       <PageHeader icon={<ListChecks className="h-5 w-5" />} title="Tasks" />
       <div
+        ref={grid}
         className={cn(
-          "grid min-w-0 gap-4",
+          "relative grid min-w-0 gap-4",
           showInspector
-            ? "grid-cols-[minmax(0,1fr)_440px] items-start"
+            ? "grid-cols-[minmax(0,1fr)_min(var(--task-width,440px),calc(100%_-_516px))] items-start"
             : "grid-cols-1"
         )}
       >
@@ -2224,9 +2245,12 @@ export function Jobs() {
                 item.id === "failed" && countsReady && statusCounts.failed > 0,
             }))}
           />
-          <div className="flex items-center gap-2 p-3 sm:p-4">
-            <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+          <div className="flex flex-wrap items-center gap-2 p-3 sm:p-4">
+            <InputGroup
+              className="flex-1"
+              clearLabel="Clear task search"
+              onClear={search ? () => setSearch("") : undefined}
+            >
               <Input
                 id="jobs-search"
                 type="search"
@@ -2234,44 +2258,65 @@ export function Jobs() {
                 placeholder="Search tasks…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="pl-9"
               />
-            </div>
-            <Button
-              variant="outline"
-              size="icon"
-              className="relative max-lg:w-11 pointer-coarse:w-11"
-              aria-label="Filter by task type"
-              aria-expanded={typeOpen}
-              aria-controls="jobs-type-filter"
-              onClick={() => setTypeOpen((open) => !open)}
+            </InputGroup>
+
+            <PopoverPanel
+              label="Filter by task type"
+              inline={inlineFilter}
+              open={typeOpen}
+              onOpenChange={setTypeOpen}
+              trigger={
+                <Button
+                  variant="outline"
+                  aria-label="Filter by task type"
+                  aria-description={
+                    type === "all" ? "All task types" : jobLabel(type)
+                  }
+                  className={cn(
+                    "relative shrink-0 max-w-[45%] px-3",
+                    type !== "all" && "border-primary text-primary"
+                  )}
+                >
+                  <SlidersHorizontal className="size-4 shrink-0" />
+                  <span className="hidden truncate sm:inline">
+                    {type === "all" ? "Task type" : jobLabel(type)}
+                  </span>
+                  {type !== "all" && (
+                    <span className="absolute right-1 top-1 size-2 rounded-full bg-primary sm:hidden" />
+                  )}
+                </Button>
+              }
             >
-              <SlidersHorizontal className="h-4 w-4" />
-              {type !== "all" && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary"
-                />
-              )}
-            </Button>
+              <label className="flex flex-col gap-2 text-sm font-medium">
+                Task type
+                <Select
+                  aria-label="Task type"
+                  value={type}
+                  onChange={(event) => setType(event.target.value)}
+                  autoFocus={inlineFilter}
+                  className="w-full"
+                >
+                  <option value="all">All task types</option>
+                  {types.map((value) => (
+                    <option key={value} value={value}>
+                      {jobLabel(value)}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <div className="mt-3 flex justify-between gap-2">
+                <Button
+                  variant="ghost"
+                  disabled={type === "all"}
+                  onClick={() => setType("all")}
+                >
+                  Reset type
+                </Button>
+                <Button onClick={() => setTypeOpen(false)}>Done</Button>
+              </div>
+            </PopoverPanel>
           </div>
-          {typeOpen && (
-            <div id="jobs-type-filter" className="px-3 pb-3 sm:px-4">
-              <Select
-                aria-label="Task type"
-                value={type}
-                onChange={(event) => setType(event.target.value)}
-                className="w-full sm:w-64"
-              >
-                <option value="all">All task types</option>
-                {types.map((value) => (
-                  <option key={value} value={value}>
-                    {jobLabel(value)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
           {searchActive && countsReady && (
             <p className="px-3 pb-2 text-xs text-muted sm:px-4" role="status">
               {visibleJobs.length} of {statusCounts[filter]} tasks
@@ -2326,6 +2371,7 @@ export function Jobs() {
                     <div className="min-w-0 flex-1 space-y-2">
                       <Skeleton className="h-4 w-1/3" />
                       <Skeleton className="h-3 w-1/2" />
+                      <Skeleton className="h-5 w-20 rounded-full" />
                     </div>
                   </div>
                 ))}
@@ -2337,6 +2383,18 @@ export function Jobs() {
                     icon={<Search className="h-8 w-8" />}
                     title="No matching tasks"
                     description="Try another search or task type."
+                    compact
+                    action={
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setSearch("");
+                          setType("all");
+                        }}
+                      >
+                        Clear filters
+                      </Button>
+                    }
                   />
                 ) : (
                   <EmptyState
@@ -2350,19 +2408,6 @@ export function Jobs() {
                     title={EMPTY_COPY[filter].title}
                     description={EMPTY_COPY[filter].description}
                   />
-                )}
-                {searchActive && (
-                  <div className="flex justify-center pb-6">
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setSearch("");
-                        setType("all");
-                      }}
-                    >
-                      Clear search and type
-                    </Button>
-                  </div>
                 )}
               </div>
             ) : (
@@ -2388,8 +2433,23 @@ export function Jobs() {
             className="ui-card sticky top-4 flex max-h-[calc(100dvh-2rem)] min-h-96 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface"
           >
             {renderDetails("inline")}
+            <Button
+              size="icon"
+              className="absolute right-14 top-3"
+              aria-label="Reset task details width"
+              title="Reset width to 440 px"
+              variant="ghost"
+              onClick={() => panel.current?.resize(440)}
+            >
+              <RotateCcw className="size-4" />
+            </Button>
           </aside>
         )}
+        <React.Suspense fallback={null}>
+          {showInspector && dividerReady && (
+            <TaskDivider panel={panel} grid={grid} width={width} />
+          )}
+        </React.Suspense>
       </div>
       <Dialog
         open={selectedId !== null && !inspector}
@@ -2397,40 +2457,42 @@ export function Jobs() {
           if (!open) updateUrl({ job: null });
         }}
       >
-        <DialogContent
+        <SheetContent
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             titleRef.current?.focus({ preventScroll: true });
           }}
-          className="!left-auto !right-0 !top-0 !h-dvh !max-h-dvh !w-full !max-w-none !translate-x-0 !translate-y-0 !animate-none !rounded-none border-y-0 border-r-0 sm:!w-full lg:!w-[min(640px,55vw)]"
+          className="max-w-none lg:w-[min(640px,55vw)]"
         >
           {/* Only build the details tree while the drawer is actually open. */}
           {selectedId !== null && !inspector && renderDetails("dialog")}
-        </DialogContent>
+        </SheetContent>
       </Dialog>
-      <ConfirmDialog
-        open={clearTarget !== null}
-        title={
-          clearTarget === "all"
-            ? "Clear all failed tasks?"
-            : `Remove failed task #${clearTarget}?`
-        }
-        description={
-          clearTarget === "all"
-            ? "Permanently remove all failed tasks and their logs, including dismissed ones and those outside the current filters or loaded history. Active, completed, and cancelled tasks are kept. This cannot be undone."
-            : "Permanently remove this failed task and its logs from history. This does not change your library or files and cannot be undone."
-        }
-        confirmLabel={
-          clearTarget === "all" ? "Clear failed tasks" : "Remove task"
-        }
-        danger
-        onOpenChange={(open) => {
-          if (!open) setClearTarget(null);
-        }}
-        onConfirm={() => {
-          if (clearTarget !== null) clearMutation.mutate(clearTarget);
-        }}
-      />
+      <React.Suspense fallback={null}>
+        {clearTarget !== null && clearTarget === deferredTarget && (
+          <TaskHistoryAlert
+            title={
+              clearTarget === "all"
+                ? "Clear all failed tasks?"
+                : `Remove failed task #${clearTarget}?`
+            }
+            description={
+              clearTarget === "all"
+                ? "Permanently remove all failed tasks and their logs, including dismissed ones and those outside the current filters or loaded history. Active, completed, and cancelled tasks are kept. This cannot be undone."
+                : "Permanently remove this failed task and its logs from history. This does not change your library or files and cannot be undone."
+            }
+            confirmLabel={
+              clearTarget === "all" ? "Clear failed tasks" : "Remove task"
+            }
+            onOpenChange={(open) => {
+              if (!open) setClearTarget(null);
+            }}
+            onConfirm={() => {
+              if (clearTarget !== null) clearMutation.mutate(clearTarget);
+            }}
+          />
+        )}
+      </React.Suspense>
     </div>
   );
 }

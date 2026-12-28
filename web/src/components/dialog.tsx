@@ -3,6 +3,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { cn, eventElement } from "../lib/utils";
+import { shelfFallback } from "../lib/shelfFocus";
 import { Button, Spinner } from "./ui";
 
 export const Dialog = DialogPrimitive.Root;
@@ -18,6 +19,18 @@ export function DialogContent(props: DialogContentProps) {
   );
 }
 
+/** Full-height trailing panel. Keep scrolling in the body so Close and the heading stay reachable. */
+export function SheetContent({ className, ...props }: DialogContentProps) {
+  return (
+    <DialogContent
+      className={cn(
+        "sheet-content left-auto right-0 top-0 flex h-dvh max-h-dvh w-full translate-x-0 translate-y-0 flex-col rounded-none border-y-0 border-r-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:max-h-dvh sm:w-full",
+        className
+      )}
+      {...props}
+    />
+  );
+}
 /** Mounts anew on each opening, so it sees what had focus just before. */
 function DialogPanel({
   children,
@@ -33,6 +46,7 @@ function DialogPanel({
       ? document.activeElement
       : null
   );
+  const [fallback] = React.useState(() => shelfFallback(opener));
   return (
     <DialogPrimitive.Content
       className={cn(
@@ -50,7 +64,14 @@ function DialogPanel({
       }}
       onCloseAutoFocus={(event) => {
         onCloseAutoFocus?.(event);
-        if (event.defaultPrevented || !opener?.isConnected) return;
+        if (event.defaultPrevented) return;
+        if (!opener?.isConnected) {
+          if (fallback) {
+            event.preventDefault();
+            fallback();
+          }
+          return;
+        }
         event.preventDefault();
         // The page may already have moved focus on, as after a dismissal.
         if (document.activeElement === document.body) opener.focus();

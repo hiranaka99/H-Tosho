@@ -1,3 +1,6 @@
+import { archiveTrail } from "../lib/archiveTrail";
+import { Item } from "./item";
+import { InputGroup } from "./input-group";
 import * as React from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import {
@@ -21,6 +24,70 @@ const joinPath = (dir: string, name: string): string => {
 const BROWSE_FILTER_THRESHOLD = 30;
 const BROWSE_RENDER_LIMIT = 200;
 
+const label = (path: string) =>
+  path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+function FolderTrail({
+  paths,
+  go,
+}: {
+  paths: string[];
+  go: (path: string) => void;
+}) {
+  if (paths.length < 2) return null;
+  return (
+    <nav aria-label="Archive path">
+      <ol className="flex flex-wrap items-center gap-1 text-xs">
+        {paths.map((path, index) => {
+          if (paths.length > 4 && index > 0 && index < paths.length - 2) {
+            if (index !== 1) return null;
+            return (
+              <li key="overflow">
+                <select
+                  className="min-h-11 w-14 rounded-lg border border-border-2 bg-surface px-2"
+                  aria-label="Earlier folders"
+                  value=""
+                  onChange={(event) => go(event.target.value)}
+                >
+                  <option value="" disabled>
+                    …
+                  </option>
+                  {paths.slice(1, -2).map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </li>
+            );
+          }
+          return (
+            <li key={path} className="flex min-w-0 items-center gap-1">
+              {index > 0 && (
+                <span aria-hidden className="text-muted">
+                  /
+                </span>
+              )}
+              {index === paths.length - 1 ? (
+                <span aria-current="location" className="break-all font-medium">
+                  {label(path)}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="min-h-11 break-all rounded-md px-2 text-primary hover:bg-surface-2"
+                  aria-label={"Go to " + path}
+                  onClick={() => go(path)}
+                >
+                  {label(path)}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
 /** Server folder browser for .cbz files. The caller owns `dir`, so it survives closing the browser. */
 export function ArchiveFolderBrowser({
   dir,
@@ -48,6 +115,12 @@ export function ArchiveFolderBrowser({
         ? ({ signal }) => cbzBrowse(activeDir, { signal })
         : skipToken,
   });
+  const [visited, setVisited] = React.useState<string[]>([]);
+  const current = listing.data?.path;
+  const trail = current
+    ? archiveTrail(roots.data?.roots ?? [], visited, current)
+    : [];
+  if (current && visited.at(-1) !== current) setVisited(trail);
   const [filter, setFilter] = React.useState("");
   // Each folder opens unfiltered.
   const [filteredDir, setFilteredDir] = React.useState(activeDir);
@@ -110,6 +183,7 @@ export function ArchiveFolderBrowser({
       )}
       {listing.data && shown && (
         <div className="flex flex-col gap-1.5">
+          <FolderTrail paths={trail} go={onDirChange} />
           <div className="flex items-center gap-2 text-xs">
             <button
               type="button"
@@ -125,13 +199,18 @@ export function ArchiveFolderBrowser({
             </span>
           </div>
           {shown.total > BROWSE_FILTER_THRESHOLD && (
-            <Input
-              aria-label="Filter this folder"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder={`Filter ${shown.total} items…`}
-              className="text-base lg:text-xs"
-            />
+            <InputGroup
+              clearLabel="Clear folder filter"
+              onClear={filter ? () => setFilter("") : undefined}
+            >
+              <Input
+                aria-label="Filter this folder"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder={`Filter ${shown.total} items…`}
+                className="text-base lg:text-xs"
+              />
+            </InputGroup>
           )}
           {shown.matched > BROWSE_RENDER_LIMIT && (
             <p className="text-xs text-muted">
@@ -140,52 +219,56 @@ export function ArchiveFolderBrowser({
             </p>
           )}
           {shown.matched > 0 ? (
-            <div className="grid max-h-52 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+            <ul className="grid max-h-52 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
               {shown.dirs.map((name) => (
-                <button
-                  key={`dir:${name}`}
-                  type="button"
-                  onClick={() => onDirChange(joinPath(listing.data.path, name))}
-                  aria-label={`Open folder ${name}`}
-                  className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-border-2 px-2 py-1 text-left text-xs transition-colors hover:border-primary/50"
-                >
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted" />
-                  <span className="break-all">{name}</span>
-                </button>
+                <Item className="py-0" key={name}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDirChange(joinPath(listing.data.path, name))
+                    }
+                    aria-label={`Open folder ${name}`}
+                    className="flex min-h-11 w-full min-w-0 items-center gap-1.5 rounded-md border border-border-2 px-2 py-1 text-left text-xs transition-colors hover:border-primary/50"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted" />
+                    <span className="break-all">{name}</span>
+                  </button>
+                </Item>
               ))}
               {shown.files.map((name) => {
                 const path = joinPath(listing.data.path, name);
                 const selected = selectedPath === path;
                 return (
-                  <button
-                    key={`file:${name}`}
-                    type="button"
-                    aria-pressed={
-                      selectedPath === undefined ? undefined : selected
-                    }
-                    aria-label={`${fileAction} file ${name}`}
-                    onClick={() => onPick(path)}
-                    className={cn(
-                      "flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left text-xs transition-colors",
-                      selected
-                        ? "border-primary bg-primary/10"
-                        : "border-border-2 hover:border-primary/50"
-                    )}
-                  >
-                    <FileArchive
+                  <Item className="py-0" key={path}>
+                    <button
+                      type="button"
+                      aria-pressed={
+                        selectedPath === undefined ? undefined : selected
+                      }
+                      aria-label={`${fileAction} file ${name}`}
+                      onClick={() => onPick(path)}
                       className={cn(
-                        "h-3.5 w-3.5 shrink-0",
-                        selected ? "text-primary" : "text-success"
+                        "flex min-h-11 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-left text-xs transition-colors",
+                        selected
+                          ? "border-primary bg-primary/10"
+                          : "border-border-2 hover:border-primary/50"
                       )}
-                    />
-                    <span className="min-w-0 flex-1 break-all">{name}</span>
-                    {selected && (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
-                    )}
-                  </button>
+                    >
+                      <FileArchive
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0",
+                          selected ? "text-primary" : "text-success"
+                        )}
+                      />
+                      <span className="min-w-0 flex-1 break-all">{name}</span>
+                      {selected && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      )}
+                    </button>
+                  </Item>
                 );
               })}
-            </div>
+            </ul>
           ) : (
             <p className="text-xs text-muted">
               {shown.total

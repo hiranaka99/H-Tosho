@@ -151,7 +151,7 @@ export function Select({
 }
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-xs font-medium",
+  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-xs font-semibold tabular-nums leading-4",
   {
     variants: {
       tone: {
@@ -262,7 +262,7 @@ export function ProgressBar({
       }
       aria-valuetext={determinate ? `${p}%` : "In progress"}
       className={cn(
-        "h-2 w-full overflow-hidden rounded-full bg-surface-2",
+        "h-2 w-full min-w-0 overflow-hidden rounded-full bg-border/70",
         className
       )}
     >
@@ -351,7 +351,8 @@ export function Notice({
         className={cn("mt-0.5 h-4 w-4 shrink-0 self-start", ink)}
       />
       <div className="min-w-0 grow basis-48 break-words">
-        {title && <span className="font-medium">{title}</span>} {children}
+        {title && <span className="block font-semibold">{title}</span>}{" "}
+        {children}
       </div>
       {action}
     </div>
@@ -384,6 +385,7 @@ export function Pager({
   /** The pointer or focus reached Next: a chance to warm the next page. */
   onNextIntent?: () => void;
 }) {
+  const compact = useMediaQuery("(max-width: 639px)");
   if (count <= 1) return null;
   return (
     <nav
@@ -393,46 +395,97 @@ export function Pager({
       <Button
         size="sm"
         variant="outline"
+        className="min-w-11"
         disabled={page <= 1}
         onClick={() => onPageChange(page - 1)}
       >
-        <ChevronLeft className="h-3.5 w-3.5" /> Previous
+        <ChevronLeft className="h-3.5 w-3.5" />
+        <span className="max-[400px]:sr-only">Previous</span>
       </Button>
-      {pageList(page, count).map((p, i, pages) =>
-        p === "…" ? (
-          // A gap is known by the page before it: at most one gap follows each.
-          <span
-            key={`gap-after-${pages[i - 1]}`}
-            className="px-1 text-xs text-muted"
-          >
-            …
-          </span>
-        ) : (
-          <Button
-            key={p}
-            size="sm"
-            variant="outline"
-            className={cn(
-              "max-lg:min-w-11 pointer-coarse:min-w-11",
-              p === page &&
-                "border-primary/40 bg-primary/10 text-primary-hover hover:bg-primary/15"
-            )}
-            onClick={() => onPageChange(p)}
-            aria-current={p === page ? "page" : undefined}
-          >
-            {p}
+      {compact && count > 500 ? (
+        <form
+          key={page}
+          aria-current="page"
+          className="flex items-center gap-1 text-xs tabular-nums"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onPageChange(Number(new FormData(event.currentTarget).get("page")));
+          }}
+        >
+          <label>
+            Page{" "}
+            <Input
+              className="inline-block w-20 px-1 text-base"
+              aria-label="Jump to page"
+              type="number"
+              name="page"
+              defaultValue={page}
+              min={1}
+              max={count}
+              required
+            />
+          </label>{" "}
+          of {count}
+          <Button size="sm" variant="outline" type="submit">
+            Go
           </Button>
+        </form>
+      ) : compact ? (
+        <Select
+          aria-label="Jump to page"
+          className="w-auto max-w-[44vw] px-2 text-sm tabular-nums"
+          value={page}
+          onChange={(event) => onPageChange(Number(event.target.value))}
+        >
+          {Array.from({ length: count }, (_, i) => (
+            <option
+              key={i}
+              value={i + 1}
+              aria-current={page === i + 1 ? "page" : undefined}
+            >
+              Page {i + 1} of {count}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        pageList(page, count).map((p, i, pages) =>
+          p === "…" ? (
+            // A gap is known by the page before it: at most one gap follows each.
+            <span
+              key={`gap-after-${pages[i - 1]}`}
+              className="px-1 text-xs text-muted"
+            >
+              …
+            </span>
+          ) : (
+            <Button
+              key={p}
+              size="sm"
+              variant="outline"
+              className={cn(
+                "max-lg:min-w-11 pointer-coarse:min-w-11",
+                p === page &&
+                  "border-primary/40 bg-primary/10 text-primary-hover hover:bg-primary/15"
+              )}
+              onClick={() => onPageChange(p)}
+              aria-current={p === page ? "page" : undefined}
+            >
+              {p}
+            </Button>
+          )
         )
       )}
       <Button
         size="sm"
         variant="outline"
+        className="min-w-11"
         disabled={page >= count}
         onClick={() => onPageChange(page + 1)}
         onPointerEnter={onNextIntent}
         onFocus={onNextIntent}
       >
-        Next <ChevronRight className="h-3.5 w-3.5" />
+        <span className="max-[400px]:sr-only">Next</span>{" "}
+        <ChevronRight className="h-3.5 w-3.5" />
       </Button>
     </nav>
   );
@@ -450,15 +503,13 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex min-w-0 flex-col items-center justify-center gap-3 px-3 py-12 text-center sm:py-16"
+      className="m-3 flex min-w-0 flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger/5 p-3"
     >
-      <AlertTriangle className="h-6 w-6 text-danger" />
-      <div>
+      <AlertTriangle aria-hidden className="size-5 shrink-0 text-danger" />
+      <div className="min-w-0 flex-1 basis-44">
         <p className="text-sm font-medium">{title}</p>
         {description && (
-          <p className="mt-1 max-w-lg break-words text-sm text-muted">
-            {description}
-          </p>
+          <p className="mt-1 break-words text-sm text-muted">{description}</p>
         )}
       </div>
       {onRetry && (
@@ -780,7 +831,10 @@ export function Disclosure({
   const [opened, setOpened] = React.useState(Boolean(open));
   return (
     <details
-      className={cn("group/disclosure min-w-0", className)}
+      className={cn(
+        "group/disclosure min-w-0 open:[&>summary]:text-foreground open:[&>summary_svg]:text-primary",
+        className
+      )}
       {...props}
       open={open}
       onToggle={(event) => {
@@ -910,18 +964,20 @@ export function EmptyState({
   icon,
   title,
   description,
+  action,
   compact = false,
 }: {
   icon?: React.ReactNode;
   title: string;
   description?: React.ReactNode;
+  action?: React.ReactNode;
   compact?: boolean;
 }) {
   return (
     <div
       className={cn(
         "flex animate-fade-in flex-col items-center justify-center gap-2 px-3 text-center",
-        compact ? "py-8" : "py-12 sm:py-16"
+        compact ? "py-5" : "py-12 sm:py-16"
       )}
     >
       {icon && (
@@ -932,6 +988,9 @@ export function EmptyState({
       <p className="text-sm font-medium">{title}</p>
       {description && (
         <p className="max-w-sm break-words text-sm text-muted">{description}</p>
+      )}
+      {action && (
+        <div className="mt-2 flex flex-wrap justify-center gap-2">{action}</div>
       )}
     </div>
   );

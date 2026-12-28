@@ -1,3 +1,4 @@
+import { ButtonGroup } from "./button-group";
 import * as React from "react";
 import {
   CheckSquare,
@@ -184,34 +185,36 @@ export const GallerySelectionBar = React.memo(function GallerySelectionBar({
             : "Select galleries"}
         </p>
         <div className="flex flex-wrap gap-1">
-          {onSelectAll && !allSelected && (
-            <Button size="sm" variant="ghost" onClick={onSelectAll}>
-              {selectAllLabel}
-            </Button>
-          )}
-          {items.length > 0 && mobile && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={listOpen}
-              aria-controls={listId}
-              onClick={() => setListOpen((open) => !open)}
-            >
-              {listOpen ? "Hide list" : "Show list"}
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  "h-3.5 w-3.5 transition-transform duration-150",
-                  listOpen && "rotate-180"
-                )}
-              />
-            </Button>
-          )}
-          {items.length > 0 && (
-            <Button size="sm" variant="ghost" onClick={onClear}>
-              Clear all
-            </Button>
-          )}
+          <ButtonGroup aria-label="Gallery selection">
+            {onSelectAll && !allSelected && (
+              <Button size="sm" variant="ghost" onClick={onSelectAll}>
+                {selectAllLabel}
+              </Button>
+            )}
+            {items.length > 0 && mobile && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={listOpen}
+                aria-controls={listId}
+                onClick={() => setListOpen((open) => !open)}
+              >
+                {listOpen ? "Hide list" : "Show list"}
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    "h-3.5 w-3.5 transition-transform duration-150",
+                    listOpen && "rotate-180"
+                  )}
+                />
+              </Button>
+            )}
+            {items.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={onClear}>
+                Clear all
+              </Button>
+            )}
+          </ButtonGroup>
           <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>

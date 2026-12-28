@@ -1,3 +1,4 @@
+import { Checkbox } from "./checkbox";
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -255,10 +256,12 @@ export function MetadataRestoreReview({
           const protectedField =
             policy.data?.lockedFields.some((key) => key === field) ?? false;
           return (
-            <div key={field} className="min-w-0 py-2">
+            <div
+              key={field}
+              className="min-w-0 px-2 py-2 has-checked:bg-primary/5"
+            >
               <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
+                <Checkbox
                   disabled={!supported || !item.available || protectedField}
                   checked={chosen}
                   onChange={() => {
@@ -299,8 +302,7 @@ export function MetadataRestoreReview({
               )}
               {supported && chosen && item.nativeLockAvailable && (
                 <label className="flex min-h-11 items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={nativeFields.includes(field)}
                     onChange={() => {
                       invalidate();
@@ -609,8 +611,7 @@ export function MetadataRestoreReview({
           {taskId === null && (
             <>
               <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={reviewed}
                   disabled={!!pending || expired || !preview.canRestore}
                   onChange={(event) => setReviewed(event.target.checked)}

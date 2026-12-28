@@ -826,7 +826,10 @@ test("switching Discover tabs and back keeps the Better editions view and page",
   await expect(findCard(page, "Waiting find 1")).toBeVisible();
   await dismissedFilter.click();
   await expect(findCard(page, "Dismissed find 1")).toBeVisible();
-  await pager(page).getByRole("button", { name: "2", exact: true }).click();
+  if (await pager(page).getByRole("combobox").isVisible())
+    await pager(page).getByRole("combobox").selectOption("2");
+  else
+    await pager(page).getByRole("button", { name: "2", exact: true }).click();
   await expect(findCard(page, "Dismissed find 13")).toBeVisible();
 
   // Checking Downloads does not lose the place.
@@ -839,9 +842,12 @@ test("switching Discover tabs and back keeps the Better editions view and page",
 
   await expect(dismissedFilter).toBeChecked();
   await expect(findCard(page, "Dismissed find 13")).toBeVisible();
-  await expect(
-    pager(page).getByRole("button", { name: "2", exact: true })
-  ).toHaveAttribute("aria-current", "page");
+  if (await pager(page).getByRole("combobox").isVisible())
+    await expect(pager(page).getByRole("combobox")).toHaveValue("2");
+  else
+    await expect(
+      pager(page).getByRole("button", { name: "2", exact: true })
+    ).toHaveAttribute("aria-current", "page");
 });
 
 test("pointing at or focusing Next fetches the next page of finds ahead, so it shows at once", async ({

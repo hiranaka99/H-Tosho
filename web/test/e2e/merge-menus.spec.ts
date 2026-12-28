@@ -371,16 +371,26 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
   await page.route("**/api/series/50/field-locks", (route) =>
     route.fulfill({ json: { lockedFields: ["title"], revision: 1 } })
   );
-  await page.route("**/api/cbz/browse?**", (route) =>
-    route.fulfill({
+  await page.route("**/api/cbz/browse?**", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path?.startsWith(root + "/"))
+      return route.fulfill({
+        json: {
+          path,
+          parent: path.slice(0, path.lastIndexOf("/")),
+          dirs: ["Chapters"],
+          files: [],
+        },
+      });
+    return route.fulfill({
       json: {
         path: root,
         parent: "/library",
         dirs: Array.from({ length: 205 }, (_, i) => `Folder ${i + 1}`),
         files: [outside],
       },
-    })
-  );
+    });
+  });
   await page.route("**/api/cbz/comicinfo?**", (route) => {
     const file = new URL(route.request().url()).searchParams.get("path");
     const title = file === first ? "Series archive" : "Outside archive";
@@ -420,6 +430,11 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
   await expect(protection).toContainText("will not overwrite: Title.");
   const title = editor.getByRole("textbox", { name: /^Title/ });
   await title.fill("Unsaved series draft");
+  const summary = editor.locator("textarea").first();
+  const draft = "  Opening line\n\nLast line  ";
+  await summary.fill(draft);
+  await summary.press("ArrowLeft");
+  await expect(summary).toHaveJSProperty("selectionStart", draft.length - 1);
   const changeArchive = editor.getByRole("button", { name: "Change archive" });
   await changeArchive.click();
   await expect(firstArchive).toContainText("unsaved");
@@ -429,6 +444,21 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
     name: `Open file ${outside}`,
   });
   await expect(outsideArchive).toBeHidden();
+  await expect(
+    editor.getByRole("button", { name: /^Open folder / })
+  ).toHaveCount(200);
+  await editor.getByLabel("Filter this folder").fill("Folder 1");
+  await editor
+    .getByRole("button", { name: "Open folder Folder 1", exact: true })
+    .click();
+  await editor.getByRole("button", { name: "Open folder Chapters" }).click();
+  await expect(
+    editor.getByRole("navigation", { name: "Archive path" })
+  ).toContainText("Chapters");
+  await editor
+    .getByRole("button", { name: "Go to " + root, exact: true })
+    .click();
+  await expect(editor.getByLabel("Filter this folder")).toHaveValue("");
   await editor.getByLabel("Filter this folder").fill("oUTSiDE");
   await outsideArchive.click();
 
@@ -446,6 +476,7 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
   await changeArchive.click();
   await firstArchive.click();
   await expect(title).toHaveValue("Unsaved series draft");
+  await expect(summary).toHaveValue(draft);
 });
 
 test("library merge waits for every source before reviewing chapter edits", async ({

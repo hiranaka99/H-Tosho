@@ -1,3 +1,4 @@
+import { Item } from "../../components/item";
 import * as React from "react";
 import {
   Download,
@@ -13,7 +14,13 @@ import {
 } from "lucide-react";
 import type { HomeActivity } from "../../lib/api/home";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
-import { Button, EmptyState, ErrorState, Spinner } from "../../components/ui";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
+  Spinner,
+} from "../../components/ui";
 import { activitySeriesId, friendlyActivityError } from "./helpers";
 import {
   LoadingRows,
@@ -80,7 +87,7 @@ export const ActivitySection = React.memo(function ActivitySection({
         <SectionLink to="/jobs">View tasks</SectionLink>
       </SectionHeading>
       {loading ? (
-        <LoadingRows />
+        <LoadingRows activity />
       ) : error ? (
         <ErrorState
           title="Could not load recent activity"
@@ -112,7 +119,10 @@ export const ActivitySection = React.memo(function ActivitySection({
             const seriesId = failed ? activitySeriesId(item.href) : null;
             const at = toIsoUtc(item.createdAt);
             return (
-              <li key={item.id} className="min-w-0 py-3">
+              <Item
+                key={item.id}
+                className="lg:grid lg:grid-cols-[1fr_13rem] lg:items-center lg:gap-3"
+              >
                 <div className="relative flex min-h-11 min-w-0 items-start gap-3">
                   <span
                     className={cn(
@@ -122,7 +132,7 @@ export const ActivitySection = React.memo(function ActivitySection({
                   >
                     <Icon aria-hidden="true" className="h-3.5 w-3.5" />
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_14rem] lg:items-center lg:gap-2">
                     <h3>
                       <PrefetchLink
                         to={item.href}
@@ -131,10 +141,8 @@ export const ActivitySection = React.memo(function ActivitySection({
                         {item.title}
                       </PrefetchLink>
                     </h3>
-                    <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
-                      <span className={cn(failed && "font-medium text-danger")}>
-                        {meta.label}
-                      </span>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 lg:justify-between text-xs text-muted">
+                      <Badge tone={meta.tone}>{meta.label}</Badge>
                       <time
                         dateTime={at}
                         title={DATE_TIME_FORMAT.format(new Date(at))}
@@ -145,7 +153,7 @@ export const ActivitySection = React.memo(function ActivitySection({
                   </div>
                 </div>
                 {failed && (
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-11">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-11 lg:mt-0 lg:pl-0">
                     <p
                       className="w-full break-words text-pretty text-xs text-muted"
                       title={item.detail ?? undefined}
@@ -178,7 +186,7 @@ export const ActivitySection = React.memo(function ActivitySection({
                     </PrefetchLink>
                   </div>
                 )}
-              </li>
+              </Item>
             );
           })}
         </ul>
