@@ -1,5 +1,28 @@
 # Changelog
 
+## v6.1.1
+
+This patch fixes early download retries, missing or repeated provider updates on **Home**, and artists who kept turning up in **Suggested Follows**.
+
+- **Downloads**
+  - When a source asks H-Tosho to wait before trying again, gallery and page requests now respect that delay for up to five minutes. A four-minute wait could previously turn into one minute or less.
+  - **Retry** and **Resume** stay available for older failed and paused downloads, even with 2,000 newer downloads in the queue.
+  - Page 10,000 now comes after page 9,999 in readers that sort files by name.
+- **Provider updates on Home**
+  - Home warns you when **Apply & Sync** would clear a description. If the provider adds a volume cover and replaces another, Home reports both.
+  - A new default title no longer prompts you to replace a title you picked or one already in Kavita. H-Tosho also rejects replies for a different provider or entry.
+  - Dismissed changes stay hidden when you temporarily protect a field or change **Title Language** without a new title proposal.
+  - Checks scheduled 31 to 60 days apart stay on schedule when old Tasks leave the history.
+- **Suggested Follows**
+  - Suggestions leave out names that Follow cannot accept. For names containing `$`, H-Tosho offers a source that keeps the full name.
+  - Existing E-Hentai watches using `a:` and Hitomi watches with backslashes in artist names now count as follows. Dismissed artists stay hidden even after 1,000 more dismissals.
+  - When choosing a source, H-Tosho counts a downloaded gallery once even if you also picked **More like this**. Your likes still boost the artist's ranking.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+- On first start, H-Tosho saves a database copy and runs migration 53 automatically. It keeps the last provider check date for each Kavita connection when Task history is cleared.
+
 ## v6.1.0
 
 This release makes H-Tosho quicker to get around. **Quick jump** takes you straight to any page or setting, series actions open with a right-click, and Libraries, Discover and Tasks fit properly on phones.
