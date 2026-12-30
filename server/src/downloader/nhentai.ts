@@ -2,7 +2,14 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
-import { fetchJson, isGone, sleep } from "../lib/http.js";
+import {
+  fetchJson,
+  HttpStatusError,
+  isGone,
+  MAX_DOWNLOAD_RETRY_DELAY_MS,
+  parseRetryAfterMs,
+  sleep,
+} from "../lib/http.js";
 import { GALLERY_TAG_LIMIT, keepsTag, toIsoDate } from "./util.js";
 import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
 import { offeredSort } from "../contracts/doujinProviders/index.js";
@@ -231,7 +238,7 @@ async function throttledFetchJson(
   address: string | (() => string),
   init: RequestInit,
   maxRetries = nhentaiRateLimits.maxRetries
-): Promise<{ status: number; data: unknown }> {
+): Promise<{ status: number; data: unknown; retryAfterMs: number | null }> {
   const signal = init.signal ?? undefined;
   let url = typeof address === "string" ? address : null;
   for (let attempt = 0; ; attempt++) {
@@ -245,8 +252,18 @@ async function throttledFetchJson(
         THROTTLE_MULTIPLIER_MAX
       );
     }
-    if ((res.status !== 429 && res.status < 500) || attempt >= maxRetries) {
-      return { status: res.status, data: res.data ?? null };
+    // Gallery downloads have an abortable retry loop. Pass explicit cooldowns
+    // to it instead of retrying first on our short local backoff.
+    const retryAfterMs =
+      cls === "gallery" && res.status >= 400
+        ? parseRetryAfterMs(res.headers, MAX_DOWNLOAD_RETRY_DELAY_MS)
+        : null;
+    if (
+      retryAfterMs !== null ||
+      (res.status !== 429 && res.status < 500) ||
+      attempt >= maxRetries
+    ) {
+      return { status: res.status, data: res.data ?? null, retryAfterMs };
     }
     await sleep(nhentaiRateLimits.backoffBaseMs * 2 ** attempt, signal);
   }
@@ -346,7 +363,11 @@ async function fetchCdn(): Promise<CdnConfig> {
     !isStringArray(imageServers) ||
     !imageServers.length
   ) {
-    throw new Error("nHentai CDN config fetch failed");
+    throw new HttpStatusError(
+      "nHentai CDN config fetch failed",
+      res.status,
+      res.retryAfterMs
+    );
   }
   cdnCache = {
     imageServers,
@@ -981,8 +1002,12 @@ async function fetchGalleryDetail(
   id: string,
   signal?: AbortSignal,
   maxRetries?: number
-): Promise<{ status: number; detail: ApiGalleryDetail | null }> {
-  const { status, data } = await throttledFetchJson(
+): Promise<{
+  status: number;
+  detail: ApiGalleryDetail | null;
+  retryAfterMs: number | null;
+}> {
+  const { status, data, retryAfterMs } = await throttledFetchJson(
     "gallery",
     `${BASE}/api/v2/galleries/${id}`,
     { headers: headers(), ...(signal ? { signal } : {}) },
@@ -996,7 +1021,7 @@ async function fetchGalleryDetail(
       Number(id),
       detail.upload_date * 1000
     );
-  return { status, detail };
+  return { status, detail, retryAfterMs };
 }
 
 // ---- upload date estimates ----------------------------------------------------
@@ -1798,9 +1823,13 @@ export const nhentaiProvider: DoujinProvider = {
     if (!id)
       throw new Error("Could not parse an nHentai gallery ID from the input.");
 
-    const { status, detail: g } = await fetchGalleryDetail(id);
+    const { status, detail: g, retryAfterMs } = await fetchGalleryDetail(id);
     if (!g) {
-      throw new Error(`nHentai gallery fetch failed (HTTP ${status})`);
+      throw new HttpStatusError(
+        `nHentai gallery fetch failed (HTTP ${status})`,
+        status,
+        retryAfterMs
+      );
     }
 
     const title =

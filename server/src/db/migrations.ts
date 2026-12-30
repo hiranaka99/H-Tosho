@@ -396,6 +396,10 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         DELETE FROM jobs WHERE id IN (${retired});
       `);
     },
+    () => {
+      // 53: match_refresh_schedule is created by createSchemaTables.
+      // The retention sweep preserves the schedule before deleting old Tasks.
+    },
   ];
 }
 

@@ -371,6 +371,12 @@ export const rejectedMatchCandidates = sqliteTable(
   ]
 );
 
+/** The refresh interval can outlast the 30 days of Task history. */
+export const matchRefreshSchedule = sqliteTable("match_refresh_schedule", {
+  connectionKey: text("connection_key").primaryKey(),
+  lastCreatedAt: text("last_created_at").notNull(),
+});
+
 /**
  * Provider changes to the exact candidate a series is matched to, found by the
  * scheduled refresh. A different or better candidate is never recorded here.

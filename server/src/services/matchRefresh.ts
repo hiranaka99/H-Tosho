@@ -24,10 +24,7 @@ import {
 } from "../contracts/matchUpdates.js";
 import type { FieldPolicy } from "../contracts/metadata.js";
 import { getFieldPolicies } from "./fieldPolicies.js";
-import {
-  titleInLanguage,
-  type TitleLanguage,
-} from "../contracts/titleLanguage.js";
+import { titleInLanguage } from "../contracts/titleLanguage.js";
 import {
   getCredentialMap,
   titleLanguageFor,
@@ -51,20 +48,40 @@ type StoredUpdate = Omit<MatchRow, "latestJson">;
 /** The title language of a stored row's library, or of a live series'. */
 const rowTitleLanguage = (row: { libraryId: number | null }) =>
   titleLanguageFor(row.libraryId ?? undefined);
-/** One provider state, with the title it proposes in the library's language. */
-const fingerprint = (meta: SeriesMetadata, titleLanguage: TitleLanguage) =>
-  createHash("sha256")
-    .update(
-      matchedMetadataProjection(
-        titleLanguage === "keep"
-          ? { ...meta, title: "", titleOptions: [] }
-          : { ...meta, title: titleInLanguage(meta, titleLanguage) }
-      )
-    )
-    .digest("hex");
-
 const parseMetadata = (json: string | null | undefined) =>
   parseStoredSeriesMetadata(json, { requireProvider: true });
+
+const hashMetadata = (meta: SeriesMetadata) =>
+  createHash("sha256").update(matchedMetadataProjection(meta)).digest("hex");
+
+/** Title Language affects a dismissal only when a different title is proposed. */
+function fingerprint(meta: SeriesMetadata, proposed: string): string {
+  return "v2:" + hashMetadata({ ...meta, title: proposed, titleOptions: [] });
+}
+
+function sameProviderState(
+  previous: Pick<MatchRow, "latestHash" | "latestJson">,
+  latestHash: string,
+  proposed: string
+): boolean {
+  if (previous.latestHash.startsWith("v2:"))
+    return previous.latestHash === latestHash;
+
+  // Upgrade a saved dismissal or notification on its next check. Earlier
+  // fingerprints included even unproposed titles and folded missing summaries
+  // into empty ones. Recover the distinction from the saved provider reply.
+  const prior = parseMetadata(previous.latestJson);
+  if (!prior || fingerprint(prior, proposed) !== latestHash) return false;
+  return (
+    !proposed ||
+    previous.latestHash ===
+      hashMetadata({
+        ...prior,
+        title: proposed,
+        summary: prior.summary ?? "",
+      })
+  );
+}
 
 /**
  * `latest` with the covers last known for its entry when it came without the
@@ -149,27 +166,79 @@ function matchedSeries(ids?: number[]): Map<number, MatchedRow> {
   return out;
 }
 
-/** Pending changes for one stored refresh row, or none once the match moved on. */
+function sameCandidate(
+  expected: Pick<MatchRow, "providerId" | "providerSeriesId">,
+  actual: Pick<MatchRow, "providerId" | "providerSeriesId">
+): boolean {
+  return (
+    expected.providerId === actual.providerId &&
+    expected.providerSeriesId === actual.providerSeriesId
+  );
+}
+
+/** Separate a resolved update from one temporarily hidden by Field Policy. */
 function pendingChanges(
   row: Pick<MatchRow, "providerId" | "providerSeriesId" | "name" | "libraryId">,
   match: MatchedRow | undefined,
   latest: SeriesMetadata | null,
   lockedFields: FieldPolicy["lockedFields"]
-): MatchUpdateChange[] {
+) {
   if (
     !match ||
-    match.providerId !== row.providerId ||
-    match.providerSeriesId !== row.providerSeriesId
+    !latest ||
+    !sameCandidate(row, match) ||
+    !sameCandidate(row, latest)
   )
-    return [];
-  return latest
-    ? diffMatchedMetadata(
-        match.applied,
-        latest,
-        lockedFields,
-        proposedTitle(match.applied, latest, row.name, rowTitleLanguage(row))
-      )
-    : [];
+    return { changes: [], hiddenByPolicy: false, proposed: "" };
+  const title = proposedTitle(
+    match.applied,
+    latest,
+    row.name,
+    rowTitleLanguage(row)
+  );
+  const all = diffMatchedMetadata(match.applied, latest, [], title);
+  const changes = all.filter(
+    ({ field }) =>
+      !lockedFields.includes(field === "volumeCovers" ? "cover" : field)
+  );
+  return {
+    changes,
+    hiddenByPolicy: all.length > 0 && !changes.length,
+    proposed: all.some(({ field }) => field === "title") ? title.title : "",
+  };
+}
+
+/** Preserve the original detection time and decisions only for the same update. */
+function refreshMarkers(
+  previous:
+    | Pick<
+        MatchRow,
+        | "latestHash"
+        | "latestJson"
+        | "dismissedHash"
+        | "notifiedHash"
+        | "detectedAt"
+      >
+    | undefined,
+  latest: SeriesMetadata,
+  proposed: string,
+  now: string
+) {
+  const latestHash = fingerprint(latest, proposed);
+  const sameState =
+    previous && sameProviderState(previous, latestHash, proposed);
+  return {
+    latestHash,
+    detectedAt: sameState ? previous.detectedAt : now,
+    dismissedHash:
+      sameState && previous.dismissedHash === previous.latestHash
+        ? latestHash
+        : null,
+    notifiedHash:
+      sameState && previous.notifiedHash === previous.latestHash
+        ? latestHash
+        : null,
+  };
 }
 
 function toUpdate(
@@ -205,6 +274,7 @@ interface CollectedMatchUpdate {
 /** What a stored refresh row's diff was computed from, and the result. */
 interface MemoizedDiff {
   key: string;
+  hiddenByPolicy: boolean;
   changes: MatchUpdateChange[];
   candidateTitle: string | null;
   candidateCoverUrl: string | null;
@@ -236,13 +306,14 @@ const diffKey = (
 
 const memoize = (
   key: string,
-  changes: MatchUpdateChange[],
+  { changes, hiddenByPolicy }: ReturnType<typeof pendingChanges>,
   latest: SeriesMetadata | null,
   titleLanguage: ReturnType<typeof rowTitleLanguage>,
   match: MatchedRow | undefined
 ): MemoizedDiff => ({
   key,
   changes,
+  hiddenByPolicy,
   candidateTitle: latest ? titleInLanguage(latest, titleLanguage) : null,
   candidateCoverUrl: latest?.coverUrl ?? null,
   score: match?.score ?? null,
@@ -336,7 +407,8 @@ function collectMatchUpdates(
   for (const row of rows) {
     const diff = diffs.get(row.seriesId);
     if (!diff?.changes.length) {
-      resolved.push(row.seriesId);
+      if (!diff?.hiddenByPolicy || row.dismissedHash !== row.latestHash)
+        resolved.push(row.seriesId);
       continue;
     }
     if (row.dismissedHash === row.latestHash) continue;
@@ -574,14 +646,18 @@ export async function refreshMatchedSeries(options: {
           batch?.get(match.providerSeriesId) ??
           fallback.get(match.providerSeriesId);
         if (!latest) continue;
-        if (!(latest instanceof Error)) {
+        if (!(latest instanceof Error) && sameCandidate(match, latest)) {
           latestBySeriesId.set(match.seriesId, latest);
           continue;
         }
+        const reason =
+          latest instanceof Error
+            ? latest.message
+            : "The provider returned a different entry.";
         result.failed++;
         chunkLogs.push({
           level: "warn",
-          message: `${match.series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${latest.message}`,
+          message: `${match.series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${reason}`,
         });
       }
 
@@ -624,12 +700,8 @@ export async function refreshMatchedSeries(options: {
           );
           const current = currentMatches.get(match.seriesId);
           const previous = stored.get(match.seriesId);
-          const sameEntry =
-            previous?.providerId === match.providerId &&
-            previous.providerSeriesId === match.providerSeriesId;
-          const matched =
-            current?.providerId === match.providerId &&
-            current.providerSeriesId === match.providerSeriesId;
+          const sameEntry = previous && sameCandidate(match, previous);
+          const matched = current && sameCandidate(match, current);
           const latest =
             matched && providerId === "mangadex"
               ? withKnownCovers(read, () => [
@@ -643,19 +715,29 @@ export async function refreshMatchedSeries(options: {
               message: `${series.name}: could not read the volume covers of ${providerName(match.providerId)} entry ${match.providerSeriesId}; this check kept the covers seen last`,
             });
           const titleLanguage = rowTitleLanguage(series);
-          const changes = pendingChanges(
+          const diff = pendingChanges(
             { ...match, ...series },
             current,
             latest,
             currentPolicies.get(match.seriesId)?.lockedFields ?? []
           );
-          if (!changes.length) {
+          const { changes, proposed } = diff;
+          if (!changes.length && !diff.hiddenByPolicy) {
             tx.delete(table).where(where).run();
             result.unchanged++;
+            continue;
+          }
+          const now = new Date().toISOString();
+          const markers = refreshMarkers(
+            sameEntry ? previous : undefined,
+            latest,
+            proposed,
+            now
+          );
+          if (diff.hiddenByPolicy) {
+            if (!markers.dismissedHash) tx.delete(table).where(where).run();
+            result.unchanged++;
           } else {
-            const latestHash = fingerprint(latest, titleLanguage),
-              now = new Date().toISOString();
-            const sameState = sameEntry && previous.latestHash === latestHash;
             const value = {
               connectionKey,
               seriesId: match.seriesId,
@@ -665,12 +747,9 @@ export async function refreshMatchedSeries(options: {
               libraryId: series.libraryId,
               libraryName: series.libraryName,
               cover: series.cover,
-              latestHash,
+              ...markers,
               latestJson: JSON.stringify(latest),
               checkedAt: now,
-              detectedAt: sameState ? previous.detectedAt : now,
-              dismissedHash: sameState ? previous.dismissedHash : null,
-              notifiedHash: sameState ? previous.notifiedHash : null,
             };
             tx.insert(table)
               .values(value)
@@ -685,7 +764,7 @@ export async function refreshMatchedSeries(options: {
               match.seriesId,
               memoize(
                 diffKey(connectionKey, value),
-                changes,
+                diff,
                 latest,
                 titleLanguage,
                 current

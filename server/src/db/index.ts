@@ -1,3 +1,5 @@
+import { parseJsonRecord } from "../contracts/guards.js";
+import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
 import { hasPendingMigrations, migrateSchema } from "./migrations.js";
 import { trackChanges } from "./revisions.js";
@@ -66,6 +68,7 @@ export function initDb(): Db {
   sqlite.pragma("temp_store = MEMORY");
   sqlite.pragma("mmap_size = 268435456");
   migrateSchema(sqlite);
+  trackRefreshSchedule(sqlite);
   pruneOldData(sqlite);
   sqlite.pragma("optimize = 0x10002");
   trackChanges(sqlite);
@@ -164,6 +167,27 @@ export function closeDb(): void {
     handle.close();
   }
 }
+/**
+ * A refresh interval can exceed the Task retention window. Keep its timestamp
+ * when history is pruned or cleared, including on the first startup after an
+ * upgrade. Server switches remove the old server's Tasks before changing the
+ * saved connection, so each timestamp stays with its own server.
+ */
+function trackRefreshSchedule(sqlite: Database.Database): void {
+  sqlite.function("htosho_connection_key", (json: unknown) => {
+    const baseUrl = typeof json === "string" && parseJsonRecord(json)?.baseUrl;
+    return typeof baseUrl === "string" ? kavitaConnectionKey(baseUrl) : "";
+  });
+  sqlite.exec(`CREATE TEMP TRIGGER remember_match_refresh
+    BEFORE DELETE ON main.jobs WHEN OLD.type = 'refresh-matched'
+    BEGIN
+      INSERT INTO match_refresh_schedule (connection_key, last_created_at)
+      VALUES (htosho_connection_key((SELECT value_json FROM key_value_store WHERE key = 'kavita')), OLD.created_at)
+      ON CONFLICT(connection_key) DO UPDATE SET last_created_at = excluded.last_created_at
+      WHERE excluded.last_created_at > last_created_at;
+    END`);
+}
+
 /** Retention windows for finished work so the database does not grow unbounded. */
 const JOB_RETENTION_DAYS = 30;
 const HISTORY_RETENTION_DAYS = 90;

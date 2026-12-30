@@ -198,15 +198,15 @@ test("fetchToFileStreaming rejects empty, truncated, and HTML responses and carr
   globalThis.fetch = (async () =>
     new Response("slow down", {
       status: 429,
-      headers: { "retry-after": "7" },
+      headers: { "retry-after": "240" },
     })) as typeof fetch;
   await assert.rejects(
     fetchToFileStreaming("https://cdn.test/rate.jpg", {}, dest, {}, 5000),
     (err: unknown) => {
       assert.ok(err instanceof HttpStatusError);
       assert.equal(err.status, 429);
-      assert.equal(err.retryAfterMs, 7000);
-      assert.equal(errorRetryAfterMs(err), 7000);
+      assert.equal(err.retryAfterMs, 240_000);
+      assert.equal(errorRetryAfterMs(err), 240_000);
       return true;
     }
   );
@@ -1070,4 +1070,44 @@ test("buildZipFromFiles aborts cleanly when signal is aborted", async () => {
     /Cancelled by user/
   );
   assert.equal(fs.existsSync(dest), false);
+});
+
+test("the manager keeps old failed and paused downloads behind 2,000 newer ones", () => {
+  const db = getDb();
+  db.transaction((tx) => {
+    for (let i = 0; i < 2002; i++)
+      tx.insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: String(i),
+          status: i === 0 ? "failed" : i === 1 ? "paused" : "queued",
+          outputFormat: "cbz",
+        })
+        .run();
+  });
+  assert.deepEqual(
+    singletonQueue
+      .listForManager()
+      .slice(-2)
+      .map((row) => row.status),
+    ["paused", "failed"]
+  );
+});
+
+test("page names sort numerically even at five digits", async () => {
+  const { padPage } = await import("../src/downloader/util.js");
+  assert.equal(padPage(1, 5), "01");
+  assert.ok(padPage(9999, 10000) < padPage(10000, 10000));
+});
+
+test("Hitomi gallery script failures carry the source's retry delay", async () => {
+  globalThis.fetch = async () =>
+    new Response(null, { status: 429, headers: { "retry-after": "240" } });
+  await assert.rejects(
+    doujinProviders.hitomi.getGallery("123456"),
+    (error: unknown) => {
+      assert.equal(errorRetryAfterMs(error), 240_000);
+      return true;
+    }
+  );
 });

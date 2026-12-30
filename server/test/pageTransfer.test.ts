@@ -228,3 +228,31 @@ for (const source of ["hitomi", "ehentai"] as const) {
     assert.deepEqual(fs.readdirSync(dir), []);
   });
 }
+
+test("a mirror round waits for both cooldowns and passes the longer one to the queue", async (t) => {
+  useClock(t);
+  const attempts: number[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    attempts.push(Date.now());
+    return new Response(null, {
+      status: 429,
+      headers: { "retry-after": url === gallery.pages[0] ? "240" : "60" },
+    });
+  });
+  const transfer = createPageTransfer(
+    { ...gallery, pageFallbacks: ["https://other.test/0.jpg"] },
+    new AbortController().signal
+  );
+  const failure = assert.rejects(transfer(0, path.join(scratch(t), "0")), {
+    retryAfterMs: 240_000,
+  });
+  for (let i = 0; i < 4; i++) await advanceBackoff(t, 240_000);
+  await failure;
+  assert.deepEqual(
+    attempts,
+    [
+      0, 0, 240_000, 240_000, 480_000, 480_000, 720_000, 720_000, 960_000,
+      960_000,
+    ]
+  );
+});

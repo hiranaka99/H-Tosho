@@ -95,7 +95,8 @@ export async function fetchCandidatesToFileWithRetry(
   let lastErr: unknown;
 
   for (let round = 0; ; round++) {
-    let minRetryAfter: number | null = null;
+    // A round retries every transient mirror, so all their waits must have elapsed.
+    let cooldown: HttpStatusError | undefined;
     for (const candidate of ordered) {
       if (permanentFailures.has(candidate.index)) continue;
       signal?.throwIfAborted();
@@ -116,16 +117,20 @@ export async function fetchCandidatesToFileWithRetry(
           permanentFailures.add(candidate.index);
           continue;
         }
-        const advised = errorRetryAfterMs(err);
-        if (advised !== null) {
-          minRetryAfter =
-            minRetryAfter === null ? advised : Math.min(minRetryAfter, advised);
-        }
+        if (
+          err instanceof HttpStatusError &&
+          err.retryAfterMs !== null &&
+          err.retryAfterMs > (cooldown?.retryAfterMs ?? -1)
+        )
+          cooldown = err;
       }
     }
     if (permanentFailures.size >= ordered.length || round >= delays.length)
-      throw lastErr;
-    await sleep(retryDelay(minRetryAfter, delays[round]), signal);
+      throw cooldown ?? lastErr;
+    await sleep(
+      retryDelay(cooldown?.retryAfterMs ?? null, delays[round]),
+      signal
+    );
   }
 }
 

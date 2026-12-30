@@ -4,7 +4,7 @@ import {
   type JobErrorCode,
 } from "./errors.js";
 import { oneOf, parseJson } from "../contracts/guards.js";
-import { onSettingChange } from "../services/settings.js";
+import { currentConnectionKey, onSettingChange } from "../services/settings.js";
 import { readJobPayload, readStateObject } from "./storage.js";
 import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
 import { and, asc, desc, eq, gt, inArray, max, sql } from "drizzle-orm";
@@ -537,6 +537,15 @@ class JobQueue {
       .orderBy(desc(schema.jobs.id))
       .limit(1)
       .get();
+    if (type !== "refresh-matched") return row?.createdAt ?? null;
+    const schedule = schema.matchRefreshSchedule;
+    const saved = getDb()
+      .select()
+      .from(schedule)
+      .where(eq(schedule.connectionKey, currentConnectionKey()))
+      .get();
+    if (saved && (!row || saved.lastCreatedAt > row.createdAt))
+      return saved.lastCreatedAt;
     return row?.createdAt ?? null;
   }
 

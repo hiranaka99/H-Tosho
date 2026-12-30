@@ -163,7 +163,8 @@ export async function fetchBuffer(
     discardBody(res);
     throw new HttpStatusError(
       `Download failed: HTTP ${res.status}`,
-      res.status
+      res.status,
+      parseRetryAfterMs(res.headers, MAX_DOWNLOAD_RETRY_DELAY_MS)
     );
   }
   return Buffer.from(await res.arrayBuffer());
@@ -241,6 +242,9 @@ export function parseRetryAfterMs(
     ? null
     : Math.max(0, Math.min(date - Date.now(), maxMs));
 }
+
+/** Maximum source-directed wait for page, gallery and queue retries. */
+export const MAX_DOWNLOAD_RETRY_DELAY_MS = 5 * 60_000;
 
 const JSON_ATTEMPTS = 3;
 
@@ -361,7 +365,7 @@ export async function fetchToFileStreaming(
       throw new HttpStatusError(
         `Download failed: HTTP ${res.status}`,
         res.status,
-        parseRetryAfterMs(res.headers, 60_000)
+        parseRetryAfterMs(res.headers, MAX_DOWNLOAD_RETRY_DELAY_MS)
       );
     }
     armTimer(); // headers received — start the idle window for the body
