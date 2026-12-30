@@ -299,7 +299,7 @@ export function extFromUrl(url: string, fallback = "jpg"): string {
 
 /** Zero-pad a page number for stable ordering inside archives. */
 export function padPage(index: number, total: number): string {
-  const width = total >= 1000 ? 4 : total >= 100 ? 3 : 2;
+  const width = Math.max(2, String(total).length);
   return String(index).padStart(width, "0");
 }
 

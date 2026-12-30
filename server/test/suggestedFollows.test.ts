@@ -136,7 +136,14 @@ test("followed, muted and dismissed artists are not suggested; a liked pick coun
     "Undo brings the suggestion back"
   );
   assert.deepEqual(
-    [...followedArtists(['artist:"tanuki$" -artist:skip', "tag:artist"])],
+    [
+      ...followedArtists([
+        {
+          source: "ehentai",
+          query: 'artist:"tanuki$" -artist:skip tag:artist',
+        },
+      ]),
+    ],
     ["tanuki"],
     "Exclusions never count as follows"
   );
@@ -258,4 +265,51 @@ test("a completed download, feedback or a watch change shows on the next load", 
     ["Kirin Kakeru"],
     "removing the watch brings it back"
   );
+});
+
+test("suggestions omit names that Follow refuses", () => {
+  for (let i = 0; i < 2; i++) downloaded("hitomi", ['A"B', "x".repeat(121)]);
+  assert.deepEqual(suggestedArtists(), []);
+});
+
+test("existing watches recognize E-Hentai aliases and literal Hitomi backslashes", () => {
+  for (let i = 0; i < 2; i++) downloaded("hitomi", ["Mana", "A\\B"]);
+  getDb()
+    .insert(schema.watchedSearches)
+    .values([
+      { source: "ehentai", query: 'a:"mana$"' },
+      { source: "hitomi", query: "artist:a\\b" },
+    ])
+    .run();
+  assert.deepEqual(suggestedArtists(), []);
+});
+
+test("a liked download counts once for source choice but retains both ranking signals", () => {
+  for (let i = 0; i < 2; i++) downloaded("hitomi", ["Mana"]);
+  for (let i = 0; i < 3; i++) downloaded("nhentai", ["Mana"]);
+  feedback({
+    liked: ["1", "2"].map((id) => ({
+      source: "hitomi",
+      galleryId: id,
+      title: "Liked",
+      artists: ["Mana"],
+      tags: [],
+    })),
+    mutedArtists: [],
+    mutedTags: [],
+  });
+  const [item] = listSuggestedFollows();
+  assert.deepEqual(
+    [item.downloads, item.liked, item.source],
+    [5, 2, "nhentai"]
+  );
+});
+
+test("a dismissal survives a thousand later dismissals", () => {
+  downloaded("hitomi", ["Mana"]);
+  downloaded("hitomi", ["Mana"]);
+  setSuggestedFollowDismissed("Mana", true);
+  for (let i = 0; i < 1000; i++)
+    setSuggestedFollowDismissed("Artist " + i, true);
+  assert.deepEqual(suggestedArtists(), []);
 });

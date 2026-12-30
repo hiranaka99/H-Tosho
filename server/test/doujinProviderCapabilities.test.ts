@@ -321,3 +321,17 @@ test("an updated E-Hentai gallery version is a possible duplicate of the owned e
   );
   assert.equal(report.matches[0]!.betterEdition, undefined);
 });
+
+test("E-Hentai cannot follow a name with a dollar sign, so suggest a source that preserves it", async () => {
+  saveAccount();
+  downloaded("ehentai", "A$B");
+  downloaded("ehentai", "A$B");
+  downloaded("nhentai", "A$B");
+  const route = "/watched-searches/suggestions/follow";
+  const refused = await post(route, { source: "ehentai", artist: "A$B" });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(await suggestions(), [["A$B", "nhentai"]]);
+  const followed = await post(route, { source: "nhentai", artist: "A$B" });
+  assert.equal((await readJson(followed)).query, 'artist:"A$B"');
+  assert.deepEqual(await suggestions(), []);
+});

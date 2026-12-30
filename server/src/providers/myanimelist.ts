@@ -219,6 +219,11 @@ class MyAnimeListProvider extends BaseProvider {
           throw new Error(`MyAnimeList: manga ${providerSeriesId} not found`);
         }
 
+        if (String(node.mal_id ?? node.id) !== providerSeriesId)
+          throw new Error(
+            `MyAnimeList: received a different manga for ${providerSeriesId}`
+          );
+
         // MAL authors are {node:{id,first_name,last_name},role} with role
         // 'Story' | 'Art' | 'Story & Art' — split them across the unified model
         // (the node itself has no `name`).

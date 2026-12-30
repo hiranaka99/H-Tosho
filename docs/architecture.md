@@ -283,13 +283,16 @@ behaviour is documented in the [README](../README.md) and the
   before then. A covered library with no such series starts with a Baseline.
 - `services/matchRefresh.ts` runs the scheduled `refresh-matched` job (every
   `matchRefreshIntervalDays`, default 7, 0 off; also on demand from Home and
-  Settings). For each matched series it re-reads exactly the matched provider
-  entry; it never searches, so a new or better candidate never produces an
-  alert. `contracts/matchUpdates.ts` diffs that entry against the applied
+  Settings). When a Task leaves history, `match_refresh_schedule` keeps
+  its creation time per Kavita connection so checks can be more than 30 days
+  apart. Each refresh reads the matched entry directly and rejects replies
+  that identify a different provider or entry.
+  `contracts/matchUpdates.ts` diffs that entry against the applied
   metadata, ignoring protected fields, values the provider stopped returning,
   removed tags (tags merge additively) and any title the user chose from the
-  applied title options. The title it compares is the one in the title language;
-  when the setting changes or a provider promotes an alternative to the
+  applied title options. An explicit empty description clears the summary.
+  It compares the title in the selected language.
+  When the setting changes or a provider promotes an alternative to the
   preferred title in that language, `proposedTitle()` also reports a title
   that was already offered, unless the user picked the applied title or Kavita
   shows the new one. `match_updates` keeps the latest provider state and a
@@ -298,7 +301,9 @@ behaviour is documented in the [README](../README.md) and the
   series' diff is memoized until its match, Field Policy or stored provider
   state is written again (`seriesRevision()`), so an unchanged update is not
   parsed and diffed on every read.
-  Dismissal hides one provider state until it changes; Discord announces each
+  A dismissal survives temporary field protection. Only a proposed title
+  contributes to the fingerprint, so changing Title Language without a new
+  proposal keeps a dismissed status change hidden. Discord announces each
   state once and never replays a backlog. The job writes nothing to Kavita.
 - `services/seriesArtists.ts` owns library series search metadata: the
   artists (pencillers, inkers, writers) and tags each Kavita series' own
@@ -884,6 +889,9 @@ behaviour is documented in the [README](../README.md) and the
 
 - `downloader/engine.ts` owns queue transitions and durable retry deadlines.
   Request retries and image transfer live in `requests.ts` and `transfer.ts`.
+  Gallery and page retries honour `Retry-After` up to five minutes. A round
+  that retries several mirrors waits for the longest requested delay. The
+  manager pages completed downloads and always lists all open and failed ones.
   The coarse `status` remains compatible with older clients; `state`,
   `errorCode`, `retryAt` and `phase` expose the precise lifecycle. `state.type`
   is the **Download Phase**: `contracts/downloads.ts` derives it once
@@ -1299,9 +1307,10 @@ behaviour is documented in the [README](../README.md) and the
 - `services/suggestedFollows.ts` suggests artists behind at least two downloaded
   galleries (a liked pick counts double) that no watch covers on any source and
   that are not muted or dismissed. It reads only local history. Following
-  creates an ordinary named watch, compiled for the source most of that
-  artist's galleries came from; dismissals are stored separately from
-  recommendation feedback.
+  creates an ordinary named watch on a source that can represent the full
+  artist name. Source choice counts distinct galleries per source, so liking
+  a download only adds weight to the artist's ranking. Dismissals are stored
+  separately from recommendation feedback and kept until undone.
 - Each find keeps its own gallery link (`watched_search_new.url`), and every
   download started from a find (the Following tab, its batch and merged
   downloads, and Home) sends that link. The download then resolves against the

@@ -1986,3 +1986,24 @@ test("autocomplete that cannot get a suggestion slot within its wait budget is s
     `next slot after ${nextSlotMs}ms (gap ${slotGapMs}ms)`
   );
 });
+
+test("gallery details respect Retry-After and retain it for the download queue", async (t) => {
+  const { setImmediate: flush } = await import("node:timers/promises");
+  const { errorRetryAfterMs, retryTransient } =
+    await import("../src/downloader/requests.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  handler = () =>
+    new Response(null, { status: 429, headers: { "retry-after": "240" } });
+  const result = retryTransient(
+    () => nhentaiProvider.getGallery("123"),
+    [2000]
+  ).catch((error: unknown) => error);
+  await flush();
+  t.mock.timers.tick(239_999);
+  await flush();
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(requests.length, 2);
+  assert.equal(errorRetryAfterMs(await result), 240_000);
+});

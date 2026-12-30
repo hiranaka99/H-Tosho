@@ -59,15 +59,19 @@ function dismissedArtists(): Set<string> {
 }
 
 /** Artists any watch already covers, on any source, from its positive artist filters. */
-export function followedArtists(queries: readonly string[]): Set<string> {
+export function followedArtists(
+  watches: readonly { source: string; query: string }[]
+): Set<string> {
   const out = new Set<string>();
-  for (const query of queries) {
-    for (const match of query.matchAll(
-      /(?:^|\s)artists?:(?:"((?:[^"\\]|\\.)*)"|(\S+))/gi
-    )) {
-      const value = (match[1] ?? match[2] ?? "")
-        .replace(/\\(.)/g, "$1")
-        .replace(/\$$/, "");
+  for (const { source, query } of watches) {
+    const filters =
+      source === "ehentai"
+        ? /(?:^|\s)(?:artists?|a):(?:"([^"]*)"|(\S+))/gi
+        : /(?:^|\s)artists?:(?:"((?:[^"\\]|\\.)*)"|(\S+))/gi;
+    for (const match of query.matchAll(filters)) {
+      let value = match[1] ?? match[2];
+      if (source === "ehentai") value = value.replace(/\$$/, "");
+      if (source === "nhentai") value = value.replace(/\\(.)/g, "$1");
       const name = normalizeArtist(value);
       if (name) out.add(name);
     }
@@ -75,8 +79,28 @@ export function followedArtists(queries: readonly string[]): Set<string> {
   return out;
 }
 
+function artistName(raw: string): string {
+  return raw.normalize("NFKC").trim().replace(/\s+/g, " ");
+}
+
+function validArtist(name: string): boolean {
+  return (
+    name.length > 0 && name.length <= 120 && !/[\u0000-\u001f"]/.test(name)
+  );
+}
+
+function canWatchArtist(source: DoujinSource, name: string): boolean {
+  // E-Hentai reserves $ for the exact-match suffix and strips it from values.
+  return source !== "ehentai" || !name.includes("$");
+}
+
 /** The watch query for one artist, in the source's own syntax, as it is saved. */
 export function artistWatchQuery(source: DoujinSource, artist: string): string {
+  if (!canWatchArtist(source, artist))
+    throw new FollowingError(
+      "E-Hentai cannot follow an artist whose name contains $.",
+      400
+    );
   const query: CommonSearchQuery = {
     raw: `artist:"${artist}"`,
     keywords: [],
@@ -155,10 +179,12 @@ function computeSuggestedFollows(): SuggestedFollow[] {
   const db = getDb();
   const followed = followedArtists(
     db
-      .select({ query: schema.watchedSearches.query })
+      .select({
+        source: schema.watchedSearches.source,
+        query: schema.watchedSearches.query,
+      })
       .from(schema.watchedSearches)
       .all()
-      .map((row) => row.query)
   );
   const feedback = getRecommendationFeedback();
   const muted = new Set(feedback.mutedArtists.map(normalizeArtist));
@@ -174,7 +200,7 @@ function computeSuggestedFollows(): SuggestedFollow[] {
     artist: string;
     downloads: number;
     liked: number;
-    bySource: Map<DoujinSource, number>;
+    bySource: Map<DoujinSource, Set<string>>;
     titles: string[];
     last: string | null;
   }
@@ -183,16 +209,17 @@ function computeSuggestedFollows(): SuggestedFollow[] {
   const nameOf = (raw: string) => {
     let name = names.get(raw);
     if (!name) {
-      const artist = raw.normalize("NFKC").trim().replace(/\s+/g, " ");
+      const artist = artistName(raw);
       name = { artist, key: foldArtist(artist) };
       names.set(raw, name);
     }
     return name;
   };
   const tallies = new Map<string, Tally>();
-  const tally = (raw: string, source: DoujinSource) => {
+  const tally = (raw: string, source: DoujinSource, galleryId: string) => {
     const { artist, key } = nameOf(raw);
     if (
+      !validArtist(artist) ||
       !key ||
       PLACEHOLDER_ARTISTS.has(key) ||
       followed.has(key) ||
@@ -212,7 +239,9 @@ function computeSuggestedFollows(): SuggestedFollow[] {
       };
       tallies.set(key, entry);
     }
-    entry.bySource.set(source, (entry.bySource.get(source) ?? 0) + 1);
+    const galleries = entry.bySource.get(source) ?? new Set<string>();
+    galleries.add(galleryId);
+    entry.bySource.set(source, galleries);
     return entry;
   };
   const ownedRows = db
@@ -239,7 +268,7 @@ function computeSuggestedFollows(): SuggestedFollow[] {
       const { key } = nameOf(raw);
       if (seen.has(key)) continue;
       seen.add(key);
-      const entry = tally(raw, parseDoujinSource(row.source));
+      const entry = tally(raw, parseDoujinSource(row.source), row.galleryId);
       if (!entry) continue;
       entry.downloads++;
       if (
@@ -253,7 +282,7 @@ function computeSuggestedFollows(): SuggestedFollow[] {
   }
   for (const item of feedback.liked) {
     for (const raw of new Set(item.artists)) {
-      const entry = tally(raw, item.source);
+      const entry = tally(raw, item.source, item.galleryId);
       if (entry) entry.liked++;
     }
   }
@@ -267,12 +296,18 @@ function computeSuggestedFollows(): SuggestedFollow[] {
         a.entry.artist.localeCompare(b.entry.artist)
     )
     .slice(0, LIMIT)
-    .map(({ entry }) => {
+    .flatMap(({ entry }) => {
       // Offer the followable Doujin Provider the artist was seen on most.
       const ranked = [...entry.bySource.entries()]
-        .filter(([source]) => followable.includes(source))
-        .toSorted((a, b) => b[1] - a[1]);
-      const source: DoujinSource = ranked[0]?.[0] ?? followable[0];
+        .filter(
+          ([source]) =>
+            followable.includes(source) && canWatchArtist(source, entry.artist)
+        )
+        .toSorted((a, b) => b[1].size - a[1].size);
+      const source =
+        ranked[0]?.[0] ??
+        followable.find((candidate) => canWatchArtist(candidate, entry.artist));
+      if (!source) return [];
       return {
         artist: entry.artist,
         source,
@@ -289,8 +324,8 @@ export function followSuggestedArtist(
   artist: string,
   source: DoujinSource
 ): WatchedSearch {
-  const name = artist.normalize("NFKC").trim().replace(/\s+/g, " ");
-  if (!name || name.length > 120 || /[\u0000-\u001f"]/.test(name))
+  const name = artistName(artist);
+  if (!validArtist(name))
     throw new FollowingError(
       "Choose an artist name of 1–120 characters without quotes.",
       400
@@ -315,5 +350,5 @@ export function setSuggestedFollowDismissed(
   const current = dismissedArtists();
   if (dismissed) current.add(key);
   else current.delete(key);
-  writeStoredValue(DISMISSED_KEY, JSON.stringify([...current].slice(-1000)));
+  writeStoredValue(DISMISSED_KEY, JSON.stringify([...current]));
 }

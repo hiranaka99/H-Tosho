@@ -40,7 +40,11 @@ import {
   type GateLane,
 } from "./ehentaiGate.js";
 import { BufferedWriter } from "../lib/bufferedWriter.js";
-import { BROWSER_USER_AGENT, parseRetryAfterMs } from "../lib/http.js";
+import {
+  BROWSER_USER_AGENT,
+  MAX_DOWNLOAD_RETRY_DELAY_MS,
+  parseRetryAfterMs,
+} from "../lib/http.js";
 import { ehentaiHost, type EhentaiSite } from "../contracts/doujin.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
@@ -252,7 +256,7 @@ function statusError(
     `E-Hentai returned HTTP ${status}.`,
     kind,
     status,
-    parseRetryAfterMs(res.headers, 60_000)
+    parseRetryAfterMs(res.headers, MAX_DOWNLOAD_RETRY_DELAY_MS)
   );
 }
 

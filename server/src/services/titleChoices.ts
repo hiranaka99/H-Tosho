@@ -129,8 +129,13 @@ export function proposedTitle(
   currentTitle: string,
   titleLanguage: TitleLanguage
 ): ProposedTitle {
-  if (titleLanguage === "keep") return { title: "", defaultChanged: false };
   const title = titleInLanguage(latest, titleLanguage);
+  if (
+    titleLanguage === "keep" ||
+    applied.appliedTitleFrom === "picked" ||
+    carriesTitle(currentTitle, title)
+  )
+    return { title: "", defaultChanged: false };
   // Before the setting existed, the default was always the provider's own.
   const from =
     applied.appliedTitleFrom ??
@@ -141,8 +146,7 @@ export function proposedTitle(
       from !== "picked" &&
       // Provider's default keeps the pre-upgrade rule for known alternatives.
       (from !== titleLanguage || titleLanguage !== "provider") &&
-      (from === "keep" || !carriesTitle(applied.title, title)) &&
-      !carriesTitle(currentTitle, title),
+      (from === "keep" || !carriesTitle(applied.title, title)),
   };
 }
 

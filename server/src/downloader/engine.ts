@@ -55,7 +55,7 @@ import path from "node:path";
 import { getDb, getTmpDir, schema } from "../db/index.js";
 import { createEmitter } from "../lib/emitter.js";
 import { batches } from "../lib/collections.js";
-import { mapLimit } from "../lib/http.js";
+import { mapLimit, MAX_DOWNLOAD_RETRY_DELAY_MS } from "../lib/http.js";
 import { generateComicInfoXml } from "./comicinfo.js";
 import { buildZipFromFiles } from "./zip.js";
 import {
@@ -83,7 +83,6 @@ import { guardDownloadPublication } from "./publishGuard.js";
 /** Progressive task-level auto-retry delays (ms) for transient failures. */
 const AUTO_RETRY_DELAYS_MS = [30_000, 60_000, 180_000];
 
-const MAX_AUTO_RETRY_DELAY_MS = 5 * 60_000;
 /** Age margin before a staging dir is treated as left by a previous process. */
 const STAGING_MTIME_MARGIN_MS = 10_000;
 /** Per-task progress broadcast interval, matching the browser's progress fold interval. */
@@ -463,7 +462,6 @@ export class DownloadQueue {
         ])
       )
       .orderBy(desc(schema.downloadQueue.id))
-      .limit(2000)
       .all();
     return [...open, ...this.completedRows(completedLimit)]
       .toSorted((a, b) => b.id - a.id)
@@ -911,7 +909,7 @@ export class DownloadQueue {
       AUTO_RETRY_DELAYS_MS[AUTO_RETRY_DELAYS_MS.length - 1];
     const delayMs = Math.max(
       baseDelay,
-      Math.min(errorRetryAfterMs(error) ?? 0, MAX_AUTO_RETRY_DELAY_MS)
+      Math.min(errorRetryAfterMs(error) ?? 0, MAX_DOWNLOAD_RETRY_DELAY_MS)
     );
     const task = this.writeFailure(id, {
       ...failure,

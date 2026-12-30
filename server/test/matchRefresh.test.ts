@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import type { SeriesMetadata } from "../src/providers/types.js";
 
-const { initDb, getDb, schema } = await import("../src/db/index.js");
+const { initDb, getDb, schema, pruneDatabase } =
+  await import("../src/db/index.js");
 const {
   setKavitaConnection,
+  setTitleLanguage,
   setProviderSetting,
   setNotificationSettings,
   getNotificationSettings,
@@ -15,7 +17,7 @@ const { refreshMatchedSeries, listMatchUpdates, dismissMatchUpdate } =
   await import("../src/services/matchRefresh.js");
 const { saveFieldPolicy, getFieldPolicy } =
   await import("../src/services/fieldPolicies.js");
-const { diffMatchedMetadata } =
+const { diffMatchedMetadata, matchedMetadataProjection } =
   await import("../src/contracts/matchUpdates.js");
 const { api } = await import("../src/routes/api.js");
 const { JobCancelled } = await import("../src/jobs/lifecycle.js");
@@ -84,6 +86,7 @@ beforeEach(() => {
     schema.seriesMatches,
     schema.seriesFieldPolicies,
     schema.jobs,
+    schema.matchRefreshSchedule,
   ])
     db.delete(table).run();
   for (const id of ["anilist", "mangadex", "myanimelist"])
@@ -369,7 +372,7 @@ test("diff ignores values the provider stopped returning and counts only added t
       base({
         tags: ["School"],
         genres: [],
-        summary: "",
+        summary: undefined,
         volumeCovers: [{ number: 1, url: "v1" }],
       })
     ),
@@ -904,4 +907,164 @@ test("a MangaDex cover list that cannot be read is not reported as a new cover",
   await refresh();
   assert.deepEqual(listMatchUpdates(), []);
   assert.equal(posts.length, 2);
+});
+
+test("an explicit description clear differs from a missing description", () => {
+  const cleared = base({ summary: "" });
+  const missing = base({ summary: undefined });
+  for (const applied of [base(), missing])
+    assert.deepEqual(diffMatchedMetadata(applied, cleared), [
+      { field: "summary", summary: "Clear description" },
+    ]);
+  assert.deepEqual(diffMatchedMetadata(cleared, cleared), []);
+  assert.deepEqual(diffMatchedMetadata(base(), cleared, ["summary"]), []);
+  assert.notEqual(
+    matchedMetadataProjection(cleared),
+    matchedMetadataProjection(missing)
+  );
+});
+
+test("an unfamiliar default title cannot replace a picked title or the live Kavita title", async () => {
+  match(1, base({ appliedTitleFrom: "picked" }));
+  match(2, base({ providerSeriesId: "200", appliedTitleFrom: "english" }));
+  latest[100] = base({ title: "Another Title" });
+  latest[200] = base({ providerSeriesId: "200", title: "Quiet Series" });
+  await refresh();
+  assert.deepEqual(
+    listMatchUpdates().map((update) => update.seriesId),
+    []
+  );
+});
+
+test("a provider or entry mismatch is a failed read and leaves the previous update intact", async () => {
+  match(1, base());
+  match(2, base({ providerSeriesId: "200" }));
+  latest[100] = base({ status: "HIATUS" });
+  latest[200] = base({ providerSeriesId: "200" });
+  await refresh();
+  latest[100] = base({ providerSeriesId: "999", status: "COMPLETED" });
+  latest[200] = base({
+    providerSeriesId: "200",
+    providerId: "mangadex",
+    status: "COMPLETED",
+  });
+  await assert.rejects(refresh(), /Providers could not be read/);
+  assert.deepEqual(
+    listMatchUpdates().map((update) => update.changes[0].summary),
+    ["Status: Ongoing → Hiatus"]
+  );
+});
+
+test("MyAnimeList rejects another manga's ID before caching the response", async () => {
+  const mal = getProvider("myanimelist")!;
+  mal.setCredentials({ clientId: "mismatch" });
+  globalThis.fetch = async () => Response.json({ id: 222, title: "Unrelated" });
+  await assert.rejects(mal.getSeriesMetadata("111"), /MyAnimeList/);
+  globalThis.fetch = async () => Response.json({ id: 111, title: "Correct" });
+  assert.equal((await mal.getSeriesMetadata("111")).title, "Correct");
+});
+
+test("new and replaced volume covers are both reported", () => {
+  const applied = base({ volumeCovers: [{ number: 1, url: "old" }] });
+  const next = base({
+    volumeCovers: [
+      { number: 1, url: "replacement" },
+      { number: 2, url: "new" },
+    ],
+  });
+  assert.deepEqual(diffMatchedMetadata(applied, next), [
+    {
+      field: "volumeCovers",
+      summary: "1 new volume cover · 1 updated volume cover",
+    },
+  ]);
+});
+
+test("protecting and then unprotecting the last difference preserves its dismissal", async () => {
+  match(1, base());
+  latest[100] = base({ status: "HIATUS" });
+  await refresh();
+  assert.ok(dismissMatchUpdate(1, true));
+  await saveFieldPolicy(1, ["status"], getFieldPolicy(1).revision);
+  assert.deepEqual(listMatchUpdates(), []);
+  await refresh();
+  await saveFieldPolicy(1, [], getFieldPolicy(1).revision);
+  await refresh();
+  assert.deepEqual(listMatchUpdates(), []);
+  latest[100] = base({ status: "COMPLETED" });
+  await refresh();
+  assert.equal(listMatchUpdates().length, 1);
+});
+
+for (const language of ["keep", "romaji"] as const)
+  test(`switching to ${language} without a new title proposal preserves a status dismissal`, async (t) => {
+    t.after(() => setTitleLanguage("english"));
+    match(1, base({ appliedTitleFrom: "picked" }));
+    latest[100] = base({
+      status: "HIATUS",
+      titlesByLanguage: { english: "Sample Series", romaji: "Sanpuru" },
+    });
+    await refresh();
+    assert.ok(dismissMatchUpdate(1, true));
+    setTitleLanguage(language);
+    await refresh();
+    assert.deepEqual(listMatchUpdates(), []);
+  });
+
+test("a 60-day schedule remembers the last check after the Task history expires", async () => {
+  const { jobQueue } = await import("../src/jobs/queue.js");
+  const createdAt = new Date(Date.now() - 32 * 86_400_000)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+  getDb()
+    .insert(schema.jobs)
+    .values({
+      type: "refresh-matched",
+      status: "completed",
+      createdAt,
+      finishedAt: createdAt,
+    })
+    .run();
+  assert.equal(jobQueue.latestCreatedAt("refresh-matched"), createdAt);
+  pruneDatabase();
+  assert.equal(jobQueue.latest("refresh-matched"), null);
+  assert.equal(jobQueue.latestCreatedAt("refresh-matched"), createdAt);
+  setKavitaConnection({ baseUrl: "https://other-kavita.test", apiKey: "test" });
+  assert.equal(jobQueue.latestCreatedAt("refresh-matched"), null);
+  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test" });
+  assert.equal(jobQueue.latestCreatedAt("refresh-matched"), createdAt);
+});
+
+test("the first refresh after upgrading keeps earlier dismissals and notifications", async () => {
+  const { createHash } = await import("node:crypto");
+  match(1, base());
+  latest[100] = base({ status: "HIATUS" });
+  await refresh();
+  // Earlier versions included every title option, even for status-only changes.
+  const hash = createHash("sha256")
+    .update(matchedMetadataProjection(latest[100]))
+    .digest("hex");
+  getDb()
+    .update(schema.matchUpdates)
+    .set({ latestHash: hash, dismissedHash: hash, notifiedHash: hash })
+    .run();
+  await refresh();
+  assert.deepEqual(listMatchUpdates(), []);
+  const row = getDb().select().from(schema.matchUpdates).get()!;
+  assert.equal(row.latestHash, row.notifiedHash);
+  latest[100] = base({ status: "COMPLETED" });
+  await refresh();
+  assert.equal(listMatchUpdates().length, 1);
+});
+
+test("clearing a failed check from history also keeps its schedule", async () => {
+  const { jobQueue } = await import("../src/jobs/queue.js");
+  const check = getDb()
+    .insert(schema.jobs)
+    .values({ type: "refresh-matched", status: "failed" })
+    .returning()
+    .get();
+  assert.equal(await jobQueue.clearFailed(check.id), 1);
+  assert.equal(jobQueue.latestCreatedAt("refresh-matched"), check.createdAt);
 });

@@ -167,3 +167,10 @@ test("an image cut short leaves no file behind", async (t) => {
   );
   assert.deepEqual(requests, ["GET node.hath.network:4443/a.jpg"]);
 });
+
+test("E-Hentai retains a four-minute cooldown on rate-limited requests", async (t) => {
+  connectLocally(t, (_req, res) =>
+    res.writeHead(429, { "retry-after": "240" }).end()
+  );
+  await assert.rejects(page(), { status: 429, retryAfterMs: 240_000 });
+});

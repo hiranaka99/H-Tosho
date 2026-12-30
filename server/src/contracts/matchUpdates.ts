@@ -65,7 +65,7 @@ function preview(values: string[]): string {
 /**
  * What the provider changed since the last apply, excluding protected fields.
  * A value the provider no longer returns is not an update: sync would not push
- * an empty list or title, so only new or different values count. Tags merge
+ * an empty list or title. An explicit empty description clears it. Tags merge
  * additively in Kavita, so only added tags count.
  */
 export function diffMatchedMetadata(
@@ -92,10 +92,14 @@ export function diffMatchedMetadata(
   }
   if (
     allowed("summary") &&
-    text(latest.summary) &&
-    text(latest.summary) !== text(applied.summary)
+    latest.summary !== undefined &&
+    (applied.summary === undefined ||
+      text(latest.summary) !== text(applied.summary))
   )
-    changes.push({ field: "summary", summary: "New description" });
+    changes.push({
+      field: "summary",
+      summary: text(latest.summary) ? "New description" : "Clear description",
+    });
   for (const field of ["genres", "tags", "writers", "artists"] as const) {
     if (!allowed(field)) continue;
     const before = new Set((applied[field] ?? []).map(key).filter(Boolean));
@@ -184,16 +188,16 @@ export function diffMatchedMetadata(
         appliedVolumes.has(cover.number) &&
         appliedVolumes.get(cover.number) !== cover.url
     );
-    if (added.length)
-      changes.push({
-        field: "volumeCovers",
-        summary: `${added.length} new volume ${added.length === 1 ? "cover" : "covers"}`,
-      });
-    else if (replaced.length)
-      changes.push({
-        field: "volumeCovers",
-        summary: `${replaced.length} updated volume ${replaced.length === 1 ? "cover" : "covers"}`,
-      });
+    const counts = [
+      added.length
+        ? `${added.length} new volume ${added.length === 1 ? "cover" : "covers"}`
+        : "",
+      replaced.length
+        ? `${replaced.length} updated volume ${replaced.length === 1 ? "cover" : "covers"}`
+        : "",
+    ].filter(Boolean);
+    if (counts.length)
+      changes.push({ field: "volumeCovers", summary: counts.join(" · ") });
   }
   return changes;
 }
@@ -205,7 +209,7 @@ export function matchedMetadataProjection(meta: SeriesMetadata): string {
   return JSON.stringify({
     title: key(meta.title),
     titleOptions: list(meta.titleOptions),
-    summary: text(meta.summary),
+    summary: meta.summary === undefined ? null : text(meta.summary),
     genres: list(meta.genres),
     tags: list(meta.tags),
     writers: list(meta.writers),
