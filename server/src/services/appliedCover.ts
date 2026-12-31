@@ -8,9 +8,9 @@ const APPLY_ACTIONS = new Set(["matched", "updated", "failed"]);
 const HISTORY_PAGE_SIZE = 10;
 
 export interface AppliedCovers {
-  /** Provider URL of the series cover H-Tosho pushed. */
+  /** Provider URL of the series cover. */
   coverUrl: string;
-  /** Provider volume-cover URLs offered with that push; null when unknown. */
+  /** Provider volume-cover URLs offered with it; null when unknown. */
   volumeCoverUrls: string[] | null;
 }
 
@@ -18,6 +18,38 @@ const urls = (value: unknown): string[] | null =>
   Array.isArray(value)
     ? value.filter((url): url is string => typeof url === "string" && !!url)
     : null;
+
+/** The covers in the metadata saved with a match. */
+function savedCovers(
+  metadataJson: string | null | undefined
+): AppliedCovers | null {
+  const metadata = parseJsonRecord(metadataJson);
+  const coverUrl = metadata?.coverUrl;
+  if (typeof coverUrl !== "string" || !coverUrl) return null;
+  const volumeCovers = Array.isArray(metadata?.volumeCovers)
+    ? metadata.volumeCovers.map((cover: unknown) => readField(cover, "url"))
+    : null;
+  return { coverUrl, volumeCoverUrls: urls(volumeCovers) };
+}
+
+/**
+ * The covers the provider had when this series' match was last applied, whether
+ * or not that apply pushed them. Unlike `appliedSeriesCovers` this needs no sync
+ * history, which can be gone for an old match. Null unless that apply succeeded.
+ */
+export function matchedSeriesCovers(seriesId: number): AppliedCovers | null {
+  const match = getDb()
+    .select({ metadataJson: schema.seriesMatches.metadataJson })
+    .from(schema.seriesMatches)
+    .where(
+      and(
+        eq(schema.seriesMatches.kavitaSeriesId, seriesId),
+        eq(schema.seriesMatches.status, "matched")
+      )
+    )
+    .get();
+  return savedCovers(match?.metadataJson);
+}
 
 /**
  * The provider covers H-Tosho last pushed to this series in Kavita, or null
@@ -94,16 +126,7 @@ export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
           .from(schema.seriesMatches)
           .where(eq(schema.seriesMatches.id, match.id))
           .get();
-        const metadata = parseJsonRecord(stored?.metadataJson);
-        const coverUrl = metadata?.coverUrl;
-        const volumeCovers = Array.isArray(metadata?.volumeCovers)
-          ? metadata.volumeCovers.map((cover: unknown) =>
-              readField(cover, "url")
-            )
-          : null;
-        return typeof coverUrl === "string" && coverUrl
-          ? { coverUrl, volumeCoverUrls: urls(volumeCovers) }
-          : null;
+        return savedCovers(stored?.metadataJson);
       }
       newestApply = false;
     }

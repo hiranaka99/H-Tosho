@@ -13,6 +13,7 @@ import {
   REVIEW_THRESHOLD,
   PROTECTED_FIELD_LABELS,
 } from "../../../server/src/contracts/metadata";
+import type { AppliedCoverReply } from "../../../server/src/contracts/replies";
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -628,7 +629,8 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   );
   // null follows the default: unchecked when Keep current title is on, checked otherwise.
   const [titleChoice, setTitleChoice] = React.useState<boolean | null>(null);
-  // null follows the default: replace the cover unless it is already applied.
+  // null follows the default: replace the cover unless it is already applied or
+  // the provider has not changed it since the last apply.
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery(fieldPolicyQuery(seriesId));
   const lockedFields = protection.data?.lockedFields;
@@ -1075,14 +1077,22 @@ export const IdentifyModal = React.memo(function IdentifyModal({
 
   // Covers H-Tosho already pushed from this same source are not a change. The
   // checkbox also governs volume covers, so every proposed one must be applied too.
-  const appliedCovers = appliedCover.data;
-  const coverAlreadyApplied =
+  const proposesOnly = (
+    covers: Pick<AppliedCoverReply, "coverUrl" | "volumeCoverUrls"> | null
+  ) =>
     !!preview.data?.coverUrl &&
-    preview.data.coverUrl === appliedCovers?.coverUrl &&
+    preview.data.coverUrl === covers?.coverUrl &&
     (preview.data.volumeCovers ?? []).every(
-      (cover) => appliedCovers.volumeCoverUrls?.includes(cover.url) ?? false
+      (cover) => covers.volumeCoverUrls?.includes(cover.url) ?? false
     );
-  const coverEnabled = coverChoice ?? !coverAlreadyApplied;
+  const coverAlreadyApplied = proposesOnly(appliedCover.data ?? null);
+  // Whether H-Tosho pushed the cover can be unknown, or the user left it out.
+  // Neither makes it a change while the provider still has the same one.
+  const coverUnchanged =
+    !coverAlreadyApplied &&
+    !coverMissing &&
+    proposesOnly(appliedCover.data?.matched ?? null);
+  const coverEnabled = coverChoice ?? !(coverAlreadyApplied || coverUnchanged);
 
   const keepCurrentTitle = Boolean(preview.data?.titleChoices.keepCurrentTitle);
   const titleIncluded = titleChoice ?? !keepCurrentTitle;
@@ -1787,6 +1797,12 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                 {coverAlreadyApplied && (
                                   <p className="text-sm text-muted">
                                     H-Tosho already applied this cover.
+                                  </p>
+                                )}
+                                {coverUnchanged && (
+                                  <p className="text-sm text-muted">
+                                    The provider’s cover has not changed since
+                                    the last apply.
                                   </p>
                                 )}
                                 <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm sm:min-h-9 pointer-coarse:min-h-11">

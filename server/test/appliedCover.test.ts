@@ -66,6 +66,9 @@ function coverWrite(origin: string): void {
     .run();
 }
 
+const appliedCoverReply = async (): Promise<unknown> =>
+  (await api.request(`/series/${SERIES}/applied-cover`)).json();
+
 describe("appliedSeriesCovers", () => {
   beforeEach(() => {
     const db = getDb();
@@ -92,6 +95,7 @@ describe("appliedSeriesCovers", () => {
     assert.deepEqual(await res.json(), {
       coverUrl: COVER,
       volumeCoverUrls: ["https://covers.example/v1.jpg"],
+      matched: { coverUrl: COVER, volumeCoverUrls: null },
     });
   });
 
@@ -160,12 +164,39 @@ describe("appliedSeriesCovers", () => {
     assert.equal(appliedSeriesCovers(SERIES), null);
   });
 
+  it("reports the covers saved with the match once its sync history is gone or says no cover was pushed", async () => {
+    match({
+      coverUrl: COVER,
+      volumeCovers: [{ number: 1, url: "https://covers.example/v1.jpg" }],
+    });
+    const unpushed = {
+      coverUrl: null,
+      volumeCoverUrls: null,
+      matched: {
+        coverUrl: COVER,
+        volumeCoverUrls: ["https://covers.example/v1.jpg"],
+      },
+    };
+    assert.deepEqual(await appliedCoverReply(), unpushed);
+    history("updated", { coverUpdated: false });
+    assert.deepEqual(await appliedCoverReply(), unpushed);
+  });
+
+  it("does not report the covers of a match whose apply failed", async () => {
+    match();
+    getDb().update(schema.seriesMatches).set({ status: "failed" }).run();
+    assert.deepEqual(
+      await (await api.request(`/series/${SERIES}/applied-cover`)).json(),
+      { coverUrl: null, volumeCoverUrls: null, matched: null }
+    );
+  });
+
   it("is unknown without a match", async () => {
     history("matched", { coverUpdated: true, coverUrl: COVER });
     assert.equal(appliedSeriesCovers(SERIES), null);
     assert.deepEqual(
       await (await api.request(`/series/${SERIES}/applied-cover`)).json(),
-      { coverUrl: null, volumeCoverUrls: null }
+      { coverUrl: null, volumeCoverUrls: null, matched: null }
     );
   });
 
@@ -298,6 +329,7 @@ describe("appliedSeriesCovers", () => {
     const appliedBody = (await appliedRes.json()) as {
       coverUrl: string;
       volumeCoverUrls: string[];
+      matched: { coverUrl: string };
     };
     const previewBody = (await previewRes.json()) as {
       coverUrl: string;
@@ -305,6 +337,7 @@ describe("appliedSeriesCovers", () => {
     };
     assert.equal(decodeProxyUrl(appliedBody.coverUrl), `${mdCover}.512.jpg`);
     assert.equal(previewBody.coverUrl, appliedBody.coverUrl);
+    assert.equal(previewBody.coverUrl, appliedBody.matched.coverUrl);
     assert.deepEqual(
       previewBody.volumeCovers.map((v) => v.url),
       appliedBody.volumeCoverUrls
