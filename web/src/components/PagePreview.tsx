@@ -458,7 +458,7 @@ export const PagePreview = React.memo(function PagePreview({
                 showPage={showPage}
               />
             )}
-            <ButtonGroup aria-label="Turn pages">
+            <ButtonGroup aria-label="Turn pages" className="max-sm:w-full">
               <Button
                 size="sm"
                 variant="outline"
@@ -470,13 +470,13 @@ export const PagePreview = React.memo(function PagePreview({
                 <ChevronLeft className="h-4 w-4" />
                 <span className="hidden sm:inline">Previous</span>
               </Button>
-              <label className="flex min-w-0 border-y border-border-2 px-2 items-center gap-1 text-sm text-muted sm:gap-1.5">
+              <label className="flex min-w-0 items-center justify-center gap-1 border-y border-border-2 pr-3 text-sm text-muted max-sm:grow sm:gap-1.5 sm:pl-3">
                 <span className="sr-only sm:not-sr-only">Page</span>
                 <Select
                   aria-label="Preview page"
                   value={currentPage}
                   onChange={(event) => showPage(Number(event.target.value))}
-                  className="w-auto min-w-14 py-0 pl-2 pr-7 text-sm"
+                  className="h-full min-h-0! w-auto min-w-14 rounded-none border-0 bg-transparent py-0 pl-2 pr-7 tabular-nums"
                 >
                   {options}
                 </Select>
@@ -497,7 +497,7 @@ export const PagePreview = React.memo(function PagePreview({
               </Button>
             </ButtonGroup>
             <div
-              className="flex items-center sm:gap-1.5"
+              className="flex items-center gap-1.5 max-sm:w-full"
               role="group"
               aria-label="Page view"
             >
@@ -505,7 +505,7 @@ export const PagePreview = React.memo(function PagePreview({
                 <Button
                   size="sm"
                   variant={fit === "width" ? "secondary" : "ghost"}
-                  className="min-w-11"
+                  className="min-w-11 max-sm:border max-sm:border-border-2"
                   aria-label={fit === "width" ? "Fit whole page" : "Fit width"}
                   aria-pressed={fit === "width"}
                   onClick={() => setFit(fit === "width" ? "page" : "width")}
@@ -517,7 +517,7 @@ export const PagePreview = React.memo(function PagePreview({
                 </Button>
               </Hint>
 
-              <ButtonGroup aria-label="Zoom">
+              <ButtonGroup aria-label="Zoom" className="max-sm:grow">
                 <Hint label="Zoom out (−)">
                   <Button
                     size="sm"
@@ -534,7 +534,7 @@ export const PagePreview = React.memo(function PagePreview({
                 <Hint label="Reset zoom (0)">
                   <button
                     type="button"
-                    className="ui-button inline-flex h-9 min-w-12 items-center justify-center rounded-lg px-1 text-sm tabular-nums text-muted hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none"
+                    className="ui-button inline-flex h-9 min-w-12 items-center justify-center rounded-lg px-1 text-sm tabular-nums text-muted hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none disabled:text-muted! max-sm:grow"
                     aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`}
                     disabled={zoomIndex === 0}
                     onClick={() => setZoomIndex(0)}

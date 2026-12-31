@@ -352,3 +352,46 @@ test("Cancelling a touch drag leaves the preview on its original page", async ({
     reader.getByRole("combobox", { name: "Preview page" })
   ).toHaveValue("0");
 });
+
+test("Reader controls line up as even rows on a phone", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Phone layout");
+  await page.route("**/api/cbz/page?**", (route) => serveImage(route));
+  const reader = await openSeriesPreview(
+    page,
+    Array.from({ length: 106 }, (_, i) => i + ".png")
+  );
+  await reader
+    .getByRole("combobox", { name: "Preview page" })
+    .selectOption("12");
+  await animationsSettled(page);
+
+  for (const width of [320, 360, 440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const rows = await reader.evaluate((root) =>
+      ["Turn pages", "Page view"].map((label) => {
+        const row = root.querySelector(`[aria-label="${label}"]`)!;
+        const { left, right } = row.getBoundingClientRect();
+        const cells = row.querySelectorAll(":scope > *, [role=group] > *");
+        return {
+          left,
+          right,
+          heights: Array.from(
+            cells,
+            (cell) => cell.getBoundingClientRect().height
+          ),
+          overflow: row.scrollWidth - row.clientWidth,
+        };
+      })
+    );
+    const [turn, view] = rows;
+    expect(view.left).toBeCloseTo(turn.left, 0);
+    expect(view.right).toBeCloseTo(turn.right, 0);
+    for (const row of rows) {
+      expect(new Set(row.heights)).toEqual(new Set([44]));
+      expect(row.overflow).toBe(0);
+    }
+  }
+});

@@ -899,6 +899,11 @@ select {
   box-shadow: none;
   white-space: nowrap;
 }
+/* Dim a disabled button's label, not the border it shares with its neighbours. */
+.ui-button-group > button:disabled {
+  color: color-mix(in srgb, var(--muted) 50%, transparent);
+  opacity: 1;
+}
 .ui-button-group > :not(:first-child) {
   border-start-start-radius: 0;
   border-end-start-radius: 0;
