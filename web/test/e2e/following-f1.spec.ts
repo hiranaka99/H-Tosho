@@ -4,6 +4,13 @@ import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
 import { expectNoSidewaysScroll } from "./overflow";
+import {
+  chooseWatchAction,
+  openAddWatch,
+  openWatches,
+  watchMenu,
+  watchSwitch,
+} from "./watchesView";
 
 test.describe.configure({ mode: "serial" });
 
@@ -48,10 +55,7 @@ async function runFixtureCheck(page: Page, query: string) {
     )
     .toBe("completed");
   await page.reload();
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Manage watches" })
-  ).toBeVisible();
+  await openWatches(page);
 }
 
 test("Following renames watches, recovers revisions and retains readable provenance", async ({
@@ -92,26 +96,10 @@ test("Following renames watches, recovers revisions and retains readable provena
     data: { minutes: 15 },
   });
   await page.goto("/downloader?tab=watched");
-  const manage = page.getByRole("button", { name: /^Manage watches/ });
-  // Watch upkeep lives in a modal side sheet, so inbox checks need it closed and row edits need it open.
-  const manageSheet = page.locator(".sheet-content"); // Located by class: a nested confirm dialog hides the sheet from role queries.
-  const closeManage = async () => {
-    if (await manageSheet.count()) {
-      await manageSheet
-        .getByRole("button", { name: "Close dialog", exact: true })
-        .click();
-      await expect(manageSheet).toHaveCount(0);
-    }
-  };
-  const openManage = async () => {
-    if (!(await manageSheet.count())) {
-      await manage.click();
-      await expect(manageSheet).toBeVisible();
-    }
-  };
-  await manage.focus();
-  await manage.press("Enter");
-  const add = page.getByRole("form", { name: "Add a watched search" });
+  const closeWatches = () =>
+    page.getByRole("radio", { name: /^Inbox/ }).click();
+  await openWatches(page);
+  const add = await openAddWatch(page);
   await add
     .getByRole("combobox", { name: "Watched search query", exact: true })
     .fill(query);
@@ -121,10 +109,14 @@ test("Following renames watches, recovers revisions and retains readable provena
   ).toHaveValue("");
   const initial = await watchByQuery(page, query);
   const row = page.locator(`[data-watched-search-id="${initial.id}"]`);
-  await expect(row).toContainText("Every 15 min (default)");
-  await row
-    .getByRole("button", { name: `Edit watch ${query}`, exact: true })
-    .click();
+  // Phones show the interval under the name and change it in the editor.
+  const interval = row.locator('select[aria-label^="Check interval for"]');
+  await page.keyboard.press("Escape");
+  await expect(interval).toHaveValue("");
+  await expect(interval.locator("option").first()).toHaveText(
+    "15 min (default)"
+  );
+  await chooseWatchAction(page, watchMenu(row, query), "Edit watch");
   let editor = row.getByRole("form");
   await editor.getByLabel("Watch name", { exact: true }).fill(label);
   await editor.getByLabel("Check interval", { exact: true }).selectOption("60");
@@ -154,10 +146,8 @@ test("Following renames watches, recovers revisions and retains readable provena
   ).toBeEnabled();
   await editor.getByRole("button", { name: "Save watch", exact: true }).click();
   await expect(row.getByRole("form")).toHaveCount(0);
-  await expect(
-    row.getByRole("button", { name: `Edit watch ${label}`, exact: true })
-  ).toBeFocused();
-  await expect(row).toContainText(/Every 1 hour(?! \(default\))/);
+  await expect(watchMenu(row, label)).toBeFocused();
+  await expect(interval).toHaveValue("60");
   await expect
     .poll(() => watchByQuery(page, query))
     .toMatchObject({
@@ -180,17 +170,14 @@ test("Following renames watches, recovers revisions and retains readable provena
     await route.continue();
   });
   try {
-    await row
-      .getByRole("button", { name: `Edit watch ${label}`, exact: true })
-      .click();
+    await chooseWatchAction(page, watchMenu(row, label), "Edit watch");
     await row.getByRole("button", { name: "Save watch", exact: true }).click();
     await saveStarted.promise;
-    await page
-      .getByRole("button", {
-        name: "Edit watch artist:history-test",
-        exact: true,
-      })
-      .click();
+    await chooseWatchAction(
+      page,
+      watchMenu(page, "artist:history-test"),
+      "Edit watch"
+    );
     const otherEditor = page.getByRole("form", {
       name: "Edit watch artist:history-test",
       exact: true,
@@ -244,7 +231,7 @@ test("Following renames watches, recovers revisions and retains readable provena
     lastNewCount: 1,
   });
 
-  await closeManage();
+  await closeWatches();
   const watchFilter = page.getByLabel("Filter discoveries by watch", {
     exact: true,
   });
@@ -252,16 +239,16 @@ test("Following renames watches, recovers revisions and retains readable provena
   await expect(
     page.getByRole("button", { name: new RegExp(`via ${label}`) })
   ).toBeVisible();
-  await openManage();
+  await openWatches(page);
   await runFixtureCheck(page, query); // Finds a second gallery.
-  await closeManage();
+  await closeWatches();
   await expect(
     page.getByRole("button", {
       name: "View details for Following fixture gallery 2",
       exact: true,
     })
   ).toBeVisible();
-  await openManage();
+  await openWatches(page);
   await page
     .getByLabel("Watched search check interval", { exact: true })
     .selectOption("0");
@@ -269,32 +256,25 @@ test("Following renames watches, recovers revisions and retains readable provena
   await page
     .getByLabel("Watched search check interval", { exact: true })
     .selectOption("15");
-  await expect(row).toContainText(/Every 1 hour(?! \(default\))/);
-  await row
-    .getByRole("button", { name: `Edit watch ${label}`, exact: true })
-    .click();
+  await expect(interval).toHaveValue("60");
+  await chooseWatchAction(page, watchMenu(row, label), "Edit watch");
   editor = row.getByRole("form");
   await editor.getByLabel("Watch name", { exact: true }).fill("");
   await editor.getByLabel("Check interval", { exact: true }).selectOption("");
   await editor.getByRole("button", { name: "Save watch", exact: true }).click();
-  await expect(
-    row.getByRole("button", { name: `Edit watch ${query}`, exact: true })
-  ).toBeVisible();
-  await expect(row).toContainText("Every 15 min (default)");
-  await row
-    .getByRole("button", { name: `Edit watch ${query}`, exact: true })
-    .click();
+  await expect(watchMenu(row, query)).toBeVisible();
+  await expect(interval).toHaveValue("");
+  await expect(interval.locator("option").first()).toHaveText(
+    "15 min (default)"
+  );
+  await chooseWatchAction(page, watchMenu(row, query), "Edit watch");
   await row.getByLabel("Watch name", { exact: true }).fill(label);
   await row.getByRole("button", { name: "Save watch", exact: true }).click();
   await expect(row.getByRole("form")).toHaveCount(0);
 
   await row.scrollIntoViewIfNeeded();
   await expectNoSidewaysScroll(page.locator("main"));
-  for (const control of [
-    row.getByRole("button", { name: `Edit watch ${label}`, exact: true }),
-    row.getByRole("button", { name: `Pause watch ${label}`, exact: true }),
-    watchFilter,
-  ]) {
+  for (const control of [watchMenu(row, label), watchSwitch(row)]) {
     // Chromium's transformed bounds can contain float noise below one thousandth of a CSS pixel.
     const height = (await control.boundingBox())!.height;
     expect(Math.round(height * 1000) / 1000).toBeGreaterThanOrEqual(44);
@@ -303,20 +283,18 @@ test("Following renames watches, recovers revisions and retains readable provena
     .getByRole("dialog")
     .filter({ hasText: "Remove watched search" })
     .last();
-  await closeManage();
+  await closeWatches();
   await page
     .getByLabel("Filter discoveries by watch", { exact: true })
     .selectOption(String(initial.id));
   await expect(
     page.getByRole("button", { name: new RegExp(`via ${label}`) })
   ).toHaveCount(2);
-  await openManage();
-  await row
-    .getByRole("button", { name: `Remove watch ${label}`, exact: true })
-    .click();
+  await openWatches(page);
+  await chooseWatchAction(page, watchMenu(row, label), "Remove watch");
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(row).toHaveCount(0);
-  await closeManage();
+  await closeWatches();
   await expect(
     page.getByRole("button", {
       name: new RegExp(`via ${label} · removed watch`),

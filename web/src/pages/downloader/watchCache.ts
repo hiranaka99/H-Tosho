@@ -7,7 +7,7 @@ import { queryKeys } from "../../lib/queryKeys";
 
 /**
  * The cached watch listings: the slim one (Search and Following) and the one
- * with latest finds (Manage watches). An edit writes both, each in its own shape.
+ * with latest finds (the Watches view). An edit writes both, each in its own shape.
  */
 const WATCH_LISTINGS = [
   queryKeys.watchedSearchSummaries(),

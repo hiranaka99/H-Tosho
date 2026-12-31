@@ -3,6 +3,7 @@ import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
 import { removeAccount, saveAccount } from "./ehentaiAccount";
+import { openAddWatch, openWatches } from "./watchesView";
 
 test.describe.configure({ mode: "serial" });
 
@@ -50,8 +51,8 @@ test("with an account saved, E-Hentai searches can be watched, with the request-
   await page.goto("/downloader?tab=watched");
 
   // The add-watch form offers E-Hentai, and warns only while it is chosen.
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  const form = page.getByRole("form", { name: "Add a watched search" });
+  await openWatches(page);
+  const form = await openAddWatch(page);
   const source = form.getByRole("combobox", { name: "Watched search source" });
   await expect(source.locator("option")).toHaveText([
     "Hitomi.la",
@@ -59,12 +60,12 @@ test("with an account saved, E-Hentai searches can be watched, with the request-
     "E-Hentai",
   ]);
   await source.selectOption("ehentai");
-  const sheet = page.getByRole("dialog", { name: "Manage watches" });
-  await expect(sheet.getByText(WARNING, { exact: true })).toBeVisible();
+  const panel = page.getByRole("dialog", { name: "Add watch" });
+  await expect(panel.getByText(WARNING, { exact: true })).toBeVisible();
   await source.selectOption("hitomi");
-  await expect(sheet.getByText(WARNING, { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(WARNING, { exact: true })).toHaveCount(0);
   await source.selectOption("ehentai");
-  await expect(sheet.getByText(WARNING, { exact: true })).toBeVisible();
+  await expect(panel.getByText(WARNING, { exact: true })).toBeVisible();
   await form
     .getByRole("combobox", { name: "Watched search query" })
     .fill(`${query}-hand`);

@@ -5,6 +5,7 @@ import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { E2E_ORIGIN } from "../e2ePort.ts";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
+import { chooseWatchAction, openWatches, watchMenu } from "./watchesView";
 
 test.describe.configure({ mode: "serial" });
 
@@ -41,7 +42,7 @@ async function runFixtureCheck(page: Page, id: number) {
     )
     .toBe("completed");
   await page.reload();
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
+  await openWatches(page);
   return jobId as number;
 }
 
@@ -86,11 +87,9 @@ test("a new find is posted to Discord once, and its Task says so", async ({
   });
   const watch = (await added.json()) as WatchedSearch;
   await page.goto("/downloader?tab=watched");
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
+  await openWatches(page);
   const row = page.locator(`[data-watched-search-id="${watch.id}"]`);
-  await row
-    .getByRole("button", { name: `Edit watch ${query}`, exact: true })
-    .click();
+  await chooseWatchAction(page, watchMenu(row, query), "Edit watch");
   const editor = row.getByRole("form");
   expect(
     await editor
@@ -119,7 +118,6 @@ test("a new find is posted to Discord once, and its Task says so", async ({
     ).length
   ).toBe(1);
   // Check status and its Task link live on the Following page, beside the inbox.
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
   await page.getByRole("link", { name: "View check", exact: true }).click();
   const task = page
     .getByRole("dialog")

@@ -1,5 +1,12 @@
 import * as Popover from "@radix-ui/react-popover";
-import { useRef, useEffect, type ReactNode, type ReactElement } from "react";
+import {
+  useRef,
+  useEffect,
+  type ComponentProps,
+  type ReactNode,
+  type ReactElement,
+} from "react";
+import { cn } from "../lib/utils";
 export function PopoverPanel({
   trigger,
   children,
@@ -7,6 +14,7 @@ export function PopoverPanel({
   open,
   onOpenChange,
   inline = false,
+  content,
 }: {
   trigger: ReactElement;
   children: ReactNode;
@@ -14,6 +22,8 @@ export function PopoverPanel({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   inline?: boolean;
+  /** Extra props for the floating panel. */
+  content?: ComponentProps<typeof Popover.Content>;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -54,7 +64,11 @@ export function PopoverPanel({
             align="end"
             sideOffset={6}
             collisionPadding={10}
-            className="z-[55] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-lg"
+            {...content}
+            className={cn(
+              "z-[55] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-lg",
+              content?.className
+            )}
           >
             {children}
           </Popover.Content>

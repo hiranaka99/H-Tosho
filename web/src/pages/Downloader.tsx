@@ -1212,7 +1212,7 @@ export function Downloader() {
           />
         )}
 
-        {/* The inbox leads; watch upkeep lives in a side sheet. */}
+        {/* The inbox leads; watch upkeep has its own view. */}
         {tab === "watched" && (
           <FollowingTab
             {...galleryGrid}

@@ -82,6 +82,8 @@ export function useWatchedFeed(
   onReviewed: (keys: Set<string>) => void
 ) {
   const [feedView, setFeedView] = React.useState<"inbox" | "history">("inbox");
+  /** The Watches view replaces the finds; `feedView` keeps which of them to return to. */
+  const [managingWatches, setManagingWatches] = React.useState(false);
   const [feedSource, setFeedSource] = React.useState("");
   const [feedWatch, setFeedWatch] = React.useState("");
   const [feedPage, setFeedPage] = React.useState(1);
@@ -275,6 +277,8 @@ export function useWatchedFeed(
     () => ({
       filtersActive,
       clearFilters,
+      managingWatches,
+      setManagingWatches,
       feedView,
       setFeedView,
       feedSource,
@@ -299,6 +303,7 @@ export function useWatchedFeed(
     [
       filtersActive,
       clearFilters,
+      managingWatches,
       feedView,
       feedSource,
       feedWatch,

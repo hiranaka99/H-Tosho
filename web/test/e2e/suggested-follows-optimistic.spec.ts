@@ -2,6 +2,7 @@ import { watchedSearch } from "./fixtures";
 import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
 import { authenticate } from "./auth";
+import { openAddWatch, openWatches } from "./watchesView";
 
 /** A route the test answers later, so the UI can be checked mid-request. */
 function held() {
@@ -79,7 +80,7 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
     name: "Don’t suggest e2e-suggest-bea",
   });
   await expect(followAnn).toBeVisible();
-  const manage = page.getByRole("button", { name: /^Manage watches \(\d+\)/ });
+  const manage = page.getByRole("radio", { name: /^Watches \(\d+\)/ });
   await expect(manage).toBeVisible();
   const watchCount = Number(
     /\((\d+)\)/.exec((await manage.textContent()) ?? "")?.[1]
@@ -97,8 +98,8 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
     route.fulfill({ status: 201, json: watchFor("e2e-suggest-ann", 9_101) })
   );
   await expect(
-    page.getByRole("button", {
-      name: `Manage watches (${watchCount + 1})`,
+    page.getByRole("radio", {
+      name: `Watches (${watchCount + 1})`,
     })
   ).toBeVisible();
   await expect(
@@ -145,7 +146,7 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
   await unfollow.requested;
   await expect(followAnn).toBeVisible();
   await expect(
-    page.getByRole("button", { name: `Manage watches (${watchCount})` })
+    page.getByRole("radio", { name: `Watches (${watchCount})` })
   ).toBeVisible();
   offered = ["e2e-suggest-ann", ...offered];
   unfollow.release((route) => route.fulfill({ json: { ok: true } }));
@@ -153,7 +154,7 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
   expect(watchListReads).toBe(readsBefore);
 });
 
-test("clicking a message and using Undo leave Manage watches open", async ({
+test("clicking a message and using Undo leave the add form open", async ({
   page,
 }) => {
   let dismissed = false;
@@ -169,13 +170,12 @@ test("clicking a message and using Undo leave Manage watches open", async ({
   await dismiss.click();
   const message = page.getByText("Suggestion hidden", { exact: true });
   await expect(message).toBeVisible();
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Manage watches" });
-  await expect(dialog).toBeVisible();
+  await openWatches(page);
+  const form = await openAddWatch(page);
   await message.click();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(message).toBeHidden();
-  await expect(dialog).toBeVisible();
+  await expect(form).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dismiss).toBeVisible();
 });
@@ -202,7 +202,7 @@ test("A failed Suggested Follow action restores the suggestion and watch list", 
     name: "Follow e2e-suggest-cal",
   });
   await expect(followCal).toBeVisible();
-  const manage = page.getByRole("button", { name: /^Manage watches \(\d+\)/ });
+  const manage = page.getByRole("radio", { name: /^Watches \(\d+\)/ });
   const watchLabel = (await manage.textContent()) ?? "";
 
   await followCal.click();
