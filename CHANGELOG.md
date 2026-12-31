@@ -1,5 +1,20 @@
 # Changelog
 
+## v6.2.0
+
+You can now manage several watches at once in **Following**, zoom in on a page with the mouse wheel, and start reading large E-Hentai galleries sooner.
+
+- **Following → Watches** replaces the **Manage watches** side panel. Each row shows when a watch last ran and when it runs next. Select its find count to see the latest results, or choose **Add watch** to save a new search.
+  - Filter by name, query or source, then select watches to pause, resume or remove together. Only selected watches visible through the filter are affected. Removing a watch keeps its existing finds.
+  - Change **Check interval** or toggle **Active** in the row. On phones, use **⋯ → Edit watch** to change the interval. Set **Default interval** to **Off** to stop automatic checks for every watch.
+- **Mouse-wheel zoom.** In series previews and gallery details, scroll over the image to zoom from 100% to 400% around the pointer. Drag to move around a zoomed page. The shortcut hint is gone, but the arrow keys still turn pages and **+** and **−** still zoom.
+- **Faster E-Hentai and ExHentai previews.** Artist names, tags and the source link from search are available while the reader loads. You can start reading as soon as the first set of thumbnails arrives. Jumping ahead may take a moment while later thumbnails load. Downloads reuse the thumbnails already checked and still verify the complete page list before starting.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+- There are no database changes.
+
 ## v6.1.2
 
 This patch fixes **Unmatch** leaving old metadata and covers in Kavita, unchanged covers being offered as updates, and uneven page preview controls on phones.
