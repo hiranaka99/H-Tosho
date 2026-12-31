@@ -202,7 +202,8 @@ const cutoff = (days: number): string =>
 
 /**
  * Delete finished jobs (and their logs) older than JOB_RETENTION_DAYS, sync
- * history older than HISTORY_RETENTION_DAYS, saved series search metadata
+ * history older than HISTORY_RETENTION_DAYS of series without a match (an
+ * unmatch needs to know what its match wrote), saved series search metadata
  * not read for SERIES_SEARCH_METADATA_RETENTION_DAYS, and expired sessions. Runs at process start and daily
  * thereafter; the tables are small and indexed, so this is cheap. Cutoffs use SQLite's own
  * timestamp format ('YYYY-MM-DD HH:MM:SS') for consistent lexicographic
@@ -221,7 +222,11 @@ function pruneOldData(sqlite: Database.Database): void {
         .run(jobCutoff);
     sqlite.prepare(`DELETE FROM jobs WHERE ${expired}`).run(jobCutoff);
     sqlite
-      .prepare(`DELETE FROM sync_history WHERE created_at < ?`)
+      .prepare(
+        `DELETE FROM sync_history WHERE created_at < ?
+          AND kavita_series_id NOT IN (
+            SELECT kavita_series_id FROM series_matches WHERE provider_id IS NOT NULL)`
+      )
       .run(historyCutoff);
     // read_at is epoch milliseconds.
     sqlite

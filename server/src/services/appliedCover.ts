@@ -4,7 +4,8 @@ import { currentConnectionKey } from "./settings.js";
 import { parseJsonRecord, readField } from "../contracts/guards.js";
 
 const APPLY_ORIGINS = new Set(["provider-apply", "automatic-sync"]);
-const APPLY_ACTIONS = new Set(["matched", "updated", "failed"]);
+/** The sync history actions of an apply, successful or not. */
+export const APPLY_ACTIONS = new Set(["matched", "updated", "failed"]);
 const HISTORY_PAGE_SIZE = 10;
 
 export interface AppliedCovers {
