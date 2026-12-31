@@ -513,7 +513,10 @@ behaviour is documented in the [README](../README.md) and the
 
 - `services/metadataCovers.ts` records which covers an operation wrote, not
   the images. `kavitaLocks.ts` reads it to tell H-Tosho's cover locks from the
-  user's, and `appliedCover.ts` to find the cover last applied.
+  user's, and `appliedCover.ts` to find the cover last applied. Sync history
+  can be gone for an old match or show that no cover was pushed, so the review
+  also compares the provider's covers with those saved with the match. Like
+  Home's update check, it proposes a cover only when the provider changed it.
   `metadata_assets` holds images saved by versions that kept cover history.
   Nothing reads or adds to it, and `db/metadataRetention.ts` removes an image
   with the last history entry that owns it.

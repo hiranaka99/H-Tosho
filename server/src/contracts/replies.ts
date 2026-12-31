@@ -265,8 +265,11 @@ export interface SeriesDetailReply {
 }
 
 export interface AppliedCoverReply {
+  /** The covers H-Tosho last pushed to Kavita; null when unknown. */
   coverUrl: string | null;
   volumeCoverUrls: string[] | null;
+  /** The provider's covers when the match was last applied, pushed or not. */
+  matched: { coverUrl: string; volumeCoverUrls: string[] | null } | null;
 }
 
 export interface ManualMatchReply {
