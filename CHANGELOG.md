@@ -1,5 +1,20 @@
 # Changelog
 
+## v6.1.2
+
+This patch fixes **Unmatch** leaving old metadata and covers in Kavita, unchanged covers being offered as updates, and uneven page preview controls on phones.
+
+- **Unmatch cleans up old matches.** Unmatching a series last synced more than 90 days ago removed the match but left its metadata and covers in Kavita, because H-Tosho had deleted its record of what it wrote. It now keeps that record for as long as a series is matched.
+  - If an earlier version already deleted the record, Unmatch clears the fields that are locked in Kavita and still hold the match's values, and resets the locked covers that the match could have supplied. Fields and covers you protected in H-Tosho are kept.
+- **Unchanged covers are no longer offered as updates.** When you review a provider update, **Replace cover** starts unticked if the provider still has the same covers as at the last apply. You can still tick it, and it starts ticked if Kavita has no cover.
+- **Page preview controls line up on phones.** The page and zoom rows now have the same width, and the page menu is as tall as the arrows beside it, also on desktop. Disabled buttons in button groups keep an even border.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+- There are no database changes.
+- **Before you unmatch an old series with a cover you uploaded and locked in Kavita yourself**, protect the cover under **Protected from H-Tosho sync**. If the record of that match is gone, H-Tosho can't tell your cover from its own and resets it.
+
 ## v6.1.1
 
 This patch fixes early download retries, missing or repeated provider updates on **Home**, and artists who kept turning up in **Suggested Follows**.
