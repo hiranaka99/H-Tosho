@@ -6,12 +6,37 @@ import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { libraryMutations } from "../lib/mutations.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { EXCLUDABLE_FIELDS } from "../contracts/metadata.js";
-import { withMetadataHistory } from "./metadataHistory.js";
+import {
+  captureMetadataHistoryBefore,
+  withMetadataHistory,
+  type MetadataHistoryBefore,
+} from "./metadataHistory.js";
+import { APPLY_ACTIONS } from "./appliedCover.js";
 import { protectedMerge } from "../merge/index.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 import { parseJsonRecord } from "../contracts/guards.js";
+import type { SeriesMetadata } from "../providers/types.js";
 import type { UnmatchResult } from "../contracts/unmatch.js";
 import { repairMissingCoverWithinLock } from "./coverRepairWithinLock.js";
+
+/**
+ * The payload fields a match without sync history counts as having written:
+ * older versions deleted that history after 90 days. H-Tosho locks what it
+ * writes, so a field Kavita has unlocked is not its own. Removal then clears
+ * only values that still equal the saved ones.
+ */
+function lockedPayloadFields(
+  metadata: SeriesMetadata,
+  { fields }: MetadataHistoryBefore["snapshot"]
+): string[] {
+  const payload = buildSeriesPayload(metadata);
+  return Object.entries(EXCLUDABLE_FIELDS)
+    .filter(
+      ([field, key]) =>
+        payload[key] !== undefined && fields[field]?.nativeLocked !== false
+    )
+    .map(([, key]) => key);
+}
 
 /**
  * Remove a series' match and what its syncs applied, then repair the series
@@ -31,6 +56,7 @@ export function removeSeriesMatch(
         .get()
     )
       return { removed: false };
+    const before = await captureMetadataHistoryBefore(client, seriesId);
     const { removed, name } = await withMetadataHistory(
       client,
       seriesId,
@@ -56,21 +82,29 @@ export function removeSeriesMatch(
           );
           const recent = (
             boundary < 0 ? history : history.slice(0, boundary)
-          ).map((entry) => parseJsonRecord(entry.detailsJson));
+          ).map(({ action, detailsJson }) => ({
+            action,
+            details: parseJsonRecord(detailsJson),
+          }));
           // The event stays visible in history, but a reverted replacement
           // can no longer authorize clearing the previous match's fields.
           const undone = new Set(
-            recent.flatMap((entry) =>
-              typeof entry?.undoOfOperationId === "string"
-                ? [entry.undoOfOperationId]
+            recent.flatMap(({ details }) =>
+              typeof details?.undoOfOperationId === "string"
+                ? [details.undoOfOperationId]
                 : []
             )
           );
-          const details = recent.filter(
-            (entry) =>
-              typeof entry?.operationId !== "string" ||
-              !undone.has(entry.operationId)
+          const standing = recent.filter(
+            ({ details }) =>
+              typeof details?.operationId !== "string" ||
+              !undone.has(details.operationId)
           );
+          const details = standing.map((entry) => entry.details);
+          const unrecorded = !standing.some(({ action }) =>
+            APPLY_ACTIONS.has(action)
+          );
+          const metadata = parseStoredSeriesMetadata(row.metadataJson);
           const protectedFields = getFieldPolicy(seriesId).lockedFields;
           const protectedPayloadKeys = new Set<string>(
             protectedFields.map((field) =>
@@ -79,26 +113,34 @@ export function removeSeriesMatch(
           );
           const pushed = [
             ...new Set(
-              details.flatMap((entry) =>
-                Array.isArray(entry?.pushed)
-                  ? entry.pushed.filter(
-                      (field): field is string => typeof field === "string"
-                    )
+              unrecorded
+                ? metadata
+                  ? lockedPayloadFields(metadata, before.snapshot)
                   : []
-              )
+                : details.flatMap((entry) =>
+                    Array.isArray(entry?.pushed)
+                      ? entry.pushed.filter(
+                          (field): field is string => typeof field === "string"
+                        )
+                      : []
+                  )
             ),
           ].filter((field) => !protectedPayloadKeys.has(field));
-          const metadata = parseStoredSeriesMetadata(row.metadataJson);
           const coverUpdated =
             !protectedFields.includes("cover") &&
-            details.some((entry) => entry?.coverUpdated === true);
+            (unrecorded
+              ? Boolean(metadata?.coverUrl) &&
+                before.snapshot.titleContext?.coverImageLocked === true
+              : details.some((entry) => entry?.coverUpdated === true));
           const volumeCoversUpdated =
             !protectedFields.includes("cover") &&
-            details.some(
-              (entry) =>
-                typeof entry?.volumeCoversUpdated === "number" &&
-                entry.volumeCoversUpdated > 0
-            );
+            (unrecorded
+              ? Boolean(metadata?.volumeCovers?.length)
+              : details.some(
+                  (entry) =>
+                    typeof entry?.volumeCoversUpdated === "number" &&
+                    entry.volumeCoversUpdated > 0
+                ));
           const volumeCoverIds: number[] = [];
           if (volumeCoversUpdated) {
             const volumes = await client.getVolumes(seriesId);
@@ -121,7 +163,7 @@ export function removeSeriesMatch(
             for (const volume of volumes)
               if (
                 ids.has(volume.id) ||
-                (legacy &&
+                ((legacy || (unrecorded && volume.coverImageLocked)) &&
                   metadata?.volumeCovers?.some(
                     (cover) => cover.number === volume.number
                   ))
@@ -161,7 +203,7 @@ export function removeSeriesMatch(
                   removedFields: pushed,
                   preservedFields: protectedFields,
                   coverReset: coverUpdated,
-                  volumeCoversReset: volumeCoversUpdated,
+                  volumeCoversReset: volumeCoverIds.length > 0,
                 }),
               })
               .run();
@@ -169,7 +211,9 @@ export function removeSeriesMatch(
           invalidateSeriesArtists(seriesId);
         }
         return { removed: !!row, name: series.name };
-      }
+      },
+      undefined,
+      before
     );
     if (!removed) return { removed };
     // The repair records its own history entry, so it runs after the unmatch's.

@@ -138,6 +138,10 @@ behaviour is documented in the [README](../README.md) and the
   preview and application rules. `services/unmatch.ts` uses the same mutation
   boundary. The applied provider metadata is stored on the match row
   (`series_matches.metadata_json`).
+- Unmatch reads `sync_history` to take back only what H-Tosho wrote, so that
+  history expires after 90 days only for series without a match. Versions up to
+  6.1.1 also deleted it for matched ones. Without any recorded apply, unmatch
+  resets the saved fields and covers that Kavita still has locked.
 - `match/normalize.ts` scores a series name against a **Metadata Provider**
   title. `compareTitles()` ignores trailing volume, chapter, episode, issue and
   part markers (whole words with nothing but their number after them), but
