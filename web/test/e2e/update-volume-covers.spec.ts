@@ -31,6 +31,10 @@ async function openUpdateReview(
     /** Volume covers applied last time, and the ones MangaDex has now. */
     applied: { number: number; url: string }[];
     latest: { number: number; url: string }[];
+    /** The series cover saved with the match, when no pushed cover is known. */
+    matchedCover?: string;
+    /** The cover Kavita shows for the series; it has none when left out. */
+    kavitaCover?: string;
     /** Keeps the provider's metadata waiting. */
     held?: Promise<void>;
   }
@@ -81,17 +85,27 @@ async function openUpdateReview(
   await page.route(`**/api/series/${id}`, (route) =>
     route.fulfill({
       json: seriesDetail({
-        series: { id, libraryId: 7, name },
+        series: { id, libraryId: 7, name, cover: update.kavitaCover },
         kavita: { summary: "Current summary" },
       }),
     })
   );
   await page.route(`**/api/series/${id}/applied-cover`, (route) =>
     route.fulfill({
-      json: {
-        coverUrl: cover("series-old"),
-        volumeCoverUrls: update.applied.map((c) => c.url),
-      },
+      json: update.matchedCover
+        ? {
+            coverUrl: null,
+            volumeCoverUrls: null,
+            matched: {
+              coverUrl: update.matchedCover,
+              volumeCoverUrls: update.applied.map((c) => c.url),
+            },
+          }
+        : {
+            coverUrl: cover("series-old"),
+            volumeCoverUrls: update.applied.map((c) => c.url),
+            matched: null,
+          },
     })
   );
   await page.route(
@@ -262,3 +276,63 @@ test("collapsed volume covers stay unmounted until opened, paginate long lists, 
     volumes.getByRole("img", { name: "Volume 25 current cover", exact: true })
   ).toBeVisible();
 });
+
+for (const { title, matchedCover, volumeCovers, kavitaCover, replace } of [
+  {
+    title: "a description update leaves the provider's unchanged cover alone",
+    matchedCover: cover("series"),
+    volumeCovers: applied,
+    kavitaCover: cover("kavita"),
+    replace: false,
+  },
+  {
+    title: "a new series cover is proposed when no pushed cover is known",
+    matchedCover: cover("series-old"),
+    volumeCovers: applied,
+    kavitaCover: cover("kavita"),
+    replace: true,
+  },
+  {
+    title: "a new volume cover is proposed when no pushed cover is known",
+    matchedCover: cover("series"),
+    volumeCovers: latest,
+    kavitaCover: cover("kavita"),
+    replace: true,
+  },
+  {
+    title: "an unchanged cover is proposed when Kavita has none",
+    matchedCover: cover("series"),
+    volumeCovers: applied,
+    kavitaCover: undefined,
+    replace: true,
+  },
+])
+  test(title, async ({ page }) => {
+    await page.route("**/api/series/13/volume-covers?*", (route) =>
+      route.fulfill({
+        json: {
+          volumes: applied.map(({ number }) => ({ id: 300 + number, number })),
+          applied,
+        },
+      })
+    );
+    await openUpdateReview(page, {
+      id: 13,
+      name: "Old Match",
+      changes: [{ field: "summary", summary: "New description" }],
+      applied,
+      latest: volumeCovers,
+      matchedCover,
+      kavitaCover,
+    });
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByRole("checkbox", { name: "Replace cover" })
+    ).toBeChecked({ checked: replace });
+    const unchanged = dialog.getByText(
+      "The provider’s cover has not changed since the last apply."
+    );
+    await expect(unchanged).toBeVisible({ visible: !replace });
+    // Kavita may show another cover, so nothing claims this one was applied.
+    await expect(dialog.getByText(/already applied/)).toHaveCount(0);
+  });

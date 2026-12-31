@@ -55,7 +55,11 @@ import { kavitaEntries } from "../../services/kavitaEntries.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
-import { appliedSeriesCovers } from "../../services/appliedCover.js";
+import {
+  appliedSeriesCovers,
+  matchedSeriesCovers,
+  type AppliedCovers,
+} from "../../services/appliedCover.js";
 import { repairSeriesCover } from "../../services/coverRepair.js";
 import { CoverRepairError } from "../../services/coverRepairWithinLock.js";
 import {
@@ -338,17 +342,25 @@ api.get("/series/:id", async (c) => {
   }
 });
 
-/** The provider cover H-Tosho last applied, in the same form the identify dialog previews. */
+/** Covers in the same form the identify dialog previews them. */
+const previewCovers = ({ coverUrl, volumeCoverUrls }: AppliedCovers) => ({
+  coverUrl: rewriteMangaDexCoverUrl(coverUrl, "512") ?? coverUrl,
+  volumeCoverUrls:
+    volumeCoverUrls?.map((url) => rewriteMangaDexCoverUrl(url, "512") ?? url) ??
+    null,
+});
+
+/** The provider covers H-Tosho last applied, and those saved with the match. */
 api.get("/series/:id/applied-cover", (c) => {
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   const applied = appliedSeriesCovers(seriesId);
+  const matched = matchedSeriesCovers(seriesId);
   return c.json<AppliedCoverReply>({
-    coverUrl: rewriteMangaDexCoverUrl(applied?.coverUrl, "512") ?? null,
-    volumeCoverUrls:
-      applied?.volumeCoverUrls?.map(
-        (url) => rewriteMangaDexCoverUrl(url, "512") ?? url
-      ) ?? null,
+    ...(applied
+      ? previewCovers(applied)
+      : { coverUrl: null, volumeCoverUrls: null }),
+    matched: matched && previewCovers(matched),
   });
 });
 
