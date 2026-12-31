@@ -17,7 +17,7 @@ import {
   UnifiedQueryError,
   UnifiedSessionError,
 } from "../../services/unifiedSearch.js";
-import { rewriteDoujinPages } from "../media.js";
+import { rewriteDoujinPages, rewritePaginatedPreview } from "../media.js";
 import {
   publicCover,
   publicUnifiedCovers,
@@ -334,6 +334,25 @@ api.post("/doujin/gallery", async (c) => {
   try {
     // Page URLs stay behind the authenticated, allowlisted media proxy so the
     // browser never needs provider-specific Referer headers or direct CDN access.
+    const provider = getDoujinProvider(source);
+    if (provider?.getGalleryPreview) {
+      const { firstPages, ...meta } = await provider.getGalleryPreview(
+        idOrUrl,
+        c.req.raw.signal
+      );
+      recordGalleryIdentity(meta);
+      return c.json<DoujinGallery>({
+        ...publicCover(meta),
+        tagNamespaces: meta.tagNamespaces?.map(
+          (namespace) => namespace ?? null
+        ),
+        previewPages: rewritePaginatedPreview(
+          meta.url,
+          meta.pageCount,
+          firstPages
+        ),
+      });
+    }
     const gallery = await resolveDuplicateGallery(source, idOrUrl);
     recordGalleryIdentity(gallery);
     const {

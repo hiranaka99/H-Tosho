@@ -418,6 +418,8 @@ export interface DoujinSearchResult {
   groups?: string[];
   coverUrl?: string | null;
   tags: string[];
+  /** Parallel to tags when supplied by the search. Empty slots serialize as null. */
+  tagNamespaces?: (string | null | undefined)[];
   artists: string[];
   language?: string | null;
   pageCount?: number | null;

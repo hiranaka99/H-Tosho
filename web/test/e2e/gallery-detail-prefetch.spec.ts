@@ -219,3 +219,27 @@ test("selection-mode presses and touch drags do not prefetch details", async ({
   await expect(page.getByRole("dialog")).toContainText("View on Hitomi.la");
   expect(details.requested).toEqual(["e2e-unified-2"]);
 });
+
+test("E-Hentai shows the search result's artist and link while its preview loads", async ({
+  page,
+}, testInfo) => {
+  const details = await routeGalleryDetails(page);
+  details.holdResponses();
+  const project = testInfo.project.name;
+  await page.goto(`/downloader?source=ehentai&q=artist:e2e-ehentai-${project}`);
+  await card(page, `E-Hentai fixture gallery ${project} 0`).click();
+  const dialog = page.getByRole("dialog");
+  try {
+    await expect(
+      dialog.getByRole("button", { name: "E-Hentai Fixture Artist" })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("link", { name: "View on E-Hentai" })
+    ).toBeVisible();
+  } finally {
+    details.release();
+  }
+  await expect(dialog).toContainText("Unified Fixture Artist");
+  await expect(dialog).not.toContainText("E-Hentai Fixture Artist");
+  expect(details.requested).toHaveLength(1);
+});
