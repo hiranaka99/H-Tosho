@@ -618,8 +618,8 @@ or unmute artists. **Dismissed galleries** undoes dismissals. These choices surv
 ### Watch for new releases
 
 Run a search, then choose **Watch** to save that query. Under **Following**,
-**Check now** checks active watches. Automatic checks follow the **Check every**
-setting; paused watches are excluded.
+**Check now** checks active watches. Automatic checks follow the **Default
+interval** in the **Watches** view; paused watches are excluded.
 
 When the feed has more than ten watch choices, open **Watch** and type
 part of the name or provider. **Enter** selects the highlighted watch and
@@ -637,14 +637,20 @@ Use **Search** beside a suggested artist to open Discover's Search tab and
 search **All sources** for that artist. To search only one, choose it above the
 results. Browser **Back** returns you to your place in Following.
 
-Watch controls stay above the feed. **Manage watches** opens saved searches and
-the add form. Check progress and outcomes remain visible, with a link to the job.
+**Watches**, beside **Inbox** and **All finds**, lists every saved search in one
+table. Check progress and outcomes stay visible above it, with a link to the job.
+Filter the list by name, query or source, turn **Active** off to pause a watch,
+and select a watch's find count to see its latest finds. Tick several watches to
+pause, resume or remove them together; only watches the filter shows are changed.
+
+**Add watch** opens the form for a new one.
 The query field offers the same tag and artist autocomplete as Search; choose
 a suggestion with the pointer or arrow keys and Enter, then select Add watch.
 
-Use **Edit** to give a watch a readable name or choose a cadence: inherit
-**Check every**, or select 15 minutes, 1 hour, 6 hours, or daily.
-Setting the global **Check every** control to **Off** disables automatic checks
+Choose a watch's cadence under **Check interval**: keep the default, or pick
+anything from 5 minutes to 24 hours. **Edit watch**, in the **⋯** menu, also gives
+it a readable name; on narrow screens the cadence is changed there too.
+Setting **Default interval** to **Off** disables automatic checks
 even for watches with a custom cadence. Pause/resume and renaming preserve seen
 galleries and review history. Changing the source or query means adding a new
 watch.

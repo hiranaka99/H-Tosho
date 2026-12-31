@@ -2,6 +2,7 @@ import { expect, type Page, type Route } from "@playwright/test";
 import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
+import { openWatches, watchSwitch } from "./watchesView";
 
 test.describe.configure({ mode: "serial" });
 
@@ -81,7 +82,7 @@ test.beforeEach(async ({ page }, testInfo) => {
     watchIds.push(((await response.json()) as WatchedSearch).id);
   }
   await page.goto("/downloader?tab=watched");
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
+  await openWatches(page);
   for (const id of watchIds)
     await expect(
       page.locator(`[data-watched-search-id="${id}"]`)
@@ -112,21 +113,16 @@ test("pausing and resuming a watch shows at once and leaves other watches usable
     (method, pathname) =>
       method === "PATCH" && pathname === `/api/watched-searches/${watchIds[0]}`
   );
-  await first.getByRole("button", { name: /^Pause watch/ }).click();
+  await watchSwitch(first).click();
   await held.started();
   // Paused before the server answers.
-  await expect(
-    first.getByRole("button", { name: /^Resume watch/ })
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(watchSwitch(first)).not.toBeChecked();
   await expect(first).toContainText("Paused");
-  await expect(first).toContainText("Not checked while paused");
   // Another watch can be paused while the first request is in flight.
-  const otherPause = second.getByRole("button", { name: /^Pause watch/ });
+  const otherPause = watchSwitch(second);
   await expect(otherPause).toBeEnabled();
   await otherPause.click();
-  await expect(
-    second.getByRole("button", { name: /^Resume watch/ })
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(watchSwitch(second)).not.toBeChecked();
   await held.release();
   await expect
     .poll(async () => (await watchById(page, watchIds[0])).pausedAt)
@@ -135,10 +131,8 @@ test("pausing and resuming a watch shows at once and leaves other watches usable
     .poll(async () => (await watchById(page, watchIds[1])).pausedAt)
     .not.toBeNull();
   // The saved watch is written into the cache: a resume right away uses its new revision.
-  await first.getByRole("button", { name: /^Resume watch/ }).click();
-  await expect(
-    first.getByRole("button", { name: /^Pause watch/ })
-  ).toHaveAttribute("aria-pressed", "false");
+  await watchSwitch(first).click();
+  await expect(watchSwitch(first)).toBeChecked();
   await expect
     .poll(async () => (await watchById(page, watchIds[0])).pausedAt)
     .toBeNull();
@@ -155,13 +149,59 @@ test("a failed edit rolls back to the saved state and says why", async ({
     page,
     (method, pathname) => method !== "GET" && pathname.includes("/api/")
   );
-  await row.getByRole("button", { name: /^Pause watch/ }).click();
+  await watchSwitch(row).click();
   await held.started();
   await expect(row).toContainText("Paused");
   await held.fail(500, "Pause unavailable");
   await expect(row.getByRole("alert")).toContainText("Pause unavailable");
-  await expect(
-    row.getByRole("button", { name: /^Pause watch/ })
-  ).toHaveAttribute("aria-pressed", "false");
+  await expect(watchSwitch(row)).toBeChecked();
   await expect(row).not.toContainText("Paused");
+});
+
+test("selected watches pause, resume and leave together", async ({ page }) => {
+  const project = test.info().project.name;
+  const filter = page.getByRole("searchbox", { name: "Filter watches" });
+  await filter.fill(`optimistic-`);
+  const rows = page.locator("[data-watched-search-id]");
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("checkbox", { name: "Select all watches" }).check();
+  const bulk = page.getByRole("group", { name: "Selected watches" });
+  await expect(bulk.getByRole("status")).toHaveText("2 selected");
+  await bulk.getByRole("button", { name: "Pause", exact: true }).click();
+  for (const id of watchIds)
+    await expect
+      .poll(async () => (await watchById(page, id)).pausedAt)
+      .not.toBeNull();
+  await bulk.getByRole("button", { name: "Resume", exact: true }).click();
+  for (const id of watchIds)
+    await expect
+      .poll(async () => (await watchById(page, id)).pausedAt)
+      .toBeNull();
+
+  // A selected watch the filter hides is out of reach.
+  await filter.fill(`optimistic-first-${project}`);
+  await expect(bulk.getByRole("status")).toHaveText("1 selected");
+  await filter.fill("optimistic-");
+  await expect(bulk.getByRole("status")).toHaveText("2 selected");
+
+  // One removal fails: the dialog stays open for it alone.
+  await page.route(`**/api/watched-searches/${watchIds[1]}`, (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({ status: 500, json: { error: "Removal unavailable" } })
+      : route.fallback()
+  );
+  await bulk.getByRole("button", { name: "Remove", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Remove 2 watched searches?");
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(dialog).toHaveAccessibleName("Remove watched search?");
+  await expect(dialog).toContainText(`artist:optimistic-second-${project}`);
+  await expect(rows).toHaveCount(1);
+  await page.unroute(`**/api/watched-searches/${watchIds[1]}`);
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
+  await expect(
+    page.getByText("No matching watches", { exact: true })
+  ).toBeVisible();
 });

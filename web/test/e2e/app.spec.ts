@@ -5,6 +5,13 @@ import { navigate, openNavigation } from "./navigation";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
 import { expectNoSidewaysScroll } from "./overflow";
+import {
+  chooseWatchAction,
+  openAddWatch,
+  openWatches,
+  watchMenu,
+  watchesTab,
+} from "./watchesView";
 
 // The longest files: their tests share nothing, so any worker may take each one.
 test.describe.configure({ mode: "parallel" });
@@ -1062,8 +1069,8 @@ test("watched queries use full-height autocomplete shared with Search", async ({
   });
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
-  await page.getByText(/^Manage watches/).click();
-  const form = page.getByRole("form", { name: "Add a watched search" });
+  await openWatches(page);
+  const form = await openAddWatch(page);
   const query = form.getByRole("combobox", { name: "Watched search query" });
   const source = form.getByRole("combobox", { name: "Watched search source" });
   const add = form.getByRole("button", { name: "Add watch", exact: true });
@@ -1109,7 +1116,12 @@ test("watched queries use full-height autocomplete shared with Search", async ({
   await query.press("Escape");
   await expect(query).toHaveAttribute("aria-expanded", "false");
   await expect(query).toHaveValue("mi");
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  // The next Escape closes the form and gives focus back.
+  await query.press("Escape");
+  await expect(form).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Add watch", exact: true })
+  ).toBeFocused();
 
   await page.getByRole("tab", { name: "Search", exact: true }).click();
   await page.getByRole("radio", { name: "nHentai", exact: true }).click();
@@ -1140,7 +1152,7 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
   for (const control of [
-    page.getByRole("button", { name: /^Manage watches/ }),
+    watchesTab(page),
     page.getByLabel("Filter discoveries by watch"),
     page.getByLabel("Filter discoveries by source"),
     page.getByRole("button", { name: "Select galleries", exact: true }),
@@ -1157,28 +1169,25 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
       page.getByRole("button", { name: "Open navigation", exact: true })
     ).toBeVisible();
     await expect(navigation).toBeHidden();
-    await expect(
-      page.getByRole("button", { name: /^Manage watches/ })
-    ).toBeVisible();
+    await expect(watchesTab(page)).toBeVisible();
+    await openWatches(page);
+    await expect(page.getByRole("table", { name: "Watches" })).toBeVisible();
+    await expectNoSidewaysScroll(page.locator("main"));
     await expectNoSidewaysScroll(page.locator("main"));
     await page.setViewportSize({ width: 1280, height: 720 });
   }
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  const drawer = page.getByRole("dialog", {
-    name: "Manage watches",
-    exact: true,
-  });
-  for (const control of [page.getByLabel("Watched search check interval")])
+  await openWatches(page);
+  const menu = watchMenu(page, watchQuery);
+  for (const control of [
+    page.getByLabel("Watched search check interval"),
+    page.getByRole("button", { name: "Add watch", exact: true }),
+    menu,
+  ])
     expect(
       Math.round((await control.boundingBox())!.height)
     ).toBeGreaterThanOrEqual(44);
-  const remove = page.getByRole("button", {
-    name: `Remove watch ${watchQuery}`,
-    exact: true,
-  });
-  await expect(remove).toBeVisible();
-  await expectNoSidewaysScroll(drawer);
-  await remove.click();
+  await expectNoSidewaysScroll(page.locator("main"));
+  await chooseWatchAction(page, menu, "Remove watch");
   const dialog = page.getByRole("dialog", {
     name: "Remove watched search?",
     exact: true,
@@ -1216,14 +1225,13 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
   await page.unroute(removalRoute);
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(remove).toHaveCount(0);
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await expect(menu).toHaveCount(0);
   await expect(
     page.getByRole("radio", { name: "All finds (13)", exact: true })
   ).toBeVisible();
 });
 
-test("the Manage watches drawer keeps an unsaved draft and returns focus, also with reduced motion", async ({
+test("the add watch form keeps an unsaved draft and returns focus, and latest finds open in the table", async ({
   page,
 }) => {
   await page.route("**/api/watched-searches", async (route) => {
@@ -1244,51 +1252,49 @@ test("the Manage watches drawer keeps an unsaved draft and returns focus, also w
   );
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
-  const manage = page.getByRole("button", { name: /^Manage watches/ });
-  const drawer = page.getByRole("dialog", {
-    name: "Manage watches",
-    exact: true,
-  });
-  const close = page.getByRole("button", { name: "Close dialog", exact: true });
+  await openWatches(page);
+  const add = page.getByRole("button", { name: "Add watch", exact: true });
   const query = page.getByRole("combobox", {
     name: "Watched search query",
     exact: true,
   });
   await expect(query).toHaveCount(0);
-  await manage.focus();
-  await manage.press("Enter");
-  await expect(query).toBeVisible();
+  await add.focus();
+  await add.press("Enter");
+  await expect(query).toBeFocused();
   await query.fill("artist:unsaved-motion-draft");
-  await close.click();
-  await expect(drawer).toHaveCount(0);
-  await expect(manage).toBeFocused();
-  await manage.press("Enter");
+  // The first Escape only closes a suggestion list.
+  await query.press("Escape");
+  if (await query.count()) await query.press("Escape");
+  await expect(query).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await add.press("Enter");
   await expect(query).toHaveValue("artist:unsaved-motion-draft");
-  const finds = page.getByRole("button", {
+  // Leaving the view closes the form; the draft is still there afterwards.
+  await page.getByRole("radio", { name: /^Inbox/ }).click();
+  await expect(query).toHaveCount(0);
+  await openWatches(page);
+  await expect(query).toHaveCount(0);
+
+  const table = page.getByRole("table", { name: "Watches" });
+  const finds = table.getByRole("button", {
     name: "Show 1 latest finds for artist:history-test",
     exact: true,
   });
-  await finds.click();
   const latest = page.getByRole("link", { name: /Latest watched find/ });
-  await expect(latest).toBeVisible();
-  await page
-    .getByRole("button", {
-      name: "Hide 1 latest finds for artist:history-test",
-      exact: true,
-    })
-    .click();
-  await expect(latest).toHaveCount(0);
-  await finds.click();
-  await expect(latest).toBeVisible();
-  await expectNoSidewaysScroll(drawer);
-
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await close.click();
-  await expect(drawer).toHaveCount(0);
-  await manage.press("Enter");
-  await expect(query).toHaveValue("artist:unsaved-motion-draft");
-  await close.click();
-  await expect(drawer).toHaveCount(0);
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await finds.click();
+    await expect(latest).toBeVisible();
+    await expectNoSidewaysScroll(page.locator("main"));
+    await table
+      .getByRole("button", {
+        name: "Hide 1 latest finds for artist:history-test",
+        exact: true,
+      })
+      .click();
+    await expect(latest).toHaveCount(0);
+  }
 });
 
 test("Hitomi search preserves exclusions, scoped autocomplete and website sort controls", async ({
@@ -1779,8 +1785,8 @@ test("watched provider switching shares translation and reports unsupported filt
   );
   await navigate(page, "Discover");
   await page.getByRole("tab", { name: /^Following/ }).click();
-  await page.getByRole("button", { name: /^Manage watches/ }).click();
-  const form = page.getByRole("form", { name: "Add a watched search" });
+  await openWatches(page);
+  const form = await openAddWatch(page);
   const query = form.getByRole("combobox", { name: "Watched search query" });
   const source = form.getByRole("combobox", { name: "Watched search source" });
   await query.fill("artist:sample_name -group:other_group");

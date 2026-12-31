@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { jobFixture, watchedSearch } from "./fixtures";
 import { authenticate } from "./auth";
+import { chooseWatchAction, openAddWatch, watchMenu } from "./watchesView";
 
 test("Watched keeps large saved lists cheap and follows checks promptly", async ({
   page,
@@ -29,7 +30,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     const { pathname } = new URL(request.url());
     if (pathname === "/api/watched-searches") listings.push(pathname);
   });
-  // Following asks for the slim listing; Manage watches for the full one.
+  // Following asks for the slim listing; the Watches view for the full one.
   await page.route(
     (url) => url.pathname === "/api/watched-searches",
     (route) =>
@@ -69,8 +70,8 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await authenticate(page);
   await page.clock.install();
   await page.goto("/downloader?tab=watched");
-  const manage = page.getByRole("button", {
-    name: "Manage watches (52)",
+  const manage = page.getByRole("radio", {
+    name: "Watches (52)",
     exact: true,
   });
   await expect(manage).toBeVisible();
@@ -82,11 +83,8 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await page.clock.fastForward(8000);
   expect(jobsRequests).toBe(initialRequests);
   await manage.click();
-  const query = page.getByRole("combobox", {
-    name: "Watched search query",
-    exact: true,
-  });
-  await expect(query).toBeVisible();
+  await openAddWatch(page);
+  await page.keyboard.press("Escape");
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>
@@ -141,16 +139,13 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await expect(
     page.locator('a[href="https://example.com/gallery"]')
   ).toHaveCount(0);
-  await rows
-    .first()
-    .getByRole("button", { name: /^Edit watch/ })
-    .click();
+  await chooseWatchAction(page, watchMenu(rows.first()), "Edit watch");
   await expect(rows.first().getByLabel("Watch name")).toBeVisible();
   await rows.first().getByRole("button", { name: "Cancel edit" }).click();
   expect(await siblingChanges.evaluate((finish) => finish())).toEqual([]);
   await siblingChanges.dispose();
   expect(listings.slice(beforeIdle)).toEqual([]);
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await page.getByRole("radio", { name: /^Inbox \(/ }).click();
   await expect(page.locator("[data-watched-search-id]")).toHaveCount(0);
   await page.getByRole("button", { name: "Check now", exact: true }).click();
   await expect(page.getByText(/Checking \d+ of 52 watches/)).toBeVisible();

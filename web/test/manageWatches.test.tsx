@@ -11,7 +11,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { WatchedSearch } from "../../server/src/contracts/following.ts";
-import { WatchedTab } from "../src/pages/downloader/WatchedSearchControls.tsx";
+import WatchesView from "../src/pages/downloader/WatchesView.tsx";
 import { queryKeys } from "../src/lib/queryKeys.ts";
 
 function watch(id: number): WatchedSearch {
@@ -61,13 +61,21 @@ function manageWatches() {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <WatchedTab onOpenSearch={() => undefined} />
+        <WatchesView onOpenSearch={() => undefined} />
       </MemoryRouter>
     </QueryClientProvider>
   );
   assert.deepEqual(new Set(reads), new Set(["watch 11", "watch 20"]));
   reads.length = 0;
   return { reads, first };
+}
+
+async function openEditor(name: string) {
+  const menu = screen.getByRole("button", { name: `Actions for ${name}` });
+  fireEvent.keyDown(menu, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit watch" }));
+  await screen.findByLabelText("Watch name");
+  return menu;
 }
 
 test("expanding finds leaves sibling watches alone", () => {
@@ -95,17 +103,17 @@ test("pause, resume and rollback only update the affected watch", async (t) => {
     Response.json({ error: "Pause unavailable" }, { status: 500 }),
   ];
   t.mock.method(globalThis, "fetch", async () => replies.shift());
-  const button = screen.getByRole("button", {
-    name: "Pause watch artist:watch-10",
+  const button = screen.getByRole("switch", {
+    name: "Check artist:watch-10 automatically",
   });
   const row = button.closest("[data-watched-search-id]");
   assert.ok(row);
-  for (const pressed of ["true", "false", "false"]) {
+  for (const checked of ["false", "true", "true"]) {
     fireEvent.click(button);
     assert.equal(row.getAttribute("aria-busy"), "true");
     await waitFor(() => {
       assert.equal(row.getAttribute("aria-busy"), "false");
-      assert.equal(button.getAttribute("aria-pressed"), pressed);
+      assert.equal(button.getAttribute("aria-checked"), checked);
     });
     assert.deepEqual(reads, []);
   }
@@ -115,16 +123,48 @@ test("pause, resume and rollback only update the affected watch", async (t) => {
   );
 });
 
-test("opening and closing a watch editor leaves other watches alone", () => {
+test("choosing an interval shows at once and rolls back when it fails", async (t) => {
   const { reads } = manageWatches();
-  const edit = screen.getByRole("button", {
-    name: "Edit watch artist:watch-10",
+  let answer!: (response: Response) => void;
+  const reply = new Promise<Response>((resolve) => {
+    answer = resolve;
   });
-  fireEvent.click(edit);
-  assert.ok(screen.getByLabelText("Watch name"));
+  const bodies: unknown[] = [];
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    (_input: unknown, init?: RequestInit) => {
+      if (typeof init?.body === "string") bodies.push(JSON.parse(init.body));
+      return reply;
+    }
+  );
+  const interval = screen.getByLabelText<HTMLSelectElement>(
+    "Check interval for artist:watch-10"
+  );
+  assert.equal(interval.value, "");
+  fireEvent.change(interval, { target: { value: "60" } });
+  await waitFor(() => assert.equal(fetch.mock.callCount(), 1));
+  assert.equal(interval.value, "60");
+  assert.deepEqual(bodies, [{ expectedRevision: 0, intervalMinutes: 60 }]);
+  answer(Response.json({ error: "Interval unavailable" }, { status: 500 }));
+  await screen.findByText("Interval unavailable");
+  assert.equal(interval.value, "");
+  assert.deepEqual(reads, []);
+});
+
+test("selecting a watch leaves other watches alone", () => {
+  const { reads } = manageWatches();
+  fireEvent.click(screen.getByLabelText("Select artist:watch-10"));
+  assert.ok(screen.getByText("1 selected"));
+  assert.deepEqual(reads, []);
+});
+
+test("opening and closing a watch editor leaves other watches alone", async () => {
+  const { reads } = manageWatches();
+  const menu = await openEditor("artist:watch-10");
   assert.deepEqual(reads, []);
   fireEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
-  assert.ok(document.activeElement === edit);
+  assert.ok(document.activeElement === menu);
   assert.deepEqual(reads, []);
 });
 
@@ -142,16 +182,14 @@ test("saving a watch restores focus and keeps the watch expanded", async (t) => 
       )
   );
   fireEvent.click(screen.getByRole("button", { name: /Show 1 latest finds/ }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Edit watch artist:watch-10" })
-  );
+  await openEditor("artist:watch-10");
   fireEvent.change(screen.getByLabelText("Watch name"), {
     target: { value: "Renamed" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save watch" }));
   await waitFor(() => {
-    const edit = screen.getByRole("button", { name: "Edit watch Renamed" });
-    assert.ok(document.activeElement === edit);
+    const menu = screen.getByRole("button", { name: "Actions for Renamed" });
+    assert.ok(document.activeElement === menu);
   });
   assert.ok(screen.getByText("Latest find"));
 });

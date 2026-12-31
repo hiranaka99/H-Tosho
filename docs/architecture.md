@@ -1385,12 +1385,13 @@ behaviour is documented in the [README](../README.md) and the
   the clipped card. Escape cancels a pending import's opening intent.
   Library tools stays independent of the menu and dialog dependencies.
 - `components/ui.tsx` contains lightweight shared controls. Keep the command
-  list, popover and tooltip in separate modules imported by their consumers.
-  Following searches the loaded watch list only above ten choices. The
+  list, dropdown menu, popover and tooltip in separate modules imported by their consumers.
+  Following searches the loaded watch list only above ten choices. Its
+  Watches view and add form load when that view is first chosen. The
   reader holds slider movement locally and sends a zero-based page index to
   the existing frame loader on commit. Archive breadcrumbs use server roots
   and visited ancestors, without fetching intermediate folders.
-- Below 1280px Tasks uses the same dialog-based sheet as Manage watches.
+- Below 1280px Tasks uses a dialog-based sheet.
   The desktop divider loads only with an open inspector. It updates the
   existing grid's column width so the list, scroll position and detail
   queries survive a drag. Width lives in the mounted page. Only failed

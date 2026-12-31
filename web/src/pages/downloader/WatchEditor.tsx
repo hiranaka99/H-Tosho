@@ -92,9 +92,9 @@ export function WatchEditor({
         event.preventDefault();
         void save();
       }}
-      className="mt-3 flex flex-col gap-3 border-t border-border pt-3"
+      className="mt-3 flex max-w-3xl flex-col gap-3 border-t border-border pt-3"
     >
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
         <Field className="text-xs text-muted">
           <label htmlFor={id + "-Watch-name"}>Watch name</label>
           <Input
@@ -167,7 +167,7 @@ export function WatchEditor({
       {globalInterval === 0 && (
         <p className="text-xs text-muted">
           Automatic checks are off for every watch while the default interval is
-          Off. Change it at the bottom of this panel.
+          Off. Change it above the table.
         </p>
       )}
       {error && (

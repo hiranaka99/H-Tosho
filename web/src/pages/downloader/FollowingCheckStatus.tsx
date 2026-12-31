@@ -53,7 +53,7 @@ export const formatCheckTime = (iso: string) =>
 
 /**
  * One line above the inbox answers "is this working?": when watches last ran,
- * when they run next, and a manual check. Upkeep stays in the side sheet.
+ * when they run next, and a manual check. Upkeep stays in the Watches view.
  */
 export function FollowingCheckStatus({
   watches,

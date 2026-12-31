@@ -91,7 +91,7 @@ export const queryKeys = {
   watchedSearches: () => ["watched-searches"] as const,
   /** Watches without their latest finds: for screens that never show those finds. */
   watchedSearchSummaries: () => ["watched-searches", "summaries"] as const,
-  /** Watches with their latest finds, for Manage watches. */
+  /** Watches with their latest finds, for the Watches view. */
   watchedSearchesWithResults: () =>
     ["watched-searches", "with-results"] as const,
   /** Suggested Follows: artists the user collects but does not follow. */

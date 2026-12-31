@@ -18,7 +18,7 @@ const initial: WatchRowState = {
   error: null,
 };
 
-/** One store per drawer, so a change to one watch re-renders only its row. */
+/** One store per table, so a change to one watch re-renders only its row. */
 export function createWatchRows() {
   const states = new Map<number, WatchRowState>();
   const listeners = new Map<number, Set<() => void>>();
