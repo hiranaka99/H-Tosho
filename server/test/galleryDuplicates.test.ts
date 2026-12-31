@@ -1339,13 +1339,28 @@ test("an ExHentai worker and preview resolve every page after a metadata-only pr
   const previewed = await readJson(preview);
   assert.equal(preview.status, 200, JSON.stringify(previewed));
   assert.equal(previewed.pageCount, 2);
+  const { mediaRouter } = await import("../src/routes/media.js");
+  const media = mediaRouter();
+  assert.equal(previewed.previewPages.length, 2);
+  requests.length = 0;
+  setDoujinFeatures(false);
+  assert.equal((await media.request(previewed.previewPages[1])).status, 403);
+  assert.equal(requests.length, 0);
+  setDoujinFeatures(true);
+  for (const url of previewed.previewPages) {
+    const image = await media.request(url);
+    assert.equal(image.status, 200);
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), jpeg);
+  }
   assert.deepEqual(
-    previewed.previewPages.map((url: string) => {
-      const encoded = new URL(url, "http://localhost").searchParams.get("u");
-      assert.ok(encoded);
-      return Buffer.from(encoded, "base64url").toString("utf8");
-    }),
-    viewerPaths.map((viewerPath) => `https://exhentai.org${viewerPath}`)
+    requests.map((r) => r.path),
+    [
+      viewerPaths[0],
+      "/h/page-1.jpg",
+      `${ehentaiPath}?p=1`,
+      viewerPaths[1],
+      "/h/page-2.jpg",
+    ]
   );
 });
 

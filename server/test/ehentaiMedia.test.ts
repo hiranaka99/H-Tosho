@@ -430,6 +430,23 @@ test("non-allowlisted and non-viewer family targets are rejected", async () => {
   );
 });
 
+test("deferred previews accept only a family gallery and a valid page number", async () => {
+  requests.length = 0;
+  const galleryPath = "/g/3300004/3a3b3c3d3e3f/";
+  for (const [url, page] of [
+    ["https://attacker.example" + galleryPath, "2"],
+    ["https://exhentai.org/account.php", "2"],
+    ["https://exhentai.org" + galleryPath + "?p=3", "2"],
+    ["https://exhentai.org" + galleryPath, "0"],
+    ["https://exhentai.org" + galleryPath, "2.5"],
+    ["https://exhentai.org" + galleryPath, "1000000"],
+  ]) {
+    const response = await router.request(`${mediaProxyUrl(url)}&page=${page}`);
+    assert.equal(response.status, 400);
+  }
+  assert.equal(requests.length, 0);
+});
+
 // ---------------- page addresses + resume naming ----------------
 
 test("a page falls back to its listed address when the resolver has none", async () => {

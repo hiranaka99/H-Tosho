@@ -1,4 +1,4 @@
-import { sendJson } from "./helpers/json.js";
+import { readJson, sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import dns from "node:dns";
@@ -12,10 +12,12 @@ const { getDownloaderSettings, setDownloaderSettings } =
   await import("../src/services/settings.js");
 const { saveEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
-const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
+const { getEhentaiGate, resetEhentaiGate } =
+  await import("../src/downloader/ehentaiGate.js");
 const { SuggestionsSkipped } = await import("../src/downloader/types.js");
 const {
   ehentaiProvider,
+  ehentaiPreviewRef,
   parseEhentaiListPage,
   parseEhentaiGalleryPage,
   parseEhentaiViewerImage,
@@ -1394,6 +1396,93 @@ test("an ExHentai gallery link still resolves against ExHentai after the account
       expectedRevision: getAccountRevision(),
     });
   }
+});
+
+test("opening gallery details does not wait for later thumbnail sheets", async (t) => {
+  const { api } = await import("../src/routes/api.js");
+  resetRequests();
+  const url = "https://exhentai.org/g/6666699/eeeeeeee99/";
+  route = (_hostname, path) => {
+    const first = !path.includes("?p=");
+    const numbers = Array.from({ length: first ? 20 : 6 }, (_, i) =>
+      String(i + (first ? 1 : 21))
+    );
+    return {
+      status: 200,
+      body: galleryPageHtml(
+        "6666699",
+        "eeeeeeee99",
+        numbers,
+        26,
+        first ? url + "?p=1" : null
+      ),
+    };
+  };
+  const acquire = t.mock.method(getEhentaiGate().html, "acquire");
+  const open = () =>
+    sendJson(api, "POST", "/doujin/gallery", {
+      source: "ehentai",
+      idOrUrl: "6666699-eeeeeeee99",
+    });
+  const response = await open();
+  assert.equal(response.status, 200);
+  const gallery = await readJson(response);
+  assert.equal(gallery.pageCount, 26);
+  assert.equal(gallery.previewPages.length, 26);
+  assert.deepEqual(gallery.artists, ["konboi"]);
+  assert.deepEqual(
+    requests.map((r) => r.path),
+    ["/g/6666699/eeeeeeee99/"]
+  );
+  assert.equal(acquire.mock.calls[0].arguments[1]?.preview, true);
+
+  const full = await ehentaiProvider.getGallery(url);
+  assert.equal(full.pages.length, 26);
+  assert.deepEqual(
+    requests.map((r) => r.path),
+    ["/g/6666699/eeeeeeee99/", "/g/6666699/eeeeeeee99/?p=1"]
+  );
+  assert.equal(acquire.mock.calls[1].arguments[1]?.preview, false);
+
+  assert.equal((await open()).status, 200);
+  assert.equal(requests.length, 2);
+  saveEhentaiAccount({
+    site: "exhentai",
+    session: SESSION,
+    expectedRevision: getAccountRevision(),
+  });
+  assert.equal((await open()).status, 200);
+  assert.equal(requests.length, 3);
+});
+
+test("nearby preview pages share their thumbnail sheet and stop before the next one", async () => {
+  resetRequests();
+  const url = "https://exhentai.org/g/6666698/eeeeeeee98/";
+  route = (_, path) => {
+    const first = !path.includes("?p=");
+    return {
+      status: 200,
+      body: galleryPageHtml(
+        "6666698",
+        "eeeeeeee98",
+        first ? ["1", "2"] : ["3", "4"],
+        5,
+        url + (first ? "?p=1" : "?p=2")
+      ),
+    };
+  };
+  assert.deepEqual(
+    await Promise.all([ehentaiPreviewRef(url, 3), ehentaiPreviewRef(url, 4)]),
+    [
+      "https://exhentai.org/s/eeeeeeee03/6666698-3",
+      "https://exhentai.org/s/eeeeeeee04/6666698-4",
+    ]
+  );
+  await assert.rejects(ehentaiPreviewRef(url, 6), /No such/);
+  assert.deepEqual(
+    requests.map((r) => r.path),
+    ["/g/6666698/eeeeeeee98/", "/g/6666698/eeeeeeee98/?p=1"]
+  );
 });
 
 test("getGallery follows thumbnail pagination and includes every image without fetching viewer pages", async () => {

@@ -228,6 +228,18 @@ export interface DoujinProvider {
   id: DoujinSource;
   name: string;
   getGallery(idOrUrl: string): Promise<DoujinGallery>;
+  /** A paginated gallery can open with only the first sheet of viewer URLs.
+   * The reader resolves later pages by gallery URL and one-based page number. */
+  getGalleryPreview?(
+    idOrUrl: string,
+    signal?: AbortSignal
+  ): Promise<
+    DoujinSearchResult & {
+      url: string;
+      pageCount: number;
+      firstPages: string[];
+    }
+  >;
   /** Optional lookup for duplicate checks without resolving the image list. */
   getGalleryMetadata?(idOrUrl: string): Promise<DoujinSearchResult>;
   /** Keyword/tag/artist search. `sort` is only honored by providers that support it. */

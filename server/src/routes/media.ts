@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { parseEhentaiGalleryUrl } from "../contracts/doujinProviders/ehentai.js";
+import { ehentaiPreviewRef } from "../downloader/ehentai.js";
 import { etagMatches, toUint8Array } from "../lib/httpCompress.js";
 import { mediaProxyUrl } from "../downloader/publicCovers.js";
 import { doujinFeaturesOn, DOUJIN_FEATURES_OFF } from "../services/settings.js";
@@ -21,10 +23,25 @@ export function mediaRouter(): Hono {
   const r = new Hono();
 
   r.get("/media", async (c) => {
-    const target = decodeUrlParam(c.req.query("u"));
+    let target = decodeUrlParam(c.req.query("u"));
     if (!target) return c.json({ error: "Invalid media URL" }, 400);
-    if (!doujinFeaturesOn() && isDoujinMedia(target))
+    const page = c.req.query("page");
+    if (!doujinFeaturesOn() && (page !== undefined || isDoujinMedia(target)))
       return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
+    if (page !== undefined) {
+      const gallery = parseEhentaiGalleryUrl(target);
+      if (!gallery || !/^[1-9]\d{0,5}$/.test(page))
+        return c.json({ error: "Invalid gallery page" }, 400);
+      try {
+        target = await ehentaiPreviewRef(
+          gallery.url,
+          Number(page),
+          c.req.raw.signal
+        );
+      } catch {
+        return c.json({ error: "Could not resolve gallery page" }, 502);
+      }
+    }
     const result = await fetchCover(target, c.req.raw.signal);
     if (!result.ok)
       return c.json(
@@ -47,6 +64,20 @@ export function mediaRouter(): Hono {
   });
 
   return r;
+}
+
+/** Only later sheets need a gallery lookup. The first can go straight to the viewer. */
+export function rewritePaginatedPreview(
+  url: string,
+  count: number,
+  firstPages: string[]
+) {
+  const gallery = mediaProxyUrl(url);
+  return Array.from({ length: count }, (_, i) =>
+    i < firstPages.length
+      ? mediaProxyUrl(firstPages[i])
+      : `${gallery}&page=${i + 1}`
+  );
 }
 
 /** Convert provider-resolved pages into authenticated same-origin preview URLs. */

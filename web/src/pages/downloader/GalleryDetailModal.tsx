@@ -332,8 +332,10 @@ function GalleryDetailModalView({
     refetch,
   } = useQuery(galleryDetailQuery(item));
   const detail = useGalleryDetailPrefetch();
-  const g = gallery;
-  const previewPages = g?.previewPages ?? [];
+  // E-Hentai can be waiting its turn behind other previews or downloads.
+  // Search already supplied actionable details while the reader loads.
+  const g = gallery ?? (item.source === "ehentai" ? item : undefined);
+  const previewPages = gallery?.previewPages ?? [];
   const hasPreview = previewPages.length > 0;
   /** No reader to show: size the dialog to the cover and metadata. */
   const compact = !isPending && !hasPreview;
@@ -561,7 +563,7 @@ function GalleryDetailModalView({
                   key={`${item.source}:${item.galleryId}`}
                   memoryKey={`${item.source}:${item.galleryId}`}
                   pages={previewPages}
-                  fallbacks={g?.previewFallbacks}
+                  fallbacks={gallery?.previewFallbacks}
                   name={title}
                   sourceLabel={sourceLabel}
                   paced={
@@ -686,16 +688,16 @@ function GalleryDetailModalView({
                   <TagList
                     label="Characters"
                     namespace="character"
-                    items={g.characters}
+                    items={gallery?.characters}
                     icon={<Star className="h-3 w-3" />}
                     onSearch={searchFor}
                     titleFor={searchTitle}
                   />
-                  {g.series && (
+                  {gallery?.series && (
                     <TagList
                       label="Series"
                       namespace="series"
-                      items={[g.series]}
+                      items={[gallery.series]}
                       icon={<BookOpen className="h-3 w-3" />}
                       onSearch={searchFor}
                       titleFor={searchTitle}

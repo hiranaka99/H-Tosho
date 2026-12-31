@@ -785,8 +785,13 @@ behaviour is documented in the [README](../README.md) and the
   unless its caller passes `cancelFetch` (image comparison does). With
   `keep: false` an image that isn't in the caches is fetched without being
   added to them.
-- E-Hentai gallery resolution follows only the same gallery's numbered
-  thumbnail continuations and requires a complete, contiguous image list.
+- Opening an E-Hentai gallery uses the preview burst for its first thumbnail
+  sheet. That sheet gives the metadata, total page count and first viewer
+  links. Later preview URLs name the gallery and page number. When requested,
+  `/media` resolves those to viewer links through the same gallery's numbered
+  thumbnail continuations. Adjacent previews and downloads share validated
+  sheets for up to 20 minutes (128 sheets, keyed by site and account revision).
+  Downloads still require a complete, contiguous image list before transfer.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are
   permitted only for an origin exposed by that viewer, with public DNS pinned on
   every request and redirect. Session cookies stay on the family site. Artist

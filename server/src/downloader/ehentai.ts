@@ -1169,8 +1169,10 @@ export function parseEhentaiGalleryPage(
         stripTags(cells[1][1]).trim()
       );
   }
+  // The reader allocates one URL per page. Bound the reported length to
+  // the same six digits that viewer references can address.
   info.pageCount = Number(
-    /^(\d+) pages?$/.exec(fields.get("Length") ?? "")?.[1] ?? 0
+    /^(\d{1,6}) pages?$/.exec(fields.get("Length") ?? "")?.[1] ?? 0
   );
   if (!Number.isSafeInteger(info.pageCount) || info.pageCount < 1)
     throw new EhentaiUpstreamError(
@@ -1273,6 +1275,141 @@ export function parseEhentaiGalleryPage(
     if (info.nextUrl) break;
   }
   return info;
+}
+
+// Opening a gallery, reading nearby pages and starting a download can all
+// need the same sheet. Keep only validated sheets, scoped to the site and
+// account revision. A download alone does not populate the preview cache.
+const previewSheets = new ProviderLookupCache<ParsedGalleryInfo>({
+  maxEntries: 128,
+  ttlMs: 20 * 60_000,
+});
+
+/** Read through the requested preview page, or the entire list for a download. */
+async function readGallery(
+  idOrUrl: string,
+  preview?: { page: number; signal?: AbortSignal }
+) {
+  const { site: accountSite, session, revision } = currentSession();
+  const fromUrl = parseEhentaiGalleryUrl(idOrUrl);
+  const identity = fromUrl ?? parseEhentaiGalleryId(idOrUrl);
+  if (!identity)
+    throw new EhentaiUpstreamError(
+      "Not a valid E-Hentai gallery URL or id.",
+      "parse"
+    );
+  const site: EhentaiSite = fromUrl?.site ?? accountSite;
+  const url = ehentaiGalleryUrl(site, identity.gid, identity.token);
+
+  const refs: string[] = [];
+  let info: ParsedGalleryInfo | undefined;
+  for (let sheet = 0; ; sheet++) {
+    const pageUrl = sheet === 0 ? url : `${url}?p=${sheet}`;
+    const offset = refs.length;
+    const total = info?.pageCount;
+    const load = async (signal?: AbortSignal) => {
+      const page = parseEhentaiGalleryPage(
+        await fetchFamilyPage(
+          pageUrl,
+          {
+            site,
+            session,
+            signal,
+            preview: !!preview,
+            headers: { Referer: url },
+          },
+          {
+            denied:
+              "The E-Hentai session could not open this gallery. Re-test the account in Settings → Sources.",
+            gone: "The E-Hentai gallery is unavailable or was removed.",
+          }
+        ),
+        pageUrl,
+        sheet > 0
+      );
+      if (total !== undefined && page.pageCount !== total)
+        throw new EhentaiUpstreamError(
+          "The E-Hentai gallery changed while its image list was loading. Try again.",
+          "parse"
+        );
+      for (const [index, raw] of page.pageRefs.entries()) {
+        const ref = viewerReference(raw, url);
+        if (
+          !ref ||
+          ref.gid !== identity.gid ||
+          new URL(ref.url).hostname !== ehentaiHost(site) ||
+          ref.page !== offset + index + 1
+        )
+          throw new EhentaiUpstreamError(
+            "The E-Hentai image list is incomplete or out of order; the gallery cannot be resolved safely.",
+            "parse"
+          );
+      }
+      if (offset + page.pageRefs.length < page.pageCount) {
+        if (!page.nextUrl)
+          throw new EhentaiUpstreamError(
+            "The E-Hentai image list is incomplete; the gallery cannot be resolved safely.",
+            "parse"
+          );
+        if (page.nextUrl !== `${url}?p=${sheet + 1}`)
+          throw new EhentaiUpstreamError(
+            "The E-Hentai thumbnail continuation does not match this gallery.",
+            "parse"
+          );
+      }
+      return page;
+    };
+    const key = `${revision}:${pageUrl}:${offset}:${total ?? ""}`;
+    const page =
+      preview || previewSheets.has(key)
+        ? await previewSheets.getOrLoad(key, load, { signal: preview?.signal })
+        : await load();
+    info ??= page;
+    refs.push(...page.pageRefs);
+    if (preview && preview.page > info.pageCount)
+      throw new EhentaiUpstreamError("No such E-Hentai page.", "parse");
+    if (refs.length >= (preview?.page ?? info.pageCount)) break;
+  }
+  const meta = galleryMetadata(info, site, identity, url);
+  return { meta, refs, session };
+}
+
+function galleryMetadata(
+  info: ParsedGalleryInfo,
+  site: EhentaiSite,
+  identity: EhentaiGalleryIdentity,
+  url: string
+) {
+  return {
+    source: "ehentai" as const,
+    site,
+    galleryId: identity.canonicalId,
+    title: info.title,
+    titleAlt: info.titleAlt ?? undefined,
+    isAdult: info.category !== null && info.category.toLowerCase() !== "non-h",
+    series: info.series ?? undefined,
+    coverUrl: info.coverUrl ?? undefined,
+    language: info.language ?? undefined,
+    tags: info.tags,
+    tagNamespaces: info.tagNamespaces,
+    artists: info.artists,
+    groups: info.groups,
+    parodies: info.parodies,
+    characters: info.characters,
+    pageCount: info.pageCount,
+    url,
+    uploadedAt: info.uploadedAt ?? undefined,
+  };
+}
+
+/** Resolve a deferred preview to the same validated viewer URL a download uses. */
+export async function ehentaiPreviewRef(
+  url: string,
+  page: number,
+  signal?: AbortSignal
+) {
+  const { refs } = await readGallery(url, { page, signal });
+  return refs[page - 1];
 }
 
 // ---------------- tag suggestions ----------------
@@ -1526,94 +1663,20 @@ export const ehentaiProvider: DoujinProvider = {
     };
   },
 
+  async getGalleryPreview(idOrUrl, signal) {
+    const { meta, refs } = await readGallery(idOrUrl, { page: 1, signal });
+    return { ...meta, firstPages: refs };
+  },
+
   async getGallery(idOrUrl) {
-    const { site: accountSite, session } = currentSession();
-    const fromUrl = parseEhentaiGalleryUrl(idOrUrl);
-    const identity = fromUrl ?? parseEhentaiGalleryId(idOrUrl);
-    if (!identity)
-      throw new EhentaiUpstreamError(
-        "Not a valid E-Hentai gallery URL or id.",
-        "parse"
-      );
-    const site: EhentaiSite = fromUrl?.site ?? accountSite;
-    const url = ehentaiGalleryUrl(site, identity.gid, identity.token);
-
-    const fetchPage = async (
-      pageUrl: string,
-      thumbsOnly = false
-    ): Promise<ParsedGalleryInfo> =>
-      parseEhentaiGalleryPage(
-        await fetchFamilyPage(
-          pageUrl,
-          { site, session, headers: { Referer: url } },
-          {
-            denied:
-              "The E-Hentai session could not open this gallery. Re-test the account in Settings → Sources.",
-            gone: "The E-Hentai gallery is unavailable or was removed.",
-          }
-        ),
-        pageUrl,
-        thumbsOnly
-      );
-
-    const info = await fetchPage(url);
-    let page = info;
-    let thumbnailPage = 0;
-    const refs: string[] = [];
-    for (;;) {
-      if (page.pageCount !== info.pageCount)
-        throw new EhentaiUpstreamError(
-          "The E-Hentai gallery changed while its image list was loading. Try again.",
-          "parse"
-        );
-      for (const raw of page.pageRefs) {
-        const ref = viewerReference(raw, url);
-        if (
-          !ref ||
-          ref.gid !== identity.gid ||
-          new URL(ref.url).hostname !== ehentaiHost(site) ||
-          ref.page !== refs.length + 1
-        ) {
-          throw new EhentaiUpstreamError(
-            "The E-Hentai image list is incomplete or out of order; the gallery cannot be resolved safely.",
-            "parse"
-          );
-        }
-        refs.push(ref.url);
-      }
-      if (refs.length === info.pageCount) break;
-      if (!page.nextUrl)
-        throw new EhentaiUpstreamError(
-          "The E-Hentai image list is incomplete; the gallery cannot be resolved safely.",
-          "parse"
-        );
-      const next = new URL(page.nextUrl);
-      const canonical = new URL(url);
-      thumbnailPage++;
-      if (
-        next.origin !== canonical.origin ||
-        next.pathname !== canonical.pathname ||
-        next.username ||
-        next.password ||
-        next.hash ||
-        next.searchParams.get("p") !== String(thumbnailPage) ||
-        [...next.searchParams.keys()].some((key) => key !== "p")
-      ) {
-        throw new EhentaiUpstreamError(
-          "The E-Hentai thumbnail continuation does not match this gallery.",
-          "parse"
-        );
-      }
-      page = await fetchPage(next.toString(), true);
-    }
-    info.pageRefs = refs;
-
+    const { meta, refs, session } = await readGallery(idOrUrl);
+    const { site, url } = meta;
     const reloadTokens = new Map<number, string>();
     const resolveViewerPage = async (
       index: number,
       opts?: { forceRefresh?: boolean; signal?: AbortSignal }
     ): Promise<{ viewerUrl: string; imageUrl: string } | null> => {
-      const ref = info.pageRefs[index];
+      const ref = refs[index];
       if (!ref) return null;
       let viewerUrl = ref;
       if (opts?.forceRefresh) {
@@ -1634,26 +1697,8 @@ export const ehentaiProvider: DoujinProvider = {
     };
 
     const gallery: DoujinGallery = {
-      source: "ehentai",
-      site,
-      galleryId: identity.canonicalId,
-      title: info.title,
-      titleAlt: info.titleAlt ?? undefined,
-      isAdult:
-        info.category !== null && info.category.toLowerCase() !== "non-h",
-      series: info.series ?? undefined,
-      coverUrl: info.coverUrl ?? undefined,
-      language: info.language ?? undefined,
-      tags: info.tags,
-      tagNamespaces: info.tagNamespaces,
-      artists: info.artists,
-      groups: info.groups,
-      parodies: info.parodies,
-      characters: info.characters,
-      pageCount: info.pageRefs.length,
-      url,
-      uploadedAt: info.uploadedAt ?? undefined,
-      pages: info.pageRefs,
+      ...meta,
+      pages: refs,
       requestHeaders: { Referer: url },
       downloadPage: async (index, destPath, opts) => {
         const resolved = await resolveViewerPage(index, {
