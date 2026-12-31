@@ -1,7 +1,6 @@
 import * as Slider from "@radix-ui/react-slider";
 import { Hint, HintProvider } from "./tooltip";
 import { ButtonGroup } from "./button-group";
-import { Kbd as Key } from "./kbd";
 import * as React from "react";
 import {
   ChevronLeft,
@@ -133,7 +132,15 @@ export const PagePreview = React.memo(function PagePreview({
     h: number;
   } | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
+  const stageRef = React.useRef<HTMLDivElement>(null);
   const viewportRef = React.useRef<HTMLDivElement>(null);
+  const imageRef = React.useRef<HTMLImageElement>(null);
+  const wheelAnchor = React.useRef<{
+    x: number;
+    y: number;
+    fractionX: number;
+    fractionY: number;
+  } | null>(null);
   const drag = React.useRef<{
     id: number;
     x: number;
@@ -231,7 +238,40 @@ export const PagePreview = React.memo(function PagePreview({
     viewportRef.current?.scrollTo({ top: 0, left: 0 });
   }, [frame]);
 
-  // Zooming keeps the point at the centre of the stage where it was; changing the fit starts at the top.
+  // The page-turn buttons cover the image, so hit-test the image from the stage.
+  React.useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || !event.deltaY) return;
+      const rect = imageRef.current?.getBoundingClientRect();
+      const { clientX: x, clientY: y } = event;
+      if (
+        !rect ||
+        x < rect.left ||
+        x >= rect.right ||
+        y < rect.top ||
+        y >= rect.bottom
+      )
+        return;
+
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? 1 : -1;
+      if (zoomIndex + delta < 0 || zoomIndex + delta >= ZOOM_STEPS.length)
+        return;
+      wheelAnchor.current = {
+        x,
+        y,
+        fractionX: (x - rect.left) / rect.width,
+        fractionY: (y - rect.top) / rect.height,
+      };
+      stepZoom(delta);
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
+  }, [stepZoom, zoomIndex]);
+
+  // Keep the point under the wheel cursor, or the centre for keys and buttons.
   const lastSize = React.useRef<{
     frame: DecodedPage;
     fit: Fit;
@@ -241,6 +281,8 @@ export const PagePreview = React.memo(function PagePreview({
   React.useLayoutEffect(() => {
     const el = viewportRef.current;
     const prev = lastSize.current;
+    const anchor = wheelAnchor.current;
+    wheelAnchor.current = null;
     lastSize.current =
       frame && sizeWidth !== undefined
         ? { frame, fit, width: sizeWidth }
@@ -251,6 +293,12 @@ export const PagePreview = React.memo(function PagePreview({
       return;
     }
     if (prev.width === sizeWidth) return;
+    if (anchor && imageRef.current) {
+      const rect = imageRef.current.getBoundingClientRect();
+      el.scrollLeft += rect.left + rect.width * anchor.fractionX - anchor.x;
+      el.scrollTop += rect.top + rect.height * anchor.fractionY - anchor.y;
+      return;
+    }
     const ratio = sizeWidth / prev.width;
     el.scrollLeft =
       (el.scrollLeft + el.clientWidth / 2) * ratio - el.clientWidth / 2;
@@ -335,6 +383,7 @@ export const PagePreview = React.memo(function PagePreview({
       aria-label={`Page preview for ${name}`}
     >
       <div
+        ref={stageRef}
         className="relative h-[min(46dvh,30rem)] shrink-0 overflow-hidden rounded-lg border border-border bg-reader-stage text-reader-ink sm:h-[min(72dvh,54rem)] lg:h-[min(calc(100dvh-17rem),72rem)]"
         aria-busy={pending}
       >
@@ -382,20 +431,17 @@ export const PagePreview = React.memo(function PagePreview({
             >
               {frame && (
                 <img
+                  ref={imageRef}
                   src={frame.src}
                   alt={`Page ${displayedPage + 1} of ${pages.length} from ${name}`}
                   draggable={false}
                   fetchPriority="high"
-                  className={cn(
-                    scrollable && size
+                  className={
+                    size
                       ? "m-auto block max-w-none shrink-0"
                       : "h-full w-full object-contain"
-                  )}
-                  style={
-                    scrollable && size
-                      ? { width: size.width, height: size.height }
-                      : undefined
                   }
+                  style={size ?? undefined}
                 />
               )}
             </div>
@@ -557,13 +603,6 @@ export const PagePreview = React.memo(function PagePreview({
                 </Hint>
               </ButtonGroup>
             </div>
-            <p className="hidden w-full text-xs text-muted lg:pointer-fine:block">
-              <Key>←</Key> <Key>→</Key> turn pages · <Key>+</Key> <Key>−</Key>{" "}
-              zoom ·{" "}
-              {scrollable
-                ? "drag the page to move around"
-                : "or click either half of the page"}
-            </p>
           </div>
         </HintProvider>
       )}

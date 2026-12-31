@@ -123,6 +123,48 @@ for (const [entryPoint, open, routePattern] of [
   ["Series Preview", openSeriesPreview, "**/api/cbz/page?**"],
   ["Gallery Detail", openGalleryDetail, "**/reader-fixture/*"],
 ] as const) {
+  test(`${entryPoint} zooms with the wheel only over the image and keeps page shortcuts`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "Mouse wheel");
+    await page.route(routePattern, (route) => serveImage(route));
+    const reader = await open(page);
+    const image = reader.getByRole("img", { name: /^Page 1 of 5/ });
+    await expect(image).toHaveJSProperty("naturalWidth", 600);
+    await animationsSettled(page);
+    await expect(reader.getByText(/turn pages ·/)).toHaveCount(0);
+
+    const box = await image.boundingBox();
+    if (!box) throw new Error("Missing page image");
+    const x = box.x + box.width * 0.75;
+    const y = box.y + box.height * 0.25;
+    const zoom = reader.getByRole("group", { name: "Zoom", exact: true });
+    // Both positions are covered by the page-turn buttons at 100%.
+    await page.mouse.move(box.x - 20, y);
+    await page.mouse.wheel(0, -100);
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -100);
+    await expect(zoom).toHaveText("150%");
+    const enlarged = await image.boundingBox();
+    if (!enlarged) throw new Error("Missing zoomed image");
+    expect(enlarged.height).toBeCloseTo(box.height * 1.5, 0);
+    expect(Math.abs(enlarged.y + enlarged.height * 0.25 - y)).toBeLessThan(2);
+    await page.mouse.wheel(0, 100);
+    await expect(zoom).toHaveText("100%");
+
+    await page.mouse.click(x, y);
+    await expect(
+      reader.getByRole("img", { name: /^Page 2 of 5/ })
+    ).toBeVisible();
+    await reader.press("ArrowLeft");
+    await expect(image).toBeVisible();
+    await reader.press("+");
+    await expect(zoom).toHaveText("150%");
+    await reader.press("-");
+    await expect(zoom).toHaveText("100%");
+  });
+
   test(`${entryPoint} turns to a ready page at its correct zoomed size without a flash`, async ({
     page,
   }) => {
