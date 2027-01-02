@@ -66,7 +66,6 @@ import {
 } from "../../services/usageReport.js";
 
 import { errMsg } from "../../lib/errors.js";
-import { CREDENTIAL_FIELDS } from "./helpers.js";
 import {
   isTitleLanguage,
   TITLE_LANGUAGES,
@@ -100,6 +99,10 @@ function accountError(c: Context, error: unknown) {
   );
 }
 export const api = new Hono();
+const CREDENTIAL_FIELDS: Record<string, { key: string; label: string }[]> = {
+  myanimelist: [{ key: "clientId", label: "Client ID" }],
+};
+
 /** One Metadata Provider as the Settings page shows it. */
 function providerView(id: string, s: ProviderSetting): ProviderInfo {
   const p = getProvider(id);

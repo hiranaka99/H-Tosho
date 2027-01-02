@@ -517,9 +517,8 @@ behaviour is documented in the [README](../README.md) and the
   can be gone for an old match or show that no cover was pushed, so the review
   also compares the provider's covers with those saved with the match. Like
   Home's update check, it proposes a cover only when the provider changed it.
-  `metadata_assets` holds images saved by versions that kept cover history.
-  Nothing reads or adds to it, and `db/metadataRetention.ts` removes an image
-  with the last history entry that owns it.
+  Migration 54 drops the retired `metadata_assets` table and unused cover-history
+  checkpoint columns/indexes left over from pre-v6 versions.
 
 ## Doujin Providers and search
 

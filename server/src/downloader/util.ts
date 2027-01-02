@@ -289,6 +289,22 @@ export function stripTags(s: string | null | undefined): string {
     .trim();
 }
 
+const attributePatterns = new Map<string, RegExp>();
+
+/** Extract and entity-decode an HTML attribute from an element start tag, or null. */
+export function htmlAttribute(tag: string, name: string): string | null {
+  let pattern = attributePatterns.get(name);
+  if (!pattern) {
+    pattern = new RegExp(
+      `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`,
+      "i"
+    );
+    attributePatterns.set(name, pattern);
+  }
+  const match = pattern.exec(tag);
+  return match ? decodeHtmlEntities(match[1] ?? match[2]) : null;
+}
+
 /** File extension (lowercase, no dot) from a URL or filename. */
 export function extFromUrl(url: string, fallback = "jpg"): string {
   const clean = url.split("?")[0].split("#")[0];

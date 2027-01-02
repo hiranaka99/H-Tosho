@@ -40,13 +40,17 @@ import {
   type CachedCover,
 } from "../../services/seriesCoverCache.js";
 import { errMsg } from "../../lib/errors.js";
-import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
 import {
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
-import { connectedClient } from "../../services/kavitaClient.js";
-import { intParam, kavitaCoverUrl, upstreamFailure } from "./helpers.js";
+import {
+  intParam,
+  kavitaCoverUrl,
+  requireKavita,
+  serveBinaryWithEtag,
+  upstreamFailure,
+} from "./helpers.js";
 import { kavitaConnectionKey } from "../../kavita/connectionKey.js";
 import { batches } from "../../lib/collections.js";
 export const api = new Hono();
@@ -325,8 +329,8 @@ api.post("/kavita/connection/restore", (c) => {
 });
 
 api.get("/kavita/libraries", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   try {
     const libs = await client.getLibraries();
     rememberDuplicateLibraryRoots(libs);
@@ -337,8 +341,8 @@ api.get("/kavita/libraries", async (c) => {
 });
 
 api.get("/kavita/libraries/:id/series", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   try {
     const libraryId = intParam(c.req.param("id"));
     if (libraryId === null) return c.json({ error: "Invalid library id" }, 400);
@@ -414,18 +418,14 @@ async function buildLibrarySeriesListing(
 
 /** A cached cover as the reply: 304 when the browser already holds it. */
 function serveCover(c: Context, cover: CachedCover): Response {
-  const headers = {
-    "Cache-Control": c.req.query("v")
+  return serveBinaryWithEtag(c, {
+    data: cover.data,
+    contentType: cover.contentType,
+    etag: cover.etag,
+    cacheControl: c.req.query("v")
       ? "private, max-age=86400"
       : "private, no-cache",
-    ETag: cover.etag,
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; sandbox",
-  };
-  if (etagMatches(c.req.header("If-None-Match"), cover.etag))
-    return new Response(null, { status: 304, headers });
-  return new Response(toUint8Array(cover.data), {
-    headers: { ...headers, "Content-Type": cover.contentType },
+    sandbox: true,
   });
 }
 
@@ -433,8 +433,8 @@ const coverKey = (c: Context, id: number): string =>
   `${currentConnectionKey()}\0${id}\0${c.req.query("v") ?? ""}`;
 
 api.get("/kavita/series/:id/cover", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   try {
@@ -444,14 +444,14 @@ api.get("/kavita/series/:id/cover", async (c) => {
     if (!cover) return c.json({ error: "Series has no cover" }, 404);
     return serveCover(c, cover);
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });
 
 /** One Kavita volume's current cover, for the review dialog's volume-cover comparison. */
 api.get("/kavita/volumes/:id/cover", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const volumeId = intParam(c.req.param("id"));
   if (volumeId === null) return c.json({ error: "Invalid volume id" }, 400);
   try {
@@ -461,6 +461,6 @@ api.get("/kavita/volumes/:id/cover", async (c) => {
     if (!cover) return c.json({ error: "Volume has no cover" }, 404);
     return serveCover(c, cover);
   } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
+    return upstreamFailure(c, e);
   }
 });

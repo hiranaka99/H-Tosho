@@ -6,6 +6,7 @@ import type {
 import { Hono, type Context, type Env } from "hono";
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
+import { parseSqliteUtcMs } from "../../db/tableInfo.js";
 import { jobQueue } from "../../jobs/queue.js";
 import {
   listMatchSuggestions,
@@ -204,9 +205,6 @@ for (const [method, dismissed] of [
   });
 }
 
-const timestamp = (value: string) =>
-  Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
-
 api.get("/home/activity", (c) =>
   revalidated(
     c,
@@ -270,7 +268,7 @@ function recentActivity(): HomeActivity[] {
   return [...history, ...downloads]
     .toSorted(
       (a, b) =>
-        timestamp(b.createdAt) - timestamp(a.createdAt) ||
+        parseSqliteUtcMs(b.createdAt) - parseSqliteUtcMs(a.createdAt) ||
         b.id.localeCompare(a.id)
     )
     .slice(0, 12);

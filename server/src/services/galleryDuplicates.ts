@@ -1418,11 +1418,7 @@ async function scanLibrary(
 }
 
 function insideUnreadable(file: string, unreadable: string[]): boolean {
-  return unreadable.some(
-    (dir) =>
-      file === dir ||
-      file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
-  );
+  return unreadable.some((dir) => pathContains(dir, file));
 }
 
 /**

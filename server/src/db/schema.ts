@@ -84,56 +84,15 @@ export const metadataOperationSteps = sqliteTable(
 );
 
 /** Content-addressed binary assets, served only through an authorized operation reference. */
-export const metadataAssets = sqliteTable(
-  "metadata_assets",
-  {
-    id: text("id").primaryKey(),
-    mediaType: text("media_type").notNull(),
-    byteSize: integer("byte_size").notNull(),
-    data: blob("data", { mode: "buffer" }).notNull(),
-  },
-  (table) => [index("idx_metadata_assets_byte_size").on(table.byteSize)]
-);
-
-/** What series and volume cover checkpoints both record, in the order their tables declare it. */
-const coverCheckpoint = {
-  status: text("status").notNull().default("preparing"),
-  beforeState: text("before_state").notNull().default("unavailable"),
-  beforeAssetId: text("before_asset_id"),
-  beforeLocked: integer("before_locked", { mode: "boolean" }),
-  beforeEvidenceJson: text("before_evidence_json"),
-  beforeReason: text("before_reason"),
-  afterState: text("after_state").notNull().default("unavailable"),
-  afterAssetId: text("after_asset_id"),
-  afterLocked: integer("after_locked", { mode: "boolean" }),
-};
-const coverWrite = {
-  requestedLock: integer("requested_lock", { mode: "boolean" }),
+/** Whether an operation wrote a series cover in Kavita. */
+export const metadataSeriesCovers = sqliteTable("metadata_series_covers", {
+  operationId: text("operation_id").primaryKey(),
   writeAcknowledged: integer("write_acknowledged", { mode: "boolean" })
     .notNull()
     .default(false),
-  reservedBytes: integer("reserved_bytes").notNull().default(0),
-};
+});
 
-/** One series-cover checkpoint per operation; volume checkpoints share the same retained assets. */
-export const metadataSeriesCovers = sqliteTable(
-  "metadata_series_covers",
-  {
-    operationId: text("operation_id").primaryKey(),
-    ...coverCheckpoint,
-    afterReason: text("after_reason"),
-    afterEvidenceJson: text("after_evidence_json"),
-    ...coverWrite,
-  },
-  (table) => [
-    index("idx_metadata_series_covers_before").on(table.beforeAssetId),
-    index("idx_metadata_series_covers_after").on(table.afterAssetId),
-    index("idx_metadata_series_covers_reserved")
-      .on(table.reservedBytes)
-      .where(sql`"reserved_bytes" > 0`),
-  ]
-);
-
+/** Which volume covers an operation wrote in Kavita. */
 export const metadataVolumeCovers = sqliteTable(
   "metadata_volume_covers",
   {
@@ -141,21 +100,15 @@ export const metadataVolumeCovers = sqliteTable(
     operationId: text("operation_id").notNull(),
     volumeId: integer("volume_id").notNull(),
     name: text("name").notNull(),
-    ...coverCheckpoint,
-    afterEvidenceJson: text("after_evidence_json"),
-    afterReason: text("after_reason"),
-    ...coverWrite,
+    writeAcknowledged: integer("write_acknowledged", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
   (table) => [
     uniqueIndex("idx_metadata_volume_cover_operation").on(
       table.operationId,
       table.volumeId
     ),
-    index("idx_metadata_volume_covers_before").on(table.beforeAssetId),
-    index("idx_metadata_volume_covers_after").on(table.afterAssetId),
-    index("idx_metadata_volume_covers_reserved")
-      .on(table.reservedBytes)
-      .where(sql`"reserved_bytes" > 0`),
   ]
 );
 
@@ -631,8 +584,8 @@ export const watchedSearches = sqliteTable(
     revision: integer("revision").notNull().default(0),
     nextCheckAt: text("next_check_at"),
     lastCheckedAt: text("last_checked_at"),
-    // The table also has last_result_count, seen_count and last_attempted_at,
-    // which nothing reads or writes any more.
+    // Upgraded databases may also carry last_result_count, seen_count and
+    // last_attempted_at, which nothing reads or writes any more.
     /** New galleries from the last check that found something (JSON array; null = no check yet). */
     lastResultsJson: text("last_results_json"),
     lastNewCount: integer("last_new_count"),

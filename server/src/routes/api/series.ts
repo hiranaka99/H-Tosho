@@ -77,33 +77,36 @@ import {
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
-import { connectedClient } from "../../services/kavitaClient.js";
 import {
   enqueueWithContext,
   resolveJobContext,
   intParam,
+  positiveIdParam,
   kavitaCoverUrl,
+  requireKavita,
   upstreamFailure,
 } from "./helpers.js";
 import { REVIEW_THRESHOLD } from "../../contracts/metadata.js";
 export const api = new Hono();
+
+const lowConfidenceMatchWhere = () =>
+  and(
+    eq(schema.seriesMatches.status, "matched"),
+    eq(schema.seriesMatches.confirmed, false),
+    lt(schema.seriesMatches.matchScore, REVIEW_THRESHOLD)
+  );
+
 api.get("/series/:id/metadata-history", (c) => {
-  const id = intParam(c.req.param("id")),
+  const id = positiveIdParam(c.req.param("id")),
     raw = c.req.query("cursor");
-  const cursor = raw === undefined ? undefined : intParam(raw);
-  if (
-    id === null ||
-    id <= 0 ||
-    cursor === null ||
-    (cursor !== undefined && cursor <= 0)
-  )
+  const cursor = raw === undefined ? undefined : positiveIdParam(raw);
+  if (id === null || cursor === null)
     return c.json({ error: "Invalid history cursor or series id" }, 400);
   return c.json<MetadataHistoryPage>(listMetadataHistory(id, cursor));
 });
 api.get("/series/:id/metadata-history/:operationId", (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
+  const id = positiveIdParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid series id" }, 400);
   const result = metadataHistoryDetail(id, c.req.param("operationId"));
   return result
     ? c.json<MetadataHistoryDetail>(result)
@@ -112,11 +115,10 @@ api.get("/series/:id/metadata-history/:operationId", (c) => {
 api.post(
   "/series/:id/metadata-history/:operationId/restore-preview",
   async (c) => {
-    const id = intParam(c.req.param("id"));
-    if (id === null || id <= 0)
-      return c.json({ error: "Invalid series id" }, 400);
-    const client = connectedClient();
-    if (!client) return c.json({ error: "Kavita not configured" }, 503);
+    const id = positiveIdParam(c.req.param("id"));
+    if (id === null) return c.json({ error: "Invalid series id" }, 400);
+    const client = requireKavita(c);
+    if (client instanceof Response) return client;
     const body: unknown = await c.req.json().catch(() => null);
     try {
       return c.json(
@@ -136,11 +138,10 @@ api.post(
   }
 );
 api.post("/series/:id/metadata-restore", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
-  if (!connectedClient())
-    return c.json({ error: "Kavita not configured" }, 503);
+  const id = positiveIdParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid series id" }, 400);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const body = await readJsonObject(c);
   if (
     !hasFields(body, { previewId: "string", idempotencyKey: "string" }) ||
@@ -174,16 +175,14 @@ api.post("/series/:id/metadata-restore", async (c) => {
   }
 });
 api.on(["GET", "POST"], "/series/:id/field-locks", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
+  const id = positiveIdParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid series id" }, 400);
   if (c.req.method === "POST") await protectedMerge.recoverSeries(id);
   return c.json(getFieldPolicy(id));
 });
 api.put("/series/:id/field-locks", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
+  const id = positiveIdParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid series id" }, 400);
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "Invalid field policy" }, 400);
   try {
@@ -204,13 +203,7 @@ api.get("/series/low-confidence", (c) => {
   const row = getDb()
     .select({ n: sql<number>`count(*)` })
     .from(schema.seriesMatches)
-    .where(
-      and(
-        eq(schema.seriesMatches.status, "matched"),
-        eq(schema.seriesMatches.confirmed, false),
-        lt(schema.seriesMatches.matchScore, REVIEW_THRESHOLD)
-      )
-    )
+    .where(lowConfidenceMatchWhere())
     .get();
   return c.json<LowConfidenceReply>({
     count: row?.n ?? 0,
@@ -222,8 +215,8 @@ const TARGETED_REVIEW_LOOKUP_LIMIT = 20;
 
 /** Review only uncertain matches, using live names and library membership. */
 api.get("/series/needs-review", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   try {
     // The queue can gain a series absent from the last response, so every
     // match write changes the key, even when the previous queue was empty.
@@ -244,13 +237,7 @@ async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
   const matches = getDb()
     .select(matchColumns)
     .from(schema.seriesMatches)
-    .where(
-      and(
-        eq(schema.seriesMatches.status, "matched"),
-        eq(schema.seriesMatches.confirmed, false),
-        lt(schema.seriesMatches.matchScore, REVIEW_THRESHOLD)
-      )
-    )
+    .where(lowConfidenceMatchWhere())
     .all();
   const seriesIds = matches.map((m) => m.kavitaSeriesId);
   if (!matches.length) return { json: "[]", seriesIds, complete: true };
@@ -313,8 +300,8 @@ async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
 }
 
 api.get("/series/:id", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   try {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
@@ -370,8 +357,8 @@ api.get("/series/:id/applied-cover", (c) => {
  * covers a provider update changes.
  */
 api.get("/series/:id/volume-covers", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   try {
@@ -431,8 +418,8 @@ api.get("/series/:id/volume-covers", async (c) => {
 });
 
 api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   try {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
@@ -483,8 +470,8 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
 });
 
 api.post("/series/:id/manual-match", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const body = await readJsonObject(c);
   if (typeof body?.url !== "string")
     return c.json({ error: "url is required" }, 400);
@@ -531,8 +518,8 @@ api.post("/series/:id/manual-match", async (c) => {
  * HTTP 504. Progress shows in the sidebar; results land in the Jobs page.
  */
 api.post("/series/:id/apply", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const body = await readJsonObject(c);
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
@@ -547,8 +534,8 @@ api.post("/series/:id/apply", async (c) => {
 
 /** Remove the local match and metadata/cover that its latest successful sync applied. */
 api.delete("/series/:id/match", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   try {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
@@ -565,8 +552,8 @@ api.delete("/series/:id/match", async (c) => {
  * the explicit approval a protected cover needs.
  */
 api.post("/series/:id/cover-repair", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   try {
@@ -586,8 +573,8 @@ api.post("/series/:id/cover-repair", async (c) => {
  * the series' Edition Label kept), which only a series-scoped request can know.
  */
 api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const seriesId = intParam(c.req.param("id"));
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   const provider = getProvider(c.req.param("providerId"));

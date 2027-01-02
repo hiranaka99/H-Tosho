@@ -183,7 +183,7 @@ export async function applyToKavita(
         client,
         url,
         () => {
-          opts.journal?.beginCoverWrite({ kind: "series" }, true);
+          opts.journal?.beginCoverWrite({ kind: "series" });
         },
         (beforeWrite) =>
           client.updateSeriesCoverFromUrl(seriesId, url, true, beforeWrite),
@@ -326,7 +326,7 @@ export async function applyVolumeCovers(
           client,
           assignment.url,
           () => {
-            journal?.beginCoverWrite(target, true);
+            journal?.beginCoverWrite(target);
           },
           (beforeWrite) =>
             client.updateVolumeCoverFromUrl(

@@ -33,7 +33,12 @@ import { parseComicInfo } from "../../downloader/comicinfo.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { connectedClient } from "../../services/kavitaClient.js";
-import { intParam } from "./helpers.js";
+import {
+  binaryNotModified,
+  intParam,
+  requireKavita,
+  serveBinaryWithEtag,
+} from "./helpers.js";
 export const api = new Hono();
 api.get("/cbz/roots", async (c) => {
   const roots: string[] = [];
@@ -160,16 +165,15 @@ api.get("/cbz/page", async (c) => {
     if (!mime) return c.json({ error: "Entry is not a recognized image" }, 400);
     const { path: full, stat } = archive;
     const etag = `W/"${createHash("sha1").update(`${full}|${stat.mtimeMs}|${stat.size}|${name}`).digest("base64url").slice(0, 22)}"`;
-    const headers = {
-      "Cache-Control": "private, max-age=3600",
-      ETag: etag,
-      "X-Content-Type-Options": "nosniff",
-    };
+    const cacheControl = "private, max-age=3600";
     if (etagMatches(c.req.header("If-None-Match"), etag))
-      return c.body(null, 304, headers);
+      return binaryNotModified(c, etag, cacheControl);
     const buf = await readZipEntryFromDisk(archive, name);
-    return new Response(buf, {
-      headers: { "Content-Type": mime, ...headers },
+    return serveBinaryWithEtag(c, {
+      data: buf,
+      contentType: mime,
+      etag,
+      cacheControl,
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 404);
@@ -209,8 +213,8 @@ async function openRequestedCbz(
 async function requestedDeletion(c: Context) {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid series id" }, 400);
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   let series;
   try {
     series = await client.getSeriesById(id);
@@ -264,8 +268,8 @@ api.get("/cbz/series/:id/deletable-archives", async (c) => {
 api.get("/cbz/series/:id", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid series id" }, 400);
-  const client = connectedClient();
-  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const client = requireKavita(c);
+  if (client instanceof Response) return client;
   const [seriesResult, prefetchedLibs] = await Promise.all([
     client.getSeriesById(id).then(
       (series) => ({ ok: true as const, series }),

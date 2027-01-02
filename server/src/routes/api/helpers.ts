@@ -8,14 +8,8 @@ import type { KavitaClient } from "../../kavita/client.js";
 import { connectedClient } from "../../services/kavitaClient.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { mapLimit } from "../../lib/http.js";
+import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
 import { errMsg } from "../../lib/errors.js";
-
-export const CREDENTIAL_FIELDS: Record<
-  string,
-  { key: string; label: string }[]
-> = {
-  myanimelist: [{ key: "clientId", label: "Client ID" }],
-};
 
 /** Capture live target identities before execution; outages must not block enqueue. */
 export async function resolveJobContext(
@@ -75,6 +69,84 @@ export function intParam(raw: string | undefined): number | null {
   if (!raw || !/^-?\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) ? n : null;
+}
+
+/** Parse a positive integer route or query parameter, or null. */
+export function positiveIdParam(raw: string | undefined): number | null {
+  const n = intParam(raw);
+  return n !== null && n > 0 ? n : null;
+}
+
+/** The configured Kavita client, or a 503 reply when none is connected. */
+export function requireKavita(c: Context): KavitaClient | Response {
+  return connectedClient() ?? c.json({ error: "Kavita not configured" }, 503);
+}
+
+/** Parse integer `offset` (>= 0) and `limit` (1..maxLimit) query parameters, or null. */
+export function parsePageQuery(
+  c: Context,
+  options: { defaultLimit: number; maxLimit: number }
+): { offset: number; limit: number } | null {
+  const offset = Number(c.req.query("offset") ?? 0);
+  const limit = Number(c.req.query("limit") ?? options.defaultLimit);
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > options.maxLimit
+  )
+    return null;
+  return { offset, limit };
+}
+
+/** Response headers for cached binary media/page replies. */
+export function binaryEtagHeaders(
+  etag: string,
+  cacheControl: string,
+  sandbox = false
+): Record<string, string> {
+  return {
+    "Cache-Control": cacheControl,
+    ETag: etag,
+    "X-Content-Type-Options": "nosniff",
+    ...(sandbox
+      ? { "Content-Security-Policy": "default-src 'none'; sandbox" }
+      : {}),
+  };
+}
+
+/** 304 Not Modified reply for a binary ETag check (uses c.body to preserve middleware headers). */
+export function binaryNotModified(
+  c: Context,
+  etag: string,
+  cacheControl: string
+): Response {
+  return c.body(null, 304, binaryEtagHeaders(etag, cacheControl));
+}
+
+/** Answer 304 when `If-None-Match` matches `etag`, otherwise serve `data` with cache headers. */
+export function serveBinaryWithEtag(
+  c: Context,
+  options: {
+    data: Buffer;
+    contentType: string;
+    etag: string;
+    cacheControl: string;
+    sandbox?: boolean;
+  }
+): Response {
+  const headers = binaryEtagHeaders(
+    options.etag,
+    options.cacheControl,
+    options.sandbox
+  );
+  if (etagMatches(c.req.header("If-None-Match"), options.etag))
+    return c.body(null, 304, headers);
+  return c.body(toUint8Array(options.data), 200, {
+    ...headers,
+    "Content-Type": options.contentType,
+  });
 }
 
 /** Stable until a successful sync, so browsers then decode the new cover. */

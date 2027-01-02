@@ -12,14 +12,17 @@ import {
   type DuplicateChecker,
   type GalleryIdentity,
 } from "../../services/galleryDuplicates.js";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { topicRevision } from "../../db/revisions.js";
-import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
+import { etagMatches } from "../../lib/httpCompress.js";
+import { Singleflight } from "../../lib/singleflight.js";
+import { pathExists } from "../../lib/paths.js";
 import { revisionTag } from "./revalidation.js";
 import {
   doujinFeaturesOn,
@@ -52,7 +55,7 @@ import {
 
 import { downloadLibraryStates } from "../../services/downloadLibraryState.js";
 import { errMsg } from "../../lib/errors.js";
-import { intParam } from "./helpers.js";
+import { binaryNotModified, intParam, serveBinaryWithEtag } from "./helpers.js";
 import {
   hasFields,
   isNumber,
@@ -182,12 +185,18 @@ api.post("/downloads/duplicates", async (c) => {
   }
 });
 
-/** The JSON body of one of this module's own enqueue responses. */
-const readJsonResponse = (value: unknown): Record<string, unknown> =>
-  isRecord(value) ? value : {};
+interface EnqueueOutcome {
+  status: ContentfulStatusCode;
+  body: Record<string, unknown>;
+}
 
-const respond = (value: unknown, status: number) =>
-  Response.json(value, { status });
+const outcome = (
+  body: Record<string, unknown>,
+  status: ContentfulStatusCode
+): EnqueueOutcome => ({ status, body });
+
+const outcomeResponse = (c: Context, result: EnqueueOutcome) =>
+  c.json(result.body, result.status);
 
 /**
  * Why this gallery cannot be downloaded again, or null when it can. A finished
@@ -212,14 +221,20 @@ function existingDownload(source: DoujinSource, galleryId: string) {
 }
 
 type PreparedDownload =
-  | Response
+  | { kind: "done"; outcome: EnqueueOutcome }
   | {
+      kind: "ready";
       identities: GalleryIdentity[];
       enqueue: (
         checkDuplicates: DuplicateChecker,
         attach?: (entry: AttachedMergeDownload) => void
-      ) => Response;
+      ) => EnqueueOutcome;
     };
+
+const doneDownload = (
+  body: Record<string, unknown>,
+  status: ContentfulStatusCode
+): PreparedDownload => ({ kind: "done", outcome: outcome(body, status) });
 
 /** Resolve and validate before starting workers, so a batch is registered together. */
 async function prepareDownload(
@@ -233,10 +248,10 @@ async function prepareDownload(
     !requestedSource ||
     !galleryId.trim()
   )
-    return respond({ error: "source and galleryId are required" }, 400);
+    return doneDownload({ error: "source and galleryId are required" }, 400);
   const provider = getDoujinProvider(requestedSource);
   if (provider?.id !== requestedSource)
-    return respond({ error: `Unknown source: ${requestedSource}` }, 400);
+    return doneDownload({ error: `Unknown source: ${requestedSource}` }, 400);
   const source = provider.id;
   // The canonical gallery URL is frozen at enqueue time: the queued task keeps
   // resolving this origin even if the account/site changes later.
@@ -244,7 +259,10 @@ async function prepareDownload(
   if (url !== undefined) {
     const parsed = typeof url === "string" ? webUrl(url) : null;
     if (!parsed)
-      return respond({ error: "url must be an absolute http(s) URL" }, 400);
+      return doneDownload(
+        { error: "url must be an absolute http(s) URL" },
+        400
+      );
     sourceUrl = parsed.toString();
   }
   const allowDuplicate = body.allowDuplicate;
@@ -255,14 +273,14 @@ async function prepareDownload(
     chapter !== undefined &&
     (typeof chapter !== "number" || !Number.isFinite(chapter) || chapter <= 0)
   )
-    return respond(
+    return doneDownload(
       { error: "Merged chapter numbers must be positive numbers or blank" },
       400
     );
   const existing = existingDownload(source, galleryId);
-  if (existing) return respond({ error: existing }, 409);
+  if (existing) return doneDownload({ error: existing }, 409);
   if (!downloaderSettings.downloadDirectory.trim())
-    return respond(
+    return doneDownload(
       {
         error:
           "Set an output folder in Settings → Downloads before starting a download.",
@@ -277,17 +295,17 @@ async function prepareDownload(
         ...(sourceUrl ? { url: sourceUrl } : {}),
       },
     ]);
-    const enqueue: Exclude<PreparedDownload, Response>["enqueue"] = (
-      checkDuplicates,
-      attach
-    ) => {
+    const enqueue = (
+      checkDuplicates: DuplicateChecker,
+      attach?: (entry: AttachedMergeDownload) => void
+    ): EnqueueOutcome => {
       // Another request can finish its preflight while the batch is resolving.
       const queuedMeanwhile = existingDownload(source, galleryId);
-      if (queuedMeanwhile) return respond({ error: queuedMeanwhile }, 409);
+      if (queuedMeanwhile) return outcome({ error: queuedMeanwhile }, 409);
       if (allowDuplicate !== true) {
         const check = checkDuplicates(identities);
         if (check.reports.some((report) => report.matches.length))
-          return respond({ error: "possible-duplicate", ...check }, 409);
+          return outcome({ error: "possible-duplicate", ...check }, 409);
       }
       const id = downloadQueue.enqueue(
         source,
@@ -311,11 +329,15 @@ async function prepareDownload(
         allowDuplicate: allowDuplicate === true,
         url: sourceUrl,
       });
-      return respond({ id, status: "queued" }, 202);
+      return outcome({ id, status: "queued" }, 202);
     };
-    return { identities: allowDuplicate === true ? [] : identities, enqueue };
+    return {
+      kind: "ready",
+      identities: allowDuplicate === true ? [] : identities,
+      enqueue,
+    };
   } catch (error) {
-    return respond(
+    return doneDownload(
       { error: "Could not check for duplicates", message: errMsg(error) },
       502
     );
@@ -325,23 +347,23 @@ async function prepareDownload(
 function registerMergedDownloads(
   folder: string,
   prepare: () => Promise<PreparedDownload[]>
-): Promise<Response[]> {
+): Promise<EnqueueOutcome[]> {
   return protectedMerge.registerMergedDownloads<
     { downloads: PreparedDownload[]; check?: DuplicateChecker },
-    Response[]
+    EnqueueOutcome[]
   >(folder, {
     prepare: async () => ({ downloads: await prepare() }),
     withEnqueue: ({ downloads }, commit) =>
       withDuplicateChecker(
         downloads.flatMap((item) =>
-          item instanceof Response ? [] : [item.identities]
+          item.kind === "done" ? [] : [item.identities]
         ),
         (check) => commit({ downloads, check })
       ),
     enqueue: ({ downloads, check }, attach) => {
       if (!check) throw new Error("Duplicate checks must run before enqueue");
       return downloads.map((item) =>
-        item instanceof Response ? item : item.enqueue(check, attach)
+        item.kind === "done" ? item.outcome : item.enqueue(check, attach)
       );
     },
   });
@@ -352,9 +374,11 @@ api.post("/downloads", async (c) => {
   if (!body) return c.json({ error: "source and galleryId are required" }, 400);
   try {
     const prepared = await prepareDownload(body);
-    return prepared instanceof Response
-      ? prepared
-      : await withDuplicateChecker([prepared.identities], prepared.enqueue);
+    const result =
+      prepared.kind === "done"
+        ? prepared.outcome
+        : await withDuplicateChecker([prepared.identities], prepared.enqueue);
+    return outcomeResponse(c, result);
   } catch (error) {
     return c.json(
       { error: errMsg(error) },
@@ -398,16 +422,14 @@ api.post("/downloads/merged", async (c) => {
   )
     return c.json({ error: "Provide 1–100 distinct galleries." }, 400);
   try {
-    const responses = await registerMergedDownloads(mergeFolder, () =>
+    const outcomes = await registerMergedDownloads(mergeFolder, () =>
       mapLimit(validItems, 3, (item) => prepareDownload(item, true))
     );
-    const items = await Promise.all(
-      responses.map(async (response, index) => ({
-        source: validItems[index].source,
-        galleryId: validItems[index].galleryId,
-        ...readJsonResponse(await response.json()),
-      }))
-    );
+    const items = outcomes.map((result, index) => ({
+      source: validItems[index].source,
+      galleryId: validItems[index].galleryId,
+      ...result.body,
+    }));
     return c.json({ items }, 202);
   } catch (error) {
     return c.json(
@@ -490,10 +512,7 @@ api.get("/downloads/gallery-files", async (c) => {
     : null;
   const exists =
     done?.outputPath?.toLowerCase().endsWith(".cbz") &&
-    (await fs.promises.access(done.outputPath).then(
-      () => true,
-      () => false
-    ));
+    (await pathExists(done.outputPath));
   if (done?.outputPath && exists) {
     files = [done.outputPath];
   } else if (title.trim()) {
@@ -673,18 +692,16 @@ api.get("/downloads/:id/cover", async (c) => {
   const validator = c.req.header("If-None-Match");
   const thumbnail = getDownloadThumbnail(id);
   if (thumbnail) {
-    const { etag, data } = thumbnail;
-    if (etagMatches(validator, etag)) return coverNotModified(etag);
-    return new Response(toUint8Array(data), {
-      headers: {
-        "Content-Type": thumbnail.contentType,
-        ...coverHeaders(etag),
-      },
+    return serveBinaryWithEtag(c, {
+      data: thumbnail.data,
+      contentType: thumbnail.contentType,
+      etag: thumbnail.etag,
+      cacheControl: COVER_CACHE_CONTROL,
     });
   }
-  const headers = thumbnailMayStillArrive(task.finishedAt)
-    ? pendingCoverHeaders
-    : coverHeaders;
+  const cacheControl = thumbnailMayStillArrive(task.finishedAt)
+    ? PENDING_COVER_CACHE_CONTROL
+    : COVER_CACHE_CONTROL;
   const outputPath = task.outputPath;
   let stat: fs.Stats;
   try {
@@ -699,46 +716,30 @@ api.get("/downloads/:id/cover", async (c) => {
     ? null
     : coverTag(JSON.stringify([outputPath, stat.mtimeMs, stat.size]));
   if (archiveTag && etagMatches(validator, archiveTag))
-    return coverNotModified(archiveTag, headers);
+    return binaryNotModified(c, archiveTag, cacheControl);
   const cover = archiveTag
     ? await readArchiveCover(outputPath, archiveTag)
     : await readCoverImage(outputPath);
   if (!cover) return c.json({ error: "No cover available" }, 404);
-  const etag = archiveTag ?? coverTag(cover.data);
-  if (!archiveTag && etagMatches(validator, etag))
-    return coverNotModified(etag, headers);
-  return new Response(toUint8Array(cover.data), {
-    headers: { "Content-Type": cover.mime, ...headers(etag) },
+  return serveBinaryWithEtag(c, {
+    data: cover.data,
+    contentType: cover.mime,
+    etag: archiveTag ?? coverTag(cover.data),
+    cacheControl,
   });
 });
 
 type CoverImage = NonNullable<Awaited<ReturnType<typeof readCoverImage>>>;
 
 /** Requests for one archive's first page that arrive together share one read. */
-const archiveCoverReads = new Map<string, Promise<CoverImage | null>>();
+const archiveCoverReads = new Singleflight<CoverImage | null>();
 
-function readArchiveCover(outputPath: string, etag: string) {
-  const pending = archiveCoverReads.get(etag);
-  if (pending) return pending;
-  const read = readCoverImage(outputPath).finally(() =>
-    archiveCoverReads.delete(etag)
-  );
-  archiveCoverReads.set(etag, read);
-  return read;
-}
+const readArchiveCover = (outputPath: string, etag: string) =>
+  archiveCoverReads.run(etag, () => readCoverImage(outputPath));
 
-const coverHeaders = (etag: string) => ({
-  ETag: etag,
-  "Cache-Control": "private, max-age=86400",
-  "X-Content-Type-Options": "nosniff",
-});
+const COVER_CACHE_CONTROL = "private, max-age=86400";
 /** A first-page fallback whose thumbnail may still arrive: kept, but always revalidated. */
-const pendingCoverHeaders = (etag: string) => ({
-  ...coverHeaders(etag),
-  "Cache-Control": "private, no-cache",
-});
-const coverNotModified = (etag: string, headers = coverHeaders) =>
-  new Response(null, { status: 304, headers: headers(etag) });
+const PENDING_COVER_CACHE_CONTROL = "private, no-cache";
 
 // The user's actions on one download. The engine's own pause and cancel stay
 // broader: merges, pause-all and shutdown can still stop a packing download.

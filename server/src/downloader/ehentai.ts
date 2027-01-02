@@ -52,7 +52,7 @@ import type { DoujinSuggestion } from "../contracts/replies.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { awaitWithSignal } from "../lib/abort.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";
-import { decodeHtmlEntities } from "./util.js";
+import { decodeHtmlEntities, htmlAttribute } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 import { isRecord, parseJson } from "../contracts/guards.js";
 
@@ -289,25 +289,10 @@ interface EhentaiListPage {
 const stripTags = (html: string): string =>
   decodeHtmlEntities(html.replace(/<[^>]*>/g, ""));
 
-// Attribute and element patterns are compiled once per name, not per call:
-// a gallery page runs these thousands of times. Attribute patterns are
-// non-global (stateless exec); element patterns are global but only used
-// synchronously with an explicit lastIndex reset.
-const attributePatterns = new Map<string, RegExp>();
+// Element patterns are compiled once per name, not per call:
+// a gallery page runs these thousands of times. Element patterns are global
+// but only used synchronously with an explicit lastIndex reset.
 const elementTagPatterns = new Map<string, RegExp>();
-
-function htmlAttribute(tag: string, name: string): string | null {
-  let pattern = attributePatterns.get(name);
-  if (!pattern) {
-    pattern = new RegExp(
-      `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`,
-      "i"
-    );
-    attributePatterns.set(name, pattern);
-  }
-  const match = pattern.exec(tag);
-  return match ? decodeHtmlEntities(match[1] ?? match[2]) : null;
-}
 
 function parseUploadedAt(raw: string | null): string | null {
   if (!raw) return null;

@@ -4,6 +4,10 @@ import { isRecord, rowsOf } from "../contracts/guards.js";
 
 export const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
+/** Parse a SQLite UTC timestamp (`YYYY-MM-DD HH:MM:SS`) or ISO string into epoch ms (NaN if invalid). */
+export const parseSqliteUtcMs = (value: string): number =>
+  Date.parse(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
+
 /** The column names a table has right now; empty when the table does not exist. */
 export function tableColumns(
   sqlite: Database.Database,

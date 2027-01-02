@@ -32,22 +32,18 @@ import {
   listBetterEditionFindsPage,
 } from "../../services/betterEditionSearch.js";
 import { connectedClient } from "../../services/kavitaClient.js";
-import { enqueueWithContext } from "./helpers.js";
+import { enqueueWithContext, parsePageQuery } from "./helpers.js";
 import { revalidated, revisionTag } from "./revalidation.js";
 
 export const api = new Hono();
 
 api.get("/doujin/better-editions", async (c) => {
-  const offset = Number(c.req.query("offset") ?? 0),
-    limit = Number(c.req.query("limit") ?? BETTER_EDITION_FINDS_PAGE_DEFAULT);
-  if (
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    !Number.isSafeInteger(limit) ||
-    limit < 1 ||
-    limit > BETTER_EDITION_FINDS_PAGE_LIMIT
-  )
-    return c.json({ error: "Invalid page of finds." }, 400);
+  const paging = parsePageQuery(c, {
+    defaultLimit: BETTER_EDITION_FINDS_PAGE_DEFAULT,
+    maxLimit: BETTER_EDITION_FINDS_PAGE_LIMIT,
+  });
+  if (!paging) return c.json({ error: "Invalid page of finds." }, 400);
+  const { offset, limit } = paging;
   const view = c.req.query("view") ?? "waiting";
   if (!isOneOf(BETTER_EDITION_FIND_VIEWS, view))
     return c.json(

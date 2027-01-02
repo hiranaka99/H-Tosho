@@ -560,29 +560,94 @@ test("migration upgrades existing databases and retention keeps 180 days plus la
   sqlite.close();
 });
 
-test("covers saved by earlier versions stay until their history entry expires", () => {
+test("migration 54 drops retired cover-history assets, indexes, and columns while keeping cover-write acknowledgements", () => {
   const sqlite = new Database(":memory:");
   migrateSchema(sqlite);
-  const operation = sqlite.prepare(
-    `INSERT INTO metadata_operations(id,connection_key,series_id,origin,status,fields_json,desired_json,policy_revision,before_json,created_at,finished_at) VALUES (?,'one',1,'provider-apply','completed','[]','{}',0,'{}','2020-01-01','2020-01-01')`
-  );
-  for (let index = 0; index < 21; index++) operation.run(`old-${index}`);
-  for (const [id, owner] of [
-    ["expired", "old-0"],
-    ["kept", "old-20"],
-  ]) {
-    sqlite
-      .prepare("INSERT INTO metadata_assets VALUES (?,'image/png',1,x'00')")
-      .run(id);
+  const legacyColumns = [
+    "status TEXT NOT NULL DEFAULT 'preparing'",
+    "before_state TEXT NOT NULL DEFAULT 'unavailable'",
+    "before_asset_id TEXT",
+    "before_locked INTEGER",
+    "before_evidence_json TEXT",
+    "before_reason TEXT",
+    "after_state TEXT NOT NULL DEFAULT 'unavailable'",
+    "after_asset_id TEXT",
+    "after_locked INTEGER",
+    "after_evidence_json TEXT",
+    "after_reason TEXT",
+    "requested_lock INTEGER",
+    "reserved_bytes INTEGER NOT NULL DEFAULT 0",
+  ];
+  sqlite.exec(`
+    DELETE FROM schema_migrations WHERE version >= 54;
+    CREATE TABLE metadata_assets (id TEXT PRIMARY KEY, media_type TEXT NOT NULL, byte_size INTEGER NOT NULL, data BLOB NOT NULL);
+    CREATE INDEX idx_metadata_assets_byte_size ON metadata_assets (byte_size);
+    INSERT INTO metadata_assets VALUES ('old-asset', 'image/png', 1, x'00');
+  `);
+  for (const table of ["metadata_series_covers", "metadata_volume_covers"])
+    for (const def of legacyColumns)
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${def}`);
+  sqlite.exec(`
+    CREATE INDEX idx_metadata_series_covers_before ON metadata_series_covers (before_asset_id);
+    CREATE INDEX idx_metadata_series_covers_after ON metadata_series_covers (after_asset_id);
+    CREATE INDEX idx_metadata_series_covers_reserved ON metadata_series_covers (reserved_bytes) WHERE "reserved_bytes" > 0;
+    CREATE INDEX idx_metadata_volume_covers_before ON metadata_volume_covers (before_asset_id);
+    CREATE INDEX idx_metadata_volume_covers_after ON metadata_volume_covers (after_asset_id);
+    CREATE INDEX idx_metadata_volume_covers_reserved ON metadata_volume_covers (reserved_bytes) WHERE "reserved_bytes" > 0;
+    INSERT INTO metadata_series_covers (operation_id, status, before_asset_id, requested_lock, write_acknowledged)
+      VALUES ('op-1', 'completed', 'old-asset', 1, 1);
+    INSERT INTO metadata_volume_covers (operation_id, volume_id, name, status, reserved_bytes, write_acknowledged)
+      VALUES ('op-1', 7, 'Volume #7', 'completed', 42, 1);
+  `);
+  migrateSchema(sqlite);
+  assert.equal(
     sqlite
       .prepare(
-        "INSERT INTO metadata_series_covers(operation_id,before_asset_id) VALUES (?,?)"
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata_assets'"
       )
-      .run(owner, id);
-  }
-  pruneMetadataHistory(sqlite);
-  assert.deepEqual(sqlite.prepare("SELECT id FROM metadata_assets").all(), [
-    { id: "kept" },
-  ]);
+      .get(),
+    undefined
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_metadata_%_covers_%'"
+      )
+      .all(),
+    []
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare("PRAGMA table_info(metadata_series_covers)")
+      .all()
+      .map((col) => (col as { name: string }).name),
+    ["operation_id", "write_acknowledged"]
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare("PRAGMA table_info(metadata_volume_covers)")
+      .all()
+      .map((col) => (col as { name: string }).name),
+    ["id", "operation_id", "volume_id", "name", "write_acknowledged"]
+  );
+  assert.deepEqual(
+    sqlite.prepare("SELECT * FROM metadata_series_covers").all(),
+    [{ operation_id: "op-1", write_acknowledged: 1 }]
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT operation_id, volume_id, name, write_acknowledged FROM metadata_volume_covers"
+      )
+      .all(),
+    [
+      {
+        operation_id: "op-1",
+        volume_id: 7,
+        name: "Volume #7",
+        write_acknowledged: 1,
+      },
+    ]
+  );
   sqlite.close();
 });

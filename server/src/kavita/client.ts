@@ -7,6 +7,7 @@ import {
   readBodyWithCap,
 } from "../lib/http.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { Singleflight } from "../lib/singleflight.js";
 import { createSlots } from "../lib/slots.js";
 import { onSettingChange } from "../services/settings.js";
 import { isSameLink, splitWebLinks } from "../contracts/metadata.js";
@@ -134,7 +135,7 @@ onSettingChange("kavita-connection", () => {
   libraryCache.clear();
   serverInfoCache.clear();
 });
-const inflightPeople = new Map<string, Promise<KavitaPersonDto>>();
+const inflightPeople = new Singleflight<KavitaPersonDto>();
 /** Scan task methods reported by /Server/is-task-running?methodName= (ScannerService, as enqueued by TaskScheduler). */
 const SCAN_TASK_METHODS = [
   "ScanLibrary",
@@ -711,25 +712,16 @@ export class KavitaClient {
     const resolvedByKey = new Map<string, KavitaPersonDto>();
     await mapLimit([...unique.entries()], 6, async ([lower, name]) => {
       const key = `${this.baseUrl}|${lower}`;
-      const cached = personCache.get(key);
-      if (cached) {
-        resolvedByKey.set(lower, cached);
-        return;
-      }
-      let lookup = inflightPeople.get(key);
-      if (!lookup) {
-        lookup = (async () => {
+      const person =
+        personCache.get(key) ??
+        (await inflightPeople.run(key, async () => {
           const found = await this.findPerson(name);
           if (!found || found.id <= 0) return { id: 0, name };
           const entry = { id: found.id, name: found.name ?? name };
           personCache.set(key, entry);
           return entry;
-        })().finally(() => {
-          if (inflightPeople.get(key) === lookup) inflightPeople.delete(key);
-        });
-        inflightPeople.set(key, lookup);
-      }
-      resolvedByKey.set(lower, await lookup);
+        }));
+      resolvedByKey.set(lower, person);
     });
     return trimmed.map((name) => {
       const person = resolvedByKey.get(name.toLowerCase());
@@ -1554,22 +1546,37 @@ export class KavitaClient {
       throw new Error("Kavita staged cover upload did not return a filename.");
     }
     const path = `/Image/cover-upload?filename=${encodeURIComponent(filename)}&apiKey=${encodeURIComponent(this.apiKey)}`;
-    const response = await fetch(this.url(path), {
-      headers: this.headers,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw this.requestError(
-        "Fetch staged cover image",
-        path,
-        response.status
-      );
-    }
+    const response = await this.fetchImageResponse(
+      path,
+      "Fetch staged cover image"
+    );
     const data = Buffer.from(await response.arrayBuffer());
     if (data.length === 0)
       throw new Error(`Kavita staged cover image ${filename} was empty.`);
     return data;
+  }
+
+  private fetchImage(
+    path: string,
+    init?: Pick<RequestInit, "cache" | "redirect">
+  ): Promise<Response> {
+    return fetch(this.url(path), {
+      headers: this.headers,
+      ...init,
+      signal: AbortSignal.timeout(30_000),
+    });
+  }
+
+  private async fetchImageResponse(
+    path: string,
+    action: string
+  ): Promise<Response> {
+    const response = await this.fetchImage(path);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw this.requestError(action, path, response.status);
+    }
+    return response;
   }
 
   /**
@@ -1607,22 +1614,12 @@ export class KavitaClient {
    * passed as a `?apiKey=` query parameter; sending it only via the `x-api-key`
    * header is rejected with HTTP 400 ("The apiKey field is required.").
    */
-  async getSeriesCover(
-    seriesId: number
-  ): Promise<{ data: Buffer; contentType: string }> {
+  async getSeriesCover(seriesId: number): Promise<KavitaCoverImage> {
     const path = `/Image/series-cover?seriesId=${encodeURIComponent(seriesId)}&apiKey=${encodeURIComponent(this.apiKey)}`;
-    const response = await fetch(this.url(path), {
-      headers: this.headers,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw this.requestError(
-        `Get series ${seriesId} cover`,
-        path,
-        response.status
-      );
-    }
+    const response = await this.fetchImageResponse(
+      path,
+      `Get series ${seriesId} cover`
+    );
     return {
       data: await readBodyWithCap(response, 20 * 1024 * 1024),
       contentType:
@@ -1633,11 +1630,9 @@ export class KavitaClient {
   /** The volume's current cover, or null when it has none. */
   async getVolumeCover(volumeId: number): Promise<KavitaCoverImage | null> {
     const path = `/Image/volume-cover?volumeId=${encodeURIComponent(volumeId)}&apiKey=${encodeURIComponent(this.apiKey)}`;
-    const response = await fetch(this.url(path), {
-      headers: this.headers,
+    const response = await this.fetchImage(path, {
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});

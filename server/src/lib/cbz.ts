@@ -19,7 +19,7 @@ import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
 import { fitFilename } from "../downloader/util.js";
 import { encodeEntryAsync } from "../downloader/zip.js";
 import { xmlSafeSeriesTitle } from "./xmlChar.js";
-import { boundedSet } from "./collections.js";
+import { BoundedTtlCache } from "./boundedTtlCache.js";
 import { errMsg } from "./errors.js";
 
 const inflateRawAsync = promisify(inflateRaw);
@@ -70,21 +70,13 @@ const ZIP64_MARKER = 0xffffffff;
 const NAME_COLLATOR = new Intl.Collator();
 const EMPTY_BUF = Buffer.alloc(0);
 const CD_CACHE_MAX = 32;
-const cdCache = new Map<string, ZipEntryInfo[]>();
-
-function getCachedCd(key: string): ZipEntryInfo[] | undefined {
-  const cached = cdCache.get(key);
-  if (!cached) return undefined;
-  cdCache.delete(key);
-  cdCache.set(key, cached);
-  return cached;
-}
+const cdCache = new BoundedTtlCache<ZipEntryInfo[]>({
+  maxEntries: CD_CACHE_MAX,
+});
 
 function invalidateCdCache(filePath: string): void {
   const prefix = `${path.resolve(filePath)}|`;
-  for (const key of cdCache.keys()) {
-    if (key.startsWith(prefix)) cdCache.delete(key);
-  }
+  cdCache.deleteWhere((_value, key) => key.startsWith(prefix));
 }
 
 /** Parse `count` central-directory records starting at cd[0]. */
@@ -169,10 +161,10 @@ async function readCachedZipEntriesFromDisk({
   stat,
 }: OpenZipFile): Promise<ZipEntryInfo[]> {
   const key = `${path.resolve(archivePath)}|${stat.dev}|${stat.ino}|${stat.ctimeMs}|${stat.mtimeMs}|${stat.size}`;
-  const cached = getCachedCd(key);
+  const cached = cdCache.get(key);
   if (cached) return cached;
   const entries = await readZipEntriesFromDisk(handle, stat.size);
-  boundedSet(cdCache, CD_CACHE_MAX, key, entries);
+  cdCache.set(key, entries);
   return entries;
 }
 

@@ -33,6 +33,7 @@ import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
 import { pruneBetterEditionSearch } from "./services/betterEditionSearch.js";
 import { startCutOffEditions } from "./services/cutOffEditions.js";
+import { parseSqliteUtcMs } from "./db/tableInfo.js";
 import { closeDownloadEventStreams } from "./routes/api/downloads.js";
 import { startUsageReports } from "./services/usageReport.js";
 
@@ -44,9 +45,7 @@ const HOST = process.env.HOST ?? "127.0.0.1";
 /** Epoch ms of a job's createdAt (SQLite UTC 'YYYY-MM-DD HH:MM:SS' or ISO), 0 when absent/invalid. */
 function jobCreatedAtMs(createdAt: string | undefined): number {
   if (!createdAt) return 0;
-  const ms = Date.parse(
-    createdAt.includes("T") ? createdAt : createdAt.replace(" ", "T") + "Z"
-  );
+  const ms = parseSqliteUtcMs(createdAt);
   return Number.isFinite(ms) ? ms : 0;
 }
 
