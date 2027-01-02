@@ -37,7 +37,7 @@ import {
   type BulkControl,
   type Optimistic,
 } from "./optimisticDownloadCache";
-import { SOURCE_LABELS } from "../pages/downloader/state";
+import { sourceDisplayName } from "./utils";
 import {
   DownloadActionsContext as ActionsCtx,
   DownloadPendingContext as PendingCtx,
@@ -190,7 +190,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
             tone: "danger",
             title: "Download failed",
             description: task.errorMessage
-              ? `${title}: ${downloadErrorHelp(task.errorMessage, task.errorCode, SOURCE_LABELS[task.source]).message}`
+              ? `${title}: ${downloadErrorHelp(task.errorMessage, task.errorCode, sourceDisplayName(task.source)).message}`
               : title,
           });
         }

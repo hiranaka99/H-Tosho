@@ -662,7 +662,6 @@ export async function checkWatchedSearches(
   const checkTarget = async (id: number): Promise<void> => {
     if (isCancelled?.()) throw new JobCancelled();
     onProgress?.(started++, targets.length);
-    if (isCancelled?.()) throw new JobCancelled();
     if (ownedWatches.has(id)) {
       log("warn", `Watch ${id} is already being checked; skipped`);
       return;
@@ -936,6 +935,7 @@ export async function checkWatchedSearches(
     if (failure) throw failure.reason;
     /** Every fresh find, for one better-edition check against the library. */
     const freshFinds = new Map<string, DoujinSearchResult>();
+    let notificationSettings: NotificationSettings | undefined;
     for (const id of targets) {
       const fresh = freshByTarget.get(id);
       if (!fresh) continue;
@@ -947,7 +947,7 @@ export async function checkWatchedSearches(
         const candidate = notifications.get(key) ?? {
           gallery,
           source,
-          settings: getNotificationSettings(),
+          settings: (notificationSettings ??= getNotificationSettings()),
           watches: [],
         };
         candidate.watches.push(watch);

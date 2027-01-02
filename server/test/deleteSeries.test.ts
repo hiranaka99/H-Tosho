@@ -858,3 +858,25 @@ test("delete-archive needs a series and a path", () => {
     /path required/
   );
 });
+
+test("delete-series reports not found only on 404/204 and preserves auth/server errors", async () => {
+  globalThis.fetch = (async () =>
+    new Response(null, { status: 404 })) as typeof fetch;
+  await assert.rejects(
+    runJob(makeJob(99), () => {}),
+    /Kavita series 99 not found/
+  );
+
+  for (const status of [401, 500]) {
+    globalThis.fetch = (async () =>
+      new Response("upstream error", { status })) as typeof fetch;
+    await assert.rejects(
+      runJob(makeJob(99), () => {}),
+      (error: Error) => {
+        assert.match(error.message, new RegExp(`HTTP ${status}`));
+        assert.doesNotMatch(error.message, /Kavita series 99 not found/);
+        return true;
+      }
+    );
+  }
+});

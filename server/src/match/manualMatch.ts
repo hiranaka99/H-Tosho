@@ -1,7 +1,7 @@
 import { webUrl } from "../contracts/doujinProviders/index.js";
 import type { MediaType } from "../providers/types.js";
 
-export interface ManualProviderReference {
+interface ManualProviderReference {
   providerId: string;
   providerSeriesId: string;
   type: MediaType;

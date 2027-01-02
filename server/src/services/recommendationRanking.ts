@@ -16,7 +16,7 @@ export interface Candidate {
   matched: Set<string>;
 }
 
-export interface RankingOptions {
+interface RankingOptions {
   /** Score penalties for disliked terms, by term key. */
   dislikedTerms?: Record<string, number>;
   /** Total weight of the galleries behind the tag weights (`TasteProfile.tagEvidence`). */

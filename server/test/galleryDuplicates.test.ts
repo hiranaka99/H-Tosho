@@ -23,7 +23,7 @@ const {
   resolveDuplicateGallery,
   rememberDuplicateLibraryRoots,
   lookupLibraryMatches,
-  scanLibraryArchives,
+  snapshotLibrary,
   closestOwnedCopy,
   findOwnedWorkKeys,
   isOwnedWork,
@@ -609,7 +609,7 @@ test("an owned work is recognized in any release, and a different work never is"
 
 test("a copy the check missed is named by its artist and title or length", async () => {
   archive("Lantern.cbz", "The Lantern Keeper", "en", "mana");
-  await scanLibraryArchives();
+  await snapshotLibrary();
   const item = {
     source: "hitomi",
     galleryId: "3001",
@@ -673,7 +673,7 @@ test("duplicate reports, library matches, and recommendation checks share probes
 test("disk verification filters one inspection of the supplied metadata for duplicates and Better Editions", async (t) => {
   const kept = archive("Kept.cbz");
   const gone = archive("Gone.cbz", "The Lantern Keeper [Uncensored]");
-  await scanLibraryArchives();
+  await snapshotLibrary();
   fs.unlinkSync(gone);
   const incoming = gallery("nhentai", "2", { pageCount: 2 });
   const access = fs.promises.access;
@@ -775,7 +775,7 @@ test("local CBZ ComicInfo and actual page counts match independently of download
 
 test("publishing a download clears a missing-file probe without a library walk", async (t) => {
   const file = archive("Downloaded.cbz");
-  await scanLibraryArchives();
+  await snapshotLibrary();
   fs.unlinkSync(file);
   const items = [gallery("nhentai", "2")];
   assert.deepEqual(await findOwnedWorkKeys(items), new Set());
@@ -849,13 +849,13 @@ test("canonical merge writes and configured root aliases share a single live arc
   rememberDuplicateLibraryRoots([
     kavitaLibrary({ id: 1, name: "Library", paths: [folder] }),
   ]);
-  assert.equal((await scanLibraryArchives()).copies.length, 1);
+  assert.equal((await snapshotLibrary()).copies.length, 1);
   // Only the configured root is a trusted alias, not arbitrary child links.
   const outside = fs.mkdtempSync(path.join(dataDir, "other-"));
   fs.copyFileSync(linked, path.join(outside, "Other.cbz"));
   fs.symlinkSync(outside, path.join(folder, "child"), "junction");
   invalidateDuplicateArchive(path.join(alias, "child", "Other.cbz"));
-  assert.equal((await scanLibraryArchives()).copies.length, 1);
+  assert.equal((await snapshotLibrary()).copies.length, 1);
   fs.unlinkSync(linked);
   invalidateDuplicateFolder(target);
   assert.deepEqual(await matches(), []);
@@ -863,17 +863,17 @@ test("canonical merge writes and configured root aliases share a single live arc
 
 test("a forced filesystem refresh reuses stored identities until SQLite reports a write", async (t) => {
   archive("Cached.cbz");
-  const { copies } = await scanLibraryArchives();
+  const { copies } = await snapshotLibrary();
   const prepare = t.mock.method(Database.prototype, "prepare");
   invalidateDuplicateLibrary();
-  assert.deepEqual((await scanLibraryArchives()).copies, copies);
+  assert.deepEqual((await snapshotLibrary()).copies, copies);
   assert.ok(
     !prepare.mock.calls.some(({ arguments: [query] }) =>
       /^select\b.*\bvalue_json\b.*\bkey_value_store\b.*>=/i.test(query)
     )
   );
   getDb().delete(schema.keyValueStore).run();
-  assert.deepEqual((await scanLibraryArchives()).copies, []);
+  assert.deepEqual((await snapshotLibrary()).copies, []);
 });
 
 test("untagged stamps survive restart, refresh on change and are pruned on disappearance", async (t) => {
@@ -885,10 +885,10 @@ test("untagged stamps survive restart, refresh on change and are pruned on disap
       await import(
         `../src/services/galleryDuplicates.js?restart=${++instance}`
       );
-    return restarted.scanLibraryArchives();
+    return restarted.snapshotLibrary();
   };
   let instance = 0;
-  assert.deepEqual((await scanLibraryArchives()).missingMetadata, [file]);
+  assert.deepEqual((await snapshotLibrary()).missingMetadata, [file]);
   const open = t.mock.method(fs.promises, "open");
   assert.deepEqual((await restart()).missingMetadata, [file]);
   assert.equal(open.mock.callCount(), 0);
@@ -912,14 +912,21 @@ test("untagged stamps survive restart, refresh on change and are pruned on disap
 test("warm library copies and badges match what a restarted server reads back", async () => {
   const items = [gallery("nhentai", "2")];
   archive("Unlabelled.cbz", "The Lantern Keeper", "");
-  const copies = await scanLibraryArchives();
+  const { copies, missingMetadata } = await snapshotLibrary();
   const badges = await lookupLibraryMatches(items);
-  assert.equal(copies.copies.length, 1);
+  assert.equal(copies.length, 1);
 
   // A second module instance holds no in-memory state, as after a restart.
   const restarted: typeof import("../src/services/galleryDuplicates.js") =
     await import(`../src/services/galleryDuplicates.js?restart=${Date.now()}`);
-  assert.deepStrictEqual(await restarted.scanLibraryArchives(), copies);
+  const restartedSnapshot = await restarted.snapshotLibrary();
+  assert.deepStrictEqual(
+    {
+      copies: restartedSnapshot.copies,
+      missingMetadata: restartedSnapshot.missingMetadata,
+    },
+    { copies, missingMetadata }
+  );
   assert.deepStrictEqual(await restarted.lookupLibraryMatches(items), badges);
 });
 
@@ -963,7 +970,7 @@ test(
     // Matched archives are still probed on disk, but the held refresh is not awaited.
     const warm = await Promise.race([badges, delay(2000, null)]);
     releaseStat.resolve();
-    await scanLibraryArchives();
+    await snapshotLibrary();
 
     assert.deepEqual(warm, [initial, initial]);
     assert.equal(visits, 1);
@@ -982,7 +989,7 @@ test(
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const changed = archive("Changed.cbz");
     const unchanged = archive("Unchanged.cbz");
-    await scanLibraryArchives();
+    await snapshotLibrary();
     archive("Changed.cbz", "The Midnight Voyage");
     t.mock.timers.tick(5 * 60_000);
 
@@ -1000,7 +1007,7 @@ test(
       }
     );
     const open = t.mock.method(fs.promises, "open");
-    const refresh = scanLibraryArchives();
+    const refresh = snapshotLibrary();
     await checkedChange.promise;
     await setImmediate();
     const readsDuringStat = open.mock.callCount();
@@ -1042,13 +1049,13 @@ test("badge lookups keep the previous scan after a failed refresh and retry on t
 
   try {
     assert.deepEqual(await lookupLibraryMatches(items), initial);
-    await assert.rejects(scanLibraryArchives(), /fixture scan failed/);
+    await assert.rejects(snapshotLibrary(), /fixture scan failed/);
   } finally {
     getDb().run(sql`DROP TRIGGER fail_scan_prune`);
   }
 
   const retrying = await lookupLibraryMatches(items);
-  await scanLibraryArchives();
+  await snapshotLibrary();
   assert.deepEqual(retrying, initial);
   assert.deepEqual((await lookupLibraryMatches(items)).reports[0].matches, []);
 });
@@ -1059,7 +1066,7 @@ test(
   async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const items = [gallery("nhentai", "2")];
-    await scanLibraryArchives();
+    await snapshotLibrary();
     const file = archive("New.cbz");
     t.mock.timers.tick(5 * 60_000);
 
@@ -1536,7 +1543,7 @@ test("normal library browsing supplies persistent local roots without querying K
 test("enqueue verifies a download published while another candidate is being probed", async (t) => {
   const first = archive("First.cbz");
   const items = [gallery("nhentai", "2")];
-  await scanLibraryArchives();
+  await snapshotLibrary();
   const access = fs.promises.access;
   const second = archive("Second.cbz");
   t.mock.method(fs.promises, "access", async (file: string) => {

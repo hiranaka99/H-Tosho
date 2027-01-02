@@ -91,7 +91,7 @@ const EHENTAI_ACCESS_STATES = [
   "unavailable", // upstream unreachable or unexpected response
   "rate-limited", // paced out; retry later
 ] as const;
-export type EhentaiAccessState = (typeof EHENTAI_ACCESS_STATES)[number];
+type EhentaiAccessState = (typeof EHENTAI_ACCESS_STATES)[number];
 
 export interface EhentaiSiteAccess {
   state: EhentaiAccessState;

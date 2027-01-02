@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { getTableColumns, type Table } from "drizzle-orm";
 import { isRecord, rowsOf } from "../contracts/guards.js";
 
-const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
+export const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 /** The column names a table has right now; empty when the table does not exist. */
 export function tableColumns(

@@ -15,13 +15,10 @@ import { scannedChapters } from "./helpers/kavita.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
-const {
-  dismissBetterEditionFinds,
-  listBetterEditionFinds,
-  restoreBetterEditionFinds,
-  runBetterEditionSearch,
-  seriesScope,
-} = await import("../src/services/betterEditionSearch.js");
+const { dismissBetterEditionFinds, restoreBetterEditionFinds } =
+  await import("../src/services/betterEditionFindDismissal.js");
+const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
+  await import("../src/services/betterEditionSearch.js");
 const { noteGalleryTagsRecorded, recordGalleryIdentity } =
   await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, DEFAULT_DOWNLOADER } =

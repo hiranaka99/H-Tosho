@@ -20,7 +20,7 @@ import { getDownloaderSettings } from "./settings.js";
 type SeriesInLibrary = Pick<KavitaSeries, "id" | "libraryId" | "folderPath">;
 type LibraryFolders = Pick<KavitaLibrary, "id" | "path" | "paths">;
 
-export type SeriesDeletionFolder =
+type SeriesDeletionFolder =
   | {
       dir: string;
       reason: null;
@@ -92,7 +92,7 @@ async function isGone(file: string): Promise<boolean> {
   }
 }
 
-export interface DeletableArchives {
+interface DeletableArchives {
   /** The series' own archives; `name` is the path inside the series folder. */
   files: { path: string; name: string }[];
   /** Archives in the folder that Kavita does not record for this series. */
@@ -188,7 +188,7 @@ function foldersAbove(root: string, file: string): string[] {
   return folders;
 }
 
-export type SeriesFilesDeletion =
+type SeriesFilesDeletion =
   | {
       reason: null;
       /** How many files to delete Kavita records for the series, in any format. */

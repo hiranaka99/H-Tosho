@@ -443,3 +443,18 @@ test("nHentai's images are asked for no faster than its limit allows", async () 
     gaps.join(", ")
   );
 });
+
+test("gallery details that answer 404 or 410 are not retried a second time", async () => {
+  await picturedCopy();
+  await listGallery("901", "The Lantern Keeper [Uncensored]", 300, []);
+  for (const status of [404, 410]) {
+    details.set("901", () => new Response("", { status }));
+    detailsAsked = [];
+    await runBetterEditionSearch({
+      scope: libraryScope([1]),
+      searchEverythingAgain: true,
+      log: () => {},
+    });
+    assert.deepEqual(detailsAsked, ["901"], `HTTP ${status} should not retry`);
+  }
+});

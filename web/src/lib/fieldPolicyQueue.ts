@@ -3,7 +3,7 @@ import type {
   ProtectedField,
 } from "../../../server/src/contracts/metadata";
 
-export interface FieldPolicyQueueOptions {
+interface FieldPolicyQueueOptions {
   /** Reads the latest policy from the query cache (may contain optimistic toggles). */
   getCurrent: () => FieldPolicy | undefined;
   setPolicy: (policy: FieldPolicy) => void;
@@ -18,7 +18,7 @@ export interface FieldPolicyQueueOptions {
   onError?: (error: Error) => void;
 }
 
-export interface FieldPolicyQueue {
+interface FieldPolicyQueue {
   toggle: (field: ProtectedField) => void;
   /** Resolves once all pending saves succeed, or rejects if the chain fails. */
   flush: () => Promise<void>;

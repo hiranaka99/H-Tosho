@@ -7,13 +7,13 @@
 import type { VolumeCover } from "../providers/types.js";
 
 /** The parts of a Kavita volume the pairing reads. */
-export interface NumberedVolume {
+interface NumberedVolume {
   id: number;
   /** Effective volume number (Kavita's minNumber). */
   number?: number;
 }
 
-export interface VolumeCoverAssignment {
+interface VolumeCoverAssignment {
   /** Kavita volume id to upload to. */
   volumeId: number;
   /** Matched volume number. */
@@ -58,7 +58,7 @@ export interface SeriesVolumeCovers {
 }
 
 /** How a proposed cover compares with the last apply (null: no earlier apply to compare). */
-export type VolumeCoverChange = "new" | "updated" | "same" | null;
+type VolumeCoverChange = "new" | "updated" | "same" | null;
 
 export interface VolumeCoverReviewEntry {
   number: number;

@@ -38,10 +38,9 @@ export function queueDownloadedMatchDiscovery(
   };
   // A completion during a running check needs a follow-up, but queued checks can coalesce.
   const queued = jobQueue
-    .active()
+    .activeByTypes(["scan-downloaded"])
     .find(
       (job) =>
-        job.type === "scan-downloaded" &&
         job.status === "queued" &&
         job.payload.path === command.path &&
         job.payload.connectionKey === command.connectionKey

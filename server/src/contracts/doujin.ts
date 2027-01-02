@@ -22,7 +22,7 @@ export function parseDoujinSource(value: unknown): DoujinSource {
 }
 
 /** The two access sites of the single `ehentai` logical provider. */
-export const EHENTAI_SITES = ["e-hentai", "exhentai"] as const;
+const EHENTAI_SITES = ["e-hentai", "exhentai"] as const;
 
 export type EhentaiSite = (typeof EHENTAI_SITES)[number];
 
@@ -128,7 +128,7 @@ export interface GalleryVariant {
   providerPosition: number;
 }
 
-export const PROVIDER_LANE_STATUSES = [
+const PROVIDER_LANE_STATUSES = [
   "searching", // still running (only in streamed progress events)
   "success", // results delivered; more may follow
   "exhausted", // provider returned all of its results

@@ -30,7 +30,7 @@ const protectedFields = arrayOf(isProtectedField);
 const isSha256: Guard<string> = (value): value is string =>
   isString(value) && /^[a-f0-9]{64}$/.test(value);
 
-export type MergeStateUpdate = Pick<
+type MergeStateUpdate = Pick<
   JobPayload,
   "mergeDownloadIds" | "sourceFiles" | "chapters" | "mergeProtection"
 >;

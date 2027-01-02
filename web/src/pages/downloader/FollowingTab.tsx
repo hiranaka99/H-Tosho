@@ -122,20 +122,21 @@ export function FollowingTab({
   } | null>(null);
   /** Where focus went after each pending dismissal moved it. */
   const movedFocus = React.useRef(new Map<string, Element | null>());
-  const reviewAction = (key: string) =>
-    feedGridRef.current?.querySelector<HTMLElement>(
-      `[data-feed-key="${CSS.escape(key)}"] [data-review-action]`
-    ) ?? null;
-  const returnFocus = () => {
+  const returnFocus = React.useCallback(() => {
     const pending = refocusAfterRollback.current;
-    const action = pending && reviewAction(pending.key);
+    const action =
+      pending &&
+      (feedGridRef.current?.querySelector<HTMLElement>(
+        `[data-feed-key="${CSS.escape(pending.key)}"] [data-review-action]`
+      ) ??
+        null);
     if (!pending || !action) return;
     refocusAfterRollback.current = null;
     // Only take focus back from where the dismissal put it.
     const active = document.activeElement;
     if (active === pending.movedTo || !active || active === document.body)
       action.focus();
-  };
+  }, []);
   const triageGallery = useStableCallback(
     (item: DoujinSearchResult, reviewed: boolean) => {
       const key = keyOf(item);
@@ -174,7 +175,7 @@ export function FollowingTab({
       document.querySelector<HTMLElement>("[data-feed-empty-action]");
     target?.focus();
     movedFocus.current.set(pending.key, target ?? null);
-  });
+  }, [feedItems, returnFocus]);
   const filterByWatch = React.useCallback(
     (searchId: number) => {
       setFeedWatch(String(searchId));

@@ -13,7 +13,7 @@ initDb();
 const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 const { coverRepairTiming } =
   await import("../src/services/coverRepairWithinLock.js");
 

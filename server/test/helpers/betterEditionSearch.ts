@@ -9,7 +9,7 @@ import type {
   DoujinProvider,
   DoujinSearchResult,
 } from "../../src/downloader/types.js";
-import { buildZip } from "../../src/downloader/zip.js";
+import { buildZip } from "./zip.js";
 import { invalidateDuplicateLibrary } from "../../src/services/galleryDuplicates.js";
 import {
   DEFAULT_DOWNLOADER,

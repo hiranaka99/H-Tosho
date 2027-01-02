@@ -79,15 +79,18 @@ export function upsertMatch(r: {
   metadataJson: string | null;
   errorMessage: string | null;
 }): void {
-  const existing = getDb()
-    .select({
-      confirmed: schema.seriesMatches.confirmed,
-      providerId: schema.seriesMatches.providerId,
-      providerSeriesId: schema.seriesMatches.providerSeriesId,
-    })
-    .from(schema.seriesMatches)
-    .where(eq(schema.seriesMatches.kavitaSeriesId, r.kavitaSeriesId))
-    .get();
+  const existing =
+    r.confirmed !== undefined
+      ? undefined
+      : getDb()
+          .select({
+            confirmed: schema.seriesMatches.confirmed,
+            providerId: schema.seriesMatches.providerId,
+            providerSeriesId: schema.seriesMatches.providerSeriesId,
+          })
+          .from(schema.seriesMatches)
+          .where(eq(schema.seriesMatches.kavitaSeriesId, r.kavitaSeriesId))
+          .get();
   // Re-matching may select a different candidate; an approval belongs only to
   // the exact provider identity. Re-syncing that identity preserves it.
   const confirmed =

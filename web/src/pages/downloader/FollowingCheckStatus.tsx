@@ -17,7 +17,7 @@ export const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
   dateStyle: "short",
   timeStyle: "medium",
 });
-export const TIME_SHORT_FMT = new Intl.DateTimeFormat(undefined, {
+const TIME_SHORT_FMT = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
 });
@@ -41,7 +41,7 @@ export function nextScheduledCheck(
 }
 
 /** The check Task the status line follows: the one queued or running, else the latest. */
-export function latestCheckTask(jobs: readonly Job[]): Job | null {
+function latestCheckTask(jobs: readonly Job[]): Job | null {
   const checks = jobs.filter((job) => job.type === "check-watched-searches");
   return (
     checks.find(isActive) ?? checks.toSorted((a, b) => b.id - a.id)[0] ?? null

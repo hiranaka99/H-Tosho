@@ -25,7 +25,7 @@ export interface GalleryReference {
   url?: string;
 }
 
-export interface GalleryReferenceOptions {
+interface GalleryReferenceOptions {
   /**
    * Accept a bare gallery ID as well as a URL. Only callers that already know
    * the Doujin Provider may set it: every Doujin Provider uses numeric IDs, so

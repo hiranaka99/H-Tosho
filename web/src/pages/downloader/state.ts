@@ -44,9 +44,6 @@ export type DownloaderTab = (typeof DOWNLOADER_TABS)[number];
 /** Search scope: every source at once, or one provider with its own sort and Watch. */
 export type SearchScope = "all" | DoujinSource;
 
-/** Discover's Better editions tab, where a Better Edition Search's finds are listed. */
-export { BETTER_EDITIONS_TAB } from "../../lib/routes";
-
 const DOWNLOADER_TABS = [
   "search",
   "recommend",
@@ -79,7 +76,7 @@ const isDownloaderState = objectOf({
   /** The All sources sort, remembered like a source's own sort. */
   unifiedSort: optional(isUnifiedSort),
 });
-export type DownloaderStateCache = Guarded<typeof isDownloaderState>;
+type DownloaderStateCache = Guarded<typeof isDownloaderState>;
 
 /**
  * The downloader's session state. Session storage outlives deploys, so state

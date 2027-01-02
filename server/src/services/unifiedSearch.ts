@@ -840,7 +840,7 @@ function deliverCandidate(
 }
 
 /** Receives the details of cards sent without them. */
-export interface UnifiedDetailsSink {
+interface UnifiedDetailsSink {
   onDetails(details: UnifiedSearchDetails): void;
   /** Work that may still call `onDetails`. It never rejects. */
   track(work: Promise<void>): void;
@@ -921,7 +921,7 @@ function joinMatchingEntry(
 }
 
 /** Receives each provider's first results while the page is still running. */
-export type UnifiedProgressListener = (progress: UnifiedSearchProgress) => void;
+type UnifiedProgressListener = (progress: UnifiedSearchProgress) => void;
 
 /** Take up to `quota` fresh cards from the front of one lane's buffer. */
 function takeFromLane(
@@ -1294,7 +1294,7 @@ async function produceUrlPage(
   };
 }
 
-export interface UnifiedSearchRequest {
+interface UnifiedSearchRequest {
   query?: string;
   cursor?: string;
   retry?: string;

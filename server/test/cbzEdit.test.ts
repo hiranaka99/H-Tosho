@@ -18,7 +18,7 @@ const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 Object.assign(kavitaScanTiming, { pollMs: 5, graceMs: 50 });
 const { setKavitaConnection, DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
-const { scanLibraryArchives } =
+const { snapshotLibrary } =
   await import("../src/services/galleryDuplicates.js");
 
 initDb();
@@ -74,13 +74,13 @@ test("editing ComicInfo.Series updates Kavita and refreshes only the edited arch
   };
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
   assert.equal(
-    (await scanLibraryArchives()).copies[0].title,
+    (await snapshotLibrary()).copies[0].title,
     "Atashi ga Nuite Ageyo kka?"
   );
   const listing = t.mock.method(fs.promises, "readdir");
   await runJob(job, () => {});
   assert.equal(
-    (await scanLibraryArchives()).copies[0].title,
+    (await snapshotLibrary()).copies[0].title,
     "Atashi ga Nuite Ageyokka?"
   );
   assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === dataDir));

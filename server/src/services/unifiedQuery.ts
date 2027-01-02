@@ -151,9 +151,9 @@ export const COMMON_LANGUAGE_NAMES = new Set([
   "vietnamese",
 ]);
 
-export const MAX_QUERY_LENGTH = 400;
+const MAX_QUERY_LENGTH = 400;
 
-export type ParsedCommonQuery =
+type ParsedCommonQuery =
   | { query: CommonSearchQuery; error?: undefined }
   | { error: string; query?: undefined };
 

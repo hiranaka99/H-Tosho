@@ -68,7 +68,7 @@ import {
   toggleShelfSelection,
 } from "../lib/shelfSelection";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
-import { BETTER_EDITIONS_TAB } from "./downloader/state";
+import { BETTER_EDITIONS_TAB } from "../lib/routes";
 import { useStartBetterEditionSearch } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 import type { IdentifyInitialMatch } from "../components/IdentifyModal";

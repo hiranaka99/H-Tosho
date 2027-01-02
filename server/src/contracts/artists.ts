@@ -8,7 +8,7 @@ export interface ProviderArtist {
   aliases: string[];
   url: string;
 }
-export interface ProviderPage<T> {
+interface ProviderPage<T> {
   items: T[];
   page: number;
   hasNextPage: boolean;

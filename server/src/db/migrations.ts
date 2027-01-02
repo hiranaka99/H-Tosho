@@ -4,7 +4,7 @@ import { getTableConfig, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
 import { registerWarningCheck } from "./jobAttention.js";
 import { migrateLegacyColumns } from "./legacyColumns.js";
-import { addColumns, tableColumns } from "./tableInfo.js";
+import { addColumns, quote, tableColumns } from "./tableInfo.js";
 import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
@@ -17,8 +17,9 @@ import {
   type Fields,
 } from "../contracts/guards.js";
 
-const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 const dialect = new SQLiteSyncDialect();
+const columnList = (cols: { name: string }[]) =>
+  cols.map((column) => quote(column.name)).join(", ");
 const tables = Object.values(schema).map((table) => getTableConfig(table));
 
 /** Bootstrap uses the ORM's actual column definitions, including defaults and indexes. */
@@ -59,15 +60,13 @@ export function createSchemaTables(sqlite: Database.Database): void {
     });
     const foreignKeys = table.foreignKeys.map((foreignKey) => {
       const reference = foreignKey.reference();
-      const list = (cols: { name: string }[]) =>
-        cols.map((column) => quote(column.name)).join(", ");
       const actions = [
         foreignKey.onDelete && `ON DELETE ${foreignKey.onDelete.toUpperCase()}`,
         foreignKey.onUpdate && `ON UPDATE ${foreignKey.onUpdate.toUpperCase()}`,
       ].filter(Boolean);
       return [
-        `FOREIGN KEY (${list(reference.columns)})`,
-        `REFERENCES ${quote(getTableName(reference.foreignTable))} (${list(reference.foreignColumns)})`,
+        `FOREIGN KEY (${columnList(reference.columns)})`,
+        `REFERENCES ${quote(getTableName(reference.foreignTable))} (${columnList(reference.foreignColumns)})`,
         ...actions,
       ].join(" ");
     });

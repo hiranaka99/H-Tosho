@@ -41,7 +41,7 @@ export type ComparedGallery = Pick<
 >;
 
 /** The Doujin Provider lists no such image, so nothing was asked for and nothing failed. */
-export type NotOffered = "not-offered";
+type NotOffered = "not-offered";
 
 export interface GalleryImages {
   cover(): Promise<Fingerprint | NotOffered | null>;
@@ -82,10 +82,30 @@ export interface SampledPages {
   sampled: { position: number; fingerprint: Fingerprint | null }[];
 }
 
-/** What `read` gives, asked a second time when it gives nothing or fails. */
-async function triedTwice<T>(read: () => Promise<T | null>): Promise<T | null> {
-  const attempt = () => read().catch(() => null);
-  return (await attempt()) ?? attempt();
+/** What `read` gives, asked a second time when it gives nothing or fails transiently. */
+async function triedTwice<T>(
+  read: () => Promise<T | null>,
+  signal?: AbortSignal
+): Promise<T | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      const result = await read();
+      if (result !== null) return result;
+    } catch (error) {
+      if (
+        signal?.aborted ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
+      if (
+        error instanceof ImagesRefusedError ||
+        error instanceof ImagesGoneError
+      )
+        return null;
+    }
+  }
+  return null;
 }
 
 /** `ask`, asked once however often its answer is wanted. */
@@ -157,7 +177,7 @@ export function openGalleryImages(
           refused = error instanceof ImagesRefusedError;
           throw error;
         }
-      })
+      }, signal)
     );
     if (refused) requests.refused = true;
     return answer;
@@ -207,6 +227,7 @@ export function openGalleryImages(
         source,
         requests,
         async () => {
+          gone = false;
           try {
             return (
               (await provider.getSmallPages?.(galleryId, signal)) ??
@@ -325,7 +346,7 @@ export function openCopyImages(
       triedTwice(async () => {
         signal?.throwIfAborted();
         return read();
-      })
+      }, signal)
     );
   return onceEach((archivePath) => {
     const images = once(() => store.archive(archivePath, stampOf(archivePath)));
@@ -356,7 +377,7 @@ export function openCopyImages(
       if (before) return before;
       const pages = await sample(known, (position, read) =>
         knownOr(known, position, () =>
-          triedTwice(async () => fingerprint(await read()))
+          triedTwice(async () => fingerprint(await read()), signal)
         )
       );
       return (
@@ -374,7 +395,7 @@ export function openCopyImages(
       const pages = compared ? await compared : knownSample(known);
       if (pages) return pages.sampled.map((page) => page.fingerprint?.size);
       const measured = await sample(known, (_position, read) =>
-        triedTwice(async () => measure(await read()))
+        triedTwice(async () => measure(await read()), signal)
       );
       return measured?.sampled.map((page) => page.seen) ?? [];
     };
@@ -403,7 +424,10 @@ export function openCopyImages(
                 inTurn(() => {
                   signal?.throwIfAborted();
                   return knownOr(known, position, () =>
-                    triedTwice(async () => fingerprint(await read(position)))
+                    triedTwice(
+                      async () => fingerprint(await read(position)),
+                      signal
+                    )
                   );
                 })
               ),

@@ -1,12 +1,12 @@
 import type { DoujinSort, DoujinSource } from "../../lib/api/doujin";
 import { offeredSort } from "../../../../server/src/contracts/doujinProviders/index";
-export interface GallerySearchState {
+interface GallerySearchState {
   source: DoujinSource;
   query: string;
   searchKey: string | null;
   sort: DoujinSort;
 }
-export type GallerySearchAction =
+type GallerySearchAction =
   | { type: "input"; query: string }
   | { type: "commit"; query: string }
   | { type: "sort"; sort: DoujinSort }

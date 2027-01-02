@@ -43,7 +43,7 @@ export type {
 const UNIFIED_SEARCH_PATH = "/doujin/search/unified";
 
 /** What a streamed search reports before its page. */
-export type UnifiedSearchEarlyEvent = Extract<
+type UnifiedSearchEarlyEvent = Extract<
   UnifiedSearchStreamEvent,
   { type: "progress" | "details" }
 >;

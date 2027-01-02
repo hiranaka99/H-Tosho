@@ -7,7 +7,7 @@
  */
 import path from "node:path";
 import { countOf } from "../contracts/counts.js";
-import { and, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import {
   BETTER_EDITION_FAILURES_TO_STOP,
   BETTER_EDITION_MEMORY_DAYS,
@@ -136,7 +136,7 @@ export interface BetterEditionSearchScope {
   honoursMemory: boolean;
 }
 
-export interface BetterEditionSearchOptions {
+interface BetterEditionSearchOptions {
   scope: BetterEditionSearchScope;
   /** Ignore the memory of what was searched, whatever the scope; the search still records what it covers. */
   searchEverythingAgain?: boolean;
@@ -1591,61 +1591,6 @@ export async function runBetterEditionSearch(
 }
 
 /**
- * Whether a found gallery is owned or downloaded, so nothing is left to
- * review, over one snapshot of what H-Tosho owns and has downloaded.
- */
-function acquiredRule(): (find: {
-  source: string;
-  galleryId: string;
-}) => boolean {
-  const owned = ownedGalleryKeys();
-  const downloaded = completedGalleryKeys();
-  return (find) => {
-    const key = keyOf(find);
-    return owned.has(key) || downloaded.has(key);
-  };
-}
-
-/**
- * The archives that a find the user acquired or queued improves on, by
- * `fileKey()`, each with the keys of those finds. It reads every find of the
- * current Kavita server, whichever view it is in and however its title is
- * written. A failed or cancelled download is not queued any more.
- */
-function archivesTaken(): ReadonlyMap<string, ReadonlySet<string>> {
-  const owned = ownedGalleryKeys();
-  const downloads = duplicateTasksByGallery();
-  const taken = new Map<string, Set<string>>();
-  const rows = getDb()
-    .select({
-      source: findsTable.source,
-      galleryId: findsTable.galleryId,
-      ownedCopiesJson: findsTable.ownedCopiesJson,
-    })
-    .from(findsTable)
-    .where(eq(findsTable.connectionKey, currentConnectionKey()))
-    .all();
-  for (const row of rows) {
-    const key = keyOf(row);
-    if (!owned.has(key) && !downloads.has(key)) continue;
-    for (const file of archivesNamed(row.ownedCopiesJson)) {
-      const finds = taken.get(file);
-      if (finds) finds.add(key);
-      else taken.set(file, new Set([key]));
-    }
-  }
-  return taken;
-}
-
-/** The archives a stored find improves on, by `fileKey()`. */
-function archivesNamed(ownedCopiesJson: string): string[] {
-  const copies = parseJson(ownedCopiesJson);
-  return (isImprovedCopies(copies) ? copies : []).flatMap((copy) =>
-    copy.path ? [fileKey(copy.path)] : []
-  );
-}
-
-/**
  * A stored find as the Better Edition check reads it. Its tags were not kept;
  * every find was marked uncensored when it was stored.
  */
@@ -1688,25 +1633,43 @@ export async function listBetterEditionFinds(
   const rows = getDb()
     .select()
     .from(findsTable)
-    .where(
-      and(
-        eq(findsTable.connectionKey, currentConnectionKey()),
-        view === "dismissed"
-          ? isNotNull(findsTable.dismissedAt)
-          : isNull(findsTable.dismissedAt)
-      )
-    )
+    .where(eq(findsTable.connectionKey, currentConnectionKey()))
     .orderBy(
       desc(view === "dismissed" ? findsTable.dismissedAt : findsTable.foundAt),
       desc(findsTable.id)
     )
     .all();
-  const acquired = acquiredRule();
+  const owned = ownedGalleryKeys();
+  const downloaded = completedGalleryKeys();
+  const downloads = duplicateTasksByGallery();
+  const taken = new Map<string, Set<string>>();
   const stored: StoredFind[] = [];
   for (const row of rows) {
-    if (!isDoujinSource(row.source) || acquired(row)) continue;
+    const key = keyOf(row);
+    const isTaken = owned.has(key) || downloads.has(key);
+    const inView =
+      view === "dismissed"
+        ? row.dismissedAt !== null
+        : row.dismissedAt === null;
+    const keepForView =
+      inView &&
+      isDoujinSource(row.source) &&
+      !owned.has(key) &&
+      !downloaded.has(key);
+    if (!isTaken && !keepForView) continue;
+    const parsedCopies = parseJson(row.ownedCopiesJson);
+    const copies = isImprovedCopies(parsedCopies) ? parsedCopies : [];
+    if (isTaken) {
+      for (const copy of copies) {
+        if (!copy.path) continue;
+        const file = fileKey(copy.path);
+        const set = taken.get(file);
+        if (set) set.add(key);
+        else taken.set(file, new Set([key]));
+      }
+    }
+    if (!keepForView || !isDoujinSource(row.source)) continue;
     const artists = parseJson(row.artistsJson);
-    const copies = parseJson(row.ownedCopiesJson);
     const pageSize = pageSizeOf(row.pageWidth, row.pageHeight);
     stored.push({
       find: {
@@ -1722,7 +1685,7 @@ export async function listBetterEditionFinds(
         foundAt: row.foundAt,
       },
       titleAlt: row.titleAlt,
-      ownedCopies: isImprovedCopies(copies) ? copies : [],
+      ownedCopies: copies,
       ownedUncensored: storedPaths(row.ownedUncensoredJson),
     });
   }
@@ -1749,7 +1712,6 @@ export async function listBetterEditionFinds(
   // Every find is asked about, also those the archives will hide: a queued one
   // may hold the work of another by its title alone.
   const held = await heldEditionKeys(finds.map(findIdentity), disk);
-  const taken = archivesTaken();
   return finds.flatMap(({ find, ownedCopies }) => {
     const key = keyOf(find);
     const hasAnother = ({ path: file }: ImprovedCopy) => {
@@ -1793,17 +1755,6 @@ export async function listBetterEditionFindsPage(page: {
 export async function countWaitingBetterEditionFinds(): Promise<number> {
   return (await cachedView("waiting")).length;
 }
-
-// The cache's lifetime is part of this module's interface. Writers outside
-// the module clear the cache through `betterEditionFindsCache.ts` itself,
-// which depends on nothing of the search.
-export { betterEditionFindsCache } from "./betterEditionFindsCache.js";
-
-// Dismissing and restoring are part of this module's interface.
-export {
-  dismissBetterEditionFinds,
-  restoreBetterEditionFinds,
-} from "./betterEditionFindDismissal.js";
 
 /**
  * What one sweep asks library storage, each archive and folder asked about

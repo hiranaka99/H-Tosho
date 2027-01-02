@@ -33,7 +33,7 @@ export interface AppUpdateStatus {
   dataDirectory: string;
 }
 
-export interface ParsedSemver {
+interface ParsedSemver {
   major: number;
   minor: number;
   patch: number;

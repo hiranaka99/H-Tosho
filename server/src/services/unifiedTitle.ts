@@ -18,6 +18,10 @@ export const compact = (value: string): string =>
 // Bracketed annotation groups doujin titles wrap around the work's name:
 // "(C97) [Circle (Artist)] Title (Parody) [English] [Decensored]".
 const ANNOTATION = String.raw`(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}|【[^【】]*】)`;
+const ANNOTATION_GLOBAL = new RegExp(ANNOTATION, "g");
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
 const LEADING_ANNOTATION = new RegExp(String.raw`^\s*${ANNOTATION}\s*`);
 const TRAILING_ANNOTATION = new RegExp(String.raw`\s*(${ANNOTATION})\s*$`);
 // A trailing annotation that may distinguish one part of a work from another
@@ -283,9 +287,7 @@ function normalisedView(title: string): {
   let text = "";
   const starts: number[] = [];
   const ends: number[] = [];
-  for (const { segment, index } of new Intl.Segmenter(undefined, {
-    granularity: "grapheme",
-  }).segment(title)) {
+  for (const { segment, index } of GRAPHEME_SEGMENTER.segment(title)) {
     const normalised = segment.normalize("NFKC");
     for (let i = 0; i < normalised.length; i++) {
       starts.push(index);
@@ -312,7 +314,7 @@ export function editionLabels(title: string): string[] {
   return labels;
 }
 
-export interface LabelledProviderTitle {
+interface LabelledProviderTitle {
   title: string;
   /** The Edition Label appended to it, or null. */
   label: string | null;
@@ -355,7 +357,7 @@ export function labelProviderTitle(input: {
     : { title: providerTitle, label: null };
 }
 
-export interface TitledGallery {
+interface TitledGallery {
   title: string;
   titleAlt?: string;
   /** Its artists and circles. */
@@ -550,9 +552,7 @@ export function sameParts(a: NamedParts, b: NamedParts): boolean {
 const withoutLabelPipes = (title: string): string =>
   title
     .normalize("NFKC")
-    .replace(new RegExp(ANNOTATION, "g"), (label) =>
-      label.replaceAll("|", " ")
-    );
+    .replace(ANNOTATION_GLOBAL, (label) => label.replaceAll("|", " "));
 
 /** Where a title parts in two: at a pipe, or at a spaced dash, tilde or colon. */
 const PART_SEPARATOR = /\s*\|\s*|\s+[-–—~:]\s+/;
@@ -633,10 +633,9 @@ export interface TitleParts {
 
 /** A name without any bracketed label, nested ones included. */
 function withoutLabels(name: string): string {
-  const label = new RegExp(ANNOTATION, "g");
   for (let before = ""; before !== name;) {
     before = name;
-    name = name.replace(label, " ");
+    name = name.replace(ANNOTATION_GLOBAL, " ");
   }
   return name;
 }
@@ -662,7 +661,7 @@ export function readTitleParts(
             )
         : []
     );
-  const labels = name.match(new RegExp(ANNOTATION, "g")) ?? [];
+  const labels = name.match(ANNOTATION_GLOBAL) ?? [];
   return {
     whole: compact(bare),
     parts: naming(parts),

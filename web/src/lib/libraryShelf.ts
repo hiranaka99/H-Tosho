@@ -64,7 +64,7 @@ export interface LibraryEntry {
   dateAdded: number;
 }
 
-export interface LibraryIndex {
+interface LibraryIndex {
   entries: LibraryEntry[];
   byId: ReadonlyMap<number, LibraryEntry>;
   counts: Record<Exclude<LibraryBucket, "other">, number>;
@@ -112,7 +112,7 @@ export function sortLibraryRows(
   return { ...index, entries: index.entries.toSorted(COMPARATORS[sortBy]) };
 }
 
-export function librarySearchTerm(query: string) {
+function librarySearchTerm(query: string) {
   const input = query.trim().toLowerCase();
   const tagQuery = /^tags?:\s*(.*)$/s.exec(input);
   const q = tagQuery
@@ -122,9 +122,9 @@ export function librarySearchTerm(query: string) {
 }
 
 /** Shared by every row without matching tags, so memoized cards see an unchanged prop. */
-export const NO_MATCHING_TAGS: readonly string[] = Object.freeze([]);
+const NO_MATCHING_TAGS: readonly string[] = Object.freeze([]);
 
-export interface LibraryShelfRow {
+interface LibraryShelfRow {
   row: SeriesRow;
   bucket: LibraryBucket;
   /** The row's saved tags that contain the search term, in their original case. */

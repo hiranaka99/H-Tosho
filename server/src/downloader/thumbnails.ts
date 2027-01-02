@@ -11,7 +11,7 @@ import { fetchCover, safeMediaType } from "./coverFetch.js";
  */
 
 /** Larger images are not kept: a thumbnail that big saves nothing over the first page. */
-export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
+const MAX_THUMBNAIL_BYTES = 1024 * 1024;
 const THUMBNAIL_TIMEOUT_MS = 30_000;
 
 export const coverTag = (input: string | Buffer) =>

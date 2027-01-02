@@ -186,7 +186,7 @@ export function kavitaNormalizeName(name: string): string {
     .toLowerCase();
 }
 
-export interface UpdateMetadataOptions {
+interface UpdateMetadataOptions {
   /**
    * Series metadata the caller already read (e.g. for tag merging) — skips
    * this method's own GET /Series/metadata re-read. Still normalized here.
@@ -674,20 +674,18 @@ export class KavitaClient {
 
   /** GET /api/Person?name={name} — exact-name lookup; null when Kavita has no such person. */
   private async findPerson(name: string): Promise<KavitaPersonDto | null> {
-    try {
-      const found = await this.getJson(
-        `/Person?name=${encodeURIComponent(name)}`,
-        `Find person ${name}`,
-        isPersonLookup
-      );
-      if (
-        found?.id &&
-        (found.name ?? "").trim().toLowerCase() === name.trim().toLowerCase()
-      )
-        return found;
-    } catch {
-      /* not found — the caller creates it */
-    }
+    const path = `/Person?name=${encodeURIComponent(name)}`;
+    const action = `Find person ${name}`;
+    const res = await this.requestJson(path, { headers: this.headers });
+    if (res.status === 204 || res.status === 404) return null;
+    if (res.status !== 200)
+      throw this.requestError(action, path, res.status, res.data);
+    const found = this.checked(action, path, isPersonLookup, res.data);
+    if (
+      found?.id &&
+      (found.name ?? "").trim().toLowerCase() === name.trim().toLowerCase()
+    )
+      return found;
     return null;
   }
 

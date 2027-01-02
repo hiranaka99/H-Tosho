@@ -558,7 +558,8 @@ describe("autoMatch fallback search for compound names", () => {
       "Houkai Kazoku",
       "Dysfunctional Family",
     ]);
-    assert.deepEqual(titleSearchParts("Plain Title"), ["Plain Title"]);
+    assert.deepEqual(titleSearchParts("Plain Title"), []);
+    assert.deepEqual(titleSearchParts("Naruto"), []);
     // Short parts are dropped; the list is capped at three.
     assert.deepEqual(titleSearchParts("x - Aizome"), ["Aizome"]);
     assert.deepEqual(titleSearchParts("Alpha - Beta - Gamma - Delta"), [

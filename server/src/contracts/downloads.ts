@@ -12,7 +12,7 @@ import {
   oneOf,
   type Guarded,
 } from "./guards.js";
-export const DOWNLOAD_STATUSES = [
+const DOWNLOAD_STATUSES = [
   "queued",
   "downloading",
   "completed",
@@ -93,7 +93,7 @@ export interface DownloadHistoryPage {
   total: number;
 }
 
-export const DOWNLOAD_ERROR_CODES = [
+const DOWNLOAD_ERROR_CODES = [
   "cancelled",
   "network",
   "rate-limit",
@@ -149,7 +149,7 @@ export function storedDownloadErrorCode(
  * uses this and never combines the coarse status, error code and engine phase
  * itself.
  */
-export const DOWNLOAD_PHASES = [
+const DOWNLOAD_PHASES = [
   "queued",
   "resolving",
   "downloading",
@@ -172,7 +172,7 @@ const isDownloadState = anyOf(
     type: literal(...DOWNLOAD_PHASES.filter((phase) => phase !== "retry-wait")),
   })
 );
-export type DownloadState = Guarded<typeof isDownloadState>;
+type DownloadState = Guarded<typeof isDownloadState>;
 
 export const isDownloadTask = objectOf({
   id: isNumber,

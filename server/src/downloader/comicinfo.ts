@@ -85,7 +85,7 @@ export function generateComicInfoXml(
 }
 
 /** Parsed ComicInfo document: decoded values plus raw inner content for round-tripping. */
-export interface ComicInfoDoc {
+interface ComicInfoDoc {
   /** Tag names in document order (first occurrence). */
   order: string[];
   /** Decoded text value per tag (CDATA unwrapped, nested markup stripped). */

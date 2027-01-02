@@ -27,7 +27,7 @@ import { remoteRootKey } from "../contracts/remoteRoots.js";
  * of query generation and diversity overlap penalties so actual preference
  * tags drive discovery.
  */
-export const BOILERPLATE_TAGS = new Set([
+const BOILERPLATE_TAGS = new Set([
   "sole female",
   "sole male",
   "mosaic censorship",
@@ -114,8 +114,8 @@ export function isBoilerplateTag(name: string): boolean {
 }
 
 /** `female:`/`male:` area of a tag; null when the source does not state one. */
-export type TagGender = "female" | "male" | null;
-export type TermKind = "artist" | "group" | "tag" | "series" | "character";
+type TagGender = "female" | "male" | null;
+type TermKind = "artist" | "group" | "tag" | "series" | "character";
 
 export interface ProfileTerm {
   kind: TermKind;
@@ -128,7 +128,7 @@ export interface ProfileTerm {
   nsBySource: Partial<Record<DoujinSource, string | null>>;
 }
 
-export interface TagPair {
+interface TagPair {
   a: ProfileTerm;
   b: ProfileTerm;
   count: number;

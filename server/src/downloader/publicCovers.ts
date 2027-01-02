@@ -20,7 +20,7 @@ export function mediaProxyUrl(url: string): string {
 }
 
 /** The public form of one Doujin Provider cover URL. */
-export function publicCoverUrl<U extends string | null | undefined>(
+function publicCoverUrl<U extends string | null | undefined>(
   source: string | undefined,
   coverUrl: U
 ): U | string {

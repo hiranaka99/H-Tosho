@@ -66,6 +66,14 @@ interface StoredRecord {
 const untested: EhentaiSiteAccess = { state: "untested", testedAt: null };
 
 let cachedKey: Buffer | null = null;
+let cachedSession: {
+  envelopeKey: string;
+  session: EhentaiSessionInput | null;
+} | null = null;
+
+const envelopeKeyOf = (
+  envelope: NonNullable<StoredRecord["envelope"]>
+): string => `${envelope.iv}\0${envelope.tag}\0${envelope.ciphertext}`;
 
 /** Load the 256-bit envelope key, creating it (exclusively) on first use.
  *  Simultaneous creation is handled by reading the existing valid key. */
@@ -192,8 +200,15 @@ function loadRecord(): StoredRecord {
 }
 
 /** The decrypted session, or null when the record holds none. */
-const readSession = ({ envelope }: StoredRecord): EhentaiSessionInput | null =>
-  envelope && decrypt(loadKey(), envelope);
+function readSession({ envelope }: StoredRecord): EhentaiSessionInput | null {
+  if (!envelope) return null;
+  const key = envelopeKeyOf(envelope);
+  if (cachedSession?.envelopeKey === key)
+    return cachedSession.session ? { ...cachedSession.session } : null;
+  const session = decrypt(loadKey(), envelope);
+  cachedSession = { envelopeKey: key, session };
+  return session ? { ...session } : null;
+}
 
 const saveRecord = (record: StoredRecord): void =>
   writeStoredValue(EHENTAI_ACCOUNT_KEY, JSON.stringify(record));
@@ -290,7 +305,7 @@ function viewFrom(record: StoredRecord): EhentaiAccountView {
 }
 
 /** Request fields as they arrived; saving validates them. */
-export interface EhentaiSaveInput {
+interface EhentaiSaveInput {
   site?: unknown;
   /** Full session replacement. `undefined` preserves the stored session;
    *  empty/invalid values are an error, never a deletion. */
@@ -310,13 +325,19 @@ export function saveEhentaiAccount(
   const site = parseEhentaiSite(input.site, record.site);
   if (site.error !== undefined) throw new EhentaiAccountError(site.error);
   requireRevision(record, input.expectedRevision);
+  const envelope = session ? encrypt(loadKey(), session) : record.envelope;
   const next: StoredRecord = {
     revision: record.revision + 1,
     site: site.site,
-    envelope: session ? encrypt(loadKey(), session) : record.envelope,
+    envelope,
     access: record.access,
   };
   saveRecord(next);
+  if (session && envelope)
+    cachedSession = {
+      envelopeKey: envelopeKeyOf(envelope),
+      session: { ...session },
+    };
   accountChange.emit();
   return viewFrom(next);
 }
@@ -336,11 +357,12 @@ export function removeEhentaiAccount(
     access: { eHentai: { ...untested }, exHentai: { ...untested } },
   };
   saveRecord(next);
+  cachedSession = null;
   accountChange.emit();
   return viewFrom(next);
 }
 
-export interface EhentaiAccessUpdate {
+interface EhentaiAccessUpdate {
   eHentai?: EhentaiSiteAccess;
   exHentai?: EhentaiSiteAccess;
 }

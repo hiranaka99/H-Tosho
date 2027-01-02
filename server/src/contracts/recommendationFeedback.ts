@@ -49,7 +49,7 @@ interface GalleryRef {
 }
 
 /** Saved feedback, whatever shape the liked galleries are kept in. */
-export interface FeedbackLists<Liked extends GalleryRef> {
+interface FeedbackLists<Liked extends GalleryRef> {
   liked: Liked[];
   mutedArtists: string[];
   mutedTags: string[];

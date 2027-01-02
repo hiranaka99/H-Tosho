@@ -12,8 +12,8 @@ import {
   rewriteZipEntry,
   verifyArchiveSnapshot,
 } from "../src/lib/cbz.js";
-import { buildZip, buildZipFromFiles } from "../src/downloader/zip.js";
-import { zipEntries } from "./helpers/zip.js";
+import { buildZipFromFiles } from "../src/downloader/zip.js";
+import { buildZip, zipEntries } from "./helpers/zip.js";
 
 const dir = fs.mkdtempSync(path.join(tmpdir(), "htosho-cbz-snapshot-"));
 

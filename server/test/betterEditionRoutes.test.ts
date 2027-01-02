@@ -16,8 +16,9 @@ import { readJson, sendJson } from "./helpers/json.js";
 import { until } from "./helpers/waiting.js";
 
 const { getDb, initDb, schema } = await import("../src/db/index.js");
+const { betterEditionFindsCache } =
+  await import("../src/services/betterEditionFindsCache.js");
 const {
-  betterEditionFindsCache,
   listBetterEditionFinds,
   pruneBetterEditionSearch,
   runBetterEditionSearch,

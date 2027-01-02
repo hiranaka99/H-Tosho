@@ -44,7 +44,7 @@ import { useStableCallback } from "../lib/useStableCallback";
 import { useDownloadSummary } from "../lib/DownloadsContext";
 import { Button, PageHeader, Spinner } from "../components/ui";
 import { QUERY_STALE_TIME, queryKeys, HOME_FEED_LIMIT } from "../lib/queryKeys";
-import { BETTER_EDITIONS_TAB } from "./downloader/state";
+import { BETTER_EDITIONS_TAB } from "../lib/routes";
 import { lazyDialog } from "../lib/lazyPart";
 const SeriesReview = lazyDialog(
   () =>

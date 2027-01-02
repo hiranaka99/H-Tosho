@@ -60,8 +60,8 @@ export function editionFor(entry: UnifiedSearchEntry) {
   return edition;
 }
 
-export type UnifiedStatus = "idle" | "searching" | "loading-more";
-export interface UnifiedSessionError {
+type UnifiedStatus = "idle" | "searching" | "loading-more";
+interface UnifiedSessionError {
   message: string;
   kind: "query" | "session";
 }
@@ -246,7 +246,7 @@ function classifyError(e: unknown): UnifiedSessionError | null {
 }
 
 /** How long Back restores a finished page 1 instead of searching again. */
-export const UNIFIED_SNAPSHOT_TTL_MS = 3 * 60_000;
+const UNIFIED_SNAPSHOT_TTL_MS = 3 * 60_000;
 
 type UnifiedSnapshot = Pick<
   UnifiedState,

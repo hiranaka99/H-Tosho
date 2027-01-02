@@ -34,7 +34,7 @@ export interface EhentaiGalleryIdentity {
 }
 
 /** A validated gallery URL on one family host, with its canonical form. */
-export interface EhentaiGalleryUrl extends EhentaiGalleryIdentity {
+interface EhentaiGalleryUrl extends EhentaiGalleryIdentity {
   /** The actual host the locator points at. */
   site: EhentaiSite;
   /** Canonical `https://<host>/g/<gid>/<token>/` URL. */

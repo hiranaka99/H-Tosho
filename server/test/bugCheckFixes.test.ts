@@ -12,7 +12,7 @@ const { resetLoginThrottle } = await import("../src/services/auth.js");
 const { safeMediaType } = await import("../src/downloader/coverFetch.js");
 const { readCoverImage, readZipEntryFromDisk } =
   await import("../src/lib/cbz.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 await import("../src/downloader/engine.js"); // registers the merge-download canceller
 const { libraryMutations } = await import("../src/lib/mutations.js");

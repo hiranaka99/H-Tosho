@@ -54,7 +54,7 @@ import {
 } from "./titlePreferences.js";
 
 /** What an apply wrote to a Kavita series. */
-export interface ApplyResult {
+interface ApplyResult {
   pushed: string[];
   coverUpdated: boolean;
   /** Number of volume covers successfully pushed. */
@@ -355,7 +355,7 @@ export async function applyVolumeCovers(
   };
 }
 
-export interface ApplySeriesOptions {
+interface ApplySeriesOptions {
   seriesId: number;
   jobId?: number;
   providerId: string;
@@ -655,8 +655,14 @@ async function applyResolvedSeriesMatchRecorded(
   // Once file titles are committed, finish the paired Kavita update at this checkpoint.
   if (!titleFilesUpdated) opts.signal?.throwIfAborted();
   const pushCovers = opts.cover !== false && !protectedFields.includes("cover");
-  const replaced = getDb()
-    .select({ metadataJson: schema.seriesMatches.metadataJson })
+  const existing = getDb()
+    .select({
+      metadataJson: schema.seriesMatches.metadataJson,
+      providerId: schema.seriesMatches.providerId,
+      providerSeriesId: schema.seriesMatches.providerSeriesId,
+      matchScore: schema.seriesMatches.matchScore,
+      confirmed: schema.seriesMatches.confirmed,
+    })
     .from(schema.seriesMatches)
     .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
     .get();
@@ -667,7 +673,7 @@ async function applyResolvedSeriesMatchRecorded(
     journal,
     protectedFields,
     lockedVolumes,
-    replacedLink: parseStoredSeriesMetadata(replaced?.metadataJson)?.url,
+    replacedLink: parseStoredSeriesMetadata(existing?.metadataJson)?.url,
   });
   if (result.volumeCoversKept > 0) keptProtected.push("cover");
   result.warnings.unshift(...preflightWarnings);
@@ -678,11 +684,6 @@ async function applyResolvedSeriesMatchRecorded(
     result.pushed.includes("name");
   const name = renamed ? newTitle : series.name;
   getDb().transaction(() => {
-    const existing = getDb()
-      .select()
-      .from(schema.seriesMatches)
-      .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
-      .get();
     const sentScore =
       typeof opts.score === "number" && Number.isFinite(opts.score)
         ? Math.min(1, Math.max(0, opts.score))
@@ -698,7 +699,7 @@ async function applyResolvedSeriesMatchRecorded(
       matchScore: sentScore ?? existing?.matchScore ?? null,
       confirmed:
         (opts.confirm !== false && result.errors.length === 0) ||
-        (sameCandidate && existing?.confirmed),
+        (sameCandidate && (existing?.confirmed ?? false)),
       metadataJson: JSON.stringify(meta),
       errorMessage: result.errors.length ? result.errors.join("; ") : null,
     });

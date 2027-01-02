@@ -60,7 +60,7 @@ export function matchesByCover(verdict: ImageVerdict | undefined): boolean {
 }
 
 /** An uncensored Owned Copy that may hold a gallery's work. */
-export interface UncensoredCopy {
+interface UncensoredCopy {
   archivePath: string;
   /** It is much longer than the gallery, such as an extended release or a collection. */
   muchLonger: boolean;

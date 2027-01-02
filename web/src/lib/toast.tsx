@@ -4,9 +4,9 @@ import { cn, errorMessage } from "./utils";
 import { Button } from "../components/ui";
 import { useMediaQuery } from "./useMediaQuery";
 
-export type ToastTone = "success" | "danger" | "info";
+type ToastTone = "success" | "danger" | "info";
 
-export interface ToastInput {
+interface ToastInput {
   title: string;
   description?: string;
   tone?: ToastTone;

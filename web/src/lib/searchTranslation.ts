@@ -13,7 +13,7 @@ export interface ProviderSearch {
   sort: DoujinSort;
 }
 
-export interface SearchTranslation {
+interface SearchTranslation {
   query: string;
   sort: DoujinSort;
   /** Differences that require review before automatically running a search. */

@@ -27,7 +27,7 @@ const { hasWarnings } = await import("../src/contracts/jobAttention.js");
 const { setDoujinFeatures, setKavitaConnection } =
   await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 initDb();
 
 const originalFetch = globalThis.fetch;

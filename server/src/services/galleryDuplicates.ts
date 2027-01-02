@@ -1620,12 +1620,6 @@ function libraryArchives(): LibraryArchives {
   return { copies, missingMetadata: [...untaggedStamps.keys()] };
 }
 
-/** Run the duplicate-library scan (within its cache window) and report it. */
-export async function scanLibraryArchives(): Promise<LibraryArchives> {
-  await scanLibrary();
-  return libraryArchives();
-}
-
 /**
  * One look at the library for a whole Better Edition Search: the archives the
  * scan holds, and Better Edition verdicts against what H-Tosho owned and had

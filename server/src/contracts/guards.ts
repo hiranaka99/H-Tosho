@@ -155,7 +155,7 @@ type OptionalKeys<S extends GuardShape> = {
  * The object type a shape describes. Fields whose guard accepts `undefined`
  * are optional, except `unknown` ones, which stay present but untyped.
  */
-export type ShapeOf<S extends GuardShape> = {
+type ShapeOf<S extends GuardShape> = {
   [K in Exclude<keyof S, OptionalKeys<S>>]: Guarded<S[K]>;
 } & { [K in OptionalKeys<S>]?: Guarded<S[K]> };
 
@@ -241,7 +241,7 @@ const FIELD_CHECKS = {
 
 type FieldKind = keyof typeof FIELD_CHECKS;
 /** The declared shape of a row: each field name mapped to the name of its type. */
-export type FieldShape = Readonly<Record<string, FieldKind>>;
+type FieldShape = Readonly<Record<string, FieldKind>>;
 export type Fields<S extends FieldShape> = {
   [K in keyof S]: Guarded<(typeof FIELD_CHECKS)[S[K]]>;
 };

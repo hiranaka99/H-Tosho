@@ -466,7 +466,7 @@ export function dismissMatchUpdate(
   return true;
 }
 
-export interface MatchRefreshResult {
+interface MatchRefreshResult {
   [key: string]: number;
   processed: number;
   updates: number;

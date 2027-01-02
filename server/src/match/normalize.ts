@@ -60,7 +60,7 @@ function dropVolumeMarkers(title: string): string {
  * "Chapter 12", "#5", "12", "(12)", "Part 2". A marker followed by more words
  * is part of the title and stays.
  */
-export function stripVolumeMarkers(title: string): string {
+function stripVolumeMarkers(title: string): string {
   const text = dropVolumeMarkers(title);
   const withoutPart = dropMarker(text, PART_MARKER);
   return dropVolumeMarkers(
@@ -92,7 +92,7 @@ function plainWords(raw: string): string {
  * letters happen to stand next to them. Only a blank title comes back empty:
  * one that is all brackets or punctuation ("[Oshi no Ko]", "!!") keeps them.
  */
-export function normalizeTitle(raw: string): string {
+function normalizeTitle(raw: string): string {
   return (
     plainWords(
       // Full-width brackets are brackets too.
@@ -120,7 +120,7 @@ const ALIASES: Record<string, string> = {
 };
 
 /** Words with aliases applied; a title of nothing but dropped words keeps them. */
-export function canonicalize(normalized: string): string {
+function canonicalize(normalized: string): string {
   const words = normalized.split(" ");
   const kept = words
     .map((w) => (ALIASES[w] !== undefined ? ALIASES[w] : w))
@@ -269,10 +269,9 @@ export function canonicalTitle(raw: string): string {
  */
 export function titleSearchParts(raw: string): string[] {
   const stripped = stripVolumeMarkers(raw).trim();
-  const parts = stripped
-    .split(/\s+[-–—]+\s*|\s*[:|]\s*/)
-    .map((p) => p.trim())
-    .filter((p) => p.length >= 3);
+  const rawParts = stripped.split(/\s+[-–—]+\s*|\s*[:|]\s*/);
+  if (rawParts.length < 2) return [];
+  const parts = rawParts.map((p) => p.trim()).filter((p) => p.length >= 3);
   return [...new Set(parts)].slice(0, 3);
 }
 
@@ -280,7 +279,7 @@ export function titleSearchParts(raw: string): string[] {
 const CONTAINED_MAX = 0.92;
 
 /** Score two already-canonicalized titles (see canonicalTitle). */
-export function scoreCanonical(a: string, b: string): number {
+function scoreCanonical(a: string, b: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
 

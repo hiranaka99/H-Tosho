@@ -159,7 +159,7 @@ export const kavitaScanTiming = {
 };
 
 /** Wait until no Kavita scan task is running or queued (`waitForScan`). */
-export async function waitForKavitaTasksToDrain(
+async function waitForKavitaTasksToDrain(
   client: KavitaClient,
   log: LogFn,
   what: string,

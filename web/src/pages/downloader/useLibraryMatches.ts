@@ -48,7 +48,7 @@ function getMatchCache() {
  * sections of a page that resolve moments apart (Home's Following finds and
  * recommendations) are checked together instead of in sequence.
  */
-export const LIBRARY_MATCH_COALESCE_MS = 50;
+const LIBRARY_MATCH_COALESCE_MS = 50;
 interface MatchCheck {
   key: string;
   item: DoujinSearchResult;

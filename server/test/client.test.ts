@@ -552,6 +552,38 @@ describe("KavitaClient", () => {
       "a failed staging must not leave the flow trying to read a staged upload"
     );
   });
+
+  it("propagates auth and server errors from person lookup instead of creating duplicate id-0 people", async () => {
+    for (const status of [401, 500]) {
+      let metadataWritten = false;
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.includes("/api/Person?"))
+          return new Response("upstream failure", { status });
+        if (url.endsWith("/api/Series/metadata") && init?.method === "POST")
+          metadataWritten = true;
+        if (url.endsWith("/api/Series/42"))
+          return Response.json({ id: 42, libraryId: 2, name: "Title" });
+        if (url.includes("/api/Series/metadata?"))
+          return Response.json(currentMetadata());
+        return Response.json({ ok: true });
+      };
+      await assert.rejects(
+        new KavitaClient(
+          "https://kavita.example",
+          "secret"
+        ).updateSeriesMetadata(42, {
+          writers: [`Writer ${status}`],
+        }),
+        new RegExp(`HTTP ${status}`)
+      );
+      assert.equal(
+        metadataWritten,
+        false,
+        `HTTP ${status} must abort before writing id-0 person`
+      );
+    }
+  });
 });
 
 describe("kavitaNormalizeName", () => {

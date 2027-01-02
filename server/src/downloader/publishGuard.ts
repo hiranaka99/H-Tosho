@@ -11,7 +11,7 @@ export interface DownloadPublicationTarget {
   legacyMergeFolder?: string | null;
 }
 
-export type DownloadPublicationGuard = <T>(
+type DownloadPublicationGuard = <T>(
   target: DownloadPublicationTarget,
   commit: () => Promise<T>,
   signal?: AbortSignal

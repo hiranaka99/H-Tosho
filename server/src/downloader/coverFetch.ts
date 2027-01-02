@@ -575,7 +575,7 @@ async function fetchWithValidatedRedirects(
   }
 }
 
-export interface FetchCoverOptions {
+interface FetchCoverOptions {
   /** Aborting the signal cancels the fetch, once nobody else waits for the image. */
   cancelFetch?: boolean;
   /**
@@ -788,7 +788,7 @@ async function storeMedia(
 }
 
 /** Outcome of `fetchCover`: the cover's bytes, or why it can't be fetched. */
-export type CoverFetchResult =
+type CoverFetchResult =
   | { ok: true; type: string; bytes: Buffer; etag: string }
   | {
       ok: false;

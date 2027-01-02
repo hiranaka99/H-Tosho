@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useMediaQuery } from "./useMediaQuery";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -30,17 +31,7 @@ const ThemeContext = React.createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = React.useState<Theme>(storedTheme);
-  const [systemDark, setSystemDark] = React.useState(
-    () => window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
-
-  // Track OS preference changes while the user is on 'system'.
-  React.useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+  const systemDark = useMediaQuery("(prefers-color-scheme: dark)");
 
   React.useEffect(() => {
     try {

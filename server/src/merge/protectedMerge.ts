@@ -265,7 +265,6 @@ function completeWithInheritedPolicy(
 ): void {
   const { lockedFields, revision } = inheritFieldPoliciesOwned(
     seriesId,
-    state.inheritedFields,
     state.connectionKey,
     state.policies
   );
@@ -665,7 +664,6 @@ export function createProtectedMerge(
     const sourceSeriesIds = currentProtection().sourceSeriesIds.filter(
       (id) => id !== currentProtection().targetSeriesId
     );
-    checkCancelled(job.id, signal);
     log("info", `Merging ${sourceFiles.length} file(s) into ${targetDir}`);
 
     const r = await mergeCbzFiles(

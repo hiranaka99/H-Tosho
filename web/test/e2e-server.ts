@@ -493,7 +493,7 @@ app.delete("/api/__test/find-links/:project", (c) => {
 // fixture is set up.
 const { invalidateDuplicateLibrary } =
   await import("../../server/src/services/galleryDuplicates.js");
-const { buildZip } = await import("../../server/src/downloader/zip.js");
+const { buildZip } = await import("../../server/test/helpers/zip.js");
 const { scannedChapters } = await import("../../server/test/helpers/kavita.js");
 const { setTickedLibraries } =
   await import("../../server/src/services/betterEditionLibraries.js");

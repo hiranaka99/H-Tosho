@@ -13,6 +13,9 @@ import { onceEach } from "../lib/onceEach.js";
 import { lastSegment, pathContains, pathExists } from "../lib/paths.js";
 import type { KavitaMergeClient, ResolvedMergeTiming } from "./types.js";
 
+/** Archives from one merge landed in more than one Kavita series. */
+class MultipleSeriesConflictError extends Error {}
+
 /** Delete only the source series records resolved before their folders were moved. */
 export async function removeVacantSourceSeries(
   client: KavitaMergeClient,
@@ -180,7 +183,8 @@ export async function rescanAndVerifyMerge(
             libraryId: library.id,
           });
           return { id: s.id, name: s.name };
-        } catch {
+        } catch (error) {
+          if (error instanceof JobCancelled) throw error;
           // A verified regroup may replace the numeric target ID; fall back to exact indexed ownership.
         }
       }
@@ -233,7 +237,9 @@ export async function rescanAndVerifyMerge(
       if (candidates.length === 0 && rest.length > 0)
         candidates = await inspectGroup(rest);
       if (candidates.length > 1)
-        throw new Error("Moved archives are indexed under multiple series");
+        throw new MultipleSeriesConflictError(
+          "Moved archives are indexed under multiple series"
+        );
       const found = candidates[0];
       if (found)
         jobQueue.updateContext(opts.jobId, {
@@ -241,6 +247,19 @@ export async function rescanAndVerifyMerge(
           libraryId: library.id,
         });
       return found;
+    };
+
+    const tryFindSeries = async () => {
+      try {
+        return await findSeries();
+      } catch (error) {
+        if (
+          error instanceof JobCancelled ||
+          error instanceof MultipleSeriesConflictError
+        )
+          throw error;
+        return undefined;
+      }
     };
 
     type FoundSeries = NonNullable<Awaited<ReturnType<typeof findSeries>>>;
@@ -251,13 +270,14 @@ export async function rescanAndVerifyMerge(
       try {
         const indexed = found.indexedFiles ?? (await indexedNames(found.id));
         return [...expectedNames].filter((n) => !indexed.has(n));
-      } catch {
+      } catch (error) {
+        if (error instanceof JobCancelled) throw error;
         return null; // chapter list unavailable — treat as not yet indexed
       }
     };
 
     const deadline = timing.now() + timing.mergeVerifyTimeoutMs;
-    let series = await findSeries().catch(() => undefined);
+    let series = await tryFindSeries();
     for (;;) {
       await renameSeries(series);
       if (series) {
@@ -270,13 +290,23 @@ export async function rescanAndVerifyMerge(
       // A fast scan can finish before Kavita ever reports it running; once
       // Kavita is idle, finding every moved archive indexed ends the wait.
       let verifiedEarly: FoundSeries | undefined;
+      let verifyConflict: MultipleSeriesConflictError | undefined;
       const outcome = await waitForScan(client, {
         deadline,
         pollMs: timing.scanPollMs,
         graceMs: timing.scanGraceMs,
         settleMs: timing.scanSettleMs,
         verify: async () => {
-          const found = await findSeries().catch(() => undefined);
+          let found: FoundSeries | undefined;
+          try {
+            found = await tryFindSeries();
+          } catch (error) {
+            if (error instanceof MultipleSeriesConflictError) {
+              verifyConflict = error;
+              return true;
+            }
+            throw error;
+          }
           if (!found || (await missingFrom(found))?.length !== 0) return false;
           verifiedEarly = found;
           return true;
@@ -286,11 +316,11 @@ export async function rescanAndVerifyMerge(
         now: timing.now,
         sleep: timing.sleep,
       });
+      if (verifyConflict) throw verifyConflict;
       if (outcome !== "completed")
         log("warn", `Kavita scan for series "${library.name}": ${outcome}`);
 
-      const after =
-        verifiedEarly ?? (await findSeries().catch(() => undefined));
+      const after = verifiedEarly ?? (await tryFindSeries());
       await renameSeries(after);
       const missing = after
         ? verifiedEarly

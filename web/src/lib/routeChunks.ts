@@ -22,7 +22,7 @@ const ALL_ROUTE_LOADERS = [
 ] as const;
 
 /** Loader for the page a pathname renders (unknown paths redirect to Home). */
-export function routeChunkFor(pathname: string): () => Promise<unknown> {
+function routeChunkFor(pathname: string): () => Promise<unknown> {
   const clean = stripRouteQuery(pathname);
   if (clean === "/libraries" || clean.startsWith("/libraries/"))
     return loadLibraries;

@@ -126,15 +126,12 @@ type MatchingJobType =
 type MatchingJob = Omit<Job, "type"> & { type: MatchingJobType };
 
 interface MatchResult {
-  seriesId: number;
-  title: string;
   matched: boolean;
   /** Not certain enough to apply: offered as a Match Suggestion instead. */
   suggested?: boolean;
   errors: string[];
   /** Fields the apply left untouched because they are protected or locked. */
   keptProtected?: ProtectedField[];
-  coverUrl?: string;
 }
 
 /** The entry to apply: a certain candidate, or the match a series already has. */
@@ -162,7 +159,7 @@ const toTarget = ({
   providerEntries,
 });
 
-export interface JobResult {
+interface JobResult {
   [key: string]:
     | number
     | string
@@ -227,8 +224,6 @@ async function matchAndApply(
   jobId?: number
 ): Promise<MatchResult> {
   const base: MatchResult = {
-    seriesId: series.id,
-    title: series.name,
     matched: false,
     errors: [],
   };
@@ -337,7 +332,6 @@ async function matchAndApply(
       log?.("info", `${series.name}: ${kept}`);
     base.errors = result.errors;
     base.keptProtected = result.keptProtected;
-    base.coverUrl = meta.coverUrl ?? best.coverUrl;
 
     // Notification failures must not flip an already-applied match to failed —
     // the metadata push succeeded by the time we get here. Delivery runs in
@@ -951,12 +945,8 @@ async function resolveDeletion(
   const seriesId = job.payload.seriesId;
   if (seriesId == null) throw new Error("seriesId required");
   const client = requireKavitaClient();
-  let series: KavitaSeries;
-  try {
-    series = await client.getSeriesById(seriesId);
-  } catch {
-    throw new Error(`Kavita series ${seriesId} not found`);
-  }
+  const series = await client.findSeries(seriesId);
+  if (!series) throw new Error(`Kavita series ${seriesId} not found`);
   rememberTargets(job, [series]);
   const libraries = await client.getLibraries({ fresh: true });
   const lib = libraries.find((l) => l.id === series.libraryId);

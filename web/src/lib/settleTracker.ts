@@ -47,7 +47,7 @@ export interface SettleTracker {
 }
 
 /** A download that settled since the previous report. */
-export interface DownloadSettle {
+interface DownloadSettle {
   task: DownloadTask;
   outcome: SettledPhase;
 }
@@ -57,7 +57,7 @@ export interface DownloadSettle {
  * slow when idle. Only the tracker polls: every observer with an interval runs
  * its own timer, so other observers of the list read the cache without one.
  */
-export function jobsPollInterval(query: Query<Job[], Error, Job[]>): number {
+function jobsPollInterval(query: Query<Job[], Error, Job[]>): number {
   return query.state.data?.some(isActive) ? 2500 : 15_000;
 }
 

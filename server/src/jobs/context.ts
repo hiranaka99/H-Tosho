@@ -2,13 +2,13 @@ import type { JobContext } from "../contracts/jobs.js";
 import { jobQueue, type Job } from "./queue.js";
 import { JobCancelled } from "./lifecycle.js";
 import type { KavitaClient } from "../kavita/client.js";
-export interface Target {
+interface Target {
   id: number;
   name: string;
   libraryId?: number;
 }
 
-export function rememberContext(job: Job, context: JobContext): void {
+function rememberContext(job: Job, context: JobContext): void {
   const saved = jobQueue.updateContext(job.id, context);
   if (saved) {
     job.context = saved;
