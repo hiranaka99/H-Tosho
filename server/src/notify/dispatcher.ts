@@ -1,7 +1,7 @@
 import { getNotificationSettings } from "../services/settings.js";
 import { getProvider } from "../providers/registry.js";
 import { errMsg } from "../lib/errors.js";
-import { parseRetryAfterMs, sleep } from "../lib/http.js";
+import { discardBody, parseRetryAfterMs, sleep } from "../lib/http.js";
 import { readField } from "../contracts/guards.js";
 
 interface EmbedField {
@@ -218,7 +218,7 @@ async function postDiscord(
   }
   if (!res.ok) {
     // The body is never read; cancelling it releases the connection.
-    await res.body?.cancel().catch(() => {});
+    discardBody(res);
     // Never include remote response bodies or webhook credentials in persisted errors.
     throw new NotificationFailure(
       `Discord webhook HTTP ${res.status}`,
@@ -246,7 +246,7 @@ async function sendDiscord(
   const embed: Record<string, unknown> = {
     title: truncate(n.title, DISCORD_TITLE_MAX),
     color: n.success ? EMBED_COLOR_OK : EMBED_COLOR_ERR,
-    timestamp: new Date(Date.now()).toISOString(),
+    timestamp: new Date().toISOString(),
     footer: { text: "H-Tosho" },
   };
   if (n.description)

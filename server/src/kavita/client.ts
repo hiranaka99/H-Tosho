@@ -1546,22 +1546,31 @@ export class KavitaClient {
       throw new Error("Kavita staged cover upload did not return a filename.");
     }
     const path = `/Image/cover-upload?filename=${encodeURIComponent(filename)}&apiKey=${encodeURIComponent(this.apiKey)}`;
-    const response = await fetch(this.url(path), {
-      headers: this.headers,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw this.requestError(
-        "Fetch staged cover image",
-        path,
-        response.status
-      );
-    }
+    const response = await this.fetchImageResponse(
+      path,
+      "Fetch staged cover image"
+    );
     const data = Buffer.from(await response.arrayBuffer());
     if (data.length === 0)
       throw new Error(`Kavita staged cover image ${filename} was empty.`);
     return data;
+  }
+
+  private async fetchImageResponse(
+    path: string,
+    action: string,
+    init?: Pick<RequestInit, "cache" | "redirect">
+  ): Promise<Response> {
+    const response = await fetch(this.url(path), {
+      headers: this.headers,
+      ...init,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw this.requestError(action, path, response.status);
+    }
+    return response;
   }
 
   /**
@@ -1599,22 +1608,12 @@ export class KavitaClient {
    * passed as a `?apiKey=` query parameter; sending it only via the `x-api-key`
    * header is rejected with HTTP 400 ("The apiKey field is required.").
    */
-  async getSeriesCover(
-    seriesId: number
-  ): Promise<{ data: Buffer; contentType: string }> {
+  async getSeriesCover(seriesId: number): Promise<KavitaCoverImage> {
     const path = `/Image/series-cover?seriesId=${encodeURIComponent(seriesId)}&apiKey=${encodeURIComponent(this.apiKey)}`;
-    const response = await fetch(this.url(path), {
-      headers: this.headers,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw this.requestError(
-        `Get series ${seriesId} cover`,
-        path,
-        response.status
-      );
-    }
+    const response = await this.fetchImageResponse(
+      path,
+      `Get series ${seriesId} cover`
+    );
     return {
       data: await readBodyWithCap(response, 20 * 1024 * 1024),
       contentType:

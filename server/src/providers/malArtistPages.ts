@@ -1,6 +1,7 @@
-import { sleep } from "../lib/http.js";
+import { parseRetryAfterMs, sleep } from "../lib/http.js";
 import {
   decodeHtmlEntities,
+  htmlAttribute,
   stripTags as stripHtml,
 } from "../downloader/util.js";
 import {
@@ -41,8 +42,9 @@ async function get<T>(path: string, parse: (html: string) => T): Promise<T> {
   // Cache hits never wait behind the rate-limit queue (or a 429 cooldown).
   const early = cache.get(path);
   if (early) return parse(early);
-  // oxlint-disable-next-line promise/always-return -- the retry loop below only exits by returning or throwing
-  const run = tail.then(async () => {
+  const previous = tail;
+  const run = (async (): Promise<T> => {
+    await previous;
     // Another queued request may have fetched this page meanwhile.
     const queued = cache.get(path);
     if (queued) return parse(queued);
@@ -66,12 +68,9 @@ async function get<T>(path: string, parse: (html: string) => T): Promise<T> {
         );
       }
       if (response.status === 429) {
-        const raw = response.headers.get("retry-after") ?? "";
-        const retry = Number(raw) * 1000;
         const delay =
-          raw && Number.isFinite(retry) ? retry : Date.parse(raw) - Date.now();
-        nextAt =
-          Date.now() + Math.max(60_000, Number.isFinite(delay) ? delay : 0);
+          parseRetryAfterMs(response.headers, Number.MAX_SAFE_INTEGER) ?? 0;
+        nextAt = Date.now() + Math.max(60_000, delay);
         if (attempt < 2) continue;
       }
       if ([502, 503, 504].includes(response.status) && attempt < 2) continue;
@@ -87,18 +86,13 @@ async function get<T>(path: string, parse: (html: string) => T): Promise<T> {
       cache.set(path, response.body);
       return data;
     }
-  });
+  })();
   tail = run.catch(() => {});
   return run;
 }
 
-function attribute(tag: string, name: string): string {
-  const pattern = new RegExp(
-    `(?:^|\\s)${name}\\s*=\\s*(["'])([\\s\\S]*?)\\1`,
-    "i"
-  );
-  return decodeHtmlEntities(tag.match(pattern)?.[2] ?? "");
-}
+const attribute = (tag: string, name: string): string =>
+  htmlAttribute(tag, name) ?? "";
 function artist(
   id: string,
   name: string,

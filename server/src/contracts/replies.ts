@@ -15,7 +15,7 @@ import type { MatchUpdate } from "./matchUpdates.js";
 import type { MetadataHistoryEntry } from "./metadataHistory.js";
 import type { NotificationSettings } from "./notifications.js";
 import type { SeriesCandidateMetadata } from "./providerResults.js";
-import type { SeriesMetadata } from "../providers/types.js";
+import type { SearchResult, SeriesMetadata } from "../providers/types.js";
 import type { TitleLanguage } from "./titleLanguage.js";
 
 /** The reply of most commands. */
@@ -184,9 +184,7 @@ export interface LibraryOverrideReply {
   contentType?: LibraryContentType;
 }
 
-export interface LowConfidenceReply {
-  count: number;
-}
+export type LowConfidenceReply = CountReply;
 
 export interface KavitaTag {
   id: number;
@@ -221,18 +219,12 @@ interface KavitaSeriesView {
   cover?: string;
 }
 
-interface SearchResult {
-  providerId: string;
-  providerSeriesId: string;
-  title: string;
-  type: string;
-  year?: number;
-  coverUrl?: string;
-  summary?: string;
-}
-
 /** A scored match candidate (mirrors the server's CandidateMatch). */
-export interface MatchCandidate extends SearchResult {
+export interface MatchCandidate extends Pick<
+  SearchResult,
+  "providerId" | "providerSeriesId" | "title" | "year" | "coverUrl" | "summary"
+> {
+  type: string;
   score: number;
   /** Kavita stores this entry's id for the series. */
   idInKavita?: boolean;
