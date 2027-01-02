@@ -176,8 +176,9 @@ test("a tab switch runs one panel animation, measures no cards and writes sessio
       probe.animations.map((animation) => animation.target),
       `${name}: animations`
     ).toEqual(["panel"]);
-    // The debounced search-state writer gets its window too.
-    await expect.poll(async () => (await readProbe(page)).stateWrites).toBe(1);
+    // Wait past the 300ms debounced search-state writer so a duplicate write fails.
+    await page.waitForTimeout(400);
+    expect((await readProbe(page)).stateWrites, `${name}: writes`).toBe(1);
     // Nor are the cards measured once the panel's entrance has settled.
     await animationsSettled(page);
     expect(

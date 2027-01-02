@@ -10,6 +10,7 @@ import { E2E_ORIGIN } from "../e2ePort.ts";
 import { authenticate } from "./auth";
 import { removeAccount, saveAccount } from "./ehentaiAccount";
 import { downloaderSettings } from "./fixtures";
+import { taskPanel } from "./tasksPage";
 import {
   chooseWatchAction,
   openAddWatch,
@@ -213,15 +214,11 @@ test.describe("following optimistic dismiss", () => {
     const last = await server.nextReview();
     await expect(dismissButton(page, 11)).toHaveCount(0);
     await expect(dismissButton(page, 12)).toBeFocused();
-    if (await pager.getByRole("combobox").isVisible())
-      await pager.getByRole("combobox").selectOption("2");
-    else await pager.getByRole("button", { name: "2", exact: true }).click();
+    await pager.getByRole("button", { name: "2", exact: true }).click();
     await expect(dismissButton(page, 13)).toBeVisible();
     await expect(dismissButton(page, 12)).toHaveCount(0);
     await expect(dismissButton(page, 11)).toHaveCount(0);
-    if (await pager.getByRole("combobox").isVisible())
-      await pager.getByRole("combobox").selectOption("1");
-    else await pager.getByRole("button", { name: "1", exact: true }).click();
+    await pager.getByRole("button", { name: "1", exact: true }).click();
     await expect(dismissButton(page, 12)).toBeVisible();
     await expect(dismissButton(page, 11)).toHaveCount(0);
     await last.answer(true);
@@ -331,9 +328,7 @@ test.describe.serial("following discord notifications", () => {
       ).length
     ).toBe(1);
     await page.getByRole("link", { name: "View check", exact: true }).click();
-    const task = page
-      .getByRole("dialog")
-      .or(page.getByRole("complementary", { name: "Task details" }));
+    const task = taskPanel(page);
     await expect(task).toContainText("1 Discord notifications sent");
     await task.locator("summary", { hasText: /^Logs \(/ }).click();
     await expect(task).toContainText("Discord notification sent for");

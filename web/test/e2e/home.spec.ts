@@ -2609,6 +2609,8 @@ test.describe("Home answers before the server does", () => {
     await send({ type: "removed", ids: [downloaded.id] });
     await expect(owned).toHaveCount(0);
     await expect.poll(() => checks).toEqual([[gallery.galleryId]]);
+    // Wait past the 50ms library-match coalescing timer to confirm no extra check fires.
+    await page.waitForTimeout(100);
     await requestsSettled(page);
     expect(checks).toEqual([[gallery.galleryId]]);
   });

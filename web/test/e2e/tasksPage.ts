@@ -13,10 +13,17 @@ export async function serveJobRoutes(
   logsOf?: (id: number) => readonly JobLog[]
 ) {
   const detailRequests: string[] = [];
-  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs() }));
+  await page.route("**/api/jobs", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: jobs() })
+      : route.fallback()
+  );
   await page.route("**/api/jobs/*", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
     const url = new URL(route.request().url());
-    const id = Number(url.pathname.split("/").pop());
+    const match = /^\/api\/jobs\/(\d+)$/.exec(url.pathname);
+    if (!match) return route.fallback();
+    const id = Number(match[1]);
     const job = jobs().find((entry) => entry.id === id);
     if (!job) return route.fulfill({ status: 404, json: {} });
     const cursor = url.searchParams.get("afterLogId");

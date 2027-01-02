@@ -13,7 +13,6 @@ import {
  * specs run on both desktop and mobile.
  */
 const DESKTOP_ONLY_SPECS = [
-  "**/app-update.spec.ts",
   "**/better-editions-workflows.spec.ts",
   "**/discover-chunks.spec.ts",
   "**/download-poll.spec.ts",
@@ -26,7 +25,6 @@ const DESKTOP_ONLY_SPECS = [
   "**/libraries-activity.spec.ts",
   "**/libraries-shelf-sync.spec.ts",
   "**/library-filters.spec.ts",
-  "**/merge-rename.spec.ts",
   "**/series-preview.spec.ts",
   "**/settings-ehentai-test.spec.ts",
   "**/stale-tab.spec.ts",

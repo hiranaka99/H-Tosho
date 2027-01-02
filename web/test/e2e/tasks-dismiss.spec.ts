@@ -310,17 +310,17 @@ async function serveLargeTask(page: Page) {
     id: 900 + index,
     name: `Archive volume ${index + 1}`,
   }));
-  const job = {
+  const job = jobFixture({
     ...base,
     id: 410,
     type: "scan-new",
-    payload: { libraryId: 7, requestedBy: "schedule" },
+    payload: { libraryId: 7 },
     status: "completed",
     result: { processed: 40, matched: 38, failed: 0, notes: "Batch finished" },
     errorMessage: null,
     context: { series, libraryId: 7, libraryName: "Doujinshi" },
-  };
-  const other = {
+  });
+  const other = jobFixture({
     ...base,
     id: 409,
     type: "match-series",
@@ -329,7 +329,7 @@ async function serveLargeTask(page: Page) {
     result: { processed: 1, matched: 1, failed: 0 },
     errorMessage: null,
     context: { series: [{ id: 12, name: "Evening collection" }] },
-  };
+  });
   const logs = Array.from({ length: 400 }, (_, index) => ({
     id: 5000 + index,
     jobId: job.id,
@@ -337,16 +337,11 @@ async function serveLargeTask(page: Page) {
     message: `Scanned archive ${index + 1}`,
     createdAt: "2026-11-28T08:01:00Z",
   }));
-  await page.route("**/api/jobs", (route) =>
-    route.fulfill({ json: [job, other] })
+  await serveJobRoutes(
+    page,
+    () => [job, other],
+    (id) => (id === job.id ? logs : [])
   );
-  await page.route("**/api/jobs/*", (route) => {
-    const id = Number(new URL(route.request().url()).pathname.split("/").pop());
-    if (id === job.id) return route.fulfill({ json: { job, logs } });
-    if (id === other.id)
-      return route.fulfill({ json: { job: other, logs: [] } });
-    return route.fulfill({ status: 404, json: {} });
-  });
 }
 
 /** The disclosure in the Task panel whose summary reads `label`. */

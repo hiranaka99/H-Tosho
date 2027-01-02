@@ -4,10 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as React from "react";
 import { fireEvent, screen } from "@testing-library/react";
-import {
-  createTestQueryClient,
-  renderWithProviders as renderWithRouter,
-} from "./render.tsx";
+import { createTestQueryClient, renderWithProviders } from "./render.tsx";
 import { queryKeys } from "../src/lib/queryKeys.ts";
 import { IdentifyModal } from "../src/components/IdentifyModal.tsx";
 import { MatchesSection } from "../src/pages/home/MatchesSection.tsx";
@@ -16,15 +13,16 @@ import type { SeriesMatch } from "../src/lib/api/series.ts";
 import { candidatePreview } from "./e2e/fixtures.ts";
 
 const { serve } = mockPageApi();
-const queryClient = () => createTestQueryClient();
-const renderWithProviders = (ui: React.ReactElement, client = queryClient()) =>
-  renderWithRouter(ui, { client, router: true });
+const renderInRouter = (
+  ui: React.ReactElement,
+  client = createTestQueryClient()
+) => renderWithProviders(ui, { client, router: true });
 
 /** Identify for series 20, whose search answers with `identified`. */
 function openIdentify(
   identified: object,
   match: SeriesMatch | null = null,
-  client = queryClient()
+  client = createTestQueryClient()
 ) {
   serve("POST /api/series/20/identify", () => ({
     matched: true,
@@ -42,7 +40,7 @@ function openIdentify(
     coverUrl: null,
     volumeCoverUrls: null,
   }));
-  renderWithProviders(
+  renderInRouter(
     <IdentifyModal
       seriesId={20}
       current={{
@@ -146,7 +144,7 @@ test("Home shows Manga and Light novel badges on match suggestions", () => {
     },
   ];
 
-  renderWithProviders(
+  renderInRouter(
     <MatchesSection
       configured
       items={items}
@@ -200,7 +198,7 @@ test("a new Identify score leaves the existing match in Needs review on the cach
   };
   const shelf = queryKeys.librarySeries("review");
   const rows = [{ id: 20, ...match }];
-  const client = queryClient();
+  const client = createTestQueryClient();
   client.setQueryData(shelf, rows);
   client.setQueryData(queryKeys.series(20), { match });
   openIdentify(

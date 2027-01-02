@@ -1,8 +1,9 @@
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import { createTestQueryClient } from "./render.tsx";
 import { useDownloadEvents } from "../src/lib/useDownloadEvents.ts";
 import { STREAM_REOPEN_MS } from "../src/lib/downloadStream.js";
 
@@ -65,7 +66,7 @@ afterEach(() => {
 });
 
 function renderStream() {
-  const qc = new QueryClient();
+  const qc = createTestQueryClient();
   return renderHook(
     () =>
       useDownloadEvents(

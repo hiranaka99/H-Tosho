@@ -319,10 +319,10 @@ test.describe("better edition dismissal", () => {
 });
 
 // ---------------------------------------------------------------------------
-// E-Hentai integration & library selection (shared server fixture, serial)
+// E-Hentai integration (shared server fixture, serial)
 // ---------------------------------------------------------------------------
 
-test.describe.serial("better edition server fixtures", () => {
+test.describe.serial("better edition e-hentai", () => {
   const NOTE =
     "E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search shares that limit with downloads, searches and Following, so those are slower while it runs.";
 
@@ -336,33 +336,6 @@ test.describe.serial("better edition server fixtures", () => {
       title: string;
       url: string;
     };
-  }
-
-  const LIBRARIES = [
-    { id: 91, name: "E2E Doujinshi" },
-    { id: 92, name: "E2E Anthologies" },
-    { id: 93, name: "E2E Artbooks" },
-  ];
-  const DELETED_LIBRARY = 404;
-
-  async function setUpLibraries(page: Page, project: string) {
-    const response = await page.request.post(
-      `/api/__test/better-editions/${project}`
-    );
-    expect(response.ok()).toBeTruthy();
-    await page.route("**/api/kavita/libraries", (route) =>
-      route.fulfill({ json: LIBRARIES })
-    );
-    const saves: { libraryIds: number[]; route: Route }[] = [];
-    await page.route("**/api/doujin/better-editions/libraries", (route) => {
-      if (route.request().method() === "PUT")
-        saves.push({
-          libraryIds: route.request().postDataJSON().libraryIds,
-          route,
-        });
-      else void route.fallback();
-    });
-    return saves;
   }
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -450,6 +423,46 @@ test.describe.serial("better edition server fixtures", () => {
       url: fixture.ehentaiFind.url,
       allowDuplicate: true,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Library selection persistence (shared server fixture, serial)
+// ---------------------------------------------------------------------------
+
+test.describe.serial("better edition library selection", () => {
+  const LIBRARIES = [
+    { id: 91, name: "E2E Doujinshi" },
+    { id: 92, name: "E2E Anthologies" },
+    { id: 93, name: "E2E Artbooks" },
+  ];
+  const DELETED_LIBRARY = 404;
+
+  async function setUpLibraries(page: Page, project: string) {
+    const response = await page.request.post(
+      `/api/__test/better-editions/${project}`
+    );
+    expect(response.ok()).toBeTruthy();
+    await page.route("**/api/kavita/libraries", (route) =>
+      route.fulfill({ json: LIBRARIES })
+    );
+    const saves: { libraryIds: number[]; route: Route }[] = [];
+    await page.route("**/api/doujin/better-editions/libraries", (route) => {
+      if (route.request().method() === "PUT")
+        saves.push({
+          libraryIds: route.request().postDataJSON().libraryIds,
+          route,
+        });
+      else void route.fallback();
+    });
+    return saves;
+  }
+
+  test.afterEach(async ({ page }, testInfo) => {
+    const cleanup = await page.request.delete(
+      `/api/__test/better-editions/${testInfo.project.name}`
+    );
+    expect(cleanup.ok()).toBeTruthy();
   });
 
   test("library chips answer every click at once while saves are slow, a search uses what is ticked, and the latest choice is saved", async ({
