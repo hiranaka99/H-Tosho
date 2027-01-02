@@ -1,8 +1,8 @@
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import { renderWithProviders } from "./render.tsx";
 import { AuthProvider } from "../src/lib/AuthContext";
 
 test("returning before answering still asks, and a failed save lets the user retry", async (t) => {
@@ -22,15 +22,7 @@ test("returning before answering still asks, and a failed save lets the user ret
       return Response.json({ error: "Save failed" }, { status: 500 });
     return Response.json({ ok: true, doujinFeatures: "on" });
   });
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { mutations: { gcTime: Infinity } } })
-      }
-    >
-      <AuthProvider>Library</AuthProvider>
-    </QueryClientProvider>
-  );
+  renderWithProviders(<AuthProvider>Library</AuthProvider>);
   const enable = await screen.findByRole("button", { name: "Turn on" });
   fireEvent.click(enable);
   assert.equal((await screen.findByRole("alert")).textContent, "Save failed");

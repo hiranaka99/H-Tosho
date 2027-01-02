@@ -17,12 +17,6 @@ import {
 test.describe.configure({ mode: "parallel" });
 
 test.beforeEach(async ({ page }) => {
-  // Keep third-party catalog availability independent of local UI checks.
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await authenticate(page);
   await page.goto("/libraries");
   await expect(
@@ -759,6 +753,28 @@ test("Save all reports the sections it saved and keeps a failed section to retry
   await page.reload();
   await expect(interval).toHaveValue(hours);
   await expect(refresh).toHaveValue(days);
+});
+
+test("Download settings keep tag drafts and reveal invalid collapsed values", async ({
+  page,
+}) => {
+  await page.goto("/settings?tab=downloads");
+  const tags = page.getByRole("button", { name: /Content exclusions/ });
+  await tags.click();
+  const field = page.locator("#hitomi-banned-tags");
+  await field.fill("artist:fixture");
+  await tags.click();
+  await tags.click();
+  await expect(field).toHaveValue("artist:fixture");
+  const performance = page.getByRole("button", { name: /Performance/ });
+  await performance.click();
+  const number = page.locator("#download-concurrency");
+  await number.fill("99");
+  await performance.click();
+  await expect(number).toBeHidden();
+  await page.getByRole("button", { name: "Show me" }).click();
+  await expect(number).toBeFocused();
+  await expect(field).toHaveValue("artist:fixture");
 });
 
 test("Settings saves the title language, which starts as English", async ({

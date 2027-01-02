@@ -3,7 +3,8 @@ import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, render, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import { watchedFind } from "./e2e/fixtures.ts";
 import type {
   FollowingFeedOptions,
@@ -69,9 +70,7 @@ function controlledFeed(total: number) {
 }
 
 function renderFeed() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
+  const client = createTestQueryClient();
   const latest: { current?: WatchedFeedValue; renders: number } = {
     renders: 0,
   };

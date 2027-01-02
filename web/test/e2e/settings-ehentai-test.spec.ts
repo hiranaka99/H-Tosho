@@ -1,7 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import { navigate } from "./navigation";
 import { authenticate } from "./auth";
-import { recommendationSet } from "./fixtures";
+import { requestsSettled } from "./libraryPage";
 
 const untested = { state: "untested", testedAt: null };
 // The saved account as the server reports it before any access test.
@@ -16,11 +17,6 @@ const savedView = {
 };
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await authenticate(page);
 });
 
@@ -94,8 +90,8 @@ test("E-Hentai access tests show their results without refetching the account", 
   await expect(exHentaiRow).toContainText("Denied");
   await expect(card).toContainText("This account has no ExHentai access.");
   expect(testedModes).toEqual(["draft", "saved"]);
-  // A follow-up GET would start as the response settles; give it a moment.
-  await page.waitForTimeout(300);
+  // A follow-up GET would start as the response settles; confirm none is sent.
+  await requestsSettled(page);
   expect(accountGets).toBe(loadedGets);
 
   // The saved result lives in the account cache: a remounted card shows it

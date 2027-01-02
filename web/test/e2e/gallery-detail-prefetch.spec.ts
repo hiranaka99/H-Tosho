@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
-import { recommendationSet } from "./fixtures";
 
 // Gallery Detail opens faster: a mouse press on a gallery card (or on a
 // variant selector) starts that gallery's detail request before the click
@@ -65,11 +65,6 @@ async function routeGalleryDetails(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await authenticate(page);
 });
 

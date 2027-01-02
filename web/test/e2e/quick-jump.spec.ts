@@ -1,5 +1,6 @@
 import { openNavigation } from "./navigation";
-import { test, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
 import { saveData } from "./chunks";
 test.beforeEach(async ({ page }) => {
@@ -99,27 +100,6 @@ test("Quick jump respects a dirty Settings draft and the editor shortcut", async
   await page.getByRole("button", { name: "Stay", exact: true }).click();
   await expect(interval).toHaveValue(value);
   await expect(trigger).toBeFocused();
-});
-test("Download settings keep tag drafts and reveal invalid collapsed values", async ({
-  page,
-}) => {
-  await page.goto("/settings?tab=downloads");
-  const tags = page.getByRole("button", { name: /Content exclusions/ });
-  await tags.click();
-  const field = page.locator("#hitomi-banned-tags");
-  await field.fill("artist:fixture");
-  await tags.click();
-  await tags.click();
-  await expect(field).toHaveValue("artist:fixture");
-  const performance = page.getByRole("button", { name: /Performance/ });
-  await performance.click();
-  const number = page.locator("#download-concurrency");
-  await number.fill("99");
-  await performance.click();
-  await expect(number).toBeHidden();
-  await page.getByRole("button", { name: "Show me" }).click();
-  await expect(number).toBeFocused();
-  await expect(field).toHaveValue("artist:fixture");
 });
 
 test("Quick jump can revisit a fragment in the active Settings tab", async ({

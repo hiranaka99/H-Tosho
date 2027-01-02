@@ -1,7 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { chunksMatching, saveData } from "./chunks";
-import { recommendationSet } from "./fixtures";
 import { authenticate } from "./auth";
 
 async function openStartup(page: Page) {
@@ -39,9 +38,6 @@ test("AuthScreen loads without feature code", async ({ page }) => {
 });
 
 test("signed-in Home loads without feature code", async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
   await authenticate(page);
   const paths = await openStartup(page);
   await expect(page.getByRole("main")).toBeVisible();

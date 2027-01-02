@@ -2,8 +2,8 @@ import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { screen, fireEvent } from "@testing-library/react";
+import { renderWithProviders } from "./render.tsx";
 import TaskUndoPreview from "../src/components/TaskUndoPreview";
 
 const { serve } = mockPageApi();
@@ -41,14 +41,7 @@ test("a failed page can be retried without losing the previous page", async () =
     }
     return { items: [item], nextCursor: 10 };
   });
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <TaskUndoPreview id={1} />
-    </QueryClientProvider>
-  );
+  renderWithProviders(<TaskUndoPreview id={1} />);
   await screen.findByText("Morning");
   assert.equal(screen.queryByRole("button", { name: "Undo this Task" }), null);
   await screen.findByText(/cover this Task set stays/i);

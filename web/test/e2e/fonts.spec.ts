@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { recommendationSet } from "./fixtures";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
 
 function firstFamily(fontFamily: string) {
@@ -14,11 +14,6 @@ test("headings render in self-hosted Rubik and interface text in Figtree", async
     const { pathname } = new URL(request.url());
     if (/\.woff2?$/.test(pathname)) fontRequests.push(pathname);
   });
-  // Keep third-party catalog availability independent of the font check.
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
-
   await authenticate(page);
   await page.goto("/");
   const heading = page.getByRole("heading", { name: "Home", exact: true });

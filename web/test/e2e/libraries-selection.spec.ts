@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import type { SeriesRow } from "../../src/lib/api/libraries";
-import { recommendationSet, matchedRow, seriesRow } from "./fixtures";
+import { matchedRow, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
 import { fulfillPixel, mockKavita } from "./libraryPage";
 
@@ -21,9 +22,6 @@ const books = (count: number, make = series) =>
   );
 
 async function openShelf(page: Page, rows: SeriesRow[]) {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
   await page.route(`**/api/libraries/${MANGA}/override`, (route) =>
     route.fulfill({
       json: { libraryId: MANGA, autoMatch: false },

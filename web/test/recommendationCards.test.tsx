@@ -1,11 +1,12 @@
 import "./dom.ts";
 import { deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
+import { createTestQueryClient } from "./render.tsx";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type {
   RecommendationItem,
   RecommendationSet,
@@ -22,15 +23,7 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 const noop = () => undefined;
 
 const { serve } = mockPageApi();
-const clients: QueryClient[] = [];
-afterEach(() => {
-  for (const client of clients.splice(0)) client.clear();
-});
-function queryClient() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  clients.push(qc);
-  return qc;
-}
+const queryClient = () => createTestQueryClient();
 
 /** A pick that counts how often its card reads the title, i.e. renders. */
 function countedPick(id: string) {

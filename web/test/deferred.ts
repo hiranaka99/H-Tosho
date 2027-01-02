@@ -1,4 +1,7 @@
-/** `Promise.withResolvers`, which the web app's own type settings (ES2023) leave out. */
+/**
+ * `Promise.withResolvers`, typed explicitly because `oxlint --type-aware` checks
+ * `web/test/` with `web/tsconfig.json`'s ES2023 lib rather than `tsconfig.node.json`.
+ */
 export interface Deferred<T> {
   promise: Promise<T>;
   resolve: (value: T) => void;

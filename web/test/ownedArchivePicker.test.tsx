@@ -1,7 +1,7 @@
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 import * as React from "react";
 import {
   act,
@@ -11,7 +11,8 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import { isRecord } from "../../server/src/contracts/guards.ts";
 import { GalleryFeedbackDialog } from "../src/components/RecommendationFeedback.tsx";
 import type { DoujinSearchResult } from "../src/lib/api/doujin.ts";
@@ -28,10 +29,6 @@ import { useRecommendations } from "../src/pages/downloader/useRecommendations.t
 import { recommendationSet } from "./e2e/fixtures";
 
 const { serve } = mockPageApi();
-const clients: QueryClient[] = [];
-afterEach(() => {
-  for (const client of clients.splice(0)) client.clear();
-});
 
 const item: DoujinSearchResult = {
   source: "hitomi",
@@ -59,10 +56,7 @@ const set = (ids: string[], dismissed: string[] = []): RecommendationSet =>
   });
 
 function queryWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  clients.push(qc);
+  const qc = createTestQueryClient();
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );

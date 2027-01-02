@@ -9,7 +9,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import type { WatchedSearch } from "../../server/src/contracts/following.ts";
 import WatchesView from "../src/pages/downloader/WatchesView.tsx";
 import { queryKeys } from "../src/lib/queryKeys.ts";
@@ -38,9 +39,7 @@ function watch(id: number): WatchedSearch {
 }
 
 function manageWatches() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
+  const client = createTestQueryClient();
   // Only rendering a sibling needs its label.
   const reads: string[] = [];
   const sibling = (id: number) => ({

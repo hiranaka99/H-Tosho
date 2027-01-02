@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { recommendationSet } from "./fixtures";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import path from "node:path";
 import { startApp } from "../../../server/test/helpers/startApp";
 
@@ -22,9 +22,6 @@ test("after account creation, ask once about adult content and remember changes 
       )
         galleryRequests.push(pathname);
     });
-    await page.route("**/api/recommendations", (route) =>
-      route.fulfill({ json: recommendationSet() })
-    );
     await page.route("**/api/home/matches", (route) =>
       route.fulfill({ json: { items: [], configured: true, scan: null } })
     );

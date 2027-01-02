@@ -5,13 +5,11 @@ import { afterEach, beforeEach, test } from "node:test";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderWithProviders } from "./render.tsx";
 import { unifiedPage } from "./e2e/fixtures.ts";
 import { isRecord } from "../../server/src/contracts/guards.ts";
 import { UnifiedSearchTab } from "../src/pages/downloader/UnifiedSearchTab.tsx";
@@ -57,16 +55,7 @@ function Tab() {
 
 /** The All sources tab itself, after searching `query`. */
 async function renderTab(query: string) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { gcTime: Infinity } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <Tab />
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
+  renderWithProviders(<Tab />, { router: true });
   const input = screen.getByLabelText("Search galleries");
   assert.match(
     document.getElementById(input.getAttribute("aria-describedby") ?? "")

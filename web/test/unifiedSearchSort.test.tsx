@@ -3,7 +3,8 @@ import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { act, render, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import type { UnifiedSearchPage } from "../../server/src/contracts/doujin.ts";
 import { isRecord } from "../../server/src/contracts/guards.ts";
 import { readDownloaderState } from "../src/pages/downloader/state.ts";
@@ -60,10 +61,7 @@ function stubServer() {
 }
 
 function renderUnified() {
-  // No garbage-collection timer: it would keep the test process alive.
-  const client = new QueryClient({
-    defaultOptions: { queries: { gcTime: Infinity } },
-  });
+  const client = createTestQueryClient();
   const latest: { current?: UnifiedSearchValue } = {};
   function Harness() {
     latest.current = useUnifiedSearch(true, null);

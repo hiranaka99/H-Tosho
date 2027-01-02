@@ -2,7 +2,6 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { authenticate } from "./auth";
-import { recommendationSet } from "./fixtures";
 import { expectNoSidewaysScroll } from "./overflow";
 import {
   chooseWatchAction,
@@ -77,12 +76,6 @@ test("Following renames watches, recovers revisions and retains readable provena
     )
       acquisitions.push(request.url());
   });
-  // Catalog-independent Home/sidebar setup; Following routes and Task execution are real.
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await page.route("**/api/downloads/library-matches", (route) =>
     route.fulfill({ json: { reports: [], warnings: [] } })
   );

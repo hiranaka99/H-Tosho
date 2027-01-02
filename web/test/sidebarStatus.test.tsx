@@ -2,7 +2,8 @@ import "./dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import * as React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { SidebarStatus } from "../src/components/SidebarStatus.tsx";
@@ -22,11 +23,8 @@ const task = (id: number, overrides: Partial<Job> = {}) =>
   });
 
 function renderSidebar(jobs: Job[]) {
-  const qc = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
-      mutations: { gcTime: Infinity },
-    },
+  const qc = createTestQueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
   });
   qc.setQueryData<Job[]>(["jobs"], jobs);
   let commits = 0;

@@ -1,10 +1,11 @@
 import { renderStamp } from "./renderStamp";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import type { Job } from "../../src/lib/api/jobs";
 import type { SeriesRow } from "../../src/lib/api/libraries";
-import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
+import { jobFixture, seriesDetail } from "./fixtures";
 import { authenticate } from "./auth";
-import { mockKavita } from "./libraryPage";
+import { mockKavita, requestsSettled } from "./libraryPage";
 
 /**
  * The Libraries activity banner follows background Tasks on the 2.5-second
@@ -43,9 +44,6 @@ async function open(page: Page, server: Server) {
   await mockKavita(page, server.shelf);
   await page.route("**/api/libraries/7/override", (route) =>
     route.fulfill({ json: { libraryId: 7, autoMatch: false } })
-  );
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
   );
   await page.route("**/api/jobs", (route) => {
     if (route.request().method() === "POST") {
@@ -94,7 +92,7 @@ async function openIdentify(page: Page): Promise<Locator> {
     name: "Identify “Autumn Letters”",
   });
   await expect(heading).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await requestsSettled(page);
   return heading;
 }
 

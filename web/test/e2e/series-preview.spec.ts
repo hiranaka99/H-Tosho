@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
-import { recommendationSet, seriesRow } from "./fixtures";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
+import { seriesRow } from "./fixtures";
 import { requestsSettled, mockKavita } from "./libraryPage";
 import { authenticate } from "./auth";
 
@@ -20,9 +21,6 @@ async function previewFixture(
   }: { files?: string[]; firstImages?: string[] | null } = {}
 ) {
   await mockKavita(page, [seriesRow({ id: 21, name })]);
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
 
   const listings: URLSearchParams[] = [];
   const imageLists: Array<string | null> = [];

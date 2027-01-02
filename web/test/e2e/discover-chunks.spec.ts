@@ -1,12 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import { holdChunk, saveData } from "./chunks";
-import { downloaderSettings, recommendationSet } from "./fixtures";
+import { downloaderSettings } from "./fixtures";
 import { authenticate } from "./auth";
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
   await page.route("**/api/settings/downloader", (route) =>
     route.fulfill({ json: downloaderSettings() })
   );

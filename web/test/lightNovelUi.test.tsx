@@ -1,11 +1,13 @@
 import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 import * as React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import {
+  createTestQueryClient,
+  renderWithProviders as renderWithRouter,
+} from "./render.tsx";
 import { queryKeys } from "../src/lib/queryKeys.ts";
 import { IdentifyModal } from "../src/components/IdentifyModal.tsx";
 import { MatchesSection } from "../src/pages/home/MatchesSection.tsx";
@@ -14,25 +16,9 @@ import type { SeriesMatch } from "../src/lib/api/series.ts";
 import { candidatePreview } from "./e2e/fixtures.ts";
 
 const { serve } = mockPageApi();
-const clients: QueryClient[] = [];
-afterEach(() => {
-  for (const client of clients.splice(0)) client.clear();
-});
-
-function queryClient() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  clients.push(client);
-  return client;
-}
-
+const queryClient = () => createTestQueryClient();
 const renderWithProviders = (ui: React.ReactElement, client = queryClient()) =>
-  render(
-    <MemoryRouter>
-      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
-    </MemoryRouter>
-  );
+  renderWithRouter(ui, { client, router: true });
 
 /** Identify for series 20, whose search answers with `identified`. */
 function openIdentify(

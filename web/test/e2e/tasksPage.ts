@@ -1,6 +1,35 @@
 import type { Page } from "@playwright/test";
+import type { Job, JobLog } from "../../src/lib/api/jobs";
 
 /** Page helpers shared by the Tasks browser tests. */
+
+/**
+ * Serve `GET /api/jobs` and `GET /api/jobs/:id` from a live `jobs` array.
+ * Optional `logsOf(id)` supplies log lines and honours `afterLogId` cursors.
+ */
+export async function serveJobRoutes(
+  page: Page,
+  jobs: () => readonly Job[],
+  logsOf?: (id: number) => readonly JobLog[]
+) {
+  const detailRequests: string[] = [];
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs() }));
+  await page.route("**/api/jobs/*", (route) => {
+    const url = new URL(route.request().url());
+    const id = Number(url.pathname.split("/").pop());
+    const job = jobs().find((entry) => entry.id === id);
+    if (!job) return route.fulfill({ status: 404, json: {} });
+    const cursor = url.searchParams.get("afterLogId");
+    detailRequests.push(cursor === null ? `${id}` : `${id}>${cursor}`);
+    const allLogs = logsOf?.(id) ?? [];
+    const logs =
+      cursor === null
+        ? allLogs
+        : allLogs.filter((log) => log.id > Number(cursor));
+    return route.fulfill({ json: { job, logs } });
+  });
+  return detailRequests;
+}
 
 /** Task details: a non-modal side panel at 1280px and wider, a dialog below that. */
 export const taskPanel = (page: Page) =>

@@ -1,11 +1,12 @@
 import "./dom.ts";
 import { deferred, type Deferred } from "./deferred.ts";
 import { mockPageApi } from "./pageApi.ts";
+import { createTestQueryClient } from "./render.tsx";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 import * as React from "react";
 import { act, renderHook, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { isRecord } from "../../server/src/contracts/guards.ts";
 import type {
   RecommendationFeedback,
@@ -18,10 +19,6 @@ import { useRecommendations } from "../src/pages/downloader/useRecommendations.t
 import { recommendationSet } from "./e2e/fixtures";
 
 const { serve } = mockPageApi();
-const clients: QueryClient[] = [];
-afterEach(() => {
-  for (const client of clients.splice(0)) client.clear();
-});
 
 const pick = (
   id: string,
@@ -60,10 +57,9 @@ function renderRecommendations({
   settings?: RecommendationSettings;
   feedback?: RecommendationFeedback;
 } = {}) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  const qc = createTestQueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
   });
-  clients.push(qc);
   qc.setQueryData(["recommendations"], picks);
   qc.setQueryData(["recommendation-settings"], settings);
   qc.setQueryData(["recommendation-feedback"], feedback);

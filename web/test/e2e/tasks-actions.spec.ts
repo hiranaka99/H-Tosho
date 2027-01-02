@@ -1,8 +1,9 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { deferred } from "../deferred";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
 import { taskPanel, row } from "./tasksPage";
-import { jobFixture, recommendationSet } from "./fixtures";
+import { jobFixture } from "./fixtures";
 import type { Job } from "../../src/lib/api/jobs";
 
 const retryButton = (page: Page, id: number) =>
@@ -50,11 +51,6 @@ const fixture = (): Job[] => [
 const gate = () => deferred<(route: Route) => Promise<void>>();
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await authenticate(page);
 });
 
