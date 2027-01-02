@@ -195,7 +195,11 @@ const hashToken = (token: string): string =>
  * The signed-in account of a request, or null. Search sessions bind to it, so
  * cursors are never transferable.
  */
-export function authenticatedUsername(c: Context): string | null {
+export function authenticatedUsername(
+  c: Context,
+  stored?: StoredCredentials | null
+): string | null {
+  if (stored === null) return null;
   const token = getCookie(c, COOKIE_NAME);
   if (!token) return null;
   const { authSessions } = schema;
@@ -210,7 +214,7 @@ export function authenticatedUsername(c: Context): string | null {
     )
     .get();
   // There is one account, and changing it ends every session.
-  return session ? (credentials()?.username ?? null) : null;
+  return session ? ((stored ?? credentials())?.username ?? null) : null;
 }
 
 /**
@@ -285,8 +289,9 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
     await next();
     return undefined;
   }
-  if (!credentials()) return c.json({ error: "Setup required" }, 403);
-  if (!authenticatedUsername(c))
+  const stored = credentials();
+  if (!stored) return c.json({ error: "Setup required" }, 403);
+  if (!authenticatedUsername(c, stored))
     return c.json({ error: "Authentication required" }, 401);
   // Lets an open tab notice that the server was updated.
   if (APP_VERSION) c.header(VERSION_HEADER, APP_VERSION);
@@ -303,7 +308,7 @@ const signedIn = (username: string): SignedInReply => ({
 
 export function authStatus(c: Context) {
   const stored = credentials();
-  const username = authenticatedUsername(c);
+  const username = authenticatedUsername(c, stored);
   return c.json<AuthStatus>({
     setupRequired: stored === null,
     ...(stored === null ? { showUsageNotice: showUsageNotice() } : {}),

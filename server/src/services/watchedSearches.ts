@@ -935,6 +935,7 @@ export async function checkWatchedSearches(
     if (failure) throw failure.reason;
     /** Every fresh find, for one better-edition check against the library. */
     const freshFinds = new Map<string, DoujinSearchResult>();
+    let notificationSettings: NotificationSettings | undefined;
     for (const id of targets) {
       const fresh = freshByTarget.get(id);
       if (!fresh) continue;
@@ -946,7 +947,7 @@ export async function checkWatchedSearches(
         const candidate = notifications.get(key) ?? {
           gallery,
           source,
-          settings: getNotificationSettings(),
+          settings: (notificationSettings ??= getNotificationSettings()),
           watches: [],
         };
         candidate.watches.push(watch);
