@@ -82,3 +82,35 @@ test("upgrading from v4.1/v4.2 databases without match_updates succeeds across i
     }
   }
 });
+
+test("fresh databases stamp the latest schema directly without creating retired columns or tables", () => {
+  const db = new Database(":memory:");
+  try {
+    migrateSchema(db);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata_assets'"
+        )
+        .get(),
+      undefined
+    );
+    const watchCols = new Set(
+      (
+        db.prepare("PRAGMA table_info(watched_searches)").all() as {
+          name: string;
+        }[]
+      ).map((col) => col.name)
+    );
+    assert.equal(watchCols.has("seen_count"), false);
+    assert.equal(watchCols.has("last_attempted_at"), false);
+    const seriesCoverCols = (
+      db.prepare("PRAGMA table_info(metadata_series_covers)").all() as {
+        name: string;
+      }[]
+    ).map((col) => col.name);
+    assert.deepEqual(seriesCoverCols, ["operation_id", "write_acknowledged"]);
+  } finally {
+    db.close();
+  }
+});

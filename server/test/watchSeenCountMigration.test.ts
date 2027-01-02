@@ -11,7 +11,6 @@ import { migrateSchema } from "../src/db/migrations.js";
 const legacy = new Database(path.join(dataDir, "htosho.db"));
 migrateSchema(legacy);
 legacy.exec(`
-  ALTER TABLE watched_searches DROP COLUMN seen_count;
   DELETE FROM schema_migrations WHERE version >= 27;
   INSERT INTO watched_searches (id, source, query) VALUES
     (1, 'hitomi', 'artist:three'), (2, 'nhentai', 'artist:one'), (3, 'hitomi', 'artist:none');

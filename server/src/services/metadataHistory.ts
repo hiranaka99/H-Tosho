@@ -166,7 +166,7 @@ export interface MetadataJournal {
   skipFieldVerification: (field: SyncField) => void;
   /** Record that the operation is meant to change covers. */
   recordCoverField: () => void;
-  beginCoverWrite: (target: CoverTarget, lock: boolean) => void;
+  beginCoverWrite: (target: CoverTarget) => void;
   acknowledgeCoverWrite: (target: CoverTarget) => void;
   /** Name the operation's kind once it is known, e.g. which path a repair took. */
   setOrigin: (origin: string) => void;
@@ -320,9 +320,9 @@ export async function withMetadataHistory<T>(
     operationId: id,
     beforeMetadata,
     recordCoverField,
-    beginCoverWrite: (target, lock) => {
+    beginCoverWrite: (target) => {
       recordCoverField();
-      beginCoverWrite(id, target, lock);
+      beginCoverWrite(id, target);
     },
     acknowledgeCoverWrite: (target) => acknowledgeCoverWrite(id, target),
     setOrigin: (value) => {

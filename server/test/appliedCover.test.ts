@@ -62,7 +62,7 @@ function coverWrite(origin: string): void {
     .run();
   getDb()
     .insert(schema.metadataSeriesCovers)
-    .values({ operationId: id, status: "completed", writeAcknowledged: true })
+    .values({ operationId: id, writeAcknowledged: true })
     .run();
 }
 

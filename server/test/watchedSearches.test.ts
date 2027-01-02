@@ -825,7 +825,7 @@ describe("watched inbox and history", () => {
       );
   });
 
-  it("active job checks and asset size sums are answered from an index", async () => {
+  it("active job checks are answered from an index", async () => {
     const { default: FreshDatabase } = await import("better-sqlite3");
     const { migrateSchema } = await import("../src/db/migrations.js");
     const sqlite = new FreshDatabase(":memory:");
@@ -843,11 +843,6 @@ describe("watched inbox and history", () => {
         "SELECT id FROM jobs WHERE type = 'scan-new' AND status IN ('queued', 'running') LIMIT 1"
       );
       assert.match(activeJobPlan, /idx_jobs_active/);
-
-      const assetSumPlan = explain(
-        "SELECT coalesce(sum(byte_size), 0) FROM metadata_assets"
-      );
-      assert.match(assetSumPlan, /idx_metadata_assets_byte_size/);
     } finally {
       sqlite.close();
     }

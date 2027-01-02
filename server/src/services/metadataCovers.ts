@@ -12,11 +12,10 @@ export type CoverTarget =
 /** Record a cover write that is about to be sent to Kavita. */
 export function beginCoverWrite(
   operationId: string,
-  target: CoverTarget,
-  lock: boolean
+  target: CoverTarget
 ): void {
-  const write = { requestedLock: lock, writeAcknowledged: false };
-  const values = { operationId, status: "not-captured", ...write };
+  const write = { writeAcknowledged: false };
+  const values = { operationId, ...write };
   if (target.kind === "series")
     getDb()
       .insert(schema.metadataSeriesCovers)

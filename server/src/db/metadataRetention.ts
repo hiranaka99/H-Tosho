@@ -1,21 +1,5 @@
 import type Database from "better-sqlite3";
 
-/**
- * Covers saved by versions that kept cover history. They stay for as long as
- * the history entries and restore plans that own them.
- */
-const PRUNE_UNUSED_COVER_ASSETS_SQL = `WITH plan_covers AS (
-  SELECT cover.value AS val FROM metadata_restore_plans plan, json_each(plan.covers_json) cover WHERE plan.covers_json <> '[]'
-)
-DELETE FROM metadata_assets
-  WHERE id NOT IN (
-    SELECT before_asset_id FROM metadata_series_covers WHERE before_asset_id IS NOT NULL
-    UNION SELECT after_asset_id FROM metadata_series_covers WHERE after_asset_id IS NOT NULL
-    UNION SELECT before_asset_id FROM metadata_volume_covers WHERE before_asset_id IS NOT NULL
-    UNION SELECT after_asset_id FROM metadata_volume_covers WHERE after_asset_id IS NOT NULL
-    UNION SELECT json_extract(val, '$.expected.assetId') FROM plan_covers WHERE json_extract(val, '$.expected.assetId') IS NOT NULL
-    UNION SELECT json_extract(val, '$.sourceAssetId') FROM plan_covers WHERE json_extract(val, '$.sourceAssetId') IS NOT NULL
-  )`;
 /** Independent of activity/job retention. Keep active work and the latest 20 revisions. */
 export function pruneMetadataHistory(
   sqlite: Database.Database,
@@ -67,6 +51,5 @@ export function pruneMetadataHistory(
         WHERE operation.id = plan.source_operation_id OR operation.id = plan.operation_id)`
       )
       .run(cutoff);
-    sqlite.prepare(PRUNE_UNUSED_COVER_ASSETS_SQL).run();
   })();
 }

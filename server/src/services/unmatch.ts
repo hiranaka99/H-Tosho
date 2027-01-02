@@ -169,12 +169,12 @@ export function removeSeriesMatch(
             pushed
           );
         if (coverUpdated) {
-          journal.beginCoverWrite({ kind: "series" }, false);
+          journal.beginCoverWrite({ kind: "series" });
           await client.resetSeriesCover(seriesId);
           journal.acknowledgeCoverWrite({ kind: "series" });
         }
         for (const volumeId of volumeCoverIds) {
-          journal.beginCoverWrite({ kind: "volume", volumeId }, false);
+          journal.beginCoverWrite({ kind: "volume", volumeId });
           await client.resetVolumeCover(volumeId);
           journal.acknowledgeCoverWrite({ kind: "volume", volumeId });
         }

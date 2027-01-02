@@ -110,7 +110,7 @@ export async function repairSeriesCoverWithinLock(
           `Kavita's refresh did not regenerate the cover and none of the series' ${page.archives === 1 ? "1 CBZ file" : `${page.archives} CBZ files`} has a readable first page (folder: ${page.dir}). Check that the archives are valid CBZ files with image pages, then retry.`
         );
       journal.setOrigin("cover-first-page");
-      journal.beginCoverWrite({ kind: "series" }, false);
+      journal.beginCoverWrite({ kind: "series" });
       // Unlocked, so a provider cover or a later Kavita refresh can replace it.
       await client.updateSeriesCover(seriesId, page.data, false);
       journal.acknowledgeCoverWrite({ kind: "series" });

@@ -125,281 +125,337 @@ function backfillHistoryChanges(sqlite: Database.Database): void {
   }
 }
 
-/** A version whose tables and indexes `migrateSchema` creates itself. */
-const noop = (): void => {};
+const SCHEMA_VERSION = 54;
 
-/** Every migration, numbered by its position. Building the list runs none of them. */
-function schemaMigrations(sqlite: Database.Database): (() => void)[] {
+const RETIRED_COVER_COLUMNS = [
+  "status",
+  "before_state",
+  "before_asset_id",
+  "before_locked",
+  "before_evidence_json",
+  "before_reason",
+  "after_state",
+  "after_asset_id",
+  "after_locked",
+  "after_evidence_json",
+  "after_reason",
+  "requested_lock",
+  "reserved_bytes",
+] as const;
+
+/** Drop the retired cover-history table, dead cover indexes, and unused checkpoint columns. */
+function retireCoverHistory(sqlite: Database.Database): void {
+  sqlite.exec(`
+    DROP TABLE IF EXISTS metadata_assets;
+    DROP INDEX IF EXISTS idx_metadata_series_covers_before;
+    DROP INDEX IF EXISTS idx_metadata_series_covers_after;
+    DROP INDEX IF EXISTS idx_metadata_series_covers_reserved;
+    DROP INDEX IF EXISTS idx_metadata_volume_covers_before;
+    DROP INDEX IF EXISTS idx_metadata_volume_covers_after;
+    DROP INDEX IF EXISTS idx_metadata_volume_covers_reserved;
+  `);
+  for (const table of ["metadata_series_covers", "metadata_volume_covers"]) {
+    const existing = tableColumns(sqlite, table);
+    for (const column of RETIRED_COVER_COLUMNS) {
+      if (existing.has(column))
+        sqlite.exec(`ALTER TABLE ${quote(table)} DROP COLUMN ${quote(column)}`);
+    }
+  }
+}
+
+/**
+ * Schema upgrades indexed by version number (1..SCHEMA_VERSION). Versions not
+ * listed here only added tables or indexes that `createSchemaTables` /
+ * `createIndexes` create directly. Building the map runs none of them.
+ */
+function schemaMigrations(
+  sqlite: Database.Database
+): ReadonlyMap<number, () => void> {
   // Capture this before migration 1 creates the store on a fresh install.
   const existingInstall = tableColumns(sqlite, "key_value_store").size > 0;
   const add = (table: string, columns: Record<string, string>) =>
     addColumns(sqlite, table, columns);
-  return [
-    () => {
-      migrateLegacyColumns(sqlite);
-      createIndexes(sqlite, "owned_galleries");
-      sqlite.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
-        SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
-      sqlite.exec("DROP TABLE IF EXISTS mangadex_catalog");
-    },
-    () => {
-      add("jobs", {
-        state_json: "TEXT NOT NULL DEFAULT '{}'",
-        error_code: "TEXT",
-      });
-      add("download_queue", {
-        phase: "TEXT",
-        error_code: "TEXT",
-        retry_at: "TEXT",
-        retry_count: "INTEGER NOT NULL DEFAULT 0",
-        attempt: "INTEGER NOT NULL DEFAULT 0",
-        revision: "INTEGER NOT NULL DEFAULT 0",
-      });
-      sqlite.exec(
-        "UPDATE download_queue SET error_code = 'cancelled' WHERE status = 'failed' AND error_message = 'Cancelled by user'"
-      );
-      splitLegacyJobState(sqlite);
-    },
-    noop,
-    noop,
-    noop,
-    () => add("metadata_operations", { restored_from_operation_id: "TEXT" }),
-    () => {
-      for (const table of [
-        "metadata_restore_previews",
-        "metadata_restore_plans",
-      ])
-        add(table, { archives_json: "TEXT NOT NULL DEFAULT '[]'" });
-    },
-    noop,
-    noop,
-    () => {
-      createIndexes(sqlite, "watched_search_new");
-      createIndexes(sqlite, "watched_search_seen");
-      migrateFollowing(sqlite);
-    },
-    () => {
-      // Removed the storage of a retired feature. The step keeps its number.
-    },
-    () => {
-      add("watched_searches", {
-        notification_mode: "TEXT NOT NULL DEFAULT 'immediate'",
-      });
-      // Intentionally no historic discovery -> outbox replay.
-    },
-    () => {
-      for (const table of [
-        "metadata_restore_previews",
-        "metadata_restore_plans",
-      ])
-        add(table, { covers_json: "TEXT NOT NULL DEFAULT '[]'" });
-      add("metadata_series_covers", {
-        after_evidence_json: "TEXT",
-        requested_lock: "INTEGER",
-        write_acknowledged: "INTEGER NOT NULL DEFAULT 0",
-      });
-    },
-    () => markOldFindsNotified(sqlite),
-    () => {
-      // Freeze a queued gallery's canonical origin so a Settings/site change
-      // never rewrites where an in-flight or resumed task resolves from.
-      add("download_queue", { source_url: "TEXT" });
-    },
-    () => {
-      // Persist parodies/characters/groups on gallery_tags and dismissed
-      // gallery metadata so recommendations can learn from parodies and dismissals.
-      add("gallery_tags", {
-        parodies_json: "TEXT NOT NULL DEFAULT '[]'",
-        characters_json: "TEXT NOT NULL DEFAULT '[]'",
-        groups_json: "TEXT NOT NULL DEFAULT '[]'",
-      });
-      add("dismissed_galleries", {
-        title: "TEXT",
-        artists_json: "TEXT NOT NULL DEFAULT '[]'",
-        tags_json: "TEXT NOT NULL DEFAULT '[]'",
-      });
-    },
-    () => {
-      // Performance indexes for hot queries and retention sweeps.
-    },
-    () => {
-      // The claim index gains `priority DESC, id` so claimNext needs no temp
-      // sort; IF NOT EXISTS cannot redefine an index, so rebuild it.
-      sqlite.exec("DROP INDEX IF EXISTS idx_download_queue_claim");
-    },
-    () => {
-      // Scheduled refreshes of matched series, and better-edition context on Following finds.
-      add("watched_search_new", { better_edition_json: "TEXT" });
-    },
-    () => {
-      sqlite.exec(`
-        DROP INDEX IF EXISTS idx_watched_search_new_found;
-        DROP INDEX IF EXISTS idx_watched_search_new_gallery;
-        DROP INDEX IF EXISTS idx_watched_search_new_dedupe;
-        DROP INDEX IF EXISTS idx_download_queue_status_id;
-        DROP INDEX IF EXISTS idx_jobs_finished_at;
-      `);
-    },
-    () => {
-      // 21: saved Kavita series search metadata (library artists and tags).
-    },
-    () => {
-      // 22: download history thumbnails, removed with their download row by
-      // `ON DELETE CASCADE`. Existing downloads get none (no backfill).
-    },
-    () => {
-      // 23: Tasks dismissed from Needs attention. Existing rows stay NULL, so
-      // tasks already flagged keep needing attention until the user dismisses them.
-      add("jobs", { dismissed_at: "TEXT" });
-    },
-    () => {
-      // 24: per-series plain-title choice (a provider title applied without its Edition Label).
-    },
-    () => {
-      // 25: the Better Editions a Better Edition Search found, per Kavita server address.
-    },
-    () => {
-      // 26: what a Better Edition Search has searched, so a repeated search skips it.
-    },
-    () => {
-      // 27: each watch keeps its seen count, so listing watches never counts seen rows.
-      add("watched_searches", { seen_count: "INTEGER NOT NULL DEFAULT 0" });
-      sqlite.exec(`UPDATE watched_searches SET seen_count =
-        (SELECT count(*) FROM watched_search_seen WHERE search_id = watched_searches.id)`);
-    },
-    () => {
-      // 28: genres and web links on saved Kavita series search metadata, so
-      // recommendation taste signals can start from it. Existing rows stay NULL
-      // and are read from Kavita again.
-      add("series_search_metadata", { genres_json: "TEXT", web_links: "TEXT" });
-    },
-    () => {
-      // 29: indexes for listing Better Edition finds and reading the search memory.
-    },
-    () => {
-      // 30: chronological Following History and unreviewed finds by watch.
-    },
-    () => {
-      // 31: match the per-series ordering of both history and retention.
-      sqlite.exec("DROP INDEX IF EXISTS idx_metadata_operations_series");
-      backfillHistoryChanges(sqlite);
-    },
-    () => {
-      // 32: classify retained results once, including dismissed Tasks that
-      // can later be restored. SQLite streams one result at a time.
-      add("jobs", { has_warnings: "INTEGER NOT NULL DEFAULT 0" });
-      registerWarningCheck(sqlite);
-      sqlite.exec(`UPDATE jobs SET has_warnings = 1
-        WHERE status = 'completed' AND result_json IS NOT NULL
-          AND htosho_has_warnings(result_json)`);
-    },
-    () => {
-      // 33: file stamps for archives without comparable ComicInfo metadata.
-    },
-    () => {
-      // 34: each Better Edition view has its own partial index in display order.
-      sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
-    },
-    () => {
-      // 35: the series each library already held when a scan first saw it.
-      createIndexes(sqlite, "library_baselines");
-      seedUpgradeBaselines(sqlite);
-    },
-    () => {
-      // 36: sessions outlive a restart.
-    },
-    () => {
-      // 37: new installs start with English titles, existing ones keep theirs.
-      keepProviderTitles(sqlite);
-    },
-    () => {
-      // 38: an install that already has an account keeps the doujinshi
-      // features; a new one asks once its account is created.
-      keepDoujinFeatures(sqlite);
-    },
-    () => {
-      // 39: only a new install waits for Home before its first report.
-      if (existingInstall) keepUsageReporting(sqlite);
-    },
-    () => {
-      // 40: Applied matches for undo previews. Do not offer pre-upgrade runs.
-    },
-    () => {
-      // 41: Per-library title language override (NULL follows the global setting).
-      add("library_overrides", { title_language: "TEXT" });
-    },
-    () => {
-      // 42: existing libraries continue to follow Kavita's type.
-      add("library_overrides", {
-        content_type: "TEXT NOT NULL DEFAULT 'automatic'",
-      });
-    },
-    () => {
-      // 43: preserve the identification a matching Task replaced.
-      add("metadata_operations", {
-        match_undo: "TEXT",
-        match_before_json: "TEXT",
-        match_after_json: "TEXT",
-      });
-    },
-    () => {
-      // 44: why a pick was dismissed. Earlier dismissals may mean either
-      // "already have it" or "not interested", so they stay NULL.
-      add("dismissed_galleries", { reason: "TEXT" });
-    },
-    () => {
-      // 45: links from a Doujin Provider gallery to a local .cbz archive.
-    },
-    () => {
-      // 46: the matching rule each Better Edition Search record was made with.
-      // Earlier records stay NULL, so the next search covers their copies again.
-      add("better_edition_searched", { rule_version: "INTEGER" });
-    },
-    () => {
-      // 47: fingerprints of compared images, kept between Better Edition Searches.
-    },
-    () => {
-      // 48: the typical page size of a stored find. Earlier finds have none
-      // until a search sees them again.
-      add("better_edition_finds", {
-        page_width: "INTEGER",
-        page_height: "INTEGER",
-      });
-      // The same for the archives whose fingerprints are kept.
-      add("image_fingerprints", {
-        page_width: "INTEGER",
-        page_height: "INTEGER",
-      });
-    },
-    () => {
-      // 49: a stored find's alternate title, which may be all it shares with
-      // the copy it improves on. Earlier finds have none until a search sees
-      // them again.
-      add("better_edition_finds", { title_alt: "TEXT" });
-    },
-    () => {
-      // 50: the uncensored copies whose images showed a stored find's work.
-      // Earlier finds have none until a search sees them again.
-      add("better_edition_finds", { owned_uncensored_json: "TEXT" });
-    },
-    () => {
-      // 51: the editions that tags cut off from earlier downloads stated.
-    },
-    () => {
-      // 52: Tasks of types that no longer exist, which the Task list can't read.
-      const retired =
-        "SELECT id FROM jobs WHERE type IN ('scan-library-gaps', 'match-library', 'clear-overrides')";
-      sqlite.exec(`
-        DELETE FROM job_logs WHERE job_id IN (${retired});
-        DELETE FROM task_matches WHERE job_id IN (${retired});
-        DELETE FROM jobs WHERE id IN (${retired});
-      `);
-    },
-    () => {
-      // 53: match_refresh_schedule is created by createSchemaTables.
-      // The retention sweep preserves the schedule before deleting old Tasks.
-    },
-  ];
+  return new Map<number, () => void>([
+    [
+      1,
+      () => {
+        migrateLegacyColumns(sqlite);
+        createIndexes(sqlite, "owned_galleries");
+        sqlite.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
+          SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
+        sqlite.exec("DROP TABLE IF EXISTS mangadex_catalog");
+      },
+    ],
+    [
+      2,
+      () => {
+        add("jobs", {
+          state_json: "TEXT NOT NULL DEFAULT '{}'",
+          error_code: "TEXT",
+        });
+        add("download_queue", {
+          phase: "TEXT",
+          error_code: "TEXT",
+          retry_at: "TEXT",
+          retry_count: "INTEGER NOT NULL DEFAULT 0",
+          attempt: "INTEGER NOT NULL DEFAULT 0",
+          revision: "INTEGER NOT NULL DEFAULT 0",
+        });
+        sqlite.exec(
+          "UPDATE download_queue SET error_code = 'cancelled' WHERE status = 'failed' AND error_message = 'Cancelled by user'"
+        );
+        splitLegacyJobState(sqlite);
+      },
+    ],
+    [
+      6,
+      () => add("metadata_operations", { restored_from_operation_id: "TEXT" }),
+    ],
+    [
+      7,
+      () => {
+        for (const table of [
+          "metadata_restore_previews",
+          "metadata_restore_plans",
+        ])
+          add(table, { archives_json: "TEXT NOT NULL DEFAULT '[]'" });
+      },
+    ],
+    [
+      10,
+      () => {
+        createIndexes(sqlite, "watched_search_new");
+        createIndexes(sqlite, "watched_search_seen");
+        migrateFollowing(sqlite);
+      },
+    ],
+    [
+      12,
+      () => {
+        add("watched_searches", {
+          notification_mode: "TEXT NOT NULL DEFAULT 'immediate'",
+        });
+        // Intentionally no historic discovery -> outbox replay.
+      },
+    ],
+    [
+      13,
+      () => {
+        for (const table of [
+          "metadata_restore_previews",
+          "metadata_restore_plans",
+        ])
+          add(table, { covers_json: "TEXT NOT NULL DEFAULT '[]'" });
+        add("metadata_series_covers", {
+          write_acknowledged: "INTEGER NOT NULL DEFAULT 0",
+        });
+      },
+    ],
+    [14, () => markOldFindsNotified(sqlite)],
+    [
+      15,
+      () => {
+        // Freeze a queued gallery's canonical origin so a Settings/site change
+        // never rewrites where an in-flight or resumed task resolves from.
+        add("download_queue", { source_url: "TEXT" });
+      },
+    ],
+    [
+      16,
+      () => {
+        // Persist parodies/characters/groups on gallery_tags and dismissed
+        // gallery metadata so recommendations can learn from parodies and dismissals.
+        add("gallery_tags", {
+          parodies_json: "TEXT NOT NULL DEFAULT '[]'",
+          characters_json: "TEXT NOT NULL DEFAULT '[]'",
+          groups_json: "TEXT NOT NULL DEFAULT '[]'",
+        });
+        add("dismissed_galleries", {
+          title: "TEXT",
+          artists_json: "TEXT NOT NULL DEFAULT '[]'",
+          tags_json: "TEXT NOT NULL DEFAULT '[]'",
+        });
+      },
+    ],
+    [
+      18,
+      () => {
+        // The claim index gains `priority DESC, id` so claimNext needs no temp
+        // sort; IF NOT EXISTS cannot redefine an index, so rebuild it.
+        sqlite.exec("DROP INDEX IF EXISTS idx_download_queue_claim");
+      },
+    ],
+    [
+      19,
+      () => {
+        // Scheduled refreshes of matched series, and better-edition context on Following finds.
+        add("watched_search_new", { better_edition_json: "TEXT" });
+      },
+    ],
+    [
+      20,
+      () => {
+        sqlite.exec(`
+          DROP INDEX IF EXISTS idx_watched_search_new_found;
+          DROP INDEX IF EXISTS idx_watched_search_new_gallery;
+          DROP INDEX IF EXISTS idx_watched_search_new_dedupe;
+          DROP INDEX IF EXISTS idx_download_queue_status_id;
+          DROP INDEX IF EXISTS idx_jobs_finished_at;
+        `);
+      },
+    ],
+    [
+      23,
+      () => {
+        // Tasks dismissed from Needs attention. Existing rows stay NULL, so
+        // tasks already flagged keep needing attention until the user dismisses them.
+        add("jobs", { dismissed_at: "TEXT" });
+      },
+    ],
+    [
+      27,
+      () => {
+        // Legacy backfill for installs upgrading past schema 26.
+        add("watched_searches", { seen_count: "INTEGER NOT NULL DEFAULT 0" });
+        sqlite.exec(`UPDATE watched_searches SET seen_count =
+          (SELECT count(*) FROM watched_search_seen WHERE search_id = watched_searches.id)`);
+      },
+    ],
+    [
+      28,
+      () => {
+        // Genres and web links on saved Kavita series search metadata, so
+        // recommendation taste signals can start from it. Existing rows stay NULL
+        // and are read from Kavita again.
+        add("series_search_metadata", {
+          genres_json: "TEXT",
+          web_links: "TEXT",
+        });
+      },
+    ],
+    [
+      31,
+      () => {
+        // Match the per-series ordering of both history and retention.
+        sqlite.exec("DROP INDEX IF EXISTS idx_metadata_operations_series");
+        backfillHistoryChanges(sqlite);
+      },
+    ],
+    [
+      32,
+      () => {
+        // Classify retained results once, including dismissed Tasks that
+        // can later be restored. SQLite streams one result at a time.
+        add("jobs", { has_warnings: "INTEGER NOT NULL DEFAULT 0" });
+        registerWarningCheck(sqlite);
+        sqlite.exec(`UPDATE jobs SET has_warnings = 1
+          WHERE status = 'completed' AND result_json IS NOT NULL
+            AND htosho_has_warnings(result_json)`);
+      },
+    ],
+    [
+      34,
+      () => {
+        // Each Better Edition view has its own partial index in display order.
+        sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
+      },
+    ],
+    [
+      35,
+      () => {
+        // The series each library already held when a scan first saw it.
+        createIndexes(sqlite, "library_baselines");
+        seedUpgradeBaselines(sqlite);
+      },
+    ],
+    [
+      37,
+      () => {
+        // New installs start with English titles, existing ones keep theirs.
+        keepProviderTitles(sqlite);
+      },
+    ],
+    [
+      38,
+      () => {
+        // An install that already has an account keeps the doujinshi
+        // features; a new one asks once its account is created.
+        keepDoujinFeatures(sqlite);
+      },
+    ],
+    [
+      39,
+      () => {
+        // Only a new install waits for Home before its first report.
+        if (existingInstall) keepUsageReporting(sqlite);
+      },
+    ],
+    [41, () => add("library_overrides", { title_language: "TEXT" })],
+    [
+      42,
+      () => {
+        // Existing libraries continue to follow Kavita's type.
+        add("library_overrides", {
+          content_type: "TEXT NOT NULL DEFAULT 'automatic'",
+        });
+      },
+    ],
+    [
+      43,
+      () => {
+        // Preserve the identification a matching Task replaced.
+        add("metadata_operations", {
+          match_undo: "TEXT",
+          match_before_json: "TEXT",
+          match_after_json: "TEXT",
+        });
+      },
+    ],
+    [
+      44,
+      () => {
+        // Why a pick was dismissed. Earlier dismissals stay NULL.
+        add("dismissed_galleries", { reason: "TEXT" });
+      },
+    ],
+    [
+      46,
+      () => {
+        // The matching rule each Better Edition Search record was made with.
+        add("better_edition_searched", { rule_version: "INTEGER" });
+      },
+    ],
+    [
+      48,
+      () => {
+        // Typical page size of stored finds and image fingerprints.
+        add("better_edition_finds", {
+          page_width: "INTEGER",
+          page_height: "INTEGER",
+        });
+        add("image_fingerprints", {
+          page_width: "INTEGER",
+          page_height: "INTEGER",
+        });
+      },
+    ],
+    [49, () => add("better_edition_finds", { title_alt: "TEXT" })],
+    [50, () => add("better_edition_finds", { owned_uncensored_json: "TEXT" })],
+    [
+      52,
+      () => {
+        // Tasks of types that no longer exist, which the Task list can't read.
+        const retired =
+          "SELECT id FROM jobs WHERE type IN ('scan-library-gaps', 'match-library', 'clear-overrides')";
+        sqlite.exec(`
+          DELETE FROM job_logs WHERE job_id IN (${retired});
+          DELETE FROM task_matches WHERE job_id IN (${retired});
+          DELETE FROM jobs WHERE id IN (${retired});
+        `);
+      },
+    ],
+    [54, () => retireCoverHistory(sqlite)],
+  ]);
 }
 
 function keepUsageReporting(sqlite: Database.Database): void {
@@ -409,23 +465,28 @@ function keepUsageReporting(sqlite: Database.Database): void {
     ) THEN '"dismissed"' ELSE '"ready"' END`);
 }
 
-/** The migrations the database lacks, by version. Reads only. */
-function pendingMigrations(sqlite: Database.Database): [number, () => void][] {
-  const applied = new Set(
+function appliedVersions(sqlite: Database.Database): Set<number> {
+  return new Set(
     tableColumns(sqlite, "schema_migrations").size
       ? rowsOf(sqlite.prepare("SELECT version FROM schema_migrations").all(), {
           version: "number",
         }).map((row) => row.version)
       : []
   );
-  return schemaMigrations(sqlite)
-    .map((migration, index): [number, () => void] => [index + 1, migration])
-    .filter(([version]) => !applied.has(version));
+}
+
+/** The schema versions the database lacks. Reads only. */
+function pendingVersions(sqlite: Database.Database): number[] {
+  const applied = appliedVersions(sqlite);
+  const missing: number[] = [];
+  for (let version = 1; version <= SCHEMA_VERSION; version++)
+    if (!applied.has(version)) missing.push(version);
+  return missing;
 }
 
 /** Whether `migrateSchema` would change the database. Reads only. */
 export const hasPendingMigrations = (sqlite: Database.Database): boolean =>
-  pendingMigrations(sqlite).length > 0;
+  pendingVersions(sqlite).length > 0;
 
 /**
  * Run the pending migrations. They commit together, so an upgrade that fails
@@ -437,14 +498,30 @@ export function migrateSchema(sqlite: Database.Database): void {
     "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (current_timestamp))"
   );
   sqlite.transaction(() => {
-    const pending = pendingMigrations(sqlite);
+    const pending = pendingVersions(sqlite);
     if (!pending.length) return;
-    createSchemaTables(sqlite);
     const stamp = sqlite.prepare(
       "INSERT INTO schema_migrations (version) VALUES (?)"
     );
-    for (const [version, migration] of pending) {
-      migration();
+    const hasExistingTables =
+      sqlite
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name <> 'schema_migrations' LIMIT 1"
+        )
+        .get() !== undefined;
+    // A brand-new database already gets the latest schema from createSchemaTables
+    // and createIndexes; skip historical upgrade steps (including retired columns).
+    if (!hasExistingTables && pending.length === SCHEMA_VERSION) {
+      createSchemaTables(sqlite);
+      createIndexes(sqlite);
+      for (let version = 1; version <= SCHEMA_VERSION; version++)
+        stamp.run(version);
+      return;
+    }
+    const migrations = schemaMigrations(sqlite);
+    createSchemaTables(sqlite);
+    for (const version of pending) {
+      migrations.get(version)?.();
       stamp.run(version);
     }
     // Last, once every column an index names exists.
