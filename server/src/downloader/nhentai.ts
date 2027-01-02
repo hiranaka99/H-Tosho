@@ -388,10 +388,6 @@ function joinServer(server: string | undefined, relPath: string): string {
  */
 interface NhentaiSearchRow extends DoujinSearchResult {
   series?: string;
-  parodies?: string[];
-  groups?: string[];
-  characters?: string[];
-  tagNamespaces?: (string | undefined)[];
 }
 
 /**
@@ -1493,8 +1489,9 @@ async function mapSearchRows(
     if (detailsPending) boundedSet(deferredRows, DEFERRED_ROWS_MAX, id, item);
     // Some of the artists would read as all of them, so a pending row gives
     // only its language.
-    const split = splitTags(detailsPending ? [] : resolved);
-    const { langTags } = splitTags(resolved);
+    const resolvedSplit = splitTags(resolved);
+    const split = detailsPending ? splitTags([]) : resolvedSplit;
+    const { langTags } = resolvedSplit;
     return {
       ...(detailsPending ? { detailsPending } : {}),
       source: "nhentai",

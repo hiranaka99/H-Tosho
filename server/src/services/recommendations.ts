@@ -26,6 +26,7 @@ import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import type { LibraryArchiveSearchReply } from "../contracts/replies.js";
 import {
   galleryKey,
+  keyOf,
   RECOMMENDING_DOUJIN_SOURCES,
 } from "../contracts/doujinProviders/index.js";
 import { mapLimit } from "../lib/http.js";
@@ -525,9 +526,6 @@ function buildQuerySpecs(
   ];
 }
 
-const keyOf = (r: { source: string; galleryId: string }) =>
-  `${r.source}:${r.galleryId}`;
-
 const asCandidate = (item: RecommendationItem): Candidate => ({
   result: item,
   score: 1,
@@ -883,268 +881,285 @@ async function doGenerate(
   // A cold pool always searches, so resolve the tags that need no Kavita
   // signals (downloads, likes, watches) while those signals load. The provider
   // remembers them, so the full profile below looks up only what Kavita adds.
-  const earlyTags =
-    tagProvider && candidatePoolExpired(providers)
-      ? resolveProfileTags(
-          { terms: localProfileTags(local) },
-          tagProvider,
-          signal
-        )
+  const localTags = localProfileTags(local);
+  const earlyTagsController =
+    tagProvider && localTags.length > 0 && candidatePoolExpired(providers)
+      ? new AbortController()
       : undefined;
-  const kavitaSignals = await kavitaSignalsBuilt;
-  signal?.throwIfAborted();
-  // Downloaded, queued, owned, dismissed, and unreviewed Following items are
-  // hard exclusions. History is initially a freshness exclusion, then becomes
-  // the least-recent fallback pool. It also says what the user was shown, which
-  // dislikes are compared with.
-  const history = pruneHistory();
-  const profile = buildProfile(
-    kavitaSignals,
-    local,
-    history.map((entry) => entry.item)
-  );
-  // One exclusion snapshot serves every eligibility pass of this roll. Mid-roll
-  // taste/feedback changes bump profileRevision and re-run the roll, and the
-  // response path (withOwned) revalidates against fresh state.
-  const eligibility = buildEligibilityContext(undefined, local.feedback);
-  const hardExcluded = new Set([
-    ...eligibility.activeDownloads,
-    ...eligibility.owned,
-    ...eligibility.unreviewedFollowing,
-    ...eligibility.dismissed,
-  ]);
-  const freshExcluded = new Set([
-    ...hardExcluded,
-    ...history.map((h) => h.key),
-  ]);
-  const excludeIds = numericHitomiIds(freshExcluded);
-  const queryLanguage =
-    profile.language ?? (profile.multiLanguage ? "all" : undefined);
-
-  let items: RecommendationItem[] = [];
-  let libraryPicks = 0;
-  let candidateCount = 0;
-  // Dislikes only change scores, so they don't call for another search.
-  const poolKey = JSON.stringify([
-    { ...profile, dislikedTerms: undefined },
-    getDownloaderSettings().hitomiBannedTags,
-  ]);
-  if (candidatePoolExpired(providers) || candidatePool?.key !== poolKey) {
-    candidatePool = {
-      key: poolKey,
-      at: Date.now(),
-      providers,
-      candidates: new Map(),
-      popular: [],
-      tagCounts: new Map(),
-    };
-  }
-  const pool = candidatePool;
-  // Recheck the retained pool once per roll. A fresh library result replaces
-  // its old metadata and verdict; popular top-ups defer to library results.
-  const eligibleKeys = new Set<string>();
-  const unchecked = new Set<string>();
-  const checkBatch = async (batch: DoujinSearchResult[]) => {
-    const fresh = new Map<string, DoujinSearchResult>();
-    for (const result of batch) {
-      const key = keyOf(result);
-      if (freshExcluded.has(key)) continue;
-      eligibleKeys.delete(key);
-      fresh.set(key, result);
-    }
-    if (!fresh.size) return;
-    for (const result of await eligibleRecommendations(
-      [...fresh.values()],
-      eligibility,
-      { signal, unchecked }
-    ))
-      eligibleKeys.add(keyOf(result));
-  };
-  const eligibleLibrary = () =>
-    new Map([...pool.candidates].filter(([key]) => eligibleKeys.has(key)));
-  const eligiblePopular = () =>
-    pool.popular.filter((item) => eligibleKeys.has(keyOf(item)));
-  await checkBatch([
-    ...pool.popular,
-    ...[...pool.candidates.values()].map((candidate) => candidate.result),
-  ]);
-  // Count picks under the same gallery/work/artist constraints as selection,
-  // rather than treating many galleries from one artist as a full pool. This
-  // probe leaves the roll's RNG untouched and fetching stays bounded to one batch.
-  const fillsPicksAndReserves = (
-    library: Map<string, Candidate>,
-    fallback: RecommendationItem[]
-  ) =>
-    selectRecommendations(
-      [
-        ...[...library.values()].map((candidate) => ({
-          ...candidate,
-          score: 1,
-        })),
-        ...fallback.map(asCandidate),
-      ],
-      TOTAL_PICKS + RESERVE_PICKS,
-      () => 0
-    ).length >=
-    TOTAL_PICKS + RESERVE_PICKS;
-  let candidates = eligibleLibrary();
-  let popular = eligiblePopular();
-  signal?.throwIfAborted();
-  if (!fillsPicksAndReserves(candidates, popular)) {
-    if (
-      profile.terms.length >= MIN_PROFILE_TERMS ||
-      local.feedback.liked.length > 0
-    ) {
-      await earlyTags;
-      const resolvedTags = await resolveProfileTags(
-        profile,
+  const earlyTagsSignal = earlyTagsController
+    ? signal
+      ? AbortSignal.any([signal, earlyTagsController.signal])
+      : earlyTagsController.signal
+    : undefined;
+  const earlyTags = earlyTagsController
+    ? resolveProfileTags(
+        { terms: localTags },
         tagProvider,
-        signal
-      );
-      signal?.throwIfAborted();
-      for (const [key, info] of resolvedTags)
-        if (info.count > 0) pool.tagCounts.set(key, info.count);
-      const termIndex = new Map(
-        profile.terms.map((term) => [keyOfTerm(term), term])
-      );
-      const fetched = await gatherCandidates(
-        buildQuerySpecs(profile, rng, resolvedTags),
-        hardExcluded,
-        termIndex,
-        excludeIds,
-        queryLanguage,
-        signal
-      );
-      signal?.throwIfAborted();
-      for (const [key, candidate] of fetched)
-        pool.candidates.set(key, candidate);
-      pool.candidates = new Map([...pool.candidates].slice(-480));
-      await checkBatch(
-        [...fetched.values()].map((candidate) => candidate.result)
-      );
-      candidates = eligibleLibrary();
-      popular = eligiblePopular();
-    }
-    // The popular fallback only tops up what library candidates cannot fill.
-    if (!fillsPicksAndReserves(candidates, [])) {
-      signal?.throwIfAborted();
-      const fetchedPopular = await gatherPopular(
-        hardExcluded,
-        rng,
-        excludeIds,
-        queryLanguage
-      );
-      signal?.throwIfAborted();
-      const popularByKey = new Map(
-        pool.popular.map((item) => [keyOf(item), item])
-      );
-      for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
-      pool.popular = [...popularByKey.values()].slice(-240);
-      await checkBatch(
-        fetchedPopular.filter((item) => !pool.candidates.has(keyOf(item)))
-      );
-      popular = eligiblePopular();
-    }
-  }
-  candidateCount = candidates.size;
-  rankCandidates(
-    [...candidates.values()],
-    new Map(profile.terms.map((term) => [keyOfTerm(term), term.weight])),
-    profile.language,
-    {
-      dislikedTerms: profile.dislikedTerms,
-      tagEvidence: profile.tagEvidence,
-      globalTagCounts: pool.tagCounts,
-      preferredPageCount: profile.preferredPageCount,
-    }
-  );
-  items = selectBalancedRecommendations(
-    [...candidates.values()],
-    TOTAL_PICKS,
-    rng
-  );
-  libraryPicks = items.length;
-  items.push(
-    ...selectRecommendations(
-      popular.map(asCandidate),
-      TOTAL_PICKS - items.length,
-      rng,
-      items
-    )
-  );
+        earlyTagsSignal
+      ).catch(() => undefined)
+    : undefined;
+  try {
+    const kavitaSignals = await kavitaSignalsBuilt;
+    signal?.throwIfAborted();
+    // Downloaded, queued, owned, dismissed, and unreviewed Following items are
+    // hard exclusions. History is initially a freshness exclusion, then becomes
+    // the least-recent fallback pool. It also says what the user was shown, which
+    // dislikes are compared with.
+    const history = pruneHistory();
+    const profile = buildProfile(
+      kavitaSignals,
+      local,
+      history.map((entry) => entry.item)
+    );
+    // One exclusion snapshot serves every eligibility pass of this roll. Mid-roll
+    // taste/feedback changes bump profileRevision and re-run the roll, and the
+    // response path (withOwned) revalidates against fresh state.
+    const eligibility = buildEligibilityContext(undefined, local.feedback);
+    const hardExcluded = new Set([
+      ...eligibility.activeDownloads,
+      ...eligibility.owned,
+      ...eligibility.unreviewedFollowing,
+      ...eligibility.dismissed,
+    ]);
+    const freshExcluded = new Set([
+      ...hardExcluded,
+      ...history.map((h) => h.key),
+    ]);
+    const excludeIds = numericHitomiIds(freshExcluded);
+    const queryLanguage =
+      profile.language ?? (profile.multiLanguage ? "all" : undefined);
 
-  // Last resort: recycle valid history least-recently-shown first. Earlier-day
-  // entries naturally precede today's entries; same-day reuse occurs only when
-  // no unseen or older recommendation can fill the panel.
-  let repeatedCount = 0;
-  let repeatedToday = false;
-  if (items.length < TOTAL_PICKS) {
-    const exclusions = selectionExclusions(items);
-    for (
-      let i = 0;
-      i < history.length && items.length < TOTAL_PICKS;
-      i += HISTORY_ELIGIBILITY_BATCH
-    ) {
-      const batch = history.slice(i, i + HISTORY_ELIGIBILITY_BATCH);
-      const eligible = await eligibleRecommendations(
-        batch.map((entry) => entry.item),
+    let items: RecommendationItem[] = [];
+    let libraryPicks = 0;
+    let candidateCount = 0;
+    // Dislikes only change scores, so they don't call for another search.
+    const poolKey = JSON.stringify([
+      { ...profile, dislikedTerms: undefined },
+      getDownloaderSettings().hitomiBannedTags,
+    ]);
+    if (candidatePoolExpired(providers) || candidatePool?.key !== poolKey) {
+      candidatePool = {
+        key: poolKey,
+        at: Date.now(),
+        providers,
+        candidates: new Map(),
+        popular: [],
+        tagCounts: new Map(),
+      };
+    }
+    const pool = candidatePool;
+    // Recheck the retained pool once per roll. A fresh library result replaces
+    // its old metadata and verdict; popular top-ups defer to library results.
+    const eligibleKeys = new Set<string>();
+    const unchecked = new Set<string>();
+    const checkBatch = async (batch: DoujinSearchResult[]) => {
+      const fresh = new Map<string, DoujinSearchResult>();
+      for (const result of batch) {
+        const key = keyOf(result);
+        if (freshExcluded.has(key)) continue;
+        eligibleKeys.delete(key);
+        fresh.set(key, result);
+      }
+      if (!fresh.size) return;
+      for (const result of await eligibleRecommendations(
+        [...fresh.values()],
         eligibility,
         { signal, unchecked }
-      );
-      const allowed = new Set(eligible);
-      for (const entry of batch) {
-        if (!allowed.has(entry.item) || !exclusions.take(entry.item)) continue;
-        items.push(entry.item);
-        repeatedCount += 1;
-        repeatedToday ||= entry.date === date;
-        if (items.length >= TOTAL_PICKS) break;
+      ))
+        eligibleKeys.add(keyOf(result));
+    };
+    const eligibleLibrary = () =>
+      new Map([...pool.candidates].filter(([key]) => eligibleKeys.has(key)));
+    const eligiblePopular = () =>
+      pool.popular.filter((item) => eligibleKeys.has(keyOf(item)));
+    await checkBatch([
+      ...pool.popular,
+      ...[...pool.candidates.values()].map((candidate) => candidate.result),
+    ]);
+    // Count picks under the same gallery/work/artist constraints as selection,
+    // rather than treating many galleries from one artist as a full pool. This
+    // probe leaves the roll's RNG untouched and fetching stays bounded to one batch.
+    const fillsPicksAndReserves = (
+      library: Map<string, Candidate>,
+      fallback: RecommendationItem[]
+    ) =>
+      selectRecommendations(
+        [
+          ...[...library.values()].map((candidate) => ({
+            ...candidate,
+            score: 1,
+          })),
+          ...fallback.map(asCandidate),
+        ],
+        TOTAL_PICKS + RESERVE_PICKS,
+        () => 0
+      ).length >=
+      TOTAL_PICKS + RESERVE_PICKS;
+    let candidates = eligibleLibrary();
+    let popular = eligiblePopular();
+    signal?.throwIfAborted();
+    if (!fillsPicksAndReserves(candidates, popular)) {
+      if (
+        profile.terms.length >= MIN_PROFILE_TERMS ||
+        local.feedback.liked.length > 0
+      ) {
+        await earlyTags;
+        const resolvedTags = await resolveProfileTags(
+          profile,
+          tagProvider,
+          signal
+        );
+        signal?.throwIfAborted();
+        for (const [key, info] of resolvedTags)
+          if (info.count > 0) pool.tagCounts.set(key, info.count);
+        const termIndex = new Map(
+          profile.terms.map((term) => [keyOfTerm(term), term])
+        );
+        const fetched = await gatherCandidates(
+          buildQuerySpecs(profile, rng, resolvedTags),
+          hardExcluded,
+          termIndex,
+          excludeIds,
+          queryLanguage,
+          signal
+        );
+        signal?.throwIfAborted();
+        for (const [key, candidate] of fetched)
+          pool.candidates.set(key, candidate);
+        pool.candidates = new Map([...pool.candidates].slice(-480));
+        await checkBatch(
+          [...fetched.values()].map((candidate) => candidate.result)
+        );
+        candidates = eligibleLibrary();
+        popular = eligiblePopular();
+      }
+      // The popular fallback only tops up what library candidates cannot fill.
+      if (!fillsPicksAndReserves(candidates, [])) {
+        signal?.throwIfAborted();
+        const fetchedPopular = await gatherPopular(
+          hardExcluded,
+          rng,
+          excludeIds,
+          queryLanguage
+        );
+        signal?.throwIfAborted();
+        const popularByKey = new Map(
+          pool.popular.map((item) => [keyOf(item), item])
+        );
+        for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
+        pool.popular = [...popularByKey.values()].slice(-240);
+        await checkBatch(
+          fetchedPopular.filter((item) => !pool.candidates.has(keyOf(item)))
+        );
+        popular = eligiblePopular();
       }
     }
-  }
-  // A set left short by a failed recheck would replace good picks for the day.
-  if (items.length < TOTAL_PICKS && unchecked.size > 0) {
-    signal?.throwIfAborted();
-    throw new Error(
-      "New picks couldn’t be checked against your banned tags. Try again in a few minutes."
+    candidateCount = candidates.size;
+    rankCandidates(
+      [...candidates.values()],
+      new Map(profile.terms.map((term) => [keyOfTerm(term), term.weight])),
+      profile.language,
+      {
+        dislikedTerms: profile.dislikedTerms,
+        tagEvidence: profile.tagEvidence,
+        globalTagCounts: pool.tagCounts,
+        preferredPageCount: profile.preferredPageCount,
+      }
     );
+    items = selectBalancedRecommendations(
+      [...candidates.values()],
+      TOTAL_PICKS,
+      rng
+    );
+    libraryPicks = items.length;
+    items.push(
+      ...selectRecommendations(
+        popular.map(asCandidate),
+        TOTAL_PICKS - items.length,
+        rng,
+        items
+      )
+    );
+
+    // Last resort: recycle valid history least-recently-shown first. Earlier-day
+    // entries naturally precede today's entries; same-day reuse occurs only when
+    // no unseen or older recommendation can fill the panel.
+    let repeatedCount = 0;
+    let repeatedToday = false;
+    if (items.length < TOTAL_PICKS) {
+      const exclusions = selectionExclusions(items);
+      for (
+        let i = 0;
+        i < history.length && items.length < TOTAL_PICKS;
+        i += HISTORY_ELIGIBILITY_BATCH
+      ) {
+        const batch = history.slice(i, i + HISTORY_ELIGIBILITY_BATCH);
+        const eligible = await eligibleRecommendations(
+          batch.map((entry) => entry.item),
+          eligibility,
+          { signal, unchecked }
+        );
+        const allowed = new Set(eligible);
+        for (const entry of batch) {
+          if (!allowed.has(entry.item) || !exclusions.take(entry.item))
+            continue;
+          items.push(entry.item);
+          repeatedCount += 1;
+          repeatedToday ||= entry.date === date;
+          if (items.length >= TOTAL_PICKS) break;
+        }
+      }
+    }
+    // A set left short by a failed recheck would replace good picks for the day.
+    if (items.length < TOTAL_PICKS && unchecked.size > 0) {
+      signal?.throwIfAborted();
+      throw new Error(
+        "New picks couldn’t be checked against your banned tags. Try again in a few minutes."
+      );
+    }
+    // Reserves are ordered highest-scored first so card dismissals promote strong spares.
+    const visibleKeys = new Set(items.map(keyOf));
+    const leftovers = [...candidates.values()]
+      .filter((candidate) => !visibleKeys.has(keyOf(candidate.result)))
+      .toSorted((a, b) => b.score - a.score);
+    const reserve = selectRecommendations(leftovers, RESERVE_PICKS, () => 0);
+    reserve.push(
+      ...selectRecommendations(
+        popular
+          .filter((item) => !visibleKeys.has(keyOf(item)))
+          .map(asCandidate),
+        RESERVE_PICKS - reserve.length,
+        rng,
+        reserve
+      )
+    );
+
+    const popularPicks = items.length - libraryPicks;
+    const mode: RecommendationSet["mode"] =
+      libraryPicks === 0 ? "popular" : popularPicks > 0 ? "mixed" : "library";
+    const degradedReason: RecommendationSet["degradedReason"] = repeatedToday
+      ? "same-day-pool-exhausted"
+      : items.length < TOTAL_PICKS
+        ? "insufficient-eligible"
+        : null;
+
+    console.info(
+      `[recommendations] generated mode=${mode} terms=${profile.terms.length} candidates=${candidateCount} library=${libraryPicks} popular=${popularPicks} repeated=${repeatedCount} total=${items.length}`
+    );
+    return {
+      date,
+      generatedAt: new Date().toISOString(),
+      mode,
+      profile: { ...termsFromPicks(items), language: profile.language },
+      items,
+      repeatedCount,
+      degradedReason,
+      reserve,
+    };
+  } finally {
+    earlyTagsController?.abort();
+    if (!signal?.aborted) await earlyTags;
   }
-  // Reserves are ordered highest-scored first so card dismissals promote strong spares.
-  const visibleKeys = new Set(items.map(keyOf));
-  const leftovers = [...candidates.values()]
-    .filter((candidate) => !visibleKeys.has(keyOf(candidate.result)))
-    .toSorted((a, b) => b.score - a.score);
-  const reserve = selectRecommendations(leftovers, RESERVE_PICKS, () => 0);
-  reserve.push(
-    ...selectRecommendations(
-      popular.filter((item) => !visibleKeys.has(keyOf(item))).map(asCandidate),
-      RESERVE_PICKS - reserve.length,
-      rng,
-      reserve
-    )
-  );
-
-  const popularPicks = items.length - libraryPicks;
-  const mode: RecommendationSet["mode"] =
-    libraryPicks === 0 ? "popular" : popularPicks > 0 ? "mixed" : "library";
-  const degradedReason: RecommendationSet["degradedReason"] = repeatedToday
-    ? "same-day-pool-exhausted"
-    : items.length < TOTAL_PICKS
-      ? "insufficient-eligible"
-      : null;
-
-  console.info(
-    `[recommendations] generated mode=${mode} terms=${profile.terms.length} candidates=${candidateCount} library=${libraryPicks} popular=${popularPicks} repeated=${repeatedCount} total=${items.length}`
-  );
-  return {
-    date,
-    generatedAt: new Date().toISOString(),
-    mode,
-    profile: { ...termsFromPicks(items), language: profile.language },
-    items,
-    repeatedCount,
-    degradedReason,
-    reserve,
-  };
 }
 
 /**
@@ -1635,12 +1650,7 @@ async function reconcileDisplayedSet(
     (item) => isKept(item) && !keys.has(keyOf(item))
   );
   const promoted = selectRecommendations(
-    reserve.filter(isEligible).map((item) => ({
-      result: item,
-      score: 1,
-      reasons: item.reasons,
-      matched: new Set<string>(),
-    })),
+    reserve.filter(isEligible).map(asCandidate),
     Math.max(0, TOTAL_PICKS - items.length),
     () => 0,
     items

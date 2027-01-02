@@ -662,7 +662,6 @@ export async function checkWatchedSearches(
   const checkTarget = async (id: number): Promise<void> => {
     if (isCancelled?.()) throw new JobCancelled();
     onProgress?.(started++, targets.length);
-    if (isCancelled?.()) throw new JobCancelled();
     if (ownedWatches.has(id)) {
       log("warn", `Watch ${id} is already being checked; skipped`);
       return;
