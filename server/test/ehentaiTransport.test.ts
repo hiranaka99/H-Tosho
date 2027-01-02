@@ -12,7 +12,7 @@ import {
   ehentaiApiPost,
   ehentaiFetchText,
   fetchEhentaiImage,
-  type EhentaiUpstreamError,
+  EhentaiUpstreamError,
 } from "../src/downloader/ehentaiClient.js";
 import {
   resetEhentaiGate,
@@ -74,8 +74,9 @@ const gdata = () =>
 const failsAs =
   (kind: string, status: number | null = null) =>
   (error: Error) => {
-    assert.equal((error as EhentaiUpstreamError).kind, kind, error.message);
-    assert.equal((error as EhentaiUpstreamError).status, status);
+    assert.ok(error instanceof EhentaiUpstreamError, error.message);
+    assert.equal(error.kind, kind, error.message);
+    assert.equal(error.status, status);
     return true;
   };
 

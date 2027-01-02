@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
-import { cva, type VariantProps } from "class-variance-authority";
 import {
   Loader2,
   AlertTriangle,
@@ -15,45 +14,51 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { useSelectionIndicator } from "../lib/useSelectionIndicator";
 
-const buttonVariants = cva(
+const BUTTON_BASE =
   "ui-button inline-flex min-w-0 select-none [&>svg]:shrink-0 items-center justify-center gap-2 rounded-lg text-center text-sm font-medium leading-tight " +
-    "disabled:pointer-events-none disabled:opacity-50",
-  {
-    variants: {
-      variant: {
-        default:
-          "ui-button-raised bg-primary-button text-white hover:bg-primary-button-hover",
-        outline:
-          "ui-button-raised border border-border-2 bg-surface text-foreground hover:bg-surface-2",
-        ghost: "text-muted hover:bg-surface-2 hover:text-foreground",
-        danger:
-          "ui-button-raised bg-danger text-white hover:opacity-90 dark:text-background",
-        secondary:
-          "ui-button-raised bg-surface-2 text-foreground hover:bg-border/60",
-      },
-      size: {
-        default: "h-9 px-3",
-        sm: "h-9 px-2.5 text-xs",
-        lg: "h-10 px-4",
-        icon: "ui-button-icon h-9 w-9 p-0",
-      },
-    },
-    defaultVariants: { variant: "default", size: "default" },
-  }
-);
+  "disabled:pointer-events-none disabled:opacity-50";
+
+const BUTTON_VARIANTS = {
+  default:
+    "ui-button-raised bg-primary-button text-white hover:bg-primary-button-hover",
+  outline:
+    "ui-button-raised border border-border-2 bg-surface text-foreground hover:bg-surface-2",
+  ghost: "text-muted hover:bg-surface-2 hover:text-foreground",
+  danger:
+    "ui-button-raised bg-danger text-white hover:opacity-90 dark:text-background",
+  secondary: "ui-button-raised bg-surface-2 text-foreground hover:bg-border/60",
+} as const;
+
+const BUTTON_SIZES = {
+  default: "h-9 px-3",
+  sm: "h-9 px-2.5 text-xs",
+  lg: "h-10 px-4",
+  icon: "ui-button-icon h-9 w-9 p-0",
+} as const;
+
+type ButtonVariant = keyof typeof BUTTON_VARIANTS;
+type ButtonSize = keyof typeof BUTTON_SIZES;
 
 export function Button({
   className,
-  variant,
-  size,
+  variant = "default",
+  size = "default",
   asChild = false,
   ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
+}: React.ComponentProps<"button"> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  asChild?: boolean;
+}) {
   const Comp = asChild ? Slot : "button";
   return (
     <Comp
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(
+        BUTTON_BASE,
+        BUTTON_VARIANTS[variant],
+        BUTTON_SIZES[size],
+        className
+      )}
       {...props}
     />
   );
@@ -150,31 +155,28 @@ export function Select({
   );
 }
 
-const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-xs font-semibold tabular-nums leading-4",
-  {
-    variants: {
-      tone: {
-        default: "bg-surface-2 text-foreground",
-        success: "bg-success/15 text-success",
-        warning: "bg-warning/15 text-warning",
-        danger: "bg-danger/15 text-danger",
-        info: "bg-info/15 text-info",
-        muted: "bg-surface-2 text-muted",
-      },
-    },
-    defaultVariants: { tone: "default" },
-  }
-);
+const BADGE_BASE =
+  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-xs font-semibold tabular-nums leading-4";
 
-export type BadgeTone = NonNullable<VariantProps<typeof badgeVariants>["tone"]>;
+const BADGE_TONES = {
+  default: "bg-surface-2 text-foreground",
+  success: "bg-success/15 text-success",
+  warning: "bg-warning/15 text-warning",
+  danger: "bg-danger/15 text-danger",
+  info: "bg-info/15 text-info",
+  muted: "bg-surface-2 text-muted",
+} as const;
+
+export type BadgeTone = keyof typeof BADGE_TONES;
 
 export function Badge({
   className,
   tone = "default",
   ...props
-}: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) {
-  return <span className={cn(badgeVariants({ tone }), className)} {...props} />;
+}: React.HTMLAttributes<HTMLSpanElement> & { tone?: BadgeTone }) {
+  return (
+    <span className={cn(BADGE_BASE, BADGE_TONES[tone], className)} {...props} />
+  );
 }
 
 /** An existing match may have no type until its metadata loads. */
@@ -602,7 +604,7 @@ export function SegmentedTabs<T extends string>({
       role="tablist"
       aria-label={label}
       className={cn(
-        "ui-tablist relative flex w-full max-w-full flex-nowrap overflow-x-auto overscroll-x-contain border-b border-border px-1 pt-1",
+        "relative flex w-full max-w-full flex-nowrap overflow-x-auto overscroll-x-contain border-b border-border px-1 pt-1",
         className
       )}
     >
@@ -871,7 +873,7 @@ export function Disclosure({
 }
 
 /** How long an inline destructive confirmation stays open before reverting. */
-export const INLINE_CONFIRM_MS = 6000;
+const INLINE_CONFIRM_MS = 6000;
 
 /**
  * Destructive confirmation in place, where the action started: a danger-tinted
