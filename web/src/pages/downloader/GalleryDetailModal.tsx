@@ -32,6 +32,7 @@ import {
 import {
   buildTagSearchFragment,
   cn,
+  fileBasename,
   withUniqueKeys,
   errorMessage,
 } from "../../lib/utils";
@@ -416,7 +417,9 @@ function GalleryDetailModalView({
       ? `Search ${target.source === "all" ? "all sources" : SOURCE_LABELS[target.source]} for “${target.fragment}”`
       : undefined;
   };
-  const libraryFile = libraryMatch?.path?.split(/[\\/]/).pop();
+  const libraryFile = libraryMatch?.path
+    ? fileBasename(libraryMatch.path)
+    : undefined;
   return (
     <Dialog
       open

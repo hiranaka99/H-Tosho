@@ -100,7 +100,7 @@ const BULK_CHANGE: Partial<Record<BulkControl, DownloadControl>> = {
   retryFailed: "retry",
 };
 
-const DOWNLOADS: QueryKey = ["downloads"];
+const DOWNLOADS: QueryKey = queryKeys.downloads();
 
 /** Insert into a list ordered newest id first, as the server sends it. */
 function insertById(list: DownloadTask[], task: DownloadTask): DownloadTask[] {

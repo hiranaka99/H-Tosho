@@ -7,7 +7,7 @@ import {
   PROTECTED_FIELD_LABELS,
 } from "../../../server/src/contracts/metadata";
 import type { TaskUndoPage } from "../../../server/src/contracts/taskUndo";
-import { taskUndoPreview, undoTask } from "../lib/api/taskUndo";
+import { taskUndoPreview, undoTask } from "../lib/api/jobs";
 import { queryKeys } from "../lib/queryKeys";
 import { recordedValue } from "../lib/recordedValue";
 import { Button, Loading } from "./ui";

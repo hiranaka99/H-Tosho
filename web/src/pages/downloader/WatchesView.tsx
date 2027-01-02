@@ -75,7 +75,7 @@ export default function WatchesView({
   });
   const watches = watchesQuery.data;
   const settingsQuery = useQuery({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(),
     queryFn: settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
@@ -90,7 +90,7 @@ export default function WatchesView({
     ? watches?.filter((watch) => matchesFilter(watch, needle))
     : watches;
   const [selectedIds, setSelectedIds] = React.useState<ReadonlySet<number>>(
-    new Set()
+    () => new Set()
   );
   // Bulk actions only ever reach watches the user can see.
   const selected = (visible ?? []).filter(({ id }) => selectedIds.has(id));
@@ -217,7 +217,7 @@ export default function WatchesView({
     setSavingInterval(true);
     try {
       await saveWatchedSearchInterval(minutes);
-      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.settings() });
       void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
       toast({
         tone: "success",

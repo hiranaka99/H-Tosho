@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { cbzBrowse, cbzRoots } from "../lib/api/cbz";
 import { queryKeys } from "../lib/queryKeys";
-import { cn, errorMessage } from "../lib/utils";
+import { cn, errorMessage, fileBasename } from "../lib/utils";
 import { Input, Loading } from "./ui";
 
 /** Join a directory + child using the separator the server's paths actually use. */
@@ -24,8 +24,6 @@ const joinPath = (dir: string, name: string): string => {
 const BROWSE_FILTER_THRESHOLD = 30;
 const BROWSE_RENDER_LIMIT = 200;
 
-const label = (path: string) =>
-  path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 function FolderTrail({
   paths,
   go,
@@ -69,7 +67,7 @@ function FolderTrail({
               )}
               {index === paths.length - 1 ? (
                 <span aria-current="location" className="break-all font-medium">
-                  {label(path)}
+                  {fileBasename(path)}
                 </span>
               ) : (
                 <button
@@ -78,7 +76,7 @@ function FolderTrail({
                   aria-label={"Go to " + path}
                   onClick={() => go(path)}
                 >
-                  {label(path)}
+                  {fileBasename(path)}
                 </button>
               )}
             </li>
@@ -109,7 +107,7 @@ export function ArchiveFolderBrowser({
   const activeDir =
     dir ?? (openFirstRoot ? roots.data?.roots[0] : null) ?? null;
   const listing = useQuery({
-    queryKey: ["cbz-browse", activeDir],
+    queryKey: queryKeys.cbzBrowse(activeDir),
     queryFn:
       activeDir != null
         ? ({ signal }) => cbzBrowse(activeDir, { signal })

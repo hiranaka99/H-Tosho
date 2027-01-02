@@ -4,8 +4,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { JOB_LOG_LIMIT } from "../../../server/src/contracts/jobs";
-import { job as fetchJob, type Job, type JobLog } from "./api/jobs";
-import { isActive } from "./jobStatus";
+import { isActive, job as fetchJob, type Job, type JobLog } from "./api/jobs";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
 /** A Task as the inspector shows it: the Task and its retained log lines. */

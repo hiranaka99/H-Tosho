@@ -20,7 +20,7 @@ import { toast, notifyError } from "../lib/toast";
 import { folderNameFrom, mergeSeriesNameError } from "../lib/mergeNames";
 import { useMergeProtectionReview } from "./MergeProtectionReview";
 import { queryKeys } from "../lib/queryKeys";
-import { errorMessage } from "../lib/utils";
+import { errorMessage, fileBasename } from "../lib/utils";
 
 interface MergeSeriesModalProps {
   /** The selected Kavita series (two or more) whose files will be merged. */
@@ -99,7 +99,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
         seen.add(f);
         list.push({
           path: f,
-          name: f.split(/[\\/]/).pop() ?? f,
+          name: fileBasename(f),
           fromSeries: entry.series.name,
           chapter: entry.chapterNumbers[f] ?? "",
         });

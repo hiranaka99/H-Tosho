@@ -34,6 +34,7 @@ import {
 } from "../../lib/api/libraries";
 import { chapterErrors, chapterNumber } from "../../lib/chapterNumbers";
 import { useDownloadsSelector } from "../../lib/DownloadsContext";
+import { Cover } from "../../components/Cover";
 import { Button, Input, Label, Loading, Spinner } from "../../components/ui";
 import {
   Dialog,
@@ -47,6 +48,7 @@ import { useMergeProtectionReview } from "../../components/MergeProtectionReview
 import { DownloadDestination } from "./DownloadSetup";
 import type { DownloadSetup } from "./state";
 import { queryKeys } from "../../lib/queryKeys";
+import { fileBasename } from "../../lib/utils";
 import {
   LIBRARY_STALE_TIME,
   librarySeriesQuery,
@@ -106,7 +108,11 @@ const TARGET_PAGE_SIZE = 60;
 const EAGER_TARGET_COVERS = 8;
 /** Same ordering as `localeCompare()` with no arguments, built once. */
 const NAME_COLLATOR = new Intl.Collator();
-const filename = (file: string) => file.split(/[\\/]/).pop() ?? file;
+const NO_COVER_FALLBACK = (
+  <span className="flex flex-col items-center gap-1" aria-hidden="true">
+    <ImageOff className="h-5 w-5" /> No cover
+  </span>
+);
 interface IndexedTarget extends TargetOption {
   haystack: string;
   normalizedArtists: string[];
@@ -142,43 +148,6 @@ function targetIndex(
   targets.sort((a, b) => NAME_COLLATOR.compare(a.name, b.name));
   targetIndexes.set(libraries, { shelves, targets });
   return targets;
-}
-
-function TargetCover({
-  option,
-  className = "",
-  priority = false,
-}: {
-  option: TargetOption;
-  className?: string;
-  priority?: boolean;
-}) {
-  return (
-    <div
-      className={`relative flex aspect-[3/4] items-center justify-center overflow-hidden rounded-md bg-surface-2 ${className}`}
-    >
-      <span
-        className="flex flex-col items-center gap-1 text-xs text-muted"
-        aria-hidden="true"
-      >
-        <ImageOff className="h-5 w-5" /> No cover
-      </span>
-      {option.cover && (
-        <img
-          key={option.cover}
-          src={option.cover}
-          alt=""
-          loading={priority ? "eager" : "lazy"}
-          fetchPriority={priority ? "high" : undefined}
-          decoding="async"
-          onError={(event) => {
-            event.currentTarget.hidden = true;
-          }}
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      )}
-    </div>
-  );
 }
 
 const TargetGrid = React.memo(function TargetGrid({
@@ -220,9 +189,12 @@ const TargetGrid = React.memo(function TargetGrid({
             className={`flex min-w-0 flex-col gap-2 rounded-lg border p-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "border-primary bg-primary/10" : "border-border hover:border-border-2 hover:bg-surface-2"}`}
           >
             <div className="relative w-full">
-              <TargetCover
-                option={option}
+              <Cover
+                url={option.cover}
+                title=""
                 priority={index < EAGER_TARGET_COVERS}
+                fallback={NO_COVER_FALLBACK}
+                className="aspect-[3/4] w-full rounded-md"
               />
               {selected && (
                 <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 rounded-b-md bg-primary-button px-1 py-1.5 font-medium text-white">
@@ -292,7 +264,7 @@ function ChapterRow({
           placeholder={placeholder}
           inputMode="decimal"
           disabled={disabled}
-          className="w-full px-2 text-base sm:text-base lg:text-xs pointer-coarse:text-base"
+          className="w-full px-2 text-base lg:text-xs pointer-coarse:text-base"
           aria-label={`Chapter number for ${name}`}
           aria-invalid={!!error}
           aria-describedby={error ? errorId : helpId}
@@ -400,15 +372,14 @@ export function MergeIntoSeriesDialog({
   );
   const entries = useQueries({
     queries: items.map((item, index) => ({
-      queryKey: [
-        "gallery-files",
+      queryKey: queryKeys.galleryFiles(
         item.source,
         item.galleryId,
         item.title,
         galleryTasks[index]?.phase === "completed"
-          ? galleryTasks[index]?.outputPath
-          : null,
-      ],
+          ? (galleryTasks[index]?.outputPath ?? null)
+          : null
+      ),
       queryFn: ({ signal }) =>
         galleryFiles(item.source, item.galleryId, item.title, { signal }),
       enabled: !unsettled(galleryTasks[index]),
@@ -832,7 +803,12 @@ export function MergeIntoSeriesDialog({
             {target && (
               <section className="space-y-2 border-t border-border pt-4">
                 <div className="flex items-center gap-3">
-                  <TargetCover option={target} className="w-12 shrink-0" />
+                  <Cover
+                    url={target.cover}
+                    title=""
+                    fallback={NO_COVER_FALLBACK}
+                    className="aspect-[3/4] w-12 shrink-0 rounded-md"
+                  />
                   <div className="min-w-0 flex-1">
                     <h3 className="break-words font-sans text-sm font-semibold">
                       {target.name}
@@ -943,8 +919,8 @@ export function MergeIntoSeriesDialog({
                             className="border-b border-border py-2 last:border-b-0"
                           >
                             <ChapterRow
-                              label={filename(file)}
-                              name={filename(file)}
+                              label={fileBasename(file)}
+                              name={fileBasename(file)}
                               value={existingValue(file)}
                               error={errors[file]}
                               helpId={`${id}-existing-help`}
@@ -1005,14 +981,14 @@ export function MergeIntoSeriesDialog({
                         label={
                           <span className="text-muted">
                             {entry.files.length
-                              ? filename(file)
+                              ? fileBasename(file)
                               : "Chapter number"}
                           </span>
                         }
                         name={
                           entry.files.length <= 1
                             ? entry.item.title
-                            : `${filename(file)} in ${entry.item.title}`
+                            : `${fileBasename(file)} in ${entry.item.title}`
                         }
                         value={incomingValue(file)}
                         error={errors[file]}

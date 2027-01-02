@@ -54,6 +54,7 @@ import {
   PageHeader,
   SegmentedTabs,
   SegmentedControl,
+  Skeleton,
   TabPanel,
 } from "../components/ui";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
@@ -97,7 +98,6 @@ import {
   preloadDownloadManager,
   scheduleIdleDiscoverPreload,
 } from "./downloader/chunks";
-import { DownloadsSkeleton } from "./downloader/DownloadsSkeleton";
 const GalleryDetailModal = lazyDialog(
   () =>
     loadGalleryDetailModal().then((m) => ({
@@ -805,7 +805,7 @@ export function Downloader() {
         mergeFolder: folder,
         items,
       });
-      void qc.invalidateQueries({ queryKey: ["downloads"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.downloads() });
       for (const item of result.items) {
         const key = keyOf(item);
         if (item.id !== undefined) {
@@ -1233,7 +1233,29 @@ export function Downloader() {
 
         {/* Download manager — own component so live task ticks never re-render the page */}
         {tab === "manager" && (
-          <React.Suspense fallback={<DownloadsSkeleton />}>
+          <React.Suspense
+            fallback={
+              <div
+                role="status"
+                aria-label="Loading downloads"
+                className="flex min-w-0 flex-col gap-6"
+              >
+                <div
+                  aria-hidden="true"
+                  className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+                >
+                  <Skeleton className="h-4 w-10" />
+                  <Skeleton className="h-9 w-72 max-w-full rounded-lg" />
+                </div>
+                <div aria-hidden="true" className="flex flex-col gap-2">
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                </div>
+                <span className="sr-only">Loading downloads…</span>
+              </div>
+            }
+          >
             <ManagerTab setup={setup} />
           </React.Suspense>
         )}

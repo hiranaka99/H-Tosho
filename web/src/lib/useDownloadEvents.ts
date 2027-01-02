@@ -8,6 +8,7 @@ import {
   mergeDownloadSnapshot,
   newerDownload,
 } from "./downloadEventBuffer";
+import { queryKeys } from "./queryKeys";
 
 /** Leave all six HTTP/1.1 connections free during the initial route load. */
 const STARTUP_DELAY_MS = 200;
@@ -83,12 +84,14 @@ export function useDownloadEvents(
           .filter((update) => update.progressOnly)
           .map(({ task }) => task.id)
       );
-      const nextTasks = qc.setQueryData<DownloadTask[]>(["downloads"], (prev) =>
-        applyTaskUpdates(
-          prev,
-          updates.map(({ task }) => task),
-          progressOnly
-        )
+      const nextTasks = qc.setQueryData<DownloadTask[]>(
+        queryKeys.downloads(),
+        (prev) =>
+          applyTaskUpdates(
+            prev,
+            updates.map(({ task }) => task),
+            progressOnly
+          )
       );
       if (nextTasks && notify && active) notifyStateChange(nextTasks);
     };
@@ -105,7 +108,7 @@ export function useDownloadEvents(
         if (msg.type === "snapshot") {
           flush(false);
           const nextTasks = qc.setQueryData<DownloadTask[]>(
-            ["downloads"],
+            queryKeys.downloads(),
             (prev) => mergeDownloadSnapshot(prev, msg.tasks)
           );
           syncKnown(msg.tasks);
@@ -113,7 +116,9 @@ export function useDownloadEvents(
           setState("live");
         } else if (msg.type === "task") {
           if (knownById.size === 0) {
-            const cached = qc.getQueryData<DownloadTask[]>(["downloads"]);
+            const cached = qc.getQueryData<DownloadTask[]>(
+              queryKeys.downloads()
+            );
             if (cached) syncKnown(cached);
           }
           const buffered = pending.get(msg.task.id);
@@ -133,7 +138,7 @@ export function useDownloadEvents(
           flush(false);
           const dropped: DownloadTask[] = [];
           const nextTasks = qc.setQueryData<DownloadTask[]>(
-            ["downloads"],
+            queryKeys.downloads(),
             (prev) => {
               if (!prev?.some((task) => removed.has(task.id))) return undefined;
               return prev.filter((task) => {

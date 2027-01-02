@@ -12,6 +12,17 @@ export const KavitaPublicationStatus = {
 export type KavitaPublicationStatus =
   (typeof KavitaPublicationStatus)[keyof typeof KavitaPublicationStatus];
 
+export const PUBLICATION_STATUS_LABELS: Record<
+  KavitaPublicationStatus,
+  string
+> = {
+  [KavitaPublicationStatus.Ongoing]: "Ongoing",
+  [KavitaPublicationStatus.Hiatus]: "Hiatus",
+  [KavitaPublicationStatus.Completed]: "Completed",
+  [KavitaPublicationStatus.Cancelled]: "Cancelled",
+  [KavitaPublicationStatus.Ended]: "Ended",
+};
+
 export const PUBLICATION_STATUS = {
   ONGOING: KavitaPublicationStatus.Ongoing,
   HIATUS: KavitaPublicationStatus.Hiatus,

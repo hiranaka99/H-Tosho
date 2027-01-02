@@ -8,6 +8,22 @@ const NavigationGuardDialog = lazyDialog(
   ({ blocker }) => (blocker.state === "blocked" ? () => blocker.reset() : null)
 );
 
+/**
+ * Attach a `beforeunload` confirmation only while `active` is true, so pages
+ * stay eligible for the browser back/forward cache when there is nothing unsaved.
+ */
+export function useBeforeUnload(active: boolean) {
+  React.useEffect(() => {
+    if (!active) return undefined;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [active]);
+}
+
 export function NavigationGuard() {
   const drafts = useSettingsNavigation();
   const blocker = useBlocker(
@@ -19,17 +35,7 @@ export function NavigationGuard() {
       [drafts.dirty]
     )
   );
-  // A beforeunload listener makes the page ineligible for the back/forward
-  // cache, so attach it only while there are unsaved drafts to protect.
-  React.useEffect(() => {
-    if (!drafts.dirty) return undefined;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [drafts.dirty]);
+  useBeforeUnload(drafts.dirty);
   // Mount the dialog once navigation is first blocked, then keep it mounted so it can animate closed.
   const [needed, setNeeded] = React.useState(false);
   if (blocker.state === "blocked" && !needed) setNeeded(true);

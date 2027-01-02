@@ -28,13 +28,7 @@ import type {
   StartDownloadReply,
   StartMergedDownloadsReply,
 } from "../../../../server/src/contracts/replies";
-import {
-  ApiError,
-  type GetRequestOptions,
-  request,
-  requestGet,
-  send,
-} from "./core";
+import { ApiError, type GetRequestOptions, requestGet, send } from "./core";
 
 export type {
   DownloadEvent,
@@ -181,35 +175,25 @@ export const galleryFiles = (
 export const downloadAction = (
   id: number,
   action: "pause" | "resume" | "cancel" | "retry"
-) => request<OkReply>(`/downloads/${id}/${action}`, { method: "POST" });
+) => send<OkReply>("POST", `/downloads/${id}/${action}`);
 
 export const prioritizeDownload = (id: number) =>
-  request<OkReply>(`/downloads/${id}/prioritize`, { method: "POST" });
+  send<OkReply>("POST", `/downloads/${id}/prioritize`);
 
 export const pauseAllDownloads = () =>
-  request<BulkDownloadActionReply>("/downloads/pause-all", {
-    method: "POST",
-  });
+  send<BulkDownloadActionReply>("POST", "/downloads/pause-all");
 
 export const resumeAllDownloads = () =>
-  request<BulkDownloadActionReply>("/downloads/resume-all", {
-    method: "POST",
-  });
+  send<BulkDownloadActionReply>("POST", "/downloads/resume-all");
 
 export const retryFailedDownloads = () =>
-  request<BulkDownloadActionReply>("/downloads/retry-failed", {
-    method: "POST",
-  });
+  send<BulkDownloadActionReply>("POST", "/downloads/retry-failed");
 
 export const deleteDownload = (id: number) =>
-  request<OkReply>(`/downloads/${id}`, { method: "DELETE" });
+  send<OkReply>("DELETE", `/downloads/${id}`);
 
 export const clearCompletedDownloads = () =>
-  request<ClearDownloadsReply>("/downloads/clear-completed", {
-    method: "POST",
-  });
+  send<ClearDownloadsReply>("POST", "/downloads/clear-completed");
 
 export const clearCancelledDownloads = () =>
-  request<ClearDownloadsReply>("/downloads/clear-cancelled", {
-    method: "POST",
-  });
+  send<ClearDownloadsReply>("POST", "/downloads/clear-cancelled");

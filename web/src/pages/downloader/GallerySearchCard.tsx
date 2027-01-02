@@ -5,7 +5,6 @@ import type { TranslationNotice } from "../../lib/searchTranslation";
 import { Button, Card, CardContent, Select } from "../../components/ui";
 import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { useBufferedDraft } from "./useBufferedDraft";
-import { SearchHint } from "./SearchHint";
 
 interface GallerySearchCardProps<Sort extends string> {
   draft: string;
@@ -91,7 +90,11 @@ function SearchCard<Sort extends string>({
             </Select>
           )}
         </form>
-        <SearchHint id="search-hint" tagFilters={source === "unified"} />
+        <p id="search-hint" className="break-words text-xs text-muted">
+          Filters: artist:, group:, parody:, character:, language:
+          {source === "unified" ? ", tag:, female:, male:" : ""} · “quoted
+          phrase” · -exclude
+        </p>
         {translationNotice?.query === value &&
           translationNotice.issues.length > 0 && (
             <p

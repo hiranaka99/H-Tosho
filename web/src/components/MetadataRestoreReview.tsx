@@ -3,7 +3,7 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ApiError } from "../lib/api/core";
-import { saveFieldPolicy } from "../lib/api/fieldPolicy";
+import { saveFieldPolicy } from "../lib/api/series";
 import { metadataRestorePreview, restoreMetadata } from "../lib/api/metadata";
 import { withUniqueKeys, errorMessage } from "../lib/utils";
 import { ComparisonRow } from "./ComparisonRow";
@@ -533,7 +533,7 @@ export function MetadataRestoreReview({
                   key={`${archive.id ?? "new"}:${archive.target}`}
                   className="min-w-0 border-t border-border pt-3"
                 >
-                  <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">
+                  <p className="text-sm font-medium [overflow-wrap:anywhere]">
                     {archive.target} ·{" "}
                     {archive.mode === "title"
                       ? "Paired title"

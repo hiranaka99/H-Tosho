@@ -15,7 +15,7 @@ import type {
   DoujinSearchResult,
   DoujinSuggestion,
 } from "../../../../server/src/contracts/replies";
-import { ApiError, asReply, apiError, apiFetch, send } from "./core";
+import { ApiError, asReply, checkedFetch, send } from "./core";
 
 export type {
   DoujinSearchResult,
@@ -67,15 +67,11 @@ export async function unifiedSearch(
   page: UnifiedSearchPage;
   details: AsyncIterable<UnifiedSearchDetails>;
 }> {
-  const res = await apiFetch(UNIFIED_SEARCH_PATH, {
+  const res = await checkedFetch(UNIFIED_SEARCH_PATH, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, stream: true }),
     signal,
   });
-  if (res.status === 401)
-    window.dispatchEvent(new Event("htosho:unauthorized"));
-  if (!res.ok) throw await apiError(res);
   const events =
     res.headers.get("content-type")?.includes("ndjson") && res.body
       ? streamEvents(res.body)

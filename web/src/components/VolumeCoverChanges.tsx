@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
+import { countOf } from "../../../server/src/contracts/counts";
 import {
   reviewVolumeCovers,
   type VolumeCoverReviewEntry,
@@ -12,9 +13,6 @@ import { Cover } from "./Cover";
 import { Badge, Button, Disclosure, Loading, Pager } from "./ui";
 
 const VOLUME_COVER_PAGE_SIZE = 20;
-
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`;
 
 function volumeCoverSummary(
   entries: VolumeCoverReviewEntry[],
@@ -34,7 +32,7 @@ function volumeCoverSummary(
         missing ? `${missing} with no matching Kavita volume` : null,
       ]
     : [
-        plural(entries.length, "cover"),
+        countOf(entries.length, "cover"),
         missing ? `${missing} with no matching Kavita volume` : null,
       ];
   return parts.filter(Boolean).join(" · ");
@@ -226,8 +224,8 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
           lazy
           label={
             compared
-              ? plural(rest.length, "unchanged volume cover")
-              : `Show ${plural(rest.length, "volume cover")}`
+              ? countOf(rest.length, "unchanged volume cover")
+              : `Show ${countOf(rest.length, "volume cover")}`
           }
         >
           <div className="mt-2">

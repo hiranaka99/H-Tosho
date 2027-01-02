@@ -8,6 +8,7 @@ import {
   isUnifiedSort,
 } from "../../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
+import { readSessionJson, writeSessionJson } from "../../lib/utils";
 import {
   anyOf,
   isNumber,
@@ -83,21 +84,14 @@ type DownloaderStateCache = Guarded<typeof isDownloaderState>;
  * this build does not understand is dropped.
  */
 export function readDownloaderState(): DownloaderStateCache {
-  try {
-    const stored: unknown = JSON.parse(
-      sessionStorage.getItem(DOWNLOADER_STATE_KEY) ?? "{}"
-    );
-    return isDownloaderState(stored) ? stored : {};
-  } catch {
-    return {};
-  }
+  return readSessionJson(DOWNLOADER_STATE_KEY, isDownloaderState);
 }
 
 export function writeDownloaderState(update: Partial<DownloaderStateCache>) {
-  sessionStorage.setItem(
-    DOWNLOADER_STATE_KEY,
-    JSON.stringify({ ...readDownloaderState(), ...update })
-  );
+  writeSessionJson(DOWNLOADER_STATE_KEY, {
+    ...readDownloaderState(),
+    ...update,
+  });
 }
 
 /** Save the inner scroll container's position on a Following history entry. */

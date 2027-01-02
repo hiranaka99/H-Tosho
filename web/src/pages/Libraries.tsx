@@ -26,7 +26,7 @@ import { deletableArchives, seriesDeletion } from "../lib/api/cbz";
 import { countOf, notListedReason } from "../../../server/src/contracts/counts";
 import { isLibraryContentType } from "../../../server/src/contracts/libraryContentType";
 import type { DoujinSource } from "../lib/api/doujin";
-import { enqueue as enqueueJob, type Job } from "../lib/api/jobs";
+import { enqueue as enqueueJob, isActive, type Job } from "../lib/api/jobs";
 import {
   kavitaStatus,
   libraries,
@@ -96,7 +96,13 @@ const ConfirmDialog = lazyDialog(
     import("../components/dialog").then((m) => ({ default: m.ConfirmDialog })),
   (props) => (props.open ? () => props.onOpenChange(false) : null)
 );
-import { buildTagSearchFragment, cn, errorMessage } from "../lib/utils";
+import {
+  buildTagSearchFragment,
+  cn,
+  errorMessage,
+  readSessionJson,
+  writeSessionJson,
+} from "../lib/utils";
 import { toast, notifyError } from "../lib/toast";
 import {
   patchShelfSeries,
@@ -134,7 +140,6 @@ import {
 } from "../../../server/src/contracts/guards";
 import { scheduleIdlePreload } from "../lib/chunkPreload";
 import { REVIEW_THRESHOLD } from "../../../server/src/contracts/metadata";
-import { isActive } from "../lib/jobStatus";
 import { useJobsSelector } from "../lib/jobsQuery";
 const SERIES_PAGE_SIZE = 40;
 /** Cards from this index on start below the fold at every grid width, so they render lazily. */
@@ -261,25 +266,11 @@ const isLibraryState = objectOf({
 type LibraryStateCache = Guarded<typeof isLibraryState>;
 
 function readLibraryState(): LibraryStateCache {
-  try {
-    const stored: unknown = JSON.parse(
-      sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
-    );
-    return isLibraryState(stored) ? stored : {};
-  } catch {
-    return {};
-  }
+  return readSessionJson(LIBRARY_STATE_KEY, isLibraryState);
 }
 
 function writeLibraryState(update: Partial<LibraryStateCache>) {
-  try {
-    sessionStorage.setItem(
-      LIBRARY_STATE_KEY,
-      JSON.stringify({ ...readLibraryState(), ...update })
-    );
-  } catch {
-    /* storage unavailable: the shelf just starts fresh next visit */
-  }
+  writeSessionJson(LIBRARY_STATE_KEY, { ...readLibraryState(), ...update });
 }
 
 type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
@@ -763,7 +754,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const [sortBy, setSortBy] = React.useState<LibrarySort>(() =>
     review ? "name" : normalizeSort(initialState.sortBy)
   );
-  const [checked, setChecked] = React.useState<Set<number>>(new Set());
+  const [checked, setChecked] = React.useState<Set<number>>(() => new Set());
   const [identify, setIdentify] = React.useState<IdentifyTarget | null>(null);
   const [reviewQueue, setReviewQueue] = React.useState<readonly SeriesRow[]>(
     []
@@ -1296,20 +1287,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   const openCard = useStableCallback((row: SeriesRow) => openIdentify(row));
-  const previewCard = React.useCallback(
-    (row: SeriesRow) => setPreview({ id: row.id, name: row.name }),
-    [setPreview]
-  );
-  const editCard = React.useCallback(
-    (row: SeriesRow) => setComicInfoId(row.id),
-    []
-  );
-  const deleteCard = useStableCallback((row: SeriesRow) =>
-    prepareDelete.mutate({ row, oneFile: false })
-  );
-  const deleteArchiveCard = useStableCallback((row: SeriesRow) =>
-    prepareDelete.mutate({ row, oneFile: true })
-  );
   // A Better Edition Search for one series. It only lists what it finds, in
   // Discover; a second search is refused while one is queued or running, and
   // the server's reason is shown as it is.
@@ -1324,21 +1301,16 @@ export function Libraries({ review = false }: { review?: boolean }) {
       },
     })
   );
-  const findBetterEditionsCard = useStableCallback((row: SeriesRow) =>
-    findBetterEditions.mutate({ seriesId: row.id })
-  );
-  const searchArtistCard = useStableCallback(
-    (row: SeriesRow, source: DoujinSource) => {
-      const artist = row.artists.at(0);
-      const fragment = artist
-        ? buildTagSearchFragment(artist, "artist", source)
-        : null;
-      if (fragment)
-        void navigate(
-          `/downloader?source=${source}&q=${encodeURIComponent(fragment)}`
-        );
-    }
-  );
+  const searchArtistCard = (row: SeriesRow, source: DoujinSource) => {
+    const artist = row.artists.at(0);
+    const fragment = artist
+      ? buildTagSearchFragment(artist, "artist", source)
+      : null;
+    if (fragment)
+      void navigate(
+        `/downloader?source=${source}&q=${encodeURIComponent(fragment)}`
+      );
+  };
 
   const galleries = useAuth().doujinFeatures === "on";
   const scope = JSON.stringify([review, selected, currentPage, linkKey]);
@@ -1439,12 +1411,15 @@ export function Libraries({ review = false }: { review?: boolean }) {
             deleteDisabled={preparingDeleteId !== null}
             close={() => setMenu(null)}
             commands={{
-              preview: previewCard,
-              edit: editCard,
+              preview: (row) => setPreview({ id: row.id, name: row.name }),
+              edit: (row) => setComicInfoId(row.id),
               unmatch: setUnmatchTarget,
-              deleteArchive: deleteArchiveCard,
-              deleteFiles: deleteCard,
-              findBetter: findBetterEditionsCard,
+              deleteArchive: (row) =>
+                prepareDelete.mutate({ row, oneFile: true }),
+              deleteFiles: (row) =>
+                prepareDelete.mutate({ row, oneFile: false }),
+              findBetter: (row) =>
+                findBetterEditions.mutate({ seriesId: row.id }),
               artist: searchArtistCard,
             }}
           />

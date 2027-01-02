@@ -5,7 +5,7 @@ import { useNavigate } from "react-router";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { duplicateCheckOf, type DuplicateCheck } from "../../lib/api/downloads";
 import { downloaderSettings } from "../../lib/api/settings";
-import { QUERY_STALE_TIME } from "../../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useDownloadActions } from "../../lib/DownloadsContext";
 import { useDuplicateReview } from "../../components/DuplicateReview";
 import { downloadErrorHelp } from "../../lib/downloadErrors";
@@ -41,7 +41,7 @@ export function useGalleryDownload(enabled = true) {
   } = useDuplicateReview();
   const settings = useQuery({
     enabled,
-    queryKey: ["downloader-settings"],
+    queryKey: queryKeys.downloaderSettings(),
     queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });

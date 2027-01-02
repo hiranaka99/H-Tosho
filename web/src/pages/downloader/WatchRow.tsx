@@ -36,7 +36,8 @@ import {
   type WatchedSearchResultItem,
 } from "../../../../server/src/contracts/following";
 import { watchRulesFor } from "../../../../server/src/contracts/watchRules";
-import { DATE_TIME_FMT, formatCheckTime } from "./FollowingCheckStatus";
+import { DATE_TIME_FORMAT } from "../../lib/format";
+import { formatCheckTime } from "./FollowingCheckStatus";
 import { SOURCE_LABELS } from "./state";
 import { WatchEditor, cadenceLabel } from "./WatchEditor";
 import { useWatchRow, type WatchRows } from "./watchRowState";
@@ -111,7 +112,7 @@ export function WatchTableHeader({
 
 function CheckTime({ iso, children }: { iso: string; children: string }) {
   return (
-    <time dateTime={iso} title={DATE_TIME_FMT.format(new Date(iso))}>
+    <time dateTime={iso} title={DATE_TIME_FORMAT.format(new Date(iso))}>
       {children}
     </time>
   );

@@ -14,6 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { appUpdateStatus, checkAppUpdate } from "../lib/api/appUpdates";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { toast, notifyError } from "../lib/toast";
 import { timeAgo, errorMessage } from "../lib/utils";
 import {
@@ -37,12 +38,24 @@ const INSTALL_MODE_LABELS: Record<InstallMode, string> = {
 
 function CopyCommand({ label, command }: { label: string; command: string }) {
   const [copied, setCopied] = React.useState(false);
+  const timerRef = React.useRef<number | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    []
+  );
 
   const onCopy = async () => {
     try {
       await navigator.clipboard.writeText(command);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 2000);
     } catch {
       toast({
         tone: "danger",
@@ -150,9 +163,9 @@ function UpdateInstructions({
 export function AppUpdatesCard() {
   const qc = useQueryClient();
   const statusQuery = useQuery({
-    queryKey: ["app-update-status"],
+    queryKey: queryKeys.appUpdateStatus(),
     queryFn: appUpdateStatus,
-    staleTime: 5 * 60_000,
+    staleTime: QUERY_STALE_TIME.CONFIG,
     retry: false,
   });
 
@@ -160,7 +173,7 @@ export function AppUpdatesCard() {
   const checkMutation = useMutation({
     mutationFn: checkAppUpdate,
     onSuccess: (next) => {
-      qc.setQueryData<AppUpdateStatus>(["app-update-status"], next);
+      qc.setQueryData<AppUpdateStatus>(queryKeys.appUpdateStatus(), next);
     },
     onError: (error) => {
       notifyError("Could not check for updates")(error);

@@ -38,7 +38,7 @@ import {
   prefetchRoute,
   scheduleIdleRoutePrefetch,
 } from "./lib/routeChunks";
-import { APP_VERSION } from "./lib/appVersion";
+import { APP_VERSION } from "./lib/api/core";
 import { QUERY_STALE_TIME, queryKeys } from "./lib/queryKeys";
 import { lazyPart, lazyDialog } from "./lib/lazyPart";
 // Route-level code splitting: each page (and the modals only it imports) loads
@@ -62,7 +62,7 @@ import { cn } from "./lib/utils";
 import { useAuth } from "./lib/AuthContext";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
-import { recommendationQuery } from "./lib/recommendationQuery";
+import { recommendationQuery } from "./lib/api/recommendations";
 import { REVIEW_THRESHOLD } from "../../server/src/contracts/metadata";
 
 const DESKTOP_BREAKPOINT = "(min-width: 1024px)";
@@ -118,7 +118,7 @@ function UpdateIndicator() {
   const enabled = useDeferredStartup(1500);
   const qc = useQueryClient();
   const { data } = useQuery({
-    queryKey: ["app-update-status"],
+    queryKey: queryKeys.appUpdateStatus(),
     queryFn: async ({ signal }) => {
       const { appUpdateStatus } = await import("./lib/api/appUpdates");
       return appUpdateStatus({ signal });
@@ -658,23 +658,22 @@ export default function App() {
 
   React.useEffect(() => scheduleIdleRoutePrefetch(), []);
 
-  // Store the route key that opened the mobile drawer; only watch for exit
-  // transitions while open so navigating Back never reopens it.
+  // Store the route key that opened the mobile drawer; clear it whenever we
+  // leave that route or switch to desktop so navigating Back never reopens it.
   const [openRouteKey, setOpenRouteKey] = React.useState<string | null>(null);
   const isDesktop = useMediaQuery(DESKTOP_BREAKPOINT);
+  if (openRouteKey !== null && (isDesktop || openRouteKey !== location.key)) {
+    setOpenRouteKey(null);
+  }
   const navOpen = !isDesktop && openRouteKey === location.key;
   const jump = useQuickJump(location, navOpen, galleries);
 
   React.useEffect(() => {
-    if (!openRouteKey) return undefined;
-    if (isDesktop || openRouteKey !== location.key) {
-      const frame = requestAnimationFrame(() => setOpenRouteKey(null));
-      return () => cancelAnimationFrame(frame);
-    }
+    if (!navOpen) return undefined;
     const onPopState = () => setOpenRouteKey(null);
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [openRouteKey, location.key, isDesktop]);
+  }, [navOpen]);
 
   const closeNav = React.useCallback(() => setOpenRouteKey(null), []);
   const toggleNav = () => setOpenRouteKey(navOpen ? null : location.key);

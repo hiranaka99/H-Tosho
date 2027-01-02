@@ -12,9 +12,18 @@ import type {
   RemovedCountReply,
   RetryJobReply,
 } from "../../../../server/src/contracts/replies";
-import { type GetRequestOptions, request, requestGet, send } from "./core";
+import type {
+  UndoApproval,
+  TaskUndoPage,
+} from "../../../../server/src/contracts/taskUndo";
+import { type GetRequestOptions, requestGet, send } from "./core";
 
 export type { Job, JobLog } from "../../../../server/src/contracts/replies";
+
+/** Whether a Task is still queued or running: it has not settled. */
+export function isActive(job: Pick<Job, "status"> | null | undefined): boolean {
+  return job?.status === "running" || job?.status === "queued";
+}
 
 export const enqueue = <T extends JobType>(
   type: T,
@@ -37,32 +46,35 @@ export const job = (
   );
 
 export const cancelJob = (id: number) =>
-  request<OkReply>(`/jobs/${id}/cancel`, { method: "POST" });
+  send<OkReply>("POST", `/jobs/${id}/cancel`);
 
 export const retryJob = (id: number) =>
-  request<RetryJobReply>(`/jobs/${id}/retry`, {
-    method: "POST",
-  });
+  send<RetryJobReply>("POST", `/jobs/${id}/retry`);
 
 export const dismissJob = (id: number) =>
-  request<DismissJobReply>(`/jobs/${id}/dismiss`, {
-    method: "POST",
-  });
+  send<DismissJobReply>("POST", `/jobs/${id}/dismiss`);
 
 export const dismissAllJobs = () =>
-  request<DismissedCountReply>("/jobs/dismiss", {
-    method: "POST",
-  });
+  send<DismissedCountReply>("POST", "/jobs/dismiss");
 
 export const undismissJob = (id: number) =>
-  request<OkReply>(`/jobs/${id}/dismiss`, { method: "DELETE" });
+  send<OkReply>("DELETE", `/jobs/${id}/dismiss`);
 
 export const removeFailedJob = (id: number) =>
-  request<RemovedCountReply>(`/jobs/${id}`, {
-    method: "DELETE",
-  });
+  send<RemovedCountReply>("DELETE", `/jobs/${id}`);
 
 export const clearFailedJobs = () =>
-  request<RemovedCountReply>("/jobs/failed", {
-    method: "DELETE",
+  send<RemovedCountReply>("DELETE", "/jobs/failed");
+
+export const taskUndoPreview = (
+  id: number,
+  after: number,
+  signal: AbortSignal
+) =>
+  requestGet<TaskUndoPage>(`/jobs/${id}/undo-preview?after=${after}`, {
+    signal,
+    timeoutMs: 120_000,
   });
+
+export const undoTask = (id: number, approval: UndoApproval) =>
+  send<IdReply>("POST", `/jobs/${id}/undo`, approval);

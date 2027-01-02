@@ -1,5 +1,6 @@
 import { Checkbox } from "./checkbox";
 import { FilterButton, FilterButtonGroup } from "./button-group";
+import { countOf } from "../../../server/src/contracts/counts";
 import {
   type FieldPolicy,
   distinctNames,
@@ -9,6 +10,7 @@ import {
   type ProtectedField,
   type SyncField,
   PUBLICATION_STATUS as CANDIDATE_STATUS,
+  PUBLICATION_STATUS_LABELS,
   releaseYear,
   REVIEW_THRESHOLD,
   PROTECTED_FIELD_LABELS,
@@ -31,12 +33,12 @@ import {
   LockOpen,
 } from "lucide-react";
 import { Link } from "react-router";
-import { saveFieldPolicy } from "../lib/api/fieldPolicy";
 import { metadataHistory } from "../lib/api/metadata";
 import {
   apply as applyMatch,
   manualMatch,
   repairSeriesCover,
+  saveFieldPolicy,
   unmatch as unmatchSeries,
   type KavitaPerson,
   type KavitaTag,
@@ -98,13 +100,7 @@ const MetadataHistory = lazyPart(() =>
   loadMetadataHistory().then((m) => ({ default: m.MetadataHistory }))
 );
 
-const STATUS_LABELS: Record<number, string> = {
-  0: "Ongoing",
-  1: "Hiatus",
-  2: "Completed",
-  3: "Cancelled",
-  4: "Ended",
-};
+const STATUS_LABELS: Record<number, string> = PUBLICATION_STATUS_LABELS;
 
 /** One vocabulary for a field everywhere in the dialog: the rows, the unchanged list and the protection panel. */
 const PROTECT_LABELS = {
@@ -203,9 +199,6 @@ function rowChange(row: DiffRow): RowChange {
     : a.toLowerCase() !== b.toLowerCase();
   return differs ? "change" : "same";
 }
-
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`;
 
 /** URL values render as clickable links (Kavita webLinks may hold several, newline/comma separated). */
 function UrlValue({ text }: { text: string }) {
@@ -507,7 +500,7 @@ function UnchangedFields({ entries }: { entries: RowEntry[] }) {
   return (
     <Disclosure
       inline
-      label={`${plural(entries.length, "field")} won’t change`}
+      label={`${countOf(entries.length, "field")} won’t change`}
     >
       <dl className="mt-1 divide-y divide-border rounded-md border border-border text-sm">
         {entries.map(({ row, kind }) => (
@@ -625,7 +618,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const [selectedTitle, setSelectedTitle] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState("all");
   const [excluded, setExcluded] = React.useState<ReadonlySet<string>>(
-    new Set()
+    () => new Set()
   );
   // null follows the default: unchecked when Keep current title is on, checked otherwise.
   const [titleChoice, setTitleChoice] = React.useState<boolean | null>(null);
@@ -1178,7 +1171,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const metadataReady =
     currentReady && preview.isSuccess && !appliedCover.isPending;
   const changeSummary = [
-    totalChanges === 0 ? "No changes" : plural(totalChanges, "change"),
+    totalChanges === 0 ? "No changes" : countOf(totalChanges, "change"),
     sameCount
       ? `${sameCount} already ${sameCount === 1 ? "matches" : "match"}`
       : null,
@@ -1192,7 +1185,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const applyLabel = !metadataReady
     ? "Apply changes"
     : totalChanges > 0
-      ? `Apply ${plural(totalChanges, "change")}`
+      ? `Apply ${countOf(totalChanges, "change")}`
       : "Apply match";
 
   const toggleField = React.useCallback(
@@ -1728,7 +1721,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                             <h3 className="text-base font-semibold">
                               {totalChanges === 0
                                 ? "No metadata changes"
-                                : `${plural(totalChanges, "change")} ready to apply`}
+                                : `${countOf(totalChanges, "change")} ready to apply`}
                             </h3>
                             {(sameCount > 0 ||
                               protectedCount > 0 ||

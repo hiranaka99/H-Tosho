@@ -48,7 +48,7 @@ import {
 import { useNowUntil } from "../../lib/useNow";
 import { retryWaitReason } from "../../lib/downloadErrors";
 import { copyText } from "../../lib/toast";
-import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
+import { cn, fileBasename, timeAgo, toIsoUtc } from "../../lib/utils";
 import { formatBytes, formatEta, formatSpeed } from "../../lib/format";
 import {
   Button,
@@ -164,10 +164,6 @@ function selectManagerTasks(tasks: DownloadTask[]) {
 
 const EMPTY_MANAGER_TASKS = selectManagerTasks([]);
 const EMPTY_UNSETTLED: DownloadTask[] = [];
-
-function fileName(outputPath: string): string {
-  return outputPath.split(/[\\/]/).filter(Boolean).pop() ?? outputPath;
-}
 
 /** Seconds tick on the shared second clock, so waiting retries don't own per-row timers. */
 function RetryCountdown({ at }: { at: string }) {
@@ -535,7 +531,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 />
               )}
               <span className="min-w-0 truncate" title={outputPath}>
-                {fileName(outputPath)}
+                {fileBasename(outputPath)}
               </span>
               {navigator.clipboard && (
                 <Button

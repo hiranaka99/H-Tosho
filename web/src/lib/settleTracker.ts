@@ -17,7 +17,7 @@ import {
   type DownloadPhase,
   type SettledPhase,
 } from "../../../server/src/contracts/downloads";
-import { isActive } from "./jobStatus";
+import { isActive } from "./api/jobs";
 
 /**
  * The Settle tracker: the one module that notices when a Task or a download

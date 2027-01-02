@@ -6,7 +6,7 @@ import type { SeriesRow } from "../../lib/api/libraries";
 import { Button, ProgressBar, Spinner } from "../../components/ui";
 import { cn, jobLabel } from "../../lib/utils";
 import { useSettlingTasks } from "../../lib/SettleTrackerContext";
-import { isActive } from "../../lib/jobStatus";
+import { isActive } from "../../lib/api/jobs";
 import { rowBucket, type LibraryStatusFilter } from "../../lib/libraryShelf";
 import { useJobsSelector } from "../../lib/jobsQuery";
 

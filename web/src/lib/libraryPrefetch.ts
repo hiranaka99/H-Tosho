@@ -13,9 +13,9 @@ import {
   seriesCandidateMetadata,
   volumeCovers,
   identify as identifySeries,
+  fieldPolicy,
   type MatchCandidate,
 } from "./api/series";
-import { fieldPolicy } from "./api/fieldPolicy";
 
 /**
  * How long a library list or shelf stays fresh. Kavita fan-outs are costly,

@@ -118,6 +118,7 @@ export function ConfirmDialog({
   description,
   details,
   confirmLabel,
+  cancelLabel = "Cancel",
   confirmDisabled = false,
   danger = false,
   pending = false,
@@ -129,6 +130,7 @@ export function ConfirmDialog({
   description: string;
   details?: React.ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   confirmDisabled?: boolean;
   danger?: boolean;
   pending?: boolean;
@@ -174,7 +176,7 @@ export function ConfirmDialog({
             onClick={() => onOpenChange(false)}
             disabled={pending}
           >
-            Cancel
+            {cancelLabel}
           </Button>
           <Button
             variant={danger ? "danger" : "default"}

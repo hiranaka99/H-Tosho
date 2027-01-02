@@ -11,7 +11,7 @@ import {
   Ban,
 } from "lucide-react";
 import type { DownloadTask } from "../lib/api/downloads";
-import { cancelJob, type Job } from "../lib/api/jobs";
+import { cancelJob, isActive, type Job } from "../lib/api/jobs";
 import { toast } from "../lib/toast";
 import {
   useDownloadActions,
@@ -43,7 +43,6 @@ import {
   useJobsSelector,
 } from "../lib/jobsQuery";
 import { prefetchRoute } from "../lib/routeChunks";
-import { isActive } from "../lib/jobStatus";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
