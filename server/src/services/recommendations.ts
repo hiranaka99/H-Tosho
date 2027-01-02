@@ -207,8 +207,6 @@ let candidatePool: {
   tagCounts: Map<string, number>;
 } | null = null;
 
-// ---- gallery_tags persistence ----
-
 let profileRevision = 0;
 onSettingChange("downloader", invalidateTasteInputs);
 onSettingChange("kavita-connection", invalidateTasteInputs);
@@ -272,8 +270,6 @@ export function recordGalleryTags(
   }
 }
 
-// ---- Candidate queries ----
-
 /**
  * Gallery types recommendations never surface. Image sets are already dropped
  * by the hitomi provider itself; artist CGs appear in plain search results but
@@ -304,12 +300,7 @@ function fragmentFor(
   if (!name) return null;
   const encoded = name.replace(/\s+/g, "_");
   // Hitomi namespaces use underscores for multi-word values.
-  if (term.kind !== "tag" && term.kind !== "series")
-    return `${term.kind}:${encoded}`;
-  if (term.kind === "series") {
-    // Fan works of a series are indexed under its name.
-    return `series:${encoded}`;
-  }
+  if (term.kind !== "tag") return `${term.kind}:${encoded}`;
   const resolved = resolvedTags.get(keyOfTerm(term));
   const ns =
     term.gender ??
@@ -534,8 +525,6 @@ function buildQuerySpecs(
   ];
 }
 
-// ---- Scoring + daily selection ----
-
 const keyOf = (r: { source: string; galleryId: string }) =>
   `${r.source}:${r.galleryId}`;
 
@@ -648,8 +637,6 @@ async function gatherCandidates(
   return out;
 }
 
-// ---- Cold-start popularity fallback ----
-
 const POPULAR_FALLBACK: Partial<
   Record<DoujinSource, { query: string; sort: DoujinSort }>
 > = {
@@ -696,8 +683,6 @@ async function gatherPopular(
   return out;
 }
 
-// ---- Deterministic daily seed ----
-
 function hashSeed(s: string): number {
   let h = 1779033703 ^ s.length;
   for (let i = 0; i < s.length; i++) {
@@ -722,8 +707,6 @@ function mulberry32(seed: number): () => number {
 function localDate(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-
-// ---- Generation + daily cache ----
 
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 1200;

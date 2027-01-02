@@ -103,8 +103,6 @@ export class EhentaiUpstreamError extends Error {
   }
 }
 
-// ---------------- cookie scoping ----------------
-
 /** The exact Cookie header for one family host. The metadata API and image
  *  hosts never receive forum cookies. */
 export function buildEhentaiCookies(
@@ -119,8 +117,6 @@ export function buildEhentaiCookies(
     pairs.push(`igneous=${session.igneous}`);
   return pairs.join("; ");
 }
-
-// ---------------- SSRF / address validation ----------------
 
 /** Addresses no E-Hentai host may resolve to. IPv4 ranges also match their
  *  IPv6-mapped form. */
@@ -221,8 +217,6 @@ function lookupPinnedAddress(hostname: string): Promise<string> {
 const WRITE_COALESCE_BYTES = 256 * 1024;
 /** Bytes of the body head kept in memory for magic-byte validation. */
 const SNIFF_BYTES = 16;
-
-// ---------------- pinned HTTPS request ----------------
 
 interface PinnedRequest<T> {
   url: string;
@@ -397,8 +391,6 @@ async function readCapped(
   return Buffer.concat(chunks);
 }
 
-// ---------------- lane-scoped fetch with gate + cookies ----------------
-
 interface EhentaiTextResponse {
   finalUrl: string;
   body: string;
@@ -542,8 +534,6 @@ export async function ehentaiTagSuggestions(
     )
   );
 }
-
-// ---------------- image response validation ----------------
 
 export type ImageFormat = "jpg" | "png" | "gif" | "webp";
 
@@ -746,8 +736,6 @@ export function fetchEhentaiImageBuffer(
       })
   );
 }
-
-// ---------------- access classification ----------------
 
 /** Positive marker of a genuine member-only page (the favorites-management
  *  UI) — required to claim verified access. The public front page is

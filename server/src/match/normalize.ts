@@ -304,7 +304,7 @@ export function scoreCanonical(a: string, b: string): number {
 
   const jaccard = inter / (ta.size + tb.size - inter || 1);
   const lev = similarity(a, b);
-  return Math.max(0.5 * lev + 0.5 * jaccard, Math.min(lev, jaccard) * 0.95);
+  return 0.5 * lev + 0.5 * jaccard;
 }
 
 /** Minimum combined score for a match to be worth suggesting. */

@@ -761,7 +761,7 @@ export function recordGalleryIdentity(
     : identity;
 }
 
-/* ---------------------------------------------------------------------------
+/**
  * In-memory index of the stored `duplicate-*` identities.
  *
  * Every write in this module (saveIdentity, scan pruning) updates the index in
@@ -769,7 +769,7 @@ export function recordGalleryIdentity(
  * and a reopened database gets a new revision. A reload
  * reuses the previous object for every unchanged row, so JSON parsing and
  * title-key normalization only run for rows that actually changed.
- * ------------------------------------------------------------------------- */
+ */
 const DUPLICATE_KEY_RANGE = and(
   gte(schema.keyValueStore.key, "duplicate-"),
   lt(schema.keyValueStore.key, "duplicate.")
@@ -1828,14 +1828,14 @@ function refreshTagProfile(source: string, galleryId: string): void {
   if (row) setTagProfile(tagIndex, row);
 }
 
-/* ---------------------------------------------------------------------------
+/**
  * Editions whose tag was cut off from an earlier download.
  *
  * `statedEditions.ts` keeps what the full tag list of a gallery states. Here
  * it becomes the edition of that gallery's Owned Copies: of an archive when it
  * is read, and of every copy already held when the answer arrives. Only a copy
  * that states no edition itself takes it.
- * ------------------------------------------------------------------------- */
+ */
 
 const isUnmarked = (identity: GalleryIdentity): boolean =>
   galleryEdition(identity) === "unmarked";

@@ -293,8 +293,6 @@ api.put("/settings/watched-search-interval", async (c) => {
   return c.json({ ok: true });
 });
 
-// ---------------- Doujinshi downloader ----------------
-
 api.get("/settings/downloader", (c) =>
   c.json<DownloaderSettings>(getDownloaderSettings())
 );
@@ -336,8 +334,6 @@ api.put("/settings/library-path-mappings", async (c) => {
   });
 });
 
-// ---------------- E-Hentai / ExHentai account ----------------
-//
 // The account session is stored encrypted in its own record (never in the
 // downloader settings JSON) and is write-only: GETs expose flags, access
 // evidence, and timestamps, never cookie values. All account responses are

@@ -33,8 +33,6 @@ export interface QueuedJobReply {
   alreadyRunning: boolean;
 }
 
-// ---------------------------------------------------------------- Sign-in
-
 export interface AuthStatus {
   setupRequired: boolean;
   showUsageNotice?: boolean;
@@ -52,8 +50,6 @@ export interface SignedInReply {
 export interface LoggedOutReply {
   authenticated: false;
 }
-
-// ------------------------------------------------------------------ Tasks
 
 export interface Job {
   canPreviewUndo?: boolean;
@@ -111,8 +107,6 @@ export interface DismissedCountReply {
 export interface RemovedCountReply {
   removed: number;
 }
-
-// ---------------------------------------------------- Kavita and libraries
 
 export interface KavitaLibrary {
   id: number;
@@ -193,8 +187,6 @@ export interface LibraryOverrideReply {
 export interface LowConfidenceReply {
   count: number;
 }
-
-// ----------------------------------------------------------------- Series
 
 export interface KavitaTag {
   id: number;
@@ -282,8 +274,6 @@ export interface MetadataHistoryPage {
   nextCursor: number | null;
 }
 
-// ------------------------------------------------------------------- Home
-
 export interface MatchSuggestion {
   seriesId: number;
   name: string;
@@ -318,8 +308,6 @@ export interface HomeActivity {
 export interface CountReply {
   count: number;
 }
-
-// --------------------------------------------------------------- Settings
 
 export interface ProviderInfo {
   id: string;
@@ -408,8 +396,6 @@ export interface TestEhentaiAccountReply {
   saved: boolean;
 }
 
-// --------------------------------------------------------------- Discover
-
 export interface DoujinSearchResult {
   source: DoujinSource;
   galleryId: string;
@@ -477,8 +463,6 @@ export interface DoujinSearchPage {
   items: DoujinSearchResult[];
   total: number;
 }
-
-// -------------------------------------------------------------- Downloads
 
 /** A single frame pushed over the download SSE stream. */
 export type DownloadEvent =
@@ -550,8 +534,6 @@ export interface ClearDownloadsReply extends OkReply {
   removed: number;
 }
 
-// -------------------------------------------------------------- Following
-
 export interface SuggestedFollowsReply {
   items: SuggestedFollow[];
 }
@@ -560,8 +542,6 @@ export interface WatchedCheckStartReply {
   id: number;
   alreadyRunning?: boolean;
 }
-
-// -------------------------------------------------------- Recommendations
 
 /** One pick in a daily recommendation set (a search result plus why it matched). */
 export interface RecommendationItem extends DoujinSearchResult {
@@ -628,8 +608,6 @@ export interface SaveRecommendationFeedbackReply {
   feedback: RecommendationFeedback;
   recommendations: RecommendationSet;
 }
-
-// ---------------------------------------------------------- Archive viewer
 
 export interface CbzRootsReply {
   roots: string[];

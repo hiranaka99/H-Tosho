@@ -400,7 +400,7 @@ function watchedSearchVotes(): PreferenceVote[] {
     // count with no namespace.
     const source =
       watch.source === "hitomi" || watch.source === "nhentai"
-        ? (watch.source as DoujinSource)
+        ? watch.source
         : null;
     for (const raw of queryTerms(watch.query)) {
       if (raw.startsWith("-") || raw.toLowerCase() === "or") continue;

@@ -63,21 +63,14 @@ export const rejectedSummary = (latest: MatchSuggestion, count: number) =>
 export const ScanButton = React.memo(function ScanButton({
   busy,
   scanning,
-  disabled,
   onScan,
 }: {
   busy: boolean;
   scanning: boolean;
-  disabled: boolean;
   onScan: () => void;
 }) {
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={busy || disabled}
-      onClick={onScan}
-    >
+    <Button variant="outline" size="sm" disabled={busy} onClick={onScan}>
       {busy ? (
         <Spinner />
       ) : (
@@ -213,12 +206,7 @@ export const MatchesSection = React.memo(function MatchesSection({
             </Button>
           )}
           {configured && (
-            <ScanButton
-              busy={scanBusy}
-              scanning={scanning}
-              disabled={!configured}
-              onScan={onScan}
-            />
+            <ScanButton busy={scanBusy} scanning={scanning} onScan={onScan} />
           )}
         </div>
       </SectionHeading>

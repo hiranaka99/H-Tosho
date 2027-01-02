@@ -31,8 +31,6 @@ export const BETTER_EDITION_LANE_STATES = [
   "stopped",
   "skipped",
 ] as const;
-export type BetterEditionLaneState =
-  (typeof BETTER_EDITION_LANE_STATES)[number];
 
 /** One Doujin Provider's lane. */
 const isLaneProgress = objectOf({

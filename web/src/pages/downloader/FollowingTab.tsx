@@ -48,7 +48,6 @@ const SuggestedFollows = lazyPart(() =>
 interface FollowingTabProps extends GalleryGridProps {
   feed: WatchedFeedValue;
   watches: WatchedSearchSummary[] | undefined;
-  /** The Search tab's scopes, offered by suggested follows. */
   /** This history entry's key for remembering the Following scroll position. */
   followingEntry: string;
   /** Scroll position to restore on Back, if this entry remembered one. */
@@ -108,7 +107,6 @@ export function FollowingTab({
     new Set((watches ?? []).map((watch) => watch.source)).size > 1 ||
     feedSource !== "";
 
-  // ---------------- Following triage ----------------
   // A dismissed card leaves Inbox at once, and focus moves to the next find's
   // Dismiss (the previous one's at the end) so keyboard triage continues where
   // it was. If the dismissal fails, the card and focus come back.

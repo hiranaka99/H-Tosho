@@ -640,7 +640,6 @@ export function Downloader() {
     setSelectMode(false);
   }, [clearSelection]);
 
-  // ---------------- unified search selection ----------------
   // An edition group is selected when any of its variants is; selecting it
   // snapshots the stable primary. Picking a variant in the detail modal
   // re-points that group in place, so click order (merge chapters) holds.

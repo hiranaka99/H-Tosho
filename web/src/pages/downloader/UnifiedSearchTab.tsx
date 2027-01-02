@@ -41,8 +41,6 @@ import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { SearchResultsHeader, SelectModeButton } from "./SearchResultsHeader";
 import type { GalleryOwnership } from "./ownership";
 
-// ---------------- provider status ----------------
-
 const isFailed = (p: ProviderSearchStatus) =>
   p.status === "failed" ||
   p.status === "unavailable" ||
@@ -195,16 +193,12 @@ function ProviderStatusSummary({
   );
 }
 
-// ---------------- entry card ----------------
-
 /** The other sources an entry was found on. */
 function extraSources(entry: UnifiedSearchEntry): DoujinSource[] {
   return [...new Set(entry.variants.map((v) => v.source))].filter(
     (source) => source !== entry.primary.source
   );
 }
-
-// ---------------- tab ----------------
 
 interface UnifiedSearchTabProps {
   unified: UnifiedSearchValue;

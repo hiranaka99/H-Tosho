@@ -179,7 +179,6 @@ export function useWatchedFeed(
       void qc.prefetchQuery(feedPageQuery(feedFilters, feedCurPage + 1));
   }, [qc, hasNextPage, feedFilters, feedCurPage, galleryFeed]);
 
-  // ---------------- optimistic review ----------------
   // Dismiss and Restore change every cached feed at once (pages, Home, the
   // Inbox count), then the request follows. Requests go out one after another
   // so Undo reaches the server after the dismissal it takes back.

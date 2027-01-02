@@ -5,10 +5,6 @@
  */
 import { isOneOf, oneOf } from "./guards.js";
 
-// ---------------------------------------------------------------------------
-// Registered sources
-// ---------------------------------------------------------------------------
-
 /** The three logical download providers. E-Hentai and ExHentai are two sites
  *  within the single `ehentai` provider — never a fourth source. */
 export const DOUJIN_SOURCES = ["hitomi", "nhentai", "ehentai"] as const;
@@ -24,10 +20,6 @@ export function isDoujinSource(value: unknown): value is DoujinSource {
 export function parseDoujinSource(value: unknown): DoujinSource {
   return oneOf(DOUJIN_SOURCES, value, "doujin source");
 }
-
-// ---------------------------------------------------------------------------
-// E-Hentai family identity
-// ---------------------------------------------------------------------------
 
 /** The two access sites of the single `ehentai` logical provider. */
 export const EHENTAI_SITES = ["e-hentai", "exhentai"] as const;
@@ -55,13 +47,6 @@ export function ehentaiSiteForHost(host: string): EhentaiSite | null {
   }
   return null;
 }
-
-// Gallery identity and link parsing live in the E-Hentai descriptor
-// (`doujinProviders/ehentai.ts`).
-
-// ---------------------------------------------------------------------------
-// Public result DTO
-// ---------------------------------------------------------------------------
 
 /**
  * Public (JSON) shape of one gallery search result — the fixed contract every
@@ -92,10 +77,6 @@ export interface PublicDoujinSearchResult {
 
 /** Opaque key the server issues for the next page of a unified search. */
 export type SearchCursor = string;
-
-// ---------------------------------------------------------------------------
-// Unified search DTOs
-// ---------------------------------------------------------------------------
 
 /** A parsed provider-agnostic search query (compiled per-provider by the
  *  aggregation service; the raw input is preserved for display/drafts). */
@@ -169,8 +150,8 @@ export interface ProviderSearchStatus {
   message?: string;
   retryable: boolean;
   /** The provider-native query this lane ran, for lanes that searched and can
-   *  be followed (Hitomi.la, nHentai). Watching from unified search adds one
-   *  watched search per lane with this exact text. */
+   *  be followed. Watching from unified search adds one watched search per
+   *  lane with this exact text. */
   watchQuery?: string;
 }
 

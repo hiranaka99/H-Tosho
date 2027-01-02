@@ -120,7 +120,6 @@ export function DownloadPhaseBadge({ phase }: { phase: DownloadPhase }) {
   );
 }
 
-// ---------------- Gallery card ----------------
 /** Cards whose covers load eagerly: roughly the first visible row of a grid. */
 export const PRIORITY_COVERS = 6;
 

@@ -1,28 +1,18 @@
 import { Hono } from "hono";
-import {
-  appUpdateManager,
-  type AppUpdateManager,
-} from "../../services/appUpdate.js";
+import { appUpdateManager } from "../../services/appUpdate.js";
 
-export function createAppUpdateRoutes(
-  manager: AppUpdateManager = appUpdateManager
-): Hono {
-  const router = new Hono();
-  router.use("/app-update/*", async (c, next) => {
-    c.header("Cache-Control", "private, no-store");
-    await next();
-  });
+export const api = new Hono();
 
-  router.get("/app-update/status", async (c) => {
-    const force = c.req.query("refresh") === "1";
-    return c.json(await manager.getStatus({ force }));
-  });
+api.use("/app-update/*", async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  await next();
+});
 
-  router.post("/app-update/check", async (c) =>
-    c.json(await manager.getStatus({ force: true }))
-  );
+api.get("/app-update/status", async (c) => {
+  const force = c.req.query("refresh") === "1";
+  return c.json(await appUpdateManager.getStatus({ force }));
+});
 
-  return router;
-}
-
-export const api = createAppUpdateRoutes();
+api.post("/app-update/check", async (c) =>
+  c.json(await appUpdateManager.getStatus({ force: true }))
+);

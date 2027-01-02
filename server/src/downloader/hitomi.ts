@@ -110,8 +110,6 @@ function headers(): Record<string, string> {
   };
 }
 
-// ---- gg.js (CDN routing table): loaded live and cached ----
-
 interface GG {
   m: (g: number) => number;
   s: (hash: string) => string;
@@ -184,8 +182,6 @@ async function fetchText(url: string): Promise<string> {
   const buf = await fetchBuffer(url, { headers: headers() });
   return buf.toString("utf8");
 }
-
-// ---- Image URL construction (mirrors live common.js) ----
 
 /** The routing bucket number for a hash: 1 + gg.m(g), where g is the last 3 hex chars. */
 function subdomainNumber(gg: GG, hash: string): number | null {
@@ -293,8 +289,6 @@ export async function refreshHitomiImageUrl(
     return cached;
   return imageUrl(await loadGG(true), ref.hash, ref.ext);
 }
-
-// ---- Gallery metadata ----
 
 interface HitomiFile {
   name: string;
@@ -476,8 +470,6 @@ function coverUrlFor(gg: GG, [first]: HitomiFile[]): string | undefined {
   const ext = coverExt(first);
   return ext ? imageUrl(gg, first.hash, ext) : undefined;
 }
-
-// ---- B-tree keyword search (mirrors search.js get_galleryids_for_query) ----
 
 function hashTerm(term: string): Uint8Array {
   return new Uint8Array(
@@ -737,8 +729,6 @@ async function readGalleryIdsForTerm(
   }
   return new Int32Array();
 }
-
-// ---- Nozomi filtered search (e.g. artist:charu language:english) ----
 
 /** The `.nozomi` index a search state reads. */
 const nozomiUrl = (state: HitomiSearchState) =>
@@ -1008,8 +998,6 @@ async function searchGalleryIds(
   return kept;
 }
 
-// ---- Banned-tag exclusion ----
-
 /**
  * Resolve one configured banned tag into the gallery ids carrying it. The
  * entry uses the same grammar as search queries: a plain keyword matches
@@ -1096,8 +1084,6 @@ async function bannedIdSet(
   return banned;
 }
 
-// ---- Tag suggestions (mirrors search.js get_suggestions_for_query) ----
-
 interface TagSuggestion {
   name: string;
   count: number;
@@ -1170,8 +1156,6 @@ async function readTagSuggestions(
     { signal }
   );
 }
-
-// ---- Provider ----
 
 let imageSetIndex: { version: string; ids: Promise<IdLookup> } | null = null;
 async function imageSetIds(version: string): Promise<IdLookup> {
@@ -1301,7 +1285,6 @@ const checkGalleryInfo = (
       : error;
   });
 
-// ---- Search-detail cache ----
 // Searches, search pages, Following checks, recommendations and All sources
 // lanes re-rank the same galleries constantly, so the details a search result
 // needs are remembered per gallery id. Entries hold no settings-dependent state
