@@ -584,8 +584,8 @@ export const watchedSearches = sqliteTable(
     revision: integer("revision").notNull().default(0),
     nextCheckAt: text("next_check_at"),
     lastCheckedAt: text("last_checked_at"),
-    // The table also has last_result_count, seen_count and last_attempted_at,
-    // which nothing reads or writes any more.
+    // Upgraded databases may also carry last_result_count, seen_count and
+    // last_attempted_at, which nothing reads or writes any more.
     /** New galleries from the last check that found something (JSON array; null = no check yet). */
     lastResultsJson: text("last_results_json"),
     lastNewCount: integer("last_new_count"),

@@ -247,6 +247,8 @@ function schemaMigrations(
         ])
           add(table, { covers_json: "TEXT NOT NULL DEFAULT '[]'" });
         add("metadata_series_covers", {
+          after_evidence_json: "TEXT",
+          requested_lock: "INTEGER",
           write_acknowledged: "INTEGER NOT NULL DEFAULT 0",
         });
       },
@@ -511,6 +513,8 @@ export function migrateSchema(sqlite: Database.Database): void {
         .get() !== undefined;
     // A brand-new database already gets the latest schema from createSchemaTables
     // and createIndexes; skip historical upgrade steps (including retired columns).
+    // Any future migration that seeds required default rows on fresh installs
+    // must run outside this fast path.
     if (!hasExistingTables && pending.length === SCHEMA_VERSION) {
       createSchemaTables(sqlite);
       createIndexes(sqlite);

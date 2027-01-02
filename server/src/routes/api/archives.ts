@@ -167,7 +167,7 @@ api.get("/cbz/page", async (c) => {
     const etag = `W/"${createHash("sha1").update(`${full}|${stat.mtimeMs}|${stat.size}|${name}`).digest("base64url").slice(0, 22)}"`;
     const cacheControl = "private, max-age=3600";
     if (etagMatches(c.req.header("If-None-Match"), etag))
-      return binaryNotModified(etag, cacheControl);
+      return binaryNotModified(c, etag, cacheControl);
     const buf = await readZipEntryFromDisk(archive, name);
     return serveBinaryWithEtag(c, {
       data: buf,

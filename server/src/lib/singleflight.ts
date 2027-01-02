@@ -1,4 +1,4 @@
-import { awaitWithSignal } from "./abort.js";
+import { abortError, awaitWithSignal } from "./abort.js";
 
 /**
  * Keyed inflight deduplication: concurrent callers with the same key share one
@@ -41,7 +41,7 @@ export class AbortableSingleflight<V> {
     load: (signal: AbortSignal) => Promise<V>,
     signal?: AbortSignal
   ): Promise<V> {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw abortError(signal.reason);
     let entry = this.entries.get(key);
     if (!entry) {
       const controller = new AbortController();

@@ -116,16 +116,13 @@ export function binaryEtagHeaders(
   };
 }
 
-/** 304 Not Modified reply for a binary ETag check. */
+/** 304 Not Modified reply for a binary ETag check (uses c.body to preserve middleware headers). */
 export function binaryNotModified(
+  c: Context,
   etag: string,
-  cacheControl: string,
-  sandbox = false
+  cacheControl: string
 ): Response {
-  return new Response(null, {
-    status: 304,
-    headers: binaryEtagHeaders(etag, cacheControl, sandbox),
-  });
+  return c.body(null, 304, binaryEtagHeaders(etag, cacheControl));
 }
 
 /** Answer 304 when `If-None-Match` matches `etag`, otherwise serve `data` with cache headers. */
@@ -145,9 +142,10 @@ export function serveBinaryWithEtag(
     options.sandbox
   );
   if (etagMatches(c.req.header("If-None-Match"), options.etag))
-    return new Response(null, { status: 304, headers });
-  return new Response(toUint8Array(options.data), {
-    headers: { ...headers, "Content-Type": options.contentType },
+    return c.body(null, 304, headers);
+  return c.body(toUint8Array(options.data), 200, {
+    ...headers,
+    "Content-Type": options.contentType,
   });
 }
 

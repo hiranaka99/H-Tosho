@@ -1556,16 +1556,22 @@ export class KavitaClient {
     return data;
   }
 
-  private async fetchImageResponse(
+  private fetchImage(
     path: string,
-    action: string,
     init?: Pick<RequestInit, "cache" | "redirect">
   ): Promise<Response> {
-    const response = await fetch(this.url(path), {
+    return fetch(this.url(path), {
       headers: this.headers,
       ...init,
       signal: AbortSignal.timeout(30_000),
     });
+  }
+
+  private async fetchImageResponse(
+    path: string,
+    action: string
+  ): Promise<Response> {
+    const response = await this.fetchImage(path);
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       throw this.requestError(action, path, response.status);
@@ -1624,11 +1630,9 @@ export class KavitaClient {
   /** The volume's current cover, or null when it has none. */
   async getVolumeCover(volumeId: number): Promise<KavitaCoverImage | null> {
     const path = `/Image/volume-cover?volumeId=${encodeURIComponent(volumeId)}&apiKey=${encodeURIComponent(this.apiKey)}`;
-    const response = await fetch(this.url(path), {
-      headers: this.headers,
+    const response = await this.fetchImage(path, {
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});

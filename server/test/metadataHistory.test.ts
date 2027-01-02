@@ -563,17 +563,36 @@ test("migration upgrades existing databases and retention keeps 180 days plus la
 test("migration 54 drops retired cover-history assets, indexes, and columns while keeping cover-write acknowledgements", () => {
   const sqlite = new Database(":memory:");
   migrateSchema(sqlite);
+  const legacyColumns = [
+    "status TEXT NOT NULL DEFAULT 'preparing'",
+    "before_state TEXT NOT NULL DEFAULT 'unavailable'",
+    "before_asset_id TEXT",
+    "before_locked INTEGER",
+    "before_evidence_json TEXT",
+    "before_reason TEXT",
+    "after_state TEXT NOT NULL DEFAULT 'unavailable'",
+    "after_asset_id TEXT",
+    "after_locked INTEGER",
+    "after_evidence_json TEXT",
+    "after_reason TEXT",
+    "requested_lock INTEGER",
+    "reserved_bytes INTEGER NOT NULL DEFAULT 0",
+  ];
   sqlite.exec(`
     DELETE FROM schema_migrations WHERE version >= 54;
     CREATE TABLE metadata_assets (id TEXT PRIMARY KEY, media_type TEXT NOT NULL, byte_size INTEGER NOT NULL, data BLOB NOT NULL);
     CREATE INDEX idx_metadata_assets_byte_size ON metadata_assets (byte_size);
     INSERT INTO metadata_assets VALUES ('old-asset', 'image/png', 1, x'00');
-    ALTER TABLE metadata_series_covers ADD COLUMN status TEXT NOT NULL DEFAULT 'preparing';
-    ALTER TABLE metadata_series_covers ADD COLUMN before_asset_id TEXT;
-    ALTER TABLE metadata_series_covers ADD COLUMN requested_lock INTEGER;
+  `);
+  for (const table of ["metadata_series_covers", "metadata_volume_covers"])
+    for (const def of legacyColumns)
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${def}`);
+  sqlite.exec(`
     CREATE INDEX idx_metadata_series_covers_before ON metadata_series_covers (before_asset_id);
-    ALTER TABLE metadata_volume_covers ADD COLUMN status TEXT NOT NULL DEFAULT 'preparing';
-    ALTER TABLE metadata_volume_covers ADD COLUMN reserved_bytes INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX idx_metadata_series_covers_after ON metadata_series_covers (after_asset_id);
+    CREATE INDEX idx_metadata_series_covers_reserved ON metadata_series_covers (reserved_bytes) WHERE "reserved_bytes" > 0;
+    CREATE INDEX idx_metadata_volume_covers_before ON metadata_volume_covers (before_asset_id);
+    CREATE INDEX idx_metadata_volume_covers_after ON metadata_volume_covers (after_asset_id);
     CREATE INDEX idx_metadata_volume_covers_reserved ON metadata_volume_covers (reserved_bytes) WHERE "reserved_bytes" > 0;
     INSERT INTO metadata_series_covers (operation_id, status, before_asset_id, requested_lock, write_acknowledged)
       VALUES ('op-1', 'completed', 'old-asset', 1, 1);
@@ -588,6 +607,14 @@ test("migration 54 drops retired cover-history assets, indexes, and columns whil
       )
       .get(),
     undefined
+  );
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_metadata_%_covers_%'"
+      )
+      .all(),
+    []
   );
   assert.deepEqual(
     sqlite

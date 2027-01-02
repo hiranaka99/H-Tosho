@@ -716,7 +716,7 @@ api.get("/downloads/:id/cover", async (c) => {
     ? null
     : coverTag(JSON.stringify([outputPath, stat.mtimeMs, stat.size]));
   if (archiveTag && etagMatches(validator, archiveTag))
-    return binaryNotModified(archiveTag, cacheControl);
+    return binaryNotModified(c, archiveTag, cacheControl);
   const cover = archiveTag
     ? await readArchiveCover(outputPath, archiveTag)
     : await readCoverImage(outputPath);
