@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import Database from "better-sqlite3";
 import { migrateSchema } from "../src/db/migrations.js";
+import { makeTempDir } from "./helpers/tempDir.js";
 
 const script = fileURLToPath(
   new URL("../scripts/replayRecommendations.ts", import.meta.url)
@@ -21,8 +21,8 @@ const replay = (file: string) =>
     "--offline",
   ]);
 
-test("the replay ranks hidden downloads and leaves the database as it was", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-replay-test-"));
+test("the replay ranks hidden downloads and leaves the database as it was", async (t) => {
+  const dir = makeTempDir("htosho-replay-test-", t);
   const file = path.join(dir, "htosho.db");
   const sqlite = new Database(file);
   migrateSchema(sqlite);

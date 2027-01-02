@@ -1,9 +1,8 @@
 import { writeCbz } from "./helpers/archives.js";
-import "./helpers/dataDir.js";
+import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { buildZip } from "./helpers/zip.js";
 import { mkdirSync, writeFileSync, readFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
@@ -44,7 +43,7 @@ provider.getSeriesMetadata = async (id) => ({
   artists: [],
 });
 jobQueue.registerHandler(runJob);
-const folder = mkdtempSync(path.join(tmpdir(), "undo-library-"));
+const folder = mkdtempSync(path.join(dataDir, "undo-library-"));
 async function match(ids: number[], sync = false) {
   const kavita = fakeKavita({ 1: ids }, "install", {
     folder,

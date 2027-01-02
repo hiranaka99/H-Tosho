@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, test } from "node:test";
 import {
   mangaDexProvider,
   parseDescriptionTags,
   stripDescriptionTagLines,
 } from "../src/providers/mangadex.js";
+import {
+  SeriesCoverSelection,
+  VolumeCoverSelection,
+} from "../src/providers/mangadexCovers.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -1065,5 +1069,187 @@ describe("MangaDexProvider links to other Metadata Providers", () => {
         undefined,
       ]
     );
+  });
+});
+
+function volumeCover(
+  volume: number,
+  locale: string,
+  updatedAt: string,
+  fileName: string
+) {
+  return {
+    id: fileName,
+    attributes: { volume, locale, updatedAt, fileName },
+  };
+}
+
+describe("MangaDex cover selection", () => {
+  test("volume covers ignore incomplete rows and invalid volumes but keep positive fractions", () => {
+    const covers = new VolumeCoverSelection();
+    covers.addPage([
+      { id: "missing" },
+      { id: "no-volume", attributes: { fileName: "main.jpg" } },
+      { id: "no-file", attributes: { volume: 1 } },
+      { id: "empty-file", attributes: { volume: 2, fileName: "" } },
+      ...[null, "", 0, -1, "extra", "Infinity"].map((volume) => ({
+        id: String(volume),
+        attributes: { volume, fileName: "invalid.jpg" },
+      })),
+      { id: "extra", attributes: { volume: "1.5", fileName: "extra.jpg" } },
+    ]);
+    assert.deepEqual(covers.files(), [{ number: 1.5, fileName: "extra.jpg" }]);
+  });
+
+  test("language outranks date across pages, and the first exact tie wins", () => {
+    const covers = new VolumeCoverSelection();
+    covers.addPage([
+      volumeCover(3, "de", "2024", "older.jpg"),
+      volumeCover(2, "JA", "2024", "japanese.jpg"),
+      volumeCover(1, "ja", "2025", "newer-ja.jpg"),
+      volumeCover(1, "EN", "2022", "first-en.jpg"),
+    ]);
+    covers.addPage([
+      volumeCover(1, "en", "2022", "another-en.jpg"),
+      volumeCover(2, "fr", "2025", "newer-fr.jpg"),
+      volumeCover(3, "es", "2025", "newer.jpg"),
+    ]);
+    assert.deepEqual(covers.files(), [
+      { number: 1, fileName: "first-en.jpg" },
+      { number: 2, fileName: "japanese.jpg" },
+      { number: 3, fileName: "newer.jpg" },
+    ]);
+  });
+
+  test("batched previews rank Volume 1 separately per manga and report later volumes for paging", () => {
+    const covers = new SeriesCoverSelection(["a", "b"]);
+    const a = [{ type: "manga", id: "a" }];
+    const b = [{ type: "manga", id: "b" }];
+    const first = covers.addPage([
+      { ...volumeCover(1, "ja", "2024", "a-ja.jpg"), relationships: a },
+      { ...volumeCover(1, "ja", "2024", "b-ja.jpg"), relationships: b },
+      volumeCover(1, "en", "2026", "unattributed.jpg"),
+      { id: "no-file", attributes: { volume: 5 } },
+    ]);
+    assert.equal(first, 1);
+    const second = covers.addPage([
+      { ...volumeCover(1, "en", "2023", "a-en.jpg"), relationships: a },
+      { ...volumeCover(2, "en", "2025", "b-vol2.jpg"), relationships: b },
+    ]);
+    assert.equal(second, 2);
+    assert.equal(covers.fileName("a"), "a-en.jpg");
+    assert.equal(covers.fileName("b"), "b-ja.jpg");
+  });
+});
+
+describe("MangaDexProvider batch metadata", () => {
+  test("MangaDexProvider.getSeriesMetadataBatch requests all content ratings and honors skipVolumeCovers", async () => {
+    const originalGet = (
+      mangaDexProvider as unknown as {
+        get: (path: string, init?: RequestInit) => Promise<unknown>;
+      }
+    ).get;
+    const requestedPaths: string[] = [];
+    (
+      mangaDexProvider as unknown as {
+        get: (path: string, init?: RequestInit) => Promise<unknown>;
+      }
+    ).get = async (reqPath: string) => {
+      requestedPaths.push(reqPath);
+      if (reqPath.startsWith("/manga?")) {
+        return {
+          data: [
+            {
+              id: "md-1",
+              attributes: {
+                title: { en: "First Title" },
+                altTitles: [],
+                description: { en: "Body text" },
+                tags: [
+                  { attributes: { name: { en: "Drama" }, group: "genre" } },
+                ],
+                status: "ongoing",
+                originalLanguage: "ja",
+              },
+              relationships: [
+                {
+                  id: "c1",
+                  type: "cover_art",
+                  attributes: { fileName: "main1.jpg" },
+                },
+              ],
+            },
+            {
+              id: "md-2",
+              attributes: {
+                title: { en: "Second Title" },
+                altTitles: [],
+                description: { en: "Protected cover series" },
+                tags: [],
+                status: "completed",
+                originalLanguage: "en",
+              },
+              relationships: [
+                {
+                  id: "c2",
+                  type: "cover_art",
+                  attributes: { fileName: "main2.jpg" },
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (reqPath.startsWith("/cover?manga%5B%5D=md-1")) {
+        return {
+          response: "collection",
+          data: [
+            {
+              id: "v1",
+              attributes: { volume: "1", fileName: "vol1.jpg", locale: "en" },
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected MangaDex path: ${reqPath}`);
+    };
+
+    try {
+      const result = await mangaDexProvider.getSeriesMetadataBatch(
+        ["md-1", "md-2"],
+        undefined,
+        {
+          skipVolumeCovers: new Set(["md-2"]),
+        }
+      );
+      assert.equal(result.size, 2);
+      assert.equal(
+        result.get("md-1")?.coverUrl,
+        "https://uploads.mangadex.org/covers/md-1/vol1.jpg"
+      );
+      assert.equal(
+        result.get("md-2")?.coverUrl,
+        "https://uploads.mangadex.org/covers/md-2/main2.jpg"
+      );
+      const mangaReq = requestedPaths.find((p) => p.startsWith("/manga?"))!;
+      for (const rating of ["safe", "suggestive", "erotica", "pornographic"]) {
+        assert.ok(
+          mangaReq.includes(`contentRating%5B%5D=${rating}`),
+          `missing contentRating ${rating}`
+        );
+      }
+      assert.equal(
+        requestedPaths.some(
+          (p) => p.includes("md-2") && p.startsWith("/cover?")
+        ),
+        false
+      );
+    } finally {
+      (
+        mangaDexProvider as unknown as {
+          get: (path: string, init?: RequestInit) => Promise<unknown>;
+        }
+      ).get = originalGet;
+    }
   });
 });

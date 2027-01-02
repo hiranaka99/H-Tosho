@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -13,9 +12,10 @@ import {
   verifyArchiveSnapshot,
 } from "../src/lib/cbz.js";
 import { buildZipFromFiles } from "../src/downloader/zip.js";
+import { makeTempDir } from "./helpers/tempDir.js";
 import { buildZip, zipEntries } from "./helpers/zip.js";
 
-const dir = fs.mkdtempSync(path.join(tmpdir(), "htosho-cbz-snapshot-"));
+const dir = makeTempDir("htosho-cbz-snapshot-");
 
 /** Reference fingerprint: the original two-pass definition, computed from an in-memory copy. */
 async function referenceHashes(file: string): Promise<{

@@ -8,6 +8,7 @@ import { afterEach, test } from "node:test";
 import { desc, eq } from "drizzle-orm";
 import type { Job } from "../src/jobs/queue.js";
 import { readJson, sendJson } from "./helpers/json.js";
+import { emptyKavitaMetadata } from "./helpers/kavita.js";
 
 const seriesDir = path.join(dataDir, "Live!");
 fs.mkdirSync(seriesDir);
@@ -52,33 +53,7 @@ interface RequestLog {
   init?: RequestInit;
 }
 
-const EMPTY_METADATA = {
-  id: 1,
-  seriesId: 42,
-  summary: "",
-  genres: [],
-  tags: [],
-  writers: [],
-  coverArtists: [],
-  publishers: [],
-  characters: [],
-  pencillers: [],
-  inkers: [],
-  imprints: [],
-  colorists: [],
-  letterers: [],
-  editors: [],
-  translators: [],
-  teams: [],
-  locations: [],
-  ageRating: 0,
-  releaseYear: 0,
-  language: "",
-  maxCount: 0,
-  totalCount: 0,
-  publicationStatus: 0,
-  webLinks: "",
-};
+const EMPTY_METADATA = emptyKavitaMetadata({ seriesId: 42 });
 
 /**
  * Kavita-side mock for the apply flow. The record (id 42) starts under

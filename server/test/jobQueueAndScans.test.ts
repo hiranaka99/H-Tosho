@@ -1,10 +1,17 @@
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
+import { parseJobCommand } from "../src/contracts/jobs.js";
+import { readJobPayload } from "../src/jobs/storage.js";
+import { MutationCoordinator } from "../src/lib/mutations.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
+await import("../src/downloader/engine.js"); // registers the merge-download canceller
+await import("../src/merge/index.js"); // registers the merge-series lifecycle hook
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { waitForScan } = await import("../src/kavita/scans.js");
 
@@ -286,4 +293,192 @@ test("a progress report stores the Task's counts and detail together, all or non
     [1, 4, report],
     "a failed report changes neither the counts nor the detail"
   );
+});
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("conflicting mutations serialize, independent targets overlap, and broad work is not starved", async () => {
+  const owner = new MutationCoordinator();
+  const gate = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const first = owner.run(["series:1"], async () => {
+    order.push("first");
+    await gate.promise;
+  });
+  await tick();
+  const same = owner.run(["series:1"], async () => {
+    order.push("same");
+  });
+  const independent = owner.run(["series:2"], async () => {
+    order.push("independent");
+  });
+  await independent;
+  assert.deepEqual(order, ["first", "independent"]);
+  const broad = owner.run(["*"], async () => {
+    order.push("broad");
+  });
+  const later = owner.run(["series:3"], async () => {
+    order.push("later");
+  });
+  await tick();
+  assert.equal(order.includes("later"), false);
+  gate.resolve();
+  await Promise.all([first, same, broad, later]);
+  assert.deepEqual(order, ["first", "independent", "same", "broad", "later"]);
+  await assert.rejects(
+    owner.run(["series:1"], async () => {
+      throw new Error("failed");
+    }),
+    /failed/
+  );
+  await owner.run(["series:1"], async () => {});
+});
+
+test("folder ownership waits for active files and pending ownership can be cancelled", async () => {
+  const owner = new MutationCoordinator(),
+    gate = Promise.withResolvers<void>();
+  const folder = path.join(os.tmpdir(), "htosho-folder-ownership");
+  const first = owner.run(
+    [path.join(folder, "book.cbz")],
+    async () => gate.promise
+  );
+  await tick();
+  const controller = new AbortController();
+  let entered = false;
+  const folderWrite = owner.run(
+    [folder],
+    async () => {
+      entered = true;
+    },
+    controller.signal
+  );
+  assert.equal(owner.isBusy(path.join(folder, "another.cbz")), true);
+  controller.abort(new Error("cancelled while waiting"));
+  await assert.rejects(folderWrite, /cancelled while waiting/);
+  assert.equal(entered, false);
+  assert.equal(owner.isBusy(path.join(folder, "another.cbz")), false);
+  gate.resolve();
+  await first;
+  await owner.run([folder], async () => {});
+});
+
+test("job command validation rejects malformed targets and strips internal checkpoints", () => {
+  for (const payload of [
+    { seriesId: "1" },
+    { seriesId: 0 },
+    { seriesIds: [1, "2"] },
+    {},
+  ])
+    assert.throws(() => parseJobCommand("match-series", payload));
+  assert.throws(() =>
+    parseJobCommand("apply-series", { seriesId: 1, providerId: "anilist" })
+  );
+  assert.throws(() =>
+    parseJobCommand("edit-comicinfo", {
+      path: "/book.cbz",
+      fields: { Number: 3 },
+    })
+  );
+  for (const payload of [
+    { mode: "automatic" },
+    { mode: "due" },
+    { watchIds: [] },
+    { watchIds: [0] },
+    { watchIds: ["1"] },
+    { watchIds: Array.from({ length: 101 }, (_, i) => i + 1) },
+    { download: true },
+  ])
+    assert.throws(() => parseJobCommand("check-watched-searches", payload));
+  assert.deepEqual(
+    parseJobCommand("match-series", {
+      seriesIds: [1],
+      context: { series: [] },
+      mergeDownloadIds: { fake: 99 },
+    }),
+    { type: "match-series", payload: { seriesIds: [1] } }
+  );
+});
+
+test("malformed persisted commands remain inspectable without becoming empty global scans", () => {
+  for (const json of ["null", "[]", "1", "{broken"]) {
+    const decoded = readJobPayload("scan-new", json, "null");
+    assert.ok(decoded.validationError);
+    assert.deepEqual(decoded.payload, {
+      seriesId: undefined,
+      libraryId: undefined,
+      seriesIds: undefined,
+      path: undefined,
+    });
+  }
+  const invalid = readJobPayload(
+    "match-series",
+    '{"seriesIds":[42,"bad"]}',
+    '{"context":{"series":[null,{"id":42,"name":"Known"}]}}'
+  );
+  assert.ok(invalid.validationError);
+  assert.deepEqual(invalid.payload.context?.series, [
+    { id: 42, name: "Known" },
+  ]);
+});
+
+test("scan waiting distinguishes unavailable status, deadline, and completed scans", async () => {
+  assert.equal(
+    await waitForScan(
+      {
+        async isTaskRunning() {
+          throw new Error("offline");
+        },
+      },
+      { deadline: Date.now() + 100 }
+    ),
+    "status-unavailable"
+  );
+  let reads = 0;
+  assert.equal(
+    await waitForScan(
+      {
+        async isTaskRunning() {
+          return ++reads === 1;
+        },
+      },
+      { deadline: Date.now() + 100, pollMs: 1 }
+    ),
+    "completed"
+  );
+});
+
+test("restart interrupts running merges and releases their downloads", () => {
+  const db = getDb();
+  const job = db
+    .insert(schema.jobs)
+    .values({ type: "merge-series", status: "running" })
+    .run();
+  const jobId = Number(job.lastInsertRowid);
+  const download = db
+    .insert(schema.downloadQueue)
+    .values({
+      source: "nhentai",
+      galleryId: "424242",
+      status: "downloading",
+      mergeJobId: jobId,
+      outputFormat: "cbz",
+    })
+    .run();
+  const downloadId = Number(download.lastInsertRowid);
+
+  assert.ok(jobQueue.interruptRunningJobs() >= 1);
+  const jobRow = db
+    .select()
+    .from(schema.jobs)
+    .where(eq(schema.jobs.id, jobId))
+    .get()!;
+  assert.equal(jobRow.status, "failed");
+  assert.equal(jobRow.errorMessage, "Interrupted by server restart");
+  const downloadRow = db
+    .select()
+    .from(schema.downloadQueue)
+    .where(eq(schema.downloadQueue.id, downloadId))
+    .get()!;
+  assert.equal(downloadRow.status, "failed");
+  assert.equal(downloadRow.errorCode, "cancelled");
 });

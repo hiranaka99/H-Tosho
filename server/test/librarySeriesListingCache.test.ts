@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
 
 // DATA_DIR is read when the db module loads, so set it before importing.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-listing-cache-"));
 process.env.HTOSHO_DATA_DIR = path.join(root, "data");
-const { initDb, closeDb } = await import("../src/db/index.js");
+const { initDb, closeDb, getDb, schema } = await import("../src/db/index.js");
+const { KavitaClient } = await import("../src/kavita/client.js");
 const { api } = await import("../src/routes/api.js");
 const { setKavitaConnection, getKavitaConnection } =
   await import("../src/services/settings.js");
@@ -324,4 +326,133 @@ test("a pending retry cannot repopulate the cache after a connection change", as
   names[5] = "Fresh after rotation";
   const fresh = await readJson(await listing());
   assert.equal(fresh[5].name, "Fresh after rotation");
+});
+
+const libraryMetadata = (patch: Partial<KavitaSeriesMetadataDto> = {}) =>
+  ({
+    writers: [{ id: 1, name: "Sample Artist" }],
+    pencillers: [],
+    inkers: [],
+    tags: [],
+    genres: [],
+    webLinks: "",
+    language: "English",
+    ...patch,
+  }) as KavitaSeriesMetadataDto;
+
+describe("Library tags cache and library picker", () => {
+  const originalMethods = {
+    getLibraries: KavitaClient.prototype.getLibraries,
+    getSeries: KavitaClient.prototype.getSeries,
+    getSeriesMetadata: KavitaClient.prototype.getSeriesMetadata,
+  };
+  const series = {
+    id: 1,
+    libraryId: 7,
+    name: "A precise title",
+    pages: 20,
+  };
+
+  afterEach(() => {
+    Object.assign(KavitaClient.prototype, originalMethods);
+    getDb().delete(schema.seriesMatches).run();
+  });
+
+  test("library lists expose saved Kavita tags for matched and unmatched series and cache metadata", async () => {
+    setKavitaConnection({
+      baseUrl: "http://library-tags.test",
+      apiKey: "test-key",
+    });
+    const calls: number[] = [];
+    KavitaClient.prototype.getSeries = async () =>
+      [4101, 4102, 4103, 4104].map((id) => ({ ...series, id }));
+    KavitaClient.prototype.getSeriesMetadata = async (id) => {
+      calls.push(id);
+      if (id === 4103) throw new Error("Metadata temporarily unavailable");
+      return libraryMetadata({
+        tags: id === 4101 ? [{ id: 1, title: "Saved Tag" }] : [],
+      });
+    };
+    getDb().delete(schema.seriesMatches).run();
+    getDb()
+      .insert(schema.seriesMatches)
+      .values([
+        {
+          kavitaSeriesId: 4101,
+          status: "matched",
+          metadataJson: JSON.stringify({
+            artists: ["Provider Artist"],
+            tags: ["Stale Tag"],
+          }),
+        },
+        {
+          kavitaSeriesId: 4102,
+          status: "matched",
+          metadataJson: JSON.stringify({ tags: ["Removed Tag"] }),
+        },
+        {
+          kavitaSeriesId: 4103,
+          status: "matched",
+          metadataJson: JSON.stringify({ tags: ["Fallback Tag", null, 12] }),
+        },
+      ])
+      .run();
+    const response = await api.request("/kavita/libraries/7/series");
+    assert.equal(response.status, 200);
+    const rows = await readJson(response);
+    assert.deepEqual(
+      rows.map((row: { tags: string[] }) => row.tags),
+      [["Saved Tag"], [], ["Fallback Tag"], []]
+    );
+    assert.deepEqual(rows[0].artists, ["Provider Artist"]);
+    assert.deepEqual(rows[3].artists, ["Sample Artist"]);
+    await api.request("/kavita/libraries/7/series");
+    assert.deepEqual(
+      calls,
+      [4101, 4102, 4103, 4104, 4103],
+      "cached metadata is reused; temporary failures retry"
+    );
+  });
+
+  test("switching Kavita connections clears cached library tags", async () => {
+    setKavitaConnection({
+      baseUrl: "http://other-library-tags.test",
+      apiKey: "test-key",
+    });
+    KavitaClient.prototype.getSeries = async () => [{ ...series, id: 4101 }];
+    KavitaClient.prototype.getSeriesMetadata = async () =>
+      libraryMetadata({ tags: [{ id: 2, title: "Other Server Tag" }] });
+    const rows = await readJson(
+      await api.request("/kavita/libraries/7/series")
+    );
+    assert.deepEqual(rows[0].tags, ["Other Server Tag"]);
+  });
+
+  test("the library picker lists libraries without downloading their series", async () => {
+    setKavitaConnection({
+      baseUrl: "http://library-picker.test",
+      apiKey: "test-key",
+    });
+    let seriesCalls = 0;
+    KavitaClient.prototype.getLibraries = async () => [
+      { id: 7, name: "Manga", paths: [], mediaFormat: "manga" },
+      { id: 8, name: "Doujinshi", paths: [], mediaFormat: "manga" },
+    ];
+    KavitaClient.prototype.getSeries = async () => {
+      seriesCalls++;
+      return [series];
+    };
+    const response = await api.request("/kavita/libraries");
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      (await readJson(response)).map(
+        (library: { id: number; name: string }) => [library.id, library.name]
+      ),
+      [
+        [7, "Manga"],
+        [8, "Doujinshi"],
+      ]
+    );
+    assert.equal(seriesCalls, 0);
+  });
 });

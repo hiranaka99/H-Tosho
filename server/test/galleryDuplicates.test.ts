@@ -1745,3 +1745,80 @@ test("queue phase changes, removal, and completed history clearing match a fresh
   assert.equal(downloadQueue.clearCompleted(), 1);
   await expectFresh();
 });
+
+test("duplicate preflight shares cache between galleryId and canonical URL and detects E-Hentai provenance", async () => {
+  const originalHitomi = doujinProviders.hitomi;
+  let calls = 0;
+  doujinProviders.hitomi = {
+    ...originalHitomi,
+    async getGallery(idOrUrl) {
+      calls++;
+      return {
+        source: "hitomi",
+        galleryId: "4242",
+        title: `Cached ${idOrUrl}`,
+        artists: ["Artist A"],
+        language: "English",
+        tags: [],
+        pages: ["https://cdn.test/1.jpg"],
+      };
+    },
+  };
+  try {
+    await prepareDuplicateCheck([
+      {
+        source: "hitomi",
+        galleryId: "4242",
+        url: "https://hitomi.la/reader/4242.html",
+      },
+    ]);
+    await resolveDuplicateGallery(
+      "hitomi",
+      "https://hitomi.la/doujinshi/cached-4242.html",
+      true
+    );
+    assert.equal(
+      calls,
+      1,
+      "preflight and worker lookup must share one canonical cache key"
+    );
+
+    // E-Hentai provenance via <Web> and via [ehentai-<gid>-<token>] filename.
+    const ehDir = fs.mkdtempSync(path.join(dataDir, "eh-prov-"));
+    setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: ehDir });
+    writeCbz(path.join(ehDir, "WebTagged.cbz"), {
+      comicInfo:
+        "<ComicInfo><Title>Renamed</Title><Web>https://exhentai.org/g/123456/abcdef0123/</Web></ComicInfo>",
+    });
+    writeCbz(path.join(ehDir, "Sample [ehentai-987654-1234567890].cbz"), {
+      comicInfo: "<ComicInfo><Title>Renamed</Title></ComicInfo>",
+    });
+    invalidateDuplicateLibrary();
+
+    const matches = await lookupLibraryMatches([
+      {
+        source: "ehentai",
+        galleryId: "123456-abcdef0123",
+        title: "Other",
+        artists: [],
+      },
+      {
+        source: "ehentai",
+        galleryId: "987654-1234567890",
+        title: "Other",
+        artists: [],
+      },
+      {
+        source: "ehentai",
+        galleryId: "111111-0000000000",
+        title: "Unrelated",
+        artists: [],
+      },
+    ]);
+    assert.equal(matches.reports[0].matches[0]?.confirmed, true);
+    assert.equal(matches.reports[1].matches[0]?.confirmed, true);
+    assert.equal(matches.reports[2].matches.length, 0);
+  } finally {
+    doujinProviders.hitomi = originalHitomi;
+  }
+});

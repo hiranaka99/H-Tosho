@@ -1,9 +1,11 @@
 import { sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 
 const { initDb } = await import("../src/db/index.js");
+const { compileEhentai, compileHitomi, compileNhentai, parseCommonQuery } =
+  await import("../src/services/unifiedQuery.js");
 const { runUnifiedSearch, UnifiedSessionError, UnifiedQueryError } =
   await import("../src/services/unifiedSearch.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -2617,4 +2619,104 @@ test("without a place for late details, a search waits for complete results", as
   const page = await fresh("complete");
   assert.deepEqual(page.items[0].primary.artists, ["Artist A"]);
   assert.equal(page.items[0].primary.detailsPending, undefined);
+});
+
+const parsed = (raw: string) => {
+  const { query, error } = parseCommonQuery(raw);
+  assert.equal(error, undefined, `${raw} should parse`);
+  return query!;
+};
+
+describe("unified search: a dash between words", () => {
+  it("is a separator, so the word after it is still searched", () => {
+    const query = parsed("Sword Art - Extra");
+    assert.deepEqual(query.keywords, ["Sword", "Art", "Extra"]);
+    assert.deepEqual(query.exclusions, []);
+  });
+
+  it("is a separator in every dash form a pasted title uses", () => {
+    for (const dash of ["-", "–", "—", "--"]) {
+      const query = parsed(`Sword ${dash} Extra`);
+      assert.deepEqual(query.keywords, ["Sword", "Extra"], dash);
+      assert.deepEqual(query.exclusions, [], dash);
+    }
+  });
+
+  it("still excludes the term it is attached to", () => {
+    const query = parsed('Sword -Extra -"side story" -artist:"two words"');
+    assert.deepEqual(query.keywords, ["Sword"]);
+    assert.deepEqual(query.exclusions, [
+      { namespace: null, value: "Extra" },
+      { namespace: null, value: "side story", phrase: true },
+      { namespace: "artist", value: "two words" },
+    ]);
+  });
+
+  it("does not carry an exclusion from an empty filter to the next word", () => {
+    const query = parsed("-artist: Extra");
+    assert.deepEqual(query.keywords, ["Extra"]);
+    assert.deepEqual(query.exclusions, []);
+  });
+
+  it("asks for a query when only dashes were entered", () => {
+    assert.equal(parseCommonQuery(" - ").error, "Enter a search query.");
+  });
+});
+
+describe("unified search: a colon inside a title", () => {
+  it("searches the title as exact text instead of refusing a filter", () => {
+    const query = parsed("Re:Zero");
+    assert.deepEqual(query.phrases, ["Re:Zero"]);
+    assert.deepEqual(query.keywords, []);
+    assert.equal(compileNhentai(query).query, '"Re:Zero"');
+    assert.equal(compileEhentai(query).query, '"Re:Zero"');
+    // Hitomi reads `re:zero` as a filter and has no exact text search.
+    assert.deepEqual(compileHitomi(query).phrases, {
+      required: ["Re:Zero"],
+      excluded: [],
+    });
+  });
+
+  it("drops a colon that ends a word", () => {
+    const query = parsed("Fate: Stay Night");
+    assert.deepEqual(query.keywords, ["Fate", "Stay", "Night"]);
+    assert.deepEqual(query.phrases, []);
+    assert.equal(compileHitomi(query).query, "Fate Stay Night");
+    assert.equal(compileHitomi(query).unsupported, undefined);
+  });
+
+  it("keeps a colon inside a number as exact text", () => {
+    assert.deepEqual(parsed("Room 12:00").phrases, ["12:00"]);
+  });
+
+  it("excludes a title with a colon as exact text", () => {
+    const query = parsed("Subaru -Re:Zero");
+    assert.deepEqual(query.exclusions, [
+      { namespace: null, value: "Re:Zero", phrase: true },
+    ]);
+    assert.equal(compileNhentai(query).query, '-"Re:Zero" Subaru');
+    assert.equal(compileEhentai(query).query, '-"Re:Zero" Subaru');
+    assert.deepEqual(compileHitomi(query).phrases, {
+      required: [],
+      excluded: ["Re:Zero"],
+    });
+  });
+
+  it("still refuses a filter that belongs to one Doujin Provider", () => {
+    for (const raw of [
+      "mixed:glasses",
+      "other:glasses",
+      "f:glasses",
+      "pages:>20",
+      "type:manga",
+      'unknown:"two words"',
+    ])
+      assert.match(parseCommonQuery(raw).error ?? "", /not available/, raw);
+  });
+
+  it("still reads the shared filters", () => {
+    assert.deepEqual(parsed("artist:mana Re:Zero").filters, [
+      { namespace: "artist", value: "mana" },
+    ]);
+  });
 });

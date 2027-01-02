@@ -1,7 +1,10 @@
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, describe, test } from "node:test";
+import { sendJson } from "./helpers/json.js";
 
+const { initDb } = await import("../src/db/index.js");
+const { api } = await import("../src/routes/api.js");
 const { nhentaiProvider, nhentaiRateLimits } =
   await import("../src/downloader/nhentai.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
@@ -11,6 +14,8 @@ const { ImagesGoneError, ImagesRefusedError, SuggestionsSkipped } =
 const { addWatchedSearch, checkWatchedSearches, listWatchedSearches } =
   await import("../src/services/watchedSearches.js");
 
+initDb();
+
 type FetchHandler = (
   url: string,
   init: RequestInit | undefined
@@ -19,11 +24,16 @@ type FetchHandler = (
 let requests: Array<{ url: string; init: RequestInit | undefined }>;
 let handler: FetchHandler;
 
+const originalFetch = globalThis.fetch;
 globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   const url = String(input);
   requests.push({ url, init });
   return handler(url, init);
 }) as typeof fetch;
+
+after(() => {
+  globalThis.fetch = originalFetch;
+});
 
 beforeEach(() => {
   // Keep the tests fast: collapse the client-side throttle intervals.
@@ -2006,4 +2016,318 @@ test("gallery details respect Retry-After and retain it for the download queue",
   await flush();
   assert.equal(requests.length, 2);
   assert.equal(errorRetryAfterMs(await result), 240_000);
+});
+
+/** When a gallery was uploaded, in unix seconds: one hour per gallery ID,
+ *  except that IDs from 820000 on went up ten times slower. */
+const uploadSeconds = (id: number) =>
+  1_700_000_000 +
+  3600 * (id - 800_000) +
+  (id >= 820_000 ? 32_400 * (id - 820_000) : 0);
+
+async function pagedSearch(offset: number, limit: number, sort: string) {
+  const response = await sendJson(api, "POST", "/doujin/search", {
+    source: "nhentai",
+    query: 'artist:"prolific"',
+    sort,
+    offset,
+    limit,
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  return (await response.json()) as {
+    items: Array<{ galleryId: string }>;
+    total: number;
+  };
+}
+
+async function postJson(route: string, body: unknown): Promise<unknown> {
+  const response = await sendJson(api, "POST", route, body);
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json();
+}
+
+/** The gallery IDs of one page of a Newest search, which carries no dates. */
+async function newestPage(from: number, page: number): Promise<string[]> {
+  const result = await nhentaiProvider.searchPage(
+    `newest from ${from}`,
+    (page - 1) * 25,
+    25,
+    "default"
+  );
+  assert.ok(result.items.every((row) => row.uploadedAt === undefined));
+  return result.items.map((row) => row.galleryId);
+}
+
+const estimate = (
+  galleryIds: string[],
+  options?: { signal?: AbortSignal; waitBudgetMs?: number }
+) => nhentaiProvider.estimateUploadTimes!(galleryIds, options);
+
+describe("nHentai paged search and upload date estimates", () => {
+  const ARTIST = {
+    id: 7100,
+    type: "artist",
+    name: "prolific",
+    slug: "prolific",
+  };
+  const ENGLISH = {
+    id: 9060,
+    type: "language",
+    name: "english",
+    slug: "english",
+  };
+  /** Known only from /tags/ids, so a search row carrying it needs that lookup. */
+  const LATE_ARTIST = { id: 7999, type: "artist", name: "late", slug: "late" };
+  const LISTING_PAGES = 30;
+  const PER_PAGE = 100;
+
+  let listingPages: number[];
+  let searchRequests: number;
+  let tagRequests: number;
+  /** The gallery details asked for, in order. */
+  let detailRequestsList: number[];
+  /** Answers a gallery detail request in place of the usual detail. */
+  let detailAnswer: ((id: number) => Response) | null;
+
+  beforeEach(() => {
+    listingPages = [];
+    searchRequests = 0;
+    tagRequests = 0;
+    detailRequestsList = [];
+    detailAnswer = null;
+    handler = (input) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/v2/cdn")
+        return jsonResponse({
+          image_servers: ["https://i1.nhentai.net"],
+          thumb_servers: ["https://t1.nhentai.net"],
+        });
+      if (url.pathname === "/api/v2/tags/artist/prolific")
+        return jsonResponse(ARTIST);
+      if (url.pathname === "/api/v2/tags/language/english")
+        return jsonResponse(ENGLISH);
+      const detailId = /^\/api\/v2\/galleries\/(\d+)$/.exec(url.pathname)?.[1];
+      if (detailId) {
+        const id = Number(detailId);
+        detailRequestsList.push(id);
+        return (
+          detailAnswer?.(id) ??
+          jsonResponse({
+            media_id: id,
+            title: { english: `Work ${id}` },
+            num_pages: 1,
+            tags: [],
+            pages: [{ number: 1, path: `galleries/${id}/1.webp` }],
+            upload_date: uploadSeconds(id),
+          })
+        );
+      }
+      if (url.pathname === "/api/v2/tags/ids") {
+        tagRequests++;
+        return jsonResponse([ARTIST, ENGLISH, LATE_ARTIST]);
+      }
+      if (url.pathname === "/api/v2/galleries/tagged") {
+        const page = Number(url.searchParams.get("page"));
+        listingPages.push(page);
+        return jsonResponse({
+          result: Array.from({ length: PER_PAGE }, (_, i) => ({
+            id: 700_000 + page * PER_PAGE + i,
+            english_title: `Work ${page}-${i}`,
+            thumbnail: `galleries/m${page}-${i}/thumb.webp`,
+            num_pages: 20,
+            tag_ids: [ARTIST.id, ENGLISH.id],
+          })),
+          num_pages: LISTING_PAGES,
+          per_page: PER_PAGE,
+          total: null,
+        });
+      }
+      if (url.pathname === "/api/v2/search") {
+        searchRequests++;
+        // "newest from <id>": 25 galleries a page, ten IDs apart, newest first.
+        const newest = /newest from (\d+)/.exec(
+          url.searchParams.get("query") ?? ""
+        )?.[1];
+        if (newest) {
+          const page = Number(url.searchParams.get("page"));
+          return jsonResponse({
+            result: Array.from({ length: 25 }, (_, i) => ({
+              id: Number(newest) - 10 * ((page - 1) * 25 + i),
+              english_title: "Newest Work",
+              num_pages: 20,
+              tag_ids: [],
+            })),
+            num_pages: 4,
+            per_page: 25,
+            total: 100,
+          });
+        }
+        if (url.searchParams.get("query")?.includes("late tags"))
+          return jsonResponse({
+            result: [
+              {
+                id: 799_001,
+                english_title: "Late Work",
+                thumbnail: "galleries/late/thumb.webp",
+                num_pages: 20,
+                tag_ids: [ENGLISH.id, LATE_ARTIST.id],
+              },
+            ],
+            num_pages: 1,
+            per_page: 25,
+            total: 1,
+          });
+        return jsonResponse({
+          result: [],
+          num_pages: 0,
+          per_page: 25,
+          total: 0,
+        });
+      }
+      return new Response("{}", { status: 404 });
+    };
+  });
+
+  test("page 1 of a prolific artist reads only the first listing page and still reports a further page", async () => {
+    const page = await pagedSearch(0, 25, "popular");
+    assert.deepEqual(listingPages, [1], "only the page covering 0–25 is read");
+    assert.equal(page.items.length, 25);
+    assert.equal(page.items[0].galleryId, String(700_000 + PER_PAGE));
+    assert.ok(
+      page.total > 25,
+      `the pager offers a next page (total ${page.total})`
+    );
+    assert.equal(searchRequests, 0, "the artist listing answers, not search");
+  });
+
+  test("a later page reads only the listing pages up to its window", async () => {
+    // A different sort keys a fresh artist listing.
+    const page = await pagedSearch(150, 25, "popular-week");
+    assert.deepEqual(listingPages, [1, 2], "offset 150–175 needs pages 1–2");
+    assert.deepEqual(
+      page.items.map((item) => item.galleryId),
+      Array.from({ length: 25 }, (_, i) =>
+        String(700_000 + 2 * PER_PAGE + 50 + i)
+      )
+    );
+    assert.ok(
+      page.total > 175,
+      `the pager offers a next page (total ${page.total})`
+    );
+
+    const next = await pagedSearch(175, 25, "popular-week");
+    assert.deepEqual(listingPages, [1, 2], "the next window reuses read pages");
+    assert.equal(next.items.length, 25);
+  });
+
+  test("results can be shown before their tags are looked up, and are completed afterwards", async () => {
+    type Row = {
+      galleryId: string;
+      title: string;
+      artists: string[];
+      tags: string[];
+      detailsPending?: boolean;
+    };
+    const search = {
+      source: "nhentai",
+      query: "late tags",
+      offset: 0,
+      limit: 25,
+      deferDetails: true,
+    };
+
+    const [early] = (
+      (await postJson("/doujin/search", search)) as { items: Row[] }
+    ).items;
+    assert.equal(tagRequests, 0, "the results don't wait for a tag lookup");
+    assert.equal(early.title, "Late Work");
+    assert.equal(early.detailsPending, true);
+    assert.deepEqual([early.artists, early.tags], [[], []]);
+
+    const details = (await postJson("/doujin/search/details", {
+      source: "nhentai",
+      galleryIds: [early.galleryId, "unknown"],
+    })) as Row[];
+    assert.equal(tagRequests, 1);
+    assert.equal(details.length, 1, "an unknown gallery is left out");
+    assert.deepEqual(details[0].artists, ["late"]);
+    assert.equal(details[0].detailsPending, undefined);
+
+    const [known] = (
+      (await postJson("/doujin/search", search)) as { items: Row[] }
+    ).items;
+    assert.deepEqual(known.artists, ["late"], "known tags need no second step");
+    assert.equal(known.detailsPending, undefined);
+  });
+
+  test("upload dates are estimated between a page's first and last gallery, and known dates are reused", async () => {
+    const first = await newestPage(810_000, 1);
+    const estimates = await estimate(first);
+    assert.deepEqual(detailRequestsList, [810_000, 809_760]);
+    assert.equal(estimates.size, 25);
+    assert.equal(estimates.get("810000"), uploadSeconds(810_000) * 1000);
+    assert.equal(estimates.get("809900"), uploadSeconds(809_900) * 1000);
+    assert.equal(estimates.get("809760"), uploadSeconds(809_760) * 1000);
+
+    detailRequestsList = [];
+    const next = await estimate(await newestPage(810_000, 2));
+    assert.deepEqual(
+      detailRequestsList,
+      [809_510],
+      "the previous page's last gallery already covers the next page's start"
+    );
+    assert.equal(next.get("809750"), uploadSeconds(809_750) * 1000);
+
+    detailRequestsList = [];
+    await estimate(first);
+    assert.deepEqual(detailRequestsList, [], "a repeated page needs no lookup");
+  });
+
+  test("a gallery opened earlier counts as a known date", async () => {
+    await nhentaiProvider.getGallery("815000");
+    detailRequestsList = [];
+    await estimate(await newestPage(815_000, 1));
+    assert.deepEqual(detailRequestsList, [814_760]);
+  });
+
+  test("a known date far from the page does not stand in for its own ends", async () => {
+    await nhentaiProvider.getGallery("825000");
+    await nhentaiProvider.getGallery("819000");
+    detailRequestsList = [];
+    const estimates = await estimate(await newestPage(822_000, 1));
+    assert.deepEqual(detailRequestsList, [822_000, 821_760]);
+    assert.equal(estimates.get("821900"), uploadSeconds(821_900) * 1000);
+  });
+
+  test("a date lookup nHentai refuses gives no estimates and is not repeated", async () => {
+    for (const status of [404, 429, 500]) {
+      detailRequestsList = [];
+      detailAnswer = () => new Response("{}", { status });
+      const estimates = await estimate(await newestPage(830_000, 1));
+      assert.equal(estimates.size, 0);
+      assert.deepEqual(detailRequestsList, [830_000], `HTTP ${status}`);
+    }
+  });
+
+  test("no date lookup is sent when it could not finish in the caller's time", async () => {
+    await nhentaiProvider.getGallery("839000");
+    detailRequestsList = [];
+    nhentaiRateLimits.intervalMs.gallery = 60_000;
+    const estimates = await estimate(await newestPage(840_000, 1), {
+      waitBudgetMs: 5_000,
+    });
+    assert.equal(estimates.size, 0);
+    assert.deepEqual(detailRequestsList, []);
+  });
+
+  test("a refused date lookup slows the lookups after it", async () => {
+    detailAnswer = () => new Response("{}", { status: 429 });
+    const page = await newestPage(850_000, 1);
+    await estimate(page);
+    assert.equal(detailRequestsList.length, 1);
+    // At its usual pace the pair would fit: one interval's wait, then another.
+    nhentaiRateLimits.intervalMs.gallery = 1_000;
+    await estimate(page, { waitBudgetMs: 2_500 });
+    assert.equal(detailRequestsList.length, 1, "there is no time left for it");
+  });
 });

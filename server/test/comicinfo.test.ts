@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import {
   buildComicInfoFields,
   generateComicInfoXml,
@@ -136,4 +136,41 @@ test("a written document leaves out the characters XML cannot hold", () => {
     ).fields.Summary,
     "a\tb\nc"
   );
+});
+
+describe("a ComicInfo.xml with a commented-out element", () => {
+  const xml = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    "<ComicInfo>",
+    "  <Series>Real series</Series>",
+    "  <!-- <Series>Old series</Series> <Number>9</Number> -->",
+    "  <Title>Chapter 1</Title>",
+    "  <Notes><![CDATA[kept <!-- as written -->]]></Notes>",
+    "</ComicInfo>",
+  ].join("\n");
+
+  it("reads the real elements, not the comment", () => {
+    const doc = parseComicInfo(xml);
+    assert.deepEqual(doc.order, ["Series", "Title", "Notes"]);
+    assert.equal(doc.fields.Series, "Real series");
+    assert.equal(doc.fields.Number, undefined);
+    assert.equal(doc.fields.Notes, "kept <!-- as written -->");
+  });
+
+  it("keeps the real elements when another field is rewritten", () => {
+    const doc = parseComicInfo(xml);
+    const rewritten = parseComicInfo(
+      renderComicInfoXml({
+        values: { ...doc.fields, Title: "Chapter 2" },
+        order: doc.order,
+        rawInner: doc.rawInner,
+        edited: ["Title"],
+      })
+    );
+    assert.deepEqual(rewritten.fields, {
+      Series: "Real series",
+      Title: "Chapter 2",
+      Notes: "kept <!-- as written -->",
+    });
+  });
 });

@@ -2,13 +2,14 @@ import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
+import { eq } from "drizzle-orm";
 import { VERSION_HEADER } from "../src/contracts/webApp.js";
 import { asWebApp } from "./helpers/webApp.js";
 
 delete process.env.DO_NOT_TRACK;
 
-const { initDb } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { resetLoginThrottle } = await import("../src/services/auth.js");
 
@@ -303,4 +304,110 @@ test("only one concurrent change can replace the same credentials", async () => 
     ).status,
     200
   );
+});
+
+describe("concurrent setup and login throttling", () => {
+  let owner = { username: "owner", password: "owner password" };
+  let session = "";
+
+  test("concurrent setup admits exactly one account", async () => {
+    getDb()
+      .delete(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "app-auth"))
+      .run();
+    getDb().delete(schema.authSessions).run();
+    resetLoginThrottle();
+
+    const [first, second] = await Promise.all([
+      app.request(
+        "/api/auth/setup",
+        json("POST", { username: "owner", password: "owner password" })
+      ),
+      app.request(
+        "/api/auth/setup",
+        json("POST", { username: "intruder", password: "intruder password" })
+      ),
+    ]);
+    assert.deepEqual(
+      [first.status, second.status].toSorted((a, b) => a - b),
+      [201, 409]
+    );
+    owner =
+      first.status === 201
+        ? { username: "owner", password: "owner password" }
+        : { username: "intruder", password: "intruder password" };
+    session = cookie(first.status === 201 ? first : second);
+  });
+
+  test("repeated failed logins are throttled, even for the right password", async () => {
+    resetLoginThrottle();
+    for (let i = 0; i < 6; i++) {
+      const response = await app.request(
+        "/api/auth/login",
+        json("POST", { ...owner, password: "wrong guess" })
+      );
+      assert.equal(
+        response.status,
+        401,
+        `attempt ${i + 1} is an ordinary failure`
+      );
+    }
+    const locked = await app.request("/api/auth/login", json("POST", owner));
+    assert.equal(locked.status, 429);
+    assert.ok(Number(locked.headers.get("retry-after")) >= 1);
+    resetLoginThrottle();
+    assert.equal(
+      (await app.request("/api/auth/login", json("POST", owner))).status,
+      200
+    );
+  });
+
+  test("failed logins sent in parallel are throttled like sequential ones", async () => {
+    resetLoginThrottle();
+    try {
+      const statuses = await Promise.all(
+        Array.from({ length: 20 }, async (_, i) => {
+          const response = await app.request(
+            "/api/auth/login",
+            json("POST", { ...owner, password: `wrong guess ${i}` })
+          );
+          return response.status;
+        })
+      );
+      assert.equal(
+        statuses.filter((status) => status === 401).length,
+        6,
+        "only as many guesses are checked as a sequential client gets"
+      );
+      assert.equal(statuses.filter((status) => status === 429).length, 14);
+
+      // The same holds for the current password of a credentials change.
+      resetLoginThrottle();
+      const changes = await Promise.all(
+        Array.from({ length: 20 }, async (_, i) => {
+          const response = await app.request(
+            "/api/auth/credentials",
+            json(
+              "PUT",
+              {
+                currentPassword: `wrong guess ${i}`,
+                password: "replacement 1",
+              },
+              session
+            )
+          );
+          return response.status;
+        })
+      );
+      assert.equal(changes.filter((status) => status === 401).length, 6);
+      assert.equal(changes.filter((status) => status === 429).length, 14);
+    } finally {
+      resetLoginThrottle();
+    }
+    assert.equal(
+      (await app.request("/api/auth/login", json("POST", owner))).status,
+      200,
+      "the password was not changed by a wrong guess"
+    );
+  });
 });

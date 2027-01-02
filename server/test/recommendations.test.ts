@@ -2,7 +2,7 @@ import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, afterEach, describe, test } from "node:test";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import type {
@@ -12,14 +12,22 @@ import type {
   DoujinSort,
 } from "../src/downloader/types.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
+import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
+const { KavitaClient } = await import("../src/kavita/client.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const recs = await import("../src/services/recommendations.js");
+const feedback = await import("../src/services/recommendationFeedback.js");
+const { eligibleRecommendations } =
+  await import("../src/services/recommendationEligibility.js");
 const { buildProfile } =
   await import("../src/services/recommendationProfile.js");
+const settings = await import("../src/services/settings.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings, setDoujinFeatures } =
-  await import("../src/services/settings.js");
+  settings;
+const { api } = await import("../src/routes/api.js");
 
 initDb();
 setDoujinFeatures(true);
@@ -1824,8 +1832,6 @@ test("active downloads, unreviewed Following finds, and known library duplicates
     })
     .run();
 
-  const { eligibleRecommendations } =
-    await import("../src/services/recommendationEligibility.js");
   const filtered = await eligibleRecommendations([
     {
       source: "hitomi",
@@ -2096,4 +2102,253 @@ test("a cold refresh resolves profile tags eight at a time while Kavita taste si
     events.indexOf("tag-resolution") < events.indexOf("kavita-signals-built"),
     `tag resolution waited for Kavita: ${events.join(", ")}`
   );
+});
+
+const sampleItem = (id = "123"): DoujinSearchResult => ({
+  source: "hitomi",
+  galleryId: id,
+  title: "A precise title",
+  artists: ["Sample Artist"],
+  tags: ["adventure"],
+  language: "English",
+  pageCount: 20,
+});
+
+function resetFeedback() {
+  getDb()
+    .delete(schema.keyValueStore)
+    .where(eq(schema.keyValueStore.key, "recommendation-feedback-v1"))
+    .run();
+  getDb().delete(schema.ownedGalleries).run();
+  getDb().delete(schema.galleryTags).run();
+  getDb().delete(schema.watchedSearches).run();
+  getDb().delete(schema.dismissedGalleries).run();
+  getDb().delete(schema.downloadQueue).run();
+  getDb().delete(schema.recommendationHistory).run();
+}
+
+describe("recommendation feedback and Kavita ownership boundary", () => {
+  const originalKavitaMethods = {
+    getLibraries: KavitaClient.prototype.getLibraries,
+    getSeries: KavitaClient.prototype.getSeries,
+    getSeriesMetadata: KavitaClient.prototype.getSeriesMetadata,
+  };
+
+  afterEach(() => {
+    for (const [id, provider] of Object.entries(originals)) {
+      doujinProviders[id as DoujinSource] = provider;
+    }
+    Object.assign(KavitaClient.prototype, originalKavitaMethods);
+    settings.setKavitaConnection({ baseUrl: "", apiKey: "" });
+  });
+
+  function mockLibraries() {
+    let calls = 0;
+    KavitaClient.prototype.getLibraries = async () => {
+      calls++;
+      return [
+        {
+          id: 7,
+          name: "External downloads",
+          paths: [],
+          mediaFormat: "manga",
+        },
+      ];
+    };
+    KavitaClient.prototype.getSeries = async () => {
+      calls++;
+      return [{ id: 1, libraryId: 7, name: "A precise title", pages: 20 }];
+    };
+    KavitaClient.prototype.getSeriesMetadata = async () => {
+      calls++;
+      return {
+        writers: [{ id: 1, name: "Sample Artist" }],
+        pencillers: [],
+        inkers: [],
+        tags: [],
+        genres: [],
+        webLinks: "https://hitomi.la/galleries/123.html",
+        language: "English",
+      } as KavitaSeriesMetadataDto;
+    };
+    settings.setKavitaConnection({
+      baseUrl: "http://kavita.test",
+      apiKey: "test-key",
+    });
+    return () => calls;
+  }
+
+  test("search, gallery details, and recommendation eligibility do not scan Kavita ownership", async () => {
+    resetFeedback();
+    const count = mockLibraries();
+    doujinProviders.hitomi = {
+      id: "hitomi",
+      name: "Hitomi",
+      search: async () => [],
+      async searchPage() {
+        return { items: [sampleItem()], total: 1 };
+      },
+      async getGallery() {
+        return {
+          ...sampleItem(),
+          pages: Array.from({ length: 20 }, (_, i) => `page-${i}`),
+        };
+      },
+    };
+    const response = await sendJson(api, "POST", "/doujin/search", {
+      source: "hitomi",
+      query: "sample",
+    });
+    assert.equal(response.status, 200);
+    const gallery = await sendJson(api, "POST", "/doujin/gallery", {
+      source: "hitomi",
+      idOrUrl: "123",
+    });
+    assert.equal(gallery.status, 200);
+    const body = await readJson(gallery);
+    assert.equal(body.pageCount, 20);
+    assert.deepEqual(await eligibleRecommendations([sampleItem()]), [
+      sampleItem(),
+    ]);
+    assert.equal(count(), 0);
+  });
+
+  test("feedback is persistent, idempotent, reversible, and separate from ownership", () => {
+    resetFeedback();
+    const before = getDb().select().from(schema.ownedGalleries).all();
+    const target = { source: "hitomi" as const, galleryId: "123" };
+    feedback.saveRecommendationFeedback("like", target, sampleItem());
+    feedback.saveRecommendationFeedback("like", target, sampleItem());
+    assert.equal(feedback.getRecommendationFeedback().liked.length, 1);
+    assert.deepEqual(
+      getDb().select().from(schema.ownedGalleries).all(),
+      before
+    );
+    feedback.saveRecommendationFeedback(
+      "mute-artist",
+      { ...target, artist: "SAMPLE_ARTIST" },
+      sampleItem()
+    );
+    assert.deepEqual(feedback.getRecommendationFeedback().mutedArtists, [
+      "sample artist",
+    ]);
+    assert.throws(() =>
+      feedback.saveRecommendationFeedback(
+        "mute-artist",
+        { ...target, artist: "Not an artist" },
+        sampleItem()
+      )
+    );
+    feedback.saveRecommendationFeedback("unmute-artist", {
+      ...target,
+      artist: "Sample Artist",
+    });
+    feedback.saveRecommendationFeedback(
+      "mute-tag",
+      { ...target, tag: "ADVENTURE" },
+      sampleItem()
+    );
+    assert.deepEqual(feedback.getRecommendationFeedback().mutedTags, [
+      "adventure",
+    ]);
+    assert.throws(() =>
+      feedback.saveRecommendationFeedback(
+        "mute-tag",
+        { ...target, tag: "Not a tag" },
+        sampleItem()
+      )
+    );
+    feedback.saveRecommendationFeedback("unmute-tag", {
+      ...target,
+      tag: "adventure",
+    });
+    feedback.saveRecommendationFeedback("unlike", target);
+    assert.deepEqual(feedback.getRecommendationFeedback(), {
+      liked: [],
+      mutedArtists: [],
+      mutedTags: [],
+    });
+  });
+
+  for (const { kind, field, value, muted, others } of [
+    {
+      kind: "tag",
+      field: "tags",
+      value: "adventure",
+      muted: ["Adventure", "romance"],
+      others: ["romance"],
+    },
+    {
+      kind: "artist",
+      field: "artists",
+      value: "Sample Artist",
+      muted: ["Coartist", "SAMPLE_ARTIST"],
+      others: ["Coartist"],
+    },
+  ] as const)
+    test(`${kind} muting excludes matching galleries, collaborations included, until it is unmuted`, async () => {
+      resetFeedback();
+      const target = {
+        source: "hitomi" as const,
+        galleryId: "123",
+        [kind]: value,
+      };
+      feedback.saveRecommendationFeedback(`mute-${kind}`, target, sampleItem());
+      const other = { ...sampleItem("888"), [field]: [...others] };
+      assert.deepEqual(
+        await eligibleRecommendations([
+          sampleItem(),
+          { ...sampleItem("999"), [field]: [...muted] },
+          other,
+        ]),
+        [other]
+      );
+      feedback.saveRecommendationFeedback(`unmute-${kind}`, target);
+      assert.equal((await eligibleRecommendations([sampleItem()])).length, 1);
+    });
+
+  test("more-like-this adds query signals even for a cold-start profile without recording ownership", async () => {
+    resetFeedback();
+    settings.setRecommendationSettings({ excludedLibraryIds: [] });
+    const queries: string[] = [];
+    doujinProviders.hitomi = {
+      id: "hitomi",
+      name: "Hitomi",
+      searchPage: async () => ({ items: [], total: 0 }),
+      async search(query) {
+        queries.push(query);
+        return Array.from({ length: 40 }, (_, i) => ({
+          ...sampleItem(String(1000 + i)),
+          title: `Candidate ${i}`,
+          artists: [`Artist ${i}`],
+        }));
+      },
+      async getGallery(id) {
+        return { ...sampleItem(id), tags: [], pages: [] };
+      },
+    };
+    // Feedback needs a served gallery: hitomi:123 was shown in an earlier set.
+    const served = new Date(Date.now() - 2 * 86_400_000);
+    const servedDate = localDate(served);
+    getDb()
+      .insert(schema.recommendationHistory)
+      .values({
+        source: "hitomi",
+        galleryId: "123",
+        servedDate,
+        servedAt: served.toISOString(),
+        itemJson: JSON.stringify({ ...sampleItem(), reasons: [] }),
+      })
+      .run();
+    await recs.applyRecommendationFeedback("like", {
+      source: "hitomi",
+      galleryId: "123",
+    });
+    await recs.refreshRecommendations();
+    assert.ok(
+      queries.some((q) => q.toLowerCase().includes("artist:sample_artist")),
+      "liked artist informs discovery even with just one profile term"
+    );
+    assert.equal(getDb().select().from(schema.ownedGalleries).all().length, 0);
+  });
 });

@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
 import { readJson } from "./helpers/json.js";
+import { emptyKavitaMetadata } from "./helpers/kavita.js";
 
 const output = path.join(dataDir, "downloads");
 
@@ -36,32 +37,7 @@ const yieldToIo = () =>
   new Promise<void>((resolve) => realSetTimeout(resolve, 5));
 
 const firstPage = coverImage(200, 30, 30, 4, 6);
-const EMPTY_METADATA = {
-  id: 1,
-  summary: "",
-  genres: [],
-  tags: [],
-  writers: [],
-  coverArtists: [],
-  publishers: [],
-  characters: [],
-  pencillers: [],
-  inkers: [],
-  imprints: [],
-  colorists: [],
-  letterers: [],
-  editors: [],
-  translators: [],
-  teams: [],
-  locations: [],
-  ageRating: 0,
-  releaseYear: 0,
-  language: "",
-  maxCount: 0,
-  totalCount: 0,
-  publicationStatus: 0,
-  webLinks: "",
-};
+const EMPTY_METADATA = emptyKavitaMetadata();
 
 let nextSeriesId = 500;
 

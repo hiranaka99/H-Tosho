@@ -1,7 +1,7 @@
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
@@ -29,6 +29,11 @@ setKavitaConnection({
 });
 // Both libraries were empty when a scan first saw them, so every series is new.
 for (const libraryId of [1, 2]) recordLibraryBaseline(libraryId, []);
+
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
 
 /**
  * Metadata providers answer a non-retryable error, so auto-matching a new

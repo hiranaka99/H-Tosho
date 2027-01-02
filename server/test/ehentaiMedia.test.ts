@@ -1,13 +1,12 @@
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import dns from "node:dns";
 import fs from "node:fs";
-import https from "node:https";
-import os from "node:os";
 import path from "node:path";
-import { EventEmitter } from "node:events";
-import { Readable } from "node:stream";
 import { after, test } from "node:test";
+import {
+  installEhentaiTransport,
+  type EhentaiTransportResponse,
+} from "./helpers/ehentaiTransport.js";
 
 const { initDb } = await import("../src/db/index.js");
 const { getDownloaderSettings, setDownloaderSettings } =
@@ -31,112 +30,27 @@ initDb();
 // ---------------- fake family transport (viewer lane) ----------------
 //
 // The E-Hentai client pins IPs via dns.lookup and connects over node:https
-// directly, so the fixture routes by (servername, path) through a patched
-// https.request. Cover traffic uses the generic lane (global fetch), stubbed
+// directly. Cover traffic uses the generic lane (global fetch), stubbed
 // separately.
 
-type FakeResponse = {
-  status: number;
-  body: Buffer | string;
-  contentType?: string;
-  location?: string;
-};
 type Router = (
   hostname: string,
   pathAndQuery: string,
   method: string,
   headers: Record<string, unknown>
-) => FakeResponse;
+) => EhentaiTransportResponse;
 
 let route: Router = () => ({ status: 404, body: "no route" });
-const requests: Array<{
-  hostname: string;
-  path: string;
-  port: number;
-  headers: Record<string, unknown>;
-}> = [];
-
-const realRequest = https.request;
-const realLookup = dns.lookup;
 const realFetch = globalThis.fetch;
 
-function fakeRequest(
-  options: {
-    servername?: string;
-    path?: string;
-    method?: string;
-    port?: number;
-    headers?: Record<string, unknown>;
-  },
-  onResponse: (res: Readable) => void
-): unknown {
-  const reqEvents = new EventEmitter();
-  const req = {
-    end(_body?: string): unknown {
-      const hostname = options.servername ?? "";
-      const requestPath = options.path ?? "/";
-      const headers = options.headers ?? {};
-      requests.push({
-        hostname,
-        path: requestPath,
-        port: options.port ?? 443,
-        headers,
-      });
-      let response: FakeResponse;
-      try {
-        response = route(
-          hostname,
-          requestPath,
-          options.method ?? "GET",
-          headers as Record<string, unknown>
-        );
-      } catch (error) {
-        process.nextTick(() => reqEvents.emit("error", error));
-        return req;
-      }
-      process.nextTick(() => {
-        const buf = Buffer.from(response.body);
-        onResponse(
-          Object.assign(Readable.from([buf]), {
-            statusCode: response.status,
-            headers: {
-              "content-type":
-                response.contentType ?? "text/html; charset=utf-8",
-              "content-length": String(buf.length),
-              ...(response.location ? { location: response.location } : {}),
-            },
-          })
-        );
-      });
-      return req;
-    },
-    destroy(): void {
-      /* fixture: nothing in flight */
-    },
-    on(event: "error" | "timeout", cb: (error?: Error) => void): unknown {
-      return reqEvents.on(event, cb);
-    },
-  };
-  return req;
-}
-
-(https as unknown as { request: unknown }).request = fakeRequest;
-(dns as unknown as { lookup: unknown }).lookup = (
-  _hostname: string,
-  _opts: unknown,
-  callback: (
-    error: null,
-    addresses: { address: string; family: number }[]
-  ) => void
-) => {
-  callback(null, [{ address: "93.184.216.34", family: 4 }]);
-};
+const transport = installEhentaiTransport((req) =>
+  route(req.hostname, req.path, req.method, req.headers)
+);
+const { requests } = transport;
 
 after(() => {
-  (https as unknown as { request: unknown }).request = realRequest;
-  (dns as unknown as { lookup: unknown }).lookup = realLookup;
+  transport.restore();
   globalThis.fetch = realFetch;
-  // The data dir is left in place: Windows locks the open SQLite file.
 });
 
 // ---------------- fixtures ----------------
@@ -460,7 +374,7 @@ test("a page falls back to its listed address when the resolver has none", async
 });
 
 test("resumed runs reuse the persisted real names instead of the static URL extensions", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-transfer-"));
+  const tmpDir = fs.mkdtempSync(path.join(dataDir, "htosho-transfer-"));
   fs.writeFileSync(path.join(tmpDir, "0"), JPEG);
   fs.writeFileSync(path.join(tmpDir, "1"), JPEG);
   // The sidecar intentionally disagrees with the static .jpg extension: the
@@ -644,7 +558,7 @@ test("E-Hentai downloads use pinned H@H transport with per-page approval isolati
   );
   assert.equal(typeof gallery.downloadPage, "function");
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-dl-"));
+  const tmpDir = fs.mkdtempSync(path.join(dataDir, "htosho-eh-dl-"));
   const ctx = {
     cancelled: false,
     committing: false,
@@ -747,7 +661,7 @@ test("E-Hentai download rejects corrupt/HTML H@H body before atomic rename and f
   const gallery = await ehentaiProvider.getGallery(
     `https://exhentai.org/g/${gid}/${gToken}/`
   );
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-bad-"));
+  const tmpDir = fs.mkdtempSync(path.join(dataDir, "htosho-eh-bad-"));
   const destPath = path.join(tmpDir, "0");
   await assert.rejects(
     gallery.downloadPage!(0, destPath, {
@@ -788,7 +702,7 @@ test("E-Hentai download rejects corrupt/HTML H@H body before atomic rename and f
       8802,
       { ...getDownloaderSettings(), maxImageConcurrency: 1, requestDelayMs: 0 },
       ctx,
-      fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-509-")),
+      fs.mkdtempSync(path.join(dataDir, "htosho-eh-509-")),
       () => {}
     ),
     (err: unknown) =>
@@ -849,7 +763,7 @@ test("a ban notice in place of a gallery or image page is reported as the ban, o
       8803,
       { ...getDownloaderSettings(), maxImageConcurrency: 1, requestDelayMs: 0 },
       ctx,
-      fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-ban-")),
+      fs.mkdtempSync(path.join(dataDir, "htosho-eh-ban-")),
       () => {}
     ),
     isBan

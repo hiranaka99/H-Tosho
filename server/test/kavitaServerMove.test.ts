@@ -12,8 +12,9 @@ import {
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
-const { setKavitaConnection, setProviderSetting } =
+const { setKavitaConnection, getKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");
+const { libraryMutations } = await import("../src/lib/mutations.js");
 const { getProvider } = await import("../src/providers/registry.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
@@ -655,4 +656,57 @@ test("a saved address that was offline cannot donate its records when a replacem
   await connect(b);
   assert.deepEqual(matches(), { 11: "original" });
   assert.deepEqual(await protectedFields(11), ["title"]);
+});
+
+test("restoring the previous Kavita server waits for running work", async () => {
+  setKavitaConnection({
+    baseUrl: "http://kavita-current.invalid",
+    apiKey: "current-key",
+  });
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({
+      key: "kavita-previous",
+      valueJson: JSON.stringify({
+        baseUrl: "http://kavita-previous.invalid",
+        apiKey: "previous-key",
+      }),
+    })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: {
+        valueJson: JSON.stringify({
+          baseUrl: "http://kavita-previous.invalid",
+          apiKey: "previous-key",
+        }),
+      },
+    })
+    .run();
+  let release!: () => void;
+  const busy = libraryMutations.run(
+    ["*"],
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      })
+  );
+  try {
+    const blocked = await api.request("/kavita/connection/restore", {
+      method: "POST",
+    });
+    assert.equal(blocked.status, 409);
+    assert.equal(
+      getKavitaConnection().baseUrl,
+      "http://kavita-current.invalid"
+    );
+  } finally {
+    release();
+    await busy;
+    await new Promise((resolve) => setImmediate(resolve)); // ownership is released after the operation settles
+  }
+  const restored = await api.request("/kavita/connection/restore", {
+    method: "POST",
+  });
+  assert.equal(restored.status, 200, "the snapshot survives a blocked attempt");
+  assert.equal(getKavitaConnection().baseUrl, "http://kavita-previous.invalid");
 });

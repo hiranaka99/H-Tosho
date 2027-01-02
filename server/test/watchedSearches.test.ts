@@ -25,17 +25,23 @@ const {
   listWatchedSearches,
   listWatchedSearchSummaries,
   isStaleUpload,
-} = await import("../src/services/watchedSearches.js");
-const { doujinProviders } = await import("../src/downloader/providers.js");
-const {
   listGalleryPage,
+  nextWatchedSearchDueAt,
+  onWatchedScheduleChange,
   removeWatchedSearch,
+  rescheduleWatchedSearches,
   listGalleryFeed,
   setGalleriesReviewed,
+  updateWatchedSearch,
 } = await import("../src/services/watchedSearches.js");
+const { JobCancelled } = await import("../src/jobs/lifecycle.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
 const { getDb, schema } = await import("../src/db/index.js");
-const { getNotificationSettings, setNotificationSettings } =
-  await import("../src/services/settings.js");
+const {
+  getNotificationSettings,
+  setNotificationSettings,
+  setWatchedSearchIntervalMinutes,
+} = await import("../src/services/settings.js");
 const originalHitomi = doujinProviders.hitomi;
 
 // Stub the hitomi provider so the full check pipeline runs against fixture data.
@@ -1039,6 +1045,76 @@ describe("seen galleries", () => {
         listWatchedSearchSummaries();
       }),
       0
+    );
+  });
+});
+
+describe("watched search schedule and cancellation", () => {
+  it("nextWatchedSearchDueAt and onWatchedScheduleChange track due timestamps and schedule changes", () => {
+    getDb().delete(schema.watchedSearches).run();
+    setWatchedSearchIntervalMinutes(15);
+    let notifications = 0;
+    const unsub = onWatchedScheduleChange(() => {
+      notifications++;
+    });
+    try {
+      assert.equal(nextWatchedSearchDueAt(), null);
+      const w1 = addWatchedSearch("hitomi", "artist:schedule_a");
+      const w2 = addWatchedSearch("hitomi", "artist:schedule_b");
+      assert.ok(notifications >= 2);
+      const due = nextWatchedSearchDueAt(0);
+      assert.ok(typeof due === "number" && due > 0);
+
+      const paused = updateWatchedSearch(w1.id, {
+        expectedRevision: w1.revision,
+        paused: true,
+      });
+      assert.equal(paused.pausedAt !== null, true);
+      updateWatchedSearch(w2.id, {
+        expectedRevision: w2.revision,
+        paused: true,
+      });
+      assert.equal(
+        nextWatchedSearchDueAt(),
+        null,
+        "all watches paused yields null"
+      );
+
+      const resumed = updateWatchedSearch(w2.id, {
+        expectedRevision: w2.revision + 1,
+        paused: false,
+      });
+      assert.ok(nextWatchedSearchDueAt(0) !== null);
+
+      setWatchedSearchIntervalMinutes(0);
+      assert.equal(
+        nextWatchedSearchDueAt(0),
+        null,
+        "disabled global cadence yields null"
+      );
+
+      setWatchedSearchIntervalMinutes(15);
+      rescheduleWatchedSearches();
+      assert.ok(nextWatchedSearchDueAt(0) !== null);
+
+      removeWatchedSearch(paused.id, paused.revision);
+      removeWatchedSearch(resumed.id, resumed.revision);
+      assert.equal(nextWatchedSearchDueAt(0), null);
+    } finally {
+      unsub();
+      setWatchedSearchIntervalMinutes(15);
+    }
+  });
+
+  it("uses the queue cancellation sentinel for watched searches", async () => {
+    addWatchedSearch("hitomi", `cancel-${Date.now()}`);
+    await assert.rejects(
+      () =>
+        checkWatchedSearches(
+          () => {},
+          () => true
+        ),
+      JobCancelled
     );
   });
 });

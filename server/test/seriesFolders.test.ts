@@ -484,3 +484,54 @@ function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
     }
   );
 }
+
+describe("a series in a library's second folder", () => {
+  const first = path.join(dataDir, "library-second-folder", "first");
+  const second = path.join(dataDir, "library-second-folder", "second");
+  const seriesDir = path.join(second, "Shared title");
+  fs.mkdirSync(first, { recursive: true });
+  fs.mkdirSync(seriesDir, { recursive: true });
+  fs.writeFileSync(path.join(seriesDir, "Chapter 1.cbz"), buildZip([]));
+  /** The Kavita libraries the caller already holds. */
+  const libraries = [
+    {
+      id: 7,
+      name: "Manga",
+      mediaFormat: "manga" as const,
+      path: first,
+      paths: [first, second],
+    },
+  ];
+  const series = { id: 1, libraryId: 7, folderPath: seriesDir };
+  const list = () => {
+    setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: "" });
+    return listOwnSeriesArchives(
+      {
+        getChaptersBySeries: async () => [
+          {
+            id: 1,
+            files: [{ filePath: path.join(seriesDir, "Chapter 1.cbz") }],
+          },
+        ],
+      },
+      libraries,
+      series,
+      "root"
+    );
+  };
+
+  it("is found where Kavita says it is", async () => {
+    const { dir, files } = await list();
+    assert.equal(dir, seriesDir);
+    assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
+  });
+
+  it("is not confused with a same-named series in the first folder", async () => {
+    const namesake = path.join(first, "Shared title");
+    fs.mkdirSync(namesake, { recursive: true });
+    fs.writeFileSync(path.join(namesake, "Other series.cbz"), buildZip([]));
+    const { dir, files } = await list();
+    assert.equal(dir, seriesDir);
+    assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
+  });
+});
