@@ -1,5 +1,19 @@
 # Changelog
 
+## v6.2.1
+
+This patch fixes merges that could wait until timeout, misleading Kavita errors and unnecessary image requests during **Better Edition Search**.
+
+- **Merging series.** If Kavita lists the moved files under more than one series, H-Tosho now reports the conflict as soon as it finds it. Cancelling a merge during verification also stops the wait.
+- **Kavita sync and deletion.** When Kavita rejects a request or the connection fails, H-Tosho reports the error. Previously, a failed lookup could create a duplicate author or artist during sync, or make a series you tried to delete appear to be missing. **Undo this Task** also logs more detail when it can't verify a series or archive.
+- **Better Edition Search** no longer immediately retries a missing image or a request that hit a source's rate limit. Cancelling the search also stops image retries.
+- **Matching and Discover.** Automatic matching only searches for individual title parts when the title has a separator. Recommendations stop fetching tags they no longer need. Search results and **Following** update fewer cards as you browse.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** Run `docker compose pull && docker compose up -d` in the folder with your `docker-compose.yml`.
+- On first start after upgrading, H-Tosho saves a database copy in `backups` and runs migration 54 automatically. It removes obsolete cover history from before v6. Your covers in Kavita and the records of which covers H-Tosho wrote are kept. Restoring the removed history requires the pre-upgrade copy.
+
 ## v6.2.0
 
 You can now manage several watches at once in **Following**, zoom in on a page with the mouse wheel, and start reading large E-Hentai galleries sooner.
