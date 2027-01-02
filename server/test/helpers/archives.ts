@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { buildZip } from "../../src/downloader/zip.js";
+import { buildZip } from "./zip.js";
 
 /** Write a small CBZ, creating its folder. It holds one page unless `pages` says otherwise. */
 export function writeCbz(

@@ -24,10 +24,12 @@ import {
   setTickedLibraries,
 } from "../../services/betterEditionLibraries.js";
 import {
-  countWaitingBetterEditionFinds,
   dismissBetterEditionFinds,
-  listBetterEditionFindsPage,
   restoreBetterEditionFinds,
+} from "../../services/betterEditionFindDismissal.js";
+import {
+  countWaitingBetterEditionFinds,
+  listBetterEditionFindsPage,
 } from "../../services/betterEditionSearch.js";
 import { connectedClient } from "../../services/kavitaClient.js";
 import { enqueueWithContext } from "./helpers.js";

@@ -8,7 +8,8 @@ import {
   type UpdateReleaseInfo,
 } from "../contracts/appUpdate.js";
 import { DATA_DIR } from "../db/index.js";
-import { isRecord, readField } from "../contracts/guards.js";
+import { isRecord } from "../contracts/guards.js";
+import { readPackageVersion } from "../lib/appVersion.js";
 import { errMsg } from "../lib/errors.js";
 
 const REPO = "hiranaka99/H-Tosho";
@@ -36,26 +37,13 @@ export interface AppUpdateManagerOptions {
   fetchFn?: typeof fetch;
 }
 
-/** A JSON file's parsed contents, untrusted; a missing or malformed file gives null. */
-function readJsonSafe(filePath: string): unknown {
-  try {
-    const value: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-function readPackageVersion(appRoot: string): string {
-  const candidates = [
-    path.join(appRoot, "server", "package.json"),
-    path.join(appRoot, "package.json"),
-  ];
-  for (const file of candidates) {
-    const version = readField(readJsonSafe(file), "version");
-    if (typeof version === "string" && version.trim()) return version.trim();
-  }
-  return "0.0.0";
+function readAppVersion(appRoot: string): string {
+  return (
+    readPackageVersion(
+      path.join(appRoot, "server", "package.json"),
+      path.join(appRoot, "package.json")
+    ) ?? "0.0.0"
+  );
 }
 
 function detectDocker(env: NodeJS.ProcessEnv): boolean {
@@ -103,7 +91,7 @@ export class AppUpdateManager {
 
   getCurrentVersion(): string {
     if (this.currentVersionOverride) return this.currentVersionOverride;
-    this.cachedVersion ??= readPackageVersion(this.appRoot);
+    this.cachedVersion ??= readAppVersion(this.appRoot);
     return this.cachedVersion;
   }
 

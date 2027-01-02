@@ -7,7 +7,7 @@ import type { Job } from "../src/jobs/queue.js";
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
-const { scanLibraryArchives } =
+const { snapshotLibrary } =
   await import("../src/services/galleryDuplicates.js");
 
 const { recordLibraryBaseline } =
@@ -191,7 +191,7 @@ test("global scan-new triggers a Kavita scan before listing series and skips aut
 
 test("library-scoped scan-new requests a single-library Kavita scan without dropping the duplicate scan", async (t) => {
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
-  await scanLibraryArchives();
+  await snapshotLibrary();
   const listing = t.mock.method(fs.promises, "readdir");
   const requests: string[] = [];
   let libraryCalls = 0;
@@ -232,7 +232,7 @@ test("library-scoped scan-new requests a single-library Kavita scan without drop
   }) as typeof fetch;
 
   const summary = await runJob(makeJob(901, { libraryId: 1 }), () => undefined);
-  await scanLibraryArchives();
+  await snapshotLibrary();
   assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === dataDir));
 
   assert.ok(

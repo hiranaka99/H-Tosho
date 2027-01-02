@@ -1756,17 +1756,6 @@ export async function countWaitingBetterEditionFinds(): Promise<number> {
   return (await cachedView("waiting")).length;
 }
 
-// The cache's lifetime is part of this module's interface. Writers outside
-// the module clear the cache through `betterEditionFindsCache.ts` itself,
-// which depends on nothing of the search.
-export { betterEditionFindsCache } from "./betterEditionFindsCache.js";
-
-// Dismissing and restoring are part of this module's interface.
-export {
-  dismissBetterEditionFinds,
-  restoreBetterEditionFinds,
-} from "./betterEditionFindDismissal.js";
-
 /**
  * What one sweep asks library storage, each archive and folder asked about
  * once, without blocking and within the server's limit on storage lookups

@@ -16,7 +16,7 @@ process.env.HTOSHO_DATA_DIR = path.join(root, "data");
 const { initDb, getDb, schema, closeDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
 const { createApp } = await import("../src/app.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 initDb();
 (await import("../src/services/settings.js")).setDoujinFeatures(true);
 after(() => {

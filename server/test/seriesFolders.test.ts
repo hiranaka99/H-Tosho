@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 
 const { initDb } = await import("../src/db/index.js");
 initDb();
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 const { listOwnSeriesArchives, resolveSeriesArchives } =
   await import("../src/services/seriesFiles.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =

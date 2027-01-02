@@ -1,7 +1,7 @@
 import { writeCbz } from "./helpers/archives.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { buildZip } from "../src/downloader/zip.js";
+import { buildZip } from "./helpers/zip.js";
 import { mkdirSync, writeFileSync, readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

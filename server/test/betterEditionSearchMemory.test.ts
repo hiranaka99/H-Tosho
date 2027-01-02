@@ -11,8 +11,9 @@ import type { ArchiveFields } from "./helpers/betterEditionSearch.js";
 import type { BetterEditionSearchScope } from "../src/services/betterEditionSearch.js";
 
 const { closeDb, getDb, initDb } = await import("../src/db/index.js");
+const { dismissBetterEditionFinds } =
+  await import("../src/services/betterEditionFindDismissal.js");
 const {
-  dismissBetterEditionFinds,
   listBetterEditionFinds,
   pruneBetterEditionSearch,
   runBetterEditionSearch,

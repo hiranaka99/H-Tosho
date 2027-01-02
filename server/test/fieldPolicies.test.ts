@@ -231,12 +231,7 @@ test("policy transfer rereads newer source locks and does not resurrect a source
   const evidence = [{ seriesId: sourceId, lockedFields: source.lockedFields }];
   await saveFieldPolicy(sourceId, ["title", "summary"], source.revision);
   await libraryMutations.run([`series:${targetId}`], async () =>
-    inheritFieldPoliciesOwned(
-      targetId,
-      source.lockedFields,
-      "https://policy.test",
-      evidence
-    )
+    inheritFieldPoliciesOwned(targetId, "https://policy.test", evidence)
   );
   assert.deepEqual(getFieldPolicy(targetId).lockedFields, [
     "title",
@@ -246,12 +241,7 @@ test("policy transfer rereads newer source locks and does not resurrect a source
 
   await saveFieldPolicy(sourceId, [], getFieldPolicy(sourceId).revision);
   await libraryMutations.run([`series:${laterTargetId}`], async () =>
-    inheritFieldPoliciesOwned(
-      laterTargetId,
-      source.lockedFields,
-      "https://policy.test",
-      evidence
-    )
+    inheritFieldPoliciesOwned(laterTargetId, "https://policy.test", evidence)
   );
   assert.deepEqual(getFieldPolicy(laterTargetId).lockedFields, []);
 });

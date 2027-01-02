@@ -124,9 +124,8 @@ export function saveFieldPolicy(
 /** Caller already owns the library/series boundary; never reacquire it here. */
 export function inheritFieldPoliciesOwned(
   seriesId: number,
-  inherited: FieldPolicy["lockedFields"],
   expectedConnectionKey: string,
-  evidence?: { seriesId: number; lockedFields: FieldPolicy["lockedFields"] }[]
+  evidence: { seriesId: number; lockedFields: FieldPolicy["lockedFields"] }[]
 ): FieldPolicy {
   if (currentConnectionKey() !== expectedConnectionKey)
     throw new FieldPolicyConflict(
@@ -134,17 +133,13 @@ export function inheritFieldPoliciesOwned(
     );
   return getDb().transaction(() => {
     const current = getFieldPolicy(seriesId);
-    const sourcePolicies = evidence?.length
+    const sourcePolicies = evidence.length
       ? getFieldPolicies(evidence.map((policy) => policy.seriesId))
       : undefined;
-    const sourceFields = evidence
-      ? evidence.flatMap((policy) => {
-          const latest = sourcePolicies?.get(policy.seriesId) ?? NO_POLICY;
-          return latest.revision === 0
-            ? policy.lockedFields
-            : latest.lockedFields;
-        })
-      : inherited;
+    const sourceFields = evidence.flatMap((policy) => {
+      const latest = sourcePolicies?.get(policy.seriesId) ?? NO_POLICY;
+      return latest.revision === 0 ? policy.lockedFields : latest.lockedFields;
+    });
     const lockedFields = PROTECTABLE_FIELDS.filter(
       (field) =>
         current.lockedFields.includes(field) || sourceFields.includes(field)

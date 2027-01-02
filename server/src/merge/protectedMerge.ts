@@ -265,7 +265,6 @@ function completeWithInheritedPolicy(
 ): void {
   const { lockedFields, revision } = inheritFieldPoliciesOwned(
     seriesId,
-    state.inheritedFields,
     state.connectionKey,
     state.policies
   );

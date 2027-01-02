@@ -28,7 +28,6 @@ import type {
 } from "./types.js";
 import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
-export { createProtectedMerge } from "./protectedMerge.js";
 export * from "./types.js";
 
 /** Production HTTP adapter over live Kavita connection settings. */

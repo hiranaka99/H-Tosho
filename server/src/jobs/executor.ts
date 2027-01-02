@@ -126,15 +126,12 @@ type MatchingJobType =
 type MatchingJob = Omit<Job, "type"> & { type: MatchingJobType };
 
 interface MatchResult {
-  seriesId: number;
-  title: string;
   matched: boolean;
   /** Not certain enough to apply: offered as a Match Suggestion instead. */
   suggested?: boolean;
   errors: string[];
   /** Fields the apply left untouched because they are protected or locked. */
   keptProtected?: ProtectedField[];
-  coverUrl?: string;
 }
 
 /** The entry to apply: a certain candidate, or the match a series already has. */
@@ -227,8 +224,6 @@ async function matchAndApply(
   jobId?: number
 ): Promise<MatchResult> {
   const base: MatchResult = {
-    seriesId: series.id,
-    title: series.name,
     matched: false,
     errors: [],
   };
@@ -337,7 +332,6 @@ async function matchAndApply(
       log?.("info", `${series.name}: ${kept}`);
     base.errors = result.errors;
     base.keptProtected = result.keptProtected;
-    base.coverUrl = meta.coverUrl ?? best.coverUrl;
 
     // Notification failures must not flip an already-applied match to failed —
     // the metadata push succeeded by the time we get here. Delivery runs in

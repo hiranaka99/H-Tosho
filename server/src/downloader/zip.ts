@@ -1,4 +1,4 @@
-import { crc32, deflateRaw, deflateRawSync } from "node:zlib";
+import { crc32, deflateRaw } from "node:zlib";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,9 +17,9 @@ const MAX_ZIP32_OFFSET = 0xffffffff;
 const ZIP_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 
 /**
- * Minimal ZIP (CBZ) writer. Text is deflated where that saves space; images,
- * already compressed, are stored. `buildZip` works in memory for small
- * payloads, `buildZipFromFiles` with bounded read-ahead.
+ * Minimal async ZIP (CBZ) writer. Text is deflated where that saves space;
+ * images, already compressed, are stored. `buildZipFromFiles` streams from
+ * disk with bounded read-ahead.
  */
 
 interface Entry {
@@ -64,28 +64,6 @@ function encodeEntryWithPayload(
   return { ...headers, payload };
 }
 
-function encodeEntry(
-  name: string,
-  data: Buffer,
-  offset: number,
-  now: { time: number; date: number },
-  tryDeflate: boolean
-): EncodedEntry {
-  // Prefer deflate only when it actually saves space; otherwise store.
-  // Already-compressed payloads skip the deflate attempt entirely: it costs
-  // full-zlib CPU synchronously on the event loop and saves <2% on JPEG/WebP.
-  let method = 0;
-  let payload = data;
-  if (tryDeflate) {
-    const compressed = deflateRawSync(data);
-    if (compressed.length < data.length) {
-      method = 8;
-      payload = compressed;
-    }
-  }
-  return encodeEntryWithPayload(name, data, payload, method, offset, now);
-}
-
 export async function encodeEntryAsync(
   name: string,
   data: Buffer,
@@ -117,30 +95,6 @@ const STORE_EXTENSIONS: Record<string, true> = {
   heic: true,
   heif: true,
 };
-
-export function buildZip(entries: Entry[]): Buffer {
-  const parts: Buffer[] = [];
-  const central: Buffer[] = [];
-  let offset = 0;
-  const now = dosDateTime(new Date());
-
-  for (const entry of entries) {
-    const spec = encodeEntry(entry.name, entry.data, offset, now, true);
-    parts.push(spec.local, spec.payload);
-    central.push(spec.central);
-    offset += spec.local.length + spec.payload.length;
-  }
-
-  const centralStart = offset;
-  let centralSize = 0;
-  for (const b of central) centralSize += b.length;
-
-  return Buffer.concat([
-    ...parts,
-    ...central,
-    endOfCentralDirectory(entries.length, centralStart, centralSize),
-  ]);
-}
 
 /**
  * Build a ZIP archive at `destPath` from page files on disk. Read ahead while

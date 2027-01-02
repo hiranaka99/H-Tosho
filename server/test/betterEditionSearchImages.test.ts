@@ -20,8 +20,9 @@ import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
 import { until } from "./helpers/waiting.js";
 
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { dismissBetterEditionFinds } =
+  await import("../src/services/betterEditionFindDismissal.js");
 const {
-  dismissBetterEditionFinds,
   libraryScope,
   listBetterEditionFinds,
   pruneBetterEditionSearch,

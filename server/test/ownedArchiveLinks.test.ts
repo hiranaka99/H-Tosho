@@ -14,7 +14,7 @@ fs.mkdirSync(libraryDir, { recursive: true });
 
 // Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { closeDb, initDb, getDb, schema } = await import("../src/db/index.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 const {
   findDuplicateReports,
   findOwnedWorkKeys,

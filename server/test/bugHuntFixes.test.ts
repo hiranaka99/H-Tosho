@@ -10,7 +10,7 @@ const { compileEhentai, compileHitomi, compileNhentai, parseCommonQuery } =
   await import("../src/services/unifiedQuery.js");
 const { parseComicInfo, renderComicInfoXml } =
   await import("../src/downloader/comicinfo.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
 const { listOwnSeriesArchives } =

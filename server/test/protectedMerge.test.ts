@@ -39,12 +39,9 @@ await import("../src/lib/paths.js");
 fs.realpath = originalRealpath;
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const {
-  createProtectedMerge,
-  mergeDownloadLinks,
-  protectedMerge,
-  ProtectedMergeError,
-} = await import("../src/merge/index.js");
+const { mergeDownloadLinks, protectedMerge, ProtectedMergeError } =
+  await import("../src/merge/index.js");
+const { createProtectedMerge } = await import("../src/merge/protectedMerge.js");
 const {
   setKavitaConnection,
   setDownloaderSettings,
@@ -57,7 +54,7 @@ const { listMetadataHistory, metadataHistoryDetail } =
   await import("../src/services/metadataHistory.js");
 const { coverRepairTiming, repairMissingCoverWithinLock } =
   await import("../src/services/coverRepairWithinLock.js");
-const { buildZip } = await import("../src/downloader/zip.js");
+const { buildZip } = await import("./helpers/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo, hashArchiveFile } = await import("../src/lib/cbz.js");
 const { archiveMutations, archiveResourceAsync, libraryMutations } =

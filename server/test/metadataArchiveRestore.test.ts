@@ -12,7 +12,7 @@ import type {
   ExactMetadataRestoreOptions,
   RestorePreviewRequest,
 } from "../src/contracts/metadataRestore.js";
-import { buildZip } from "../src/downloader/zip.js";
+import { buildZip, zipEntries } from "./helpers/zip.js";
 import {
   captureArchiveSnapshot,
   readComicInfo,
@@ -20,7 +20,6 @@ import {
   rewriteZipEntry,
   restoreComicInfoArchive,
 } from "../src/lib/cbz.js";
-import { zipEntries } from "./helpers/zip.js";
 import {
   comicInfoSeries,
   restoreComicInfoFields,
