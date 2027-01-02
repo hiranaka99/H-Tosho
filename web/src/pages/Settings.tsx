@@ -3234,6 +3234,11 @@ export function Settings() {
     [setTab]
   );
 
+  const { refetch: refetchSettings } = settings;
+  const refetchNotifications = React.useCallback(
+    async () => (await refetchSettings()).data?.notifications.revision,
+    [refetchSettings]
+  );
   const settingsError = errorMessage(settings.error);
   const renderSettingsCard = (
     render: (resolved: SettingsType) => React.ReactNode
@@ -3313,9 +3318,7 @@ export function Settings() {
               {renderSettingsCard((resolved) => (
                 <NotificationsCard
                   saved={resolved.notifications}
-                  refetch={async () =>
-                    (await settings.refetch()).data?.notifications.revision
-                  }
+                  refetch={refetchNotifications}
                 />
               ))}
             </div>

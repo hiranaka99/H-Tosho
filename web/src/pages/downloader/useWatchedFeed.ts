@@ -188,85 +188,80 @@ export function useWatchedFeed(
   const reviewCount = React.useRef(0);
   const reviewQueue = React.useRef<Promise<unknown>>(Promise.resolve());
   const reviewsInFlight = React.useRef(0);
-  const undoReview = React.useRef<
-    (items: DoujinSearchResult[]) => Promise<boolean>
-  >(async () => true);
 
-  const reviewDiscoveries = useStableCallback(
-    async (items: DoujinSearchResult[], reviewed: boolean) => {
-      if (!items.length) return true;
-      const id = ++reviewCount.current;
-      const feedKey = queryKeys.watchedGalleryFeed();
-      // A refetch on its way would land the old finds over this change.
-      await qc.cancelQueries({ queryKey: feedKey });
-      const cached = () =>
-        qc.getQueriesData<WatchedGalleryFeed>({ queryKey: feedKey });
-      const finds = findsOf(items, cached());
-      const apply = (change: Omit<ReviewChange, "followers">) => {
-        for (const [key, feed] of reviewedFeeds(cached(), {
-          ...change,
-          followers: followers.current,
-        }))
-          qc.setQueryData(key, feed);
-      };
-      if (reviewed)
-        followers.current = followersOf(cached(), finds, followers.current);
-      const reviewedAt = new Date().toISOString();
-      apply({ finds, reviewed, reviewedAt });
-      for (const find of finds) latestReview.current.set(keyOf(find), id);
-      if (reviewed) onReviewed(new Set(finds.map(keyOf)));
-      // Dismiss is one keystroke away from a mistake; every dismissal can be taken back.
-      const withdrawUndo = reviewed
-        ? toast({
-            tone: "info",
-            title:
-              items.length === 1
-                ? "Dismissed"
-                : `Dismissed ${items.length} finds`,
-            description:
-              items.length === 1
-                ? `“${items[0].title}” moved out of Inbox. It stays in All finds.`
-                : "They moved out of Inbox and stay in All finds.",
-            action: {
-              label: "Undo",
-              onClick: () => void undoReview.current(items),
-            },
-          })
-        : undefined;
+  const reviewDiscoveries = useStableCallback(async function review(
+    items: DoujinSearchResult[],
+    reviewed: boolean
+  ): Promise<boolean> {
+    if (!items.length) return true;
+    const id = ++reviewCount.current;
+    const feedKey = queryKeys.watchedGalleryFeed();
+    // A refetch on its way would land the old finds over this change.
+    await qc.cancelQueries({ queryKey: feedKey });
+    const cached = () =>
+      qc.getQueriesData<WatchedGalleryFeed>({ queryKey: feedKey });
+    const finds = findsOf(items, cached());
+    const apply = (change: Omit<ReviewChange, "followers">) => {
+      for (const [key, feed] of reviewedFeeds(cached(), {
+        ...change,
+        followers: followers.current,
+      }))
+        qc.setQueryData(key, feed);
+    };
+    if (reviewed)
+      followers.current = followersOf(cached(), finds, followers.current);
+    const reviewedAt = new Date().toISOString();
+    apply({ finds, reviewed, reviewedAt });
+    for (const find of finds) latestReview.current.set(keyOf(find), id);
+    if (reviewed) onReviewed(new Set(finds.map(keyOf)));
+    // Dismiss is one keystroke away from a mistake; every dismissal can be taken back.
+    const withdrawUndo = reviewed
+      ? toast({
+          tone: "info",
+          title:
+            items.length === 1
+              ? "Dismissed"
+              : `Dismissed ${items.length} finds`,
+          description:
+            items.length === 1
+              ? `“${items[0].title}” moved out of Inbox. It stays in All finds.`
+              : "They moved out of Inbox and stay in All finds.",
+          action: {
+            label: "Undo",
+            onClick: () => void review(items, false),
+          },
+        })
+      : undefined;
 
-      reviewsInFlight.current++;
-      const request = reviewQueue.current.then(() =>
-        reviewWatchedGalleries(
-          items.map(({ source, galleryId }) => ({ source, galleryId })),
-          reviewed
-        )
-      );
-      reviewQueue.current = request.catch(() => undefined);
-      const own = () =>
-        finds.filter((find) => latestReview.current.get(keyOf(find)) === id);
-      try {
-        await request;
-        return true;
-      } catch (error) {
-        // A dismissal that didn't happen has nothing to undo.
-        withdrawUndo?.();
-        // Finds reviewed again since then keep their newer state.
-        const rollback = own();
-        if (rollback.length)
-          apply({ finds: rollback, reviewed: !reviewed, reviewedAt });
-        notifyError("Could not update Inbox")(error);
-        return false;
-      } finally {
-        for (const find of own()) latestReview.current.delete(keyOf(find));
-        // Once the last review is answered, the server's feeds replace the guesses.
-        if (--reviewsInFlight.current === 0)
-          void qc.invalidateQueries({ queryKey: feedKey });
-      }
+    reviewsInFlight.current++;
+    const request = reviewQueue.current.then(() =>
+      reviewWatchedGalleries(
+        items.map(({ source, galleryId }) => ({ source, galleryId })),
+        reviewed
+      )
+    );
+    reviewQueue.current = request.catch(() => undefined);
+    const own = () =>
+      finds.filter((find) => latestReview.current.get(keyOf(find)) === id);
+    try {
+      await request;
+      return true;
+    } catch (error) {
+      // A dismissal that didn't happen has nothing to undo.
+      withdrawUndo?.();
+      // Finds reviewed again since then keep their newer state.
+      const rollback = own();
+      if (rollback.length)
+        apply({ finds: rollback, reviewed: !reviewed, reviewedAt });
+      notifyError("Could not update Inbox")(error);
+      return false;
+    } finally {
+      for (const find of own()) latestReview.current.delete(keyOf(find));
+      // Once the last review is answered, the server's feeds replace the guesses.
+      if (--reviewsInFlight.current === 0)
+        void qc.invalidateQueries({ queryKey: feedKey });
     }
-  );
-  React.useEffect(() => {
-    undoReview.current = (items) => reviewDiscoveries(items, false);
-  }, [reviewDiscoveries]);
+  });
   const reviewGallery = React.useCallback(
     (item: DoujinSearchResult, reviewed: boolean) =>
       reviewDiscoveries([item], reviewed),

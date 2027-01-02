@@ -246,11 +246,23 @@ const UnifiedEntryCard = React.memo(function UnifiedEntryCard({
   priority,
 }: UnifiedEntryCardProps) {
   const { primary } = editionFor(entry);
+  const handleOpen = React.useCallback(
+    () => onOpenEntry(entry),
+    [onOpenEntry, entry]
+  );
+  const handleDownload = React.useCallback(
+    () => onDownload(primary, entry.entryId),
+    [onDownload, primary, entry.entryId]
+  );
+  const handleToggle = React.useCallback(
+    () => onToggleGroup(entry),
+    [onToggleGroup, entry]
+  );
   return (
     <GalleryCard
       item={primary}
-      onOpen={() => onOpenEntry(entry)}
-      onDownload={() => onDownload(primary, entry.entryId)}
+      onOpen={handleOpen}
+      onDownload={handleDownload}
       downloadSetup={downloadStatus}
       starting={starting}
       provenance={
@@ -262,7 +274,7 @@ const UnifiedEntryCard = React.memo(function UnifiedEntryCard({
       selection={{
         mode: selectMode ? "select" : "browse",
         selected,
-        onToggle: () => onToggleGroup(entry),
+        onToggle: handleToggle,
       }}
       quietAction
       priority={priority}
@@ -450,10 +462,7 @@ export function UnifiedSearchTab({
               />
             </Card>
             {hasMore && (
-              <LoadMoreButton
-                status={status}
-                onLoadMore={() => unified.loadMore()}
-              />
+              <LoadMoreButton status={status} onLoadMore={unified.loadMore} />
             )}
           </div>
         ))}
@@ -497,10 +506,7 @@ export function UnifiedSearchTab({
             )}
           />
           {hasMore && (
-            <LoadMoreButton
-              status={status}
-              onLoadMore={() => unified.loadMore()}
-            />
+            <LoadMoreButton status={status} onLoadMore={unified.loadMore} />
           )}
         </div>
       )}

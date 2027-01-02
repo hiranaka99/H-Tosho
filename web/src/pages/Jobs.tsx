@@ -91,7 +91,7 @@ import {
 } from "../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../server/src/contracts/betterEditionSearchProgress";
 import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
-import { BETTER_EDITIONS_TAB } from "./downloader/state";
+import { BETTER_EDITIONS_TAB } from "../lib/routes";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs } from "../lib/jobsPerf";
@@ -1209,11 +1209,16 @@ const LogConsole = React.memo(function LogConsole({
   );
 });
 
-const PanelTitle = React.forwardRef<
-  HTMLHeadingElement,
-  { mode: PanelMode; children: React.ReactNode }
->(({ mode, children }, ref) =>
-  mode === "dialog" ? (
+function PanelTitle({
+  mode,
+  children,
+  ref,
+}: {
+  mode: PanelMode;
+  children: React.ReactNode;
+  ref?: React.Ref<HTMLHeadingElement>;
+}) {
+  return mode === "dialog" ? (
     <DialogTitle ref={ref} tabIndex={-1} className="outline-none">
       {children}
     </DialogTitle>
@@ -1225,9 +1230,8 @@ const PanelTitle = React.forwardRef<
     >
       {children}
     </h2>
-  )
-);
-PanelTitle.displayName = "PanelTitle";
+  );
+}
 
 function PanelDescription({
   mode,
