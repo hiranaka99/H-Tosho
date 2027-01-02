@@ -28,7 +28,7 @@ export function resolveGallerySelection(
 
 export function useGallerySelection() {
   const [chosen, setChosen] = React.useState(
-    new Map<string, DoujinSearchResult>()
+    () => new Map<string, DoujinSearchResult>()
   );
   const keys = React.useMemo(() => new Set(chosen.keys()), [chosen]);
   const toggle = React.useCallback((item: DoujinSearchResult) => {

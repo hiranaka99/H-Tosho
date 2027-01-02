@@ -89,7 +89,7 @@ async function downloadsQueryFn({
 }) {
   const fresh = await downloads({ signal });
   return mergeDownloadSnapshot(
-    client.getQueryData<DownloadTask[]>(["downloads"]),
+    client.getQueryData<DownloadTask[]>(queryKeys.downloads()),
     fresh
   );
 }
@@ -108,7 +108,7 @@ function DownloadPolling({
   // into this cache, so REST is only the fallback: no initial GET while the
   // stream is connecting, and polling only while it is down.
   const { data } = useQuery({
-    queryKey: ["downloads"],
+    queryKey: queryKeys.downloads(),
     queryFn: downloadsQueryFn,
     enabled: stream !== "disabled" && stream !== "connecting",
     ...(liveConnected && { staleTime: Infinity, refetchOnReconnect: false }),
@@ -214,7 +214,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       liveConnected
         ? Promise.resolve()
         : Promise.all(
-            [["downloads"], ...keys].map((queryKey) =>
+            [queryKeys.downloads(), ...keys].map((queryKey) =>
               qc.invalidateQueries({ queryKey })
             )
           )
@@ -226,7 +226,9 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   // tracking (it saw the download as before the control): show it the list now.
   const finish = (ids: readonly number[]) => {
     if (optimistic.finish(ids))
-      handleStateChange(qc.getQueryData<DownloadTask[]>(["downloads"]) ?? []);
+      handleStateChange(
+        qc.getQueryData<DownloadTask[]>(queryKeys.downloads()) ?? []
+      );
   };
   const historyKeys = [
     queryKeys.downloadsCompleted(),
@@ -237,7 +239,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
     mutationFn: startDownload,
     onSuccess: ({ id }, { source, galleryId }) => {
       // SSE may have already delivered this download, including a Settled phase.
-      const tasks = qc.getQueryData<DownloadTask[]>(["downloads"]);
+      const tasks = qc.getQueryData<DownloadTask[]>(queryKeys.downloads());
       if (!tasks?.some((task) => task.id === id))
         phaseStore.markQueued(`${source}:${galleryId}`, id);
       void refetchOffline();
@@ -428,7 +430,7 @@ export function useDownloadsSelector<T>(
 /** A selected view with the query's loading, error and retry state. */
 export function useDownloadsQuery<T>(select: (tasks: DownloadTask[]) => T) {
   return useQuery({
-    queryKey: ["downloads"],
+    queryKey: queryKeys.downloads(),
     queryFn: downloadsQueryFn,
     enabled: false,
     select,

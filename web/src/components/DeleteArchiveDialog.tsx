@@ -94,7 +94,7 @@ export function DeleteArchiveDialog({
                   disabled={remove.isPending}
                   onChange={() => setFile(entry)}
                 />
-                <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
                   {entry.name}
                 </span>
               </label>

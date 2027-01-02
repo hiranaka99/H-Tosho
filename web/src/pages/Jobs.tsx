@@ -46,6 +46,7 @@ import {
   retryJob,
   type Job,
   type JobLog,
+  isActive,
   undismissJob,
 } from "../lib/api/jobs";
 import {
@@ -74,7 +75,6 @@ import {
   DialogTitle,
 } from "../components/dialog";
 import { cn, eventElement, jobLabel, timeAgo, toIsoUtc } from "../lib/utils";
-import { isActive } from "../lib/jobStatus";
 import {
   hasWarnings,
   isAttentionEligible,
@@ -104,7 +104,7 @@ import {
 } from "../lib/jobSeries";
 import { useHeldOrder } from "../lib/useHeldOrder";
 import { usePrefetchIntent } from "../lib/usePrefetchIntent";
-import { toast, copyText } from "../lib/toast";
+import { toast, copyText, notifyError } from "../lib/toast";
 import {
   CANCEL_JOB_KEY,
   isJobMutationPending,
@@ -719,7 +719,7 @@ function StructuredValue({ value }: { value: unknown }) {
       <p className="text-sm text-muted">None</p>
     );
   return (
-    <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
+    <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
       {readableValue(value)}
     </p>
   );
@@ -921,7 +921,7 @@ function FailureCard({
       {job.errorMessage && (
         <Disclosure label="Error details" summaryClassName="px-0">
           <div className="space-y-2 pb-1">
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-3 font-mono text-xs [overflow-wrap:anywhere]">
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-3 font-mono text-xs [overflow-wrap:anywhere]">
               {job.errorMessage}
             </pre>
             {navigator.clipboard && (
@@ -1058,7 +1058,7 @@ const LogRow = React.memo(function LogRow({ log }: { log: JobLog }) {
       >
         {log.level}
       </span>
-      <span className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+      <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
         {log.message}
       </span>
     </div>
@@ -1901,12 +1901,7 @@ export function Jobs() {
       void qc.invalidateQueries({ queryKey: queryKeys.job(id) });
       toast({ tone: "success", title: "Stop requested" });
     },
-    onError: (error) =>
-      toast({
-        tone: "danger",
-        title: "Could not stop task",
-        description: error.message,
-      }),
+    onError: notifyError("Could not stop task"),
   });
   const retryMutation = useMutation({
     mutationKey: RETRY_KEY,
@@ -1918,12 +1913,7 @@ export function Jobs() {
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({ tone: "success", title: `Retry queued as task #${result.id}` });
     },
-    onError: (error) =>
-      toast({
-        tone: "danger",
-        title: "Could not retry task",
-        description: error.message,
-      }),
+    onError: notifyError("Could not retry task"),
   });
   const dismissMutation = useMutation(
     optimisticJobMutation(qc, {
@@ -2027,11 +2017,7 @@ export function Jobs() {
             (job) => !current.some((entry) => entry.id === job.id)
           ),
         ]);
-      toast({
-        tone: "danger",
-        title: "Could not remove failed tasks",
-        description: error.message,
-      });
+      notifyError("Could not remove failed tasks")(error);
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });

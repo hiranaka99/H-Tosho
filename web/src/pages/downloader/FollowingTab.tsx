@@ -16,6 +16,7 @@ import {
   SegmentedControl,
   Select,
 } from "../../components/ui";
+import { Kbd } from "../../components/kbd";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
 import { SOURCE_LABELS, writeFollowingScrollTop } from "./state";
 import { GalleryCard } from "./GalleryCard";
@@ -401,23 +402,10 @@ export function FollowingTab({
                   })}
                 </div>
                 <p className="hidden text-center text-xs text-muted pointer-fine:lg:block">
-                  Keyboard:{" "}
-                  <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                    j
-                  </kbd>{" "}
-                  /{" "}
-                  <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                    k
-                  </kbd>{" "}
-                  move between finds ·{" "}
-                  <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                    d
-                  </kbd>{" "}
-                  dismiss ·{" "}
-                  <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                    u
-                  </kbd>{" "}
-                  return to Inbox
+                  Keyboard: <Kbd decorative={false}>j</Kbd> /{" "}
+                  <Kbd decorative={false}>k</Kbd> move between finds ·{" "}
+                  <Kbd decorative={false}>d</Kbd> dismiss ·{" "}
+                  <Kbd decorative={false}>u</Kbd> return to Inbox
                 </p>
                 <Pager
                   page={feedCurPage}
@@ -455,58 +443,58 @@ export function FollowingTab({
                     />
                   </>
                 ) : watches?.length === 0 ? (
-                  <>
-                    <EmptyState
-                      icon={<Inbox className="h-8 w-8" />}
-                      title="Nothing followed yet"
-                      description="Choose Watch on any search, or add a search to follow here. New finds land in Inbox for review."
-                    />
-                    <Button
-                      data-feed-empty-action
-                      variant="outline"
-                      className="-mt-6 mb-10 min-h-11"
-                      onClick={() => {
-                        setManagingWatches(true);
-                        setAddingWatch(true);
-                      }}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add a watched search
-                    </Button>
-                  </>
-                ) : feedView === "inbox" ? (
-                  <>
-                    <EmptyState
-                      icon={<CheckCheck className="h-8 w-8" />}
-                      title="All caught up"
-                      description={
-                        nextCheck ? (
-                          <>
-                            Next check at{" "}
-                            <time dateTime={nextCheck}>
-                              {formatCheckTime(nextCheck)}
-                            </time>
-                            . New finds will land here.
-                          </>
-                        ) : (
-                          "Automatic checks are off. Use Check now above to look for new finds."
-                        )
-                      }
-                    />
-                    {(galleryFeed?.historyCount ?? 0) > 0 && (
+                  <EmptyState
+                    icon={<Inbox className="h-8 w-8" />}
+                    title="Nothing followed yet"
+                    description="Choose Watch on any search, or add a search to follow here. New finds land in Inbox for review."
+                    action={
                       <Button
                         data-feed-empty-action
                         variant="outline"
-                        className="-mt-6 mb-10 min-h-11"
+                        className="min-h-11"
                         onClick={() => {
-                          setFeedView("history");
-                          setFeedPage(1);
+                          setManagingWatches(true);
+                          setAddingWatch(true);
                         }}
                       >
-                        Browse all finds
+                        <Plus className="h-3.5 w-3.5" />
+                        Add a watched search
                       </Button>
-                    )}
-                  </>
+                    }
+                  />
+                ) : feedView === "inbox" ? (
+                  <EmptyState
+                    icon={<CheckCheck className="h-8 w-8" />}
+                    title="All caught up"
+                    description={
+                      nextCheck ? (
+                        <>
+                          Next check at{" "}
+                          <time dateTime={nextCheck}>
+                            {formatCheckTime(nextCheck)}
+                          </time>
+                          . New finds will land here.
+                        </>
+                      ) : (
+                        "Automatic checks are off. Use Check now above to look for new finds."
+                      )
+                    }
+                    action={
+                      (galleryFeed?.historyCount ?? 0) > 0 ? (
+                        <Button
+                          data-feed-empty-action
+                          variant="outline"
+                          className="min-h-11"
+                          onClick={() => {
+                            setFeedView("history");
+                            setFeedPage(1);
+                          }}
+                        >
+                          Browse all finds
+                        </Button>
+                      ) : undefined
+                    }
+                  />
                 ) : (
                   <EmptyState
                     icon={<Inbox className="h-8 w-8" />}

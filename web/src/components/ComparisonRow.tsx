@@ -17,7 +17,7 @@ export function ComparisonRow({
             {cell.label}
           </span>
           {typeof cell.value === "string" ? (
-            <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
+            <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
               {cell.value}
             </p>
           ) : (

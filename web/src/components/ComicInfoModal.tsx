@@ -10,8 +10,9 @@ import {
 import { FileText, FolderOpen, FileArchive, Save } from "lucide-react";
 import { cbzComicInfo, cbzSeriesFiles } from "../lib/api/cbz";
 import { enqueue } from "../lib/api/jobs";
-import { cn, errorMessage } from "../lib/utils";
+import { cn, errorMessage, fileBasename } from "../lib/utils";
 import { toast, notifyError } from "../lib/toast";
+import { useBeforeUnload } from "../lib/useBeforeUnload";
 import {
   Button,
   Input,
@@ -24,6 +25,7 @@ import {
 import { PROTECTED_FIELD_LABELS } from "../../../server/src/contracts/metadata";
 import { ArchiveFolderBrowser } from "./ArchiveFolderBrowser";
 import {
+  ConfirmDialog,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -66,23 +68,19 @@ interface ComicInfoModalProps {
   /** Kavita series to list archives for (entry point from the Libraries page). */
   seriesId?: number;
   onClose?: () => void;
-  onStateChange?: (state: {
-    dirty: boolean;
-    pending: boolean;
-    file: string | null;
-  }) => void;
 }
 
 const fieldId = (field: string): string =>
   `comicinfo-${field.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 
-export function ComicInfoEditor({
+/** Dialog editor for ComicInfo.xml metadata (used from the Downloader and Libraries pages). */
+export function ComicInfoModal({
   initialPath,
   seriesId,
   onClose,
-  onStateChange,
 }: ComicInfoModalProps) {
   const qc = useQueryClient();
+  const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   const [pathInput, setPathInput] = React.useState(initialPath ?? "");
   const [browseOpen, setBrowseOpen] = React.useState(
     !initialPath && seriesId === undefined
@@ -207,7 +205,7 @@ export function ComicInfoEditor({
       toast({
         tone: "success",
         title: "ComicInfo save queued",
-        description: `${path.split(/[\\/]/).pop()} — check the Tasks page`,
+        description: `${fileBasename(path)} — check the Tasks page`,
       });
     },
     onError: notifyError("Could not queue save"),
@@ -223,19 +221,22 @@ export function ComicInfoEditor({
   );
   const dirty = dirtyFiles.size > 0;
   const currentDirty = file !== null && dirtyFiles.has(file);
-  // Back can arrive immediately after the first edit or the last undo.
-  React.useLayoutEffect(() => {
-    onStateChange?.({ dirty, pending: save.isPending, file });
-  }, [dirty, save.isPending, file, onStateChange]);
+  const blocker = useBlocker(dirty);
+  // A save already in flight may leave nothing to discard.
   React.useEffect(() => {
-    if (!dirty && !save.isPending) return undefined;
-    const guard = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", guard);
-    return () => window.removeEventListener("beforeunload", guard);
-  }, [dirty, save.isPending]);
+    if (blocker.state === "blocked" && !save.isPending && !dirty)
+      blocker.proceed();
+  }, [blocker, save.isPending, dirty]);
+  useBeforeUnload(dirty || save.isPending);
+  const keepEditing = () => {
+    setConfirmDiscard(false);
+    if (blocker.state === "blocked") blocker.reset();
+  };
+  const requestClose = () => {
+    if (save.isPending) return;
+    if (dirty) setConfirmDiscard(true);
+    else onClose?.();
+  };
   const canSave =
     !!file &&
     !!draft &&
@@ -296,297 +297,6 @@ export function ComicInfoEditor({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-        <div className="min-w-0">
-          <p className="break-words text-sm font-semibold">
-            {file ? file.split(/[\\/]/).pop() : "Choose an archive"}
-          </p>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={pickerOpen}
-          onClick={() => setPickerOpen((open) => !open)}
-        >
-          Change archive
-        </Button>
-      </div>
-      <div
-        className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
-        data-comicinfo-scroll
-      >
-        <section
-          className="space-y-2 text-xs"
-          aria-label="ComicInfo protection scope"
-        >
-          <h3 className="text-sm font-semibold">Protection scope</h3>
-          {associatedSeriesId === undefined ? (
-            <p className="text-muted">
-              This file is not linked to a series, so the edit is not kept in
-              metadata history.
-            </p>
-          ) : protection.isPending ? (
-            <p role="status" className="text-muted">
-              Loading series protection…
-            </p>
-          ) : protection.isError ? (
-            <div role="alert" className="space-y-2">
-              <p className="text-danger">
-                Could not load protection. Manual editing remains available.
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                onClick={() => void protection.refetch()}
-              >
-                Retry protection
-              </Button>
-            </div>
-          ) : (
-            <p className="break-words text-muted">
-              H-Tosho will not overwrite:{" "}
-              {protection.data.lockedFields
-                .map((field) => PROTECTED_FIELD_LABELS[field])
-                .join(", ") || "none"}
-              . You can still edit protected fields here.
-            </p>
-          )}
-        </section>
-        {pickerOpen && (
-          <div className="flex flex-col gap-3 border-b border-border pb-4">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Input
-                aria-label="CBZ file path"
-                value={pathInput}
-                onChange={(e) => setPathInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") openFile(pathInput);
-                }}
-                placeholder="Absolute path to a .cbz file…"
-                className="flex-1 font-mono text-base lg:text-xs"
-              />
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => openFile(pathInput)}
-                  disabled={!pathInput.trim()}
-                  className="flex-1 sm:flex-none"
-                >
-                  Load
-                </Button>
-                <Button
-                  size="sm"
-                  variant={browseOpen ? "default" : "outline"}
-                  onClick={() => setBrowseOpen((v) => !v)}
-                  className="flex-1 sm:flex-none"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" /> Browse
-                </Button>
-              </div>
-            </div>
-
-            {seriesId !== undefined && (
-              <div className="flex flex-col gap-1.5">
-                {seriesFiles.isLoading ? (
-                  <Loading className="text-xs">Loading series files…</Loading>
-                ) : seriesFiles.data?.reason ? (
-                  <p className="text-xs text-warning">
-                    {seriesFiles.data.reason}
-                  </p>
-                ) : seriesFiles.data && seriesFiles.data.files.length > 0 ? (
-                  <>
-                    <span
-                      className="flex items-center gap-1 text-2xs font-medium uppercase tracking-wider text-muted"
-                      title={seriesFiles.data.dir ?? undefined}
-                    >
-                      <FileArchive className="h-3 w-3" />{" "}
-                      {seriesFiles.data.name}
-                    </span>
-                    <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-1">
-                      {sortedFiles.map((f) => {
-                        const num = seriesFiles.data?.chapterNumbers[f];
-                        const pending = dirtyFiles.has(f);
-                        return (
-                          <button
-                            key={f}
-                            type="button"
-                            onClick={() => openFile(f)}
-                            aria-label={`Open ${f}`}
-                            className={cn(
-                              "flex min-h-9 min-w-0 shrink-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors",
-                              f === file
-                                ? "border-primary bg-primary/10 font-medium text-primary"
-                                : "border-border-2 hover:border-primary/50"
-                            )}
-                          >
-                            <FileArchive className="h-3.5 w-3.5 shrink-0 text-success" />
-                            {num && num.trim() !== "" && (
-                              <span className="shrink-0 rounded-md bg-surface px-1.5 py-px font-mono text-2xs tabular-nums text-muted">
-                                {num}
-                              </span>
-                            )}
-                            <span className="min-w-0 flex-1 truncate">
-                              {f.split(/[\\/]/).pop()}
-                            </span>
-                            {pending && (
-                              <span className="shrink-0 rounded-full bg-warning/20 px-1.5 py-px text-2xs font-medium text-warning">
-                                unsaved
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
-                ) : seriesFiles.data ? (
-                  <p className="text-xs text-muted">
-                    No .cbz files found in this series folder.
-                  </p>
-                ) : null}
-              </div>
-            )}
-
-            {browseOpen && (
-              <ArchiveFolderBrowser
-                dir={dir}
-                onDirChange={setDir}
-                onPick={openFile}
-                fileAction="Open"
-              />
-            )}
-          </div>
-        )}
-
-        {doc.isFetching && file && !draft && (
-          <Loading className="py-6">Reading ComicInfo.xml…</Loading>
-        )}
-        {doc.error && file && (
-          <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
-            {errorMessage(doc.error)}
-          </div>
-        )}
-        {doc.data && draft && (
-          <>
-            {!doc.data.hasEntry && (
-              <p className="text-xs text-muted">
-                This archive has no ComicInfo.xml yet — saving will create one.
-              </p>
-            )}
-            {draft?.error && (
-              <p
-                role="alert"
-                id="comicinfo-xml-error"
-                className="text-sm text-danger"
-              >
-                {draft.error}
-              </p>
-            )}
-            <div className="space-y-6">
-              {FIELD_GROUPS.map((group) => (
-                <fieldset key={group.title} className="min-w-0 space-y-3">
-                  <legend className="mb-3 text-sm font-semibold">
-                    {group.title}
-                  </legend>
-                  <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
-                    {group.fields.map(renderField)}
-                  </div>
-                </fieldset>
-              ))}
-              {extraTags.length > 0 && (
-                <Disclosure label="Other metadata fields">
-                  <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {extraTags.map(renderField)}
-                  </div>
-                </Disclosure>
-              )}
-            </div>
-          </>
-        )}
-
-        {!file && !doc.isLoading && (
-          <EmptyState
-            icon={<FileText className="h-8 w-8" />}
-            title="No file selected"
-            description="Type a path or browse to pick a .cbz archive."
-          />
-        )}
-      </div>
-      <div className="flex shrink-0 flex-col gap-3 border-t border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="min-w-0 text-xs text-muted" role="status">
-          <p>
-            {draft?.error
-              ? "Cannot save unreadable metadata."
-              : currentDirty
-                ? `${changedFields.length} changed field${changedFields.length === 1 ? "" : "s"}`
-                : "No unsaved changes in this archive."}
-          </p>
-          {file && queuedFiles[file] && (
-            <p className="mt-1">
-              Save queued as task #{queuedFiles[file]}.{" "}
-              <a
-                href={`/jobs?job=${queuedFiles[file]}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-primary underline underline-offset-4"
-              >
-                Check write progress
-              </a>
-            </p>
-          )}
-        </div>
-        <div className="flex shrink-0 justify-end gap-2">
-          {onClose && (
-            <Button variant="outline" size="sm" onClick={onClose}>
-              Close
-            </Button>
-          )}
-          <Button
-            size="sm"
-            onClick={() => {
-              if (file && draft) save.mutate({ path: file, snapshot: draft });
-            }}
-            disabled={!canSave || save.isPending}
-          >
-            {save.isPending ? <Spinner /> : <Save className="h-3.5 w-3.5" />}{" "}
-            {save.isPending ? "Queueing…" : "Queue save"}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Dialog wrapper around the editor (used from the Downloader and Libraries pages). */
-export function ComicInfoModal({
-  initialPath,
-  seriesId,
-  onClose,
-}: ComicInfoModalProps) {
-  const [state, setState] = React.useState({
-    dirty: false,
-    pending: false,
-    file: initialPath ?? (null as string | null),
-  });
-  const [confirmDiscard, setConfirmDiscard] = React.useState(false);
-  const blocker = useBlocker(state.dirty);
-  // A save already in flight may leave nothing to discard.
-  React.useEffect(() => {
-    if (blocker.state === "blocked" && !state.pending && !state.dirty)
-      blocker.proceed();
-  }, [blocker, state.pending, state.dirty]);
-  const keepEditing = () => {
-    setConfirmDiscard(false);
-    if (blocker.state === "blocked") blocker.reset();
-  };
-  const requestClose = () => {
-    if (state.pending) return;
-    if (state.dirty) setConfirmDiscard(true);
-    else onClose?.();
-  };
-  return (
     <>
       <Dialog
         open
@@ -607,50 +317,297 @@ export function ComicInfoModal({
               </DialogDescription>
             </div>
           </div>
-          <ComicInfoEditor
-            initialPath={initialPath}
-            seriesId={seriesId}
-            onClose={requestClose}
-            onStateChange={setState}
-          />
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={
-          confirmDiscard ||
-          (blocker.state === "blocked" && state.dirty && !state.pending)
-        }
-        onOpenChange={(open) => {
-          if (!open) keepEditing();
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <div className="space-y-4 p-5 pr-14">
-            <div>
-              <DialogTitle>Discard unsaved changes?</DialogTitle>
-              <DialogDescription className="mt-2">
-                Unsaved drafts in all opened archives will be discarded. Saves
-                already queued in Tasks are not cancelled.
-              </DialogDescription>
-            </div>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" onClick={keepEditing}>
-                Keep editing
-              </Button>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+              <div className="min-w-0">
+                <p className="break-words text-sm font-semibold">
+                  {file ? fileBasename(file) : "Choose an archive"}
+                </p>
+              </div>
               <Button
-                variant="danger"
-                onClick={() => {
-                  setConfirmDiscard(false);
-                  if (blocker.state === "blocked") blocker.proceed();
-                  onClose?.();
-                }}
+                size="sm"
+                variant="outline"
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen((open) => !open)}
               >
-                Discard changes
+                Change archive
               </Button>
+            </div>
+            <div
+              className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
+              data-comicinfo-scroll
+            >
+              <section
+                className="space-y-2 text-xs"
+                aria-label="ComicInfo protection scope"
+              >
+                <h3 className="text-sm font-semibold">Protection scope</h3>
+                {associatedSeriesId === undefined ? (
+                  <p className="text-muted">
+                    This file is not linked to a series, so the edit is not kept
+                    in metadata history.
+                  </p>
+                ) : protection.isPending ? (
+                  <p role="status" className="text-muted">
+                    Loading series protection…
+                  </p>
+                ) : protection.isError ? (
+                  <div role="alert" className="space-y-2">
+                    <p className="text-danger">
+                      Could not load protection. Manual editing remains
+                      available.
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11"
+                      onClick={() => void protection.refetch()}
+                    >
+                      Retry protection
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="break-words text-muted">
+                    H-Tosho will not overwrite:{" "}
+                    {protection.data.lockedFields
+                      .map((field) => PROTECTED_FIELD_LABELS[field])
+                      .join(", ") || "none"}
+                    . You can still edit protected fields here.
+                  </p>
+                )}
+              </section>
+              {pickerOpen && (
+                <div className="flex flex-col gap-3 border-b border-border pb-4">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <Input
+                      aria-label="CBZ file path"
+                      value={pathInput}
+                      onChange={(e) => setPathInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") openFile(pathInput);
+                      }}
+                      placeholder="Absolute path to a .cbz file…"
+                      className="flex-1 font-mono text-base lg:text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => openFile(pathInput)}
+                        disabled={!pathInput.trim()}
+                        className="flex-1 sm:flex-none"
+                      >
+                        Load
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={browseOpen ? "default" : "outline"}
+                        onClick={() => setBrowseOpen((v) => !v)}
+                        className="flex-1 sm:flex-none"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" /> Browse
+                      </Button>
+                    </div>
+                  </div>
+
+                  {seriesId !== undefined && (
+                    <div className="flex flex-col gap-1.5">
+                      {seriesFiles.isLoading ? (
+                        <Loading className="text-xs">
+                          Loading series files…
+                        </Loading>
+                      ) : seriesFiles.data?.reason ? (
+                        <p className="text-xs text-warning">
+                          {seriesFiles.data.reason}
+                        </p>
+                      ) : seriesFiles.data &&
+                        seriesFiles.data.files.length > 0 ? (
+                        <>
+                          <span
+                            className="flex items-center gap-1 text-2xs font-medium uppercase tracking-wider text-muted"
+                            title={seriesFiles.data.dir ?? undefined}
+                          >
+                            <FileArchive className="h-3 w-3" />{" "}
+                            {seriesFiles.data.name}
+                          </span>
+                          <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-1">
+                            {sortedFiles.map((f) => {
+                              const num = seriesFiles.data?.chapterNumbers[f];
+                              const pending = dirtyFiles.has(f);
+                              return (
+                                <button
+                                  key={f}
+                                  type="button"
+                                  onClick={() => openFile(f)}
+                                  aria-label={`Open ${f}`}
+                                  className={cn(
+                                    "flex min-h-9 min-w-0 shrink-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors",
+                                    f === file
+                                      ? "border-primary bg-primary/10 font-medium text-primary"
+                                      : "border-border-2 hover:border-primary/50"
+                                  )}
+                                >
+                                  <FileArchive className="h-3.5 w-3.5 shrink-0 text-success" />
+                                  {num && num.trim() !== "" && (
+                                    <span className="shrink-0 rounded-md bg-surface px-1.5 py-px font-mono text-2xs tabular-nums text-muted">
+                                      {num}
+                                    </span>
+                                  )}
+                                  <span className="min-w-0 flex-1 truncate">
+                                    {fileBasename(f)}
+                                  </span>
+                                  {pending && (
+                                    <span className="shrink-0 rounded-full bg-warning/20 px-1.5 py-px text-2xs font-medium text-warning">
+                                      unsaved
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      ) : seriesFiles.data ? (
+                        <p className="text-xs text-muted">
+                          No .cbz files found in this series folder.
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {browseOpen && (
+                    <ArchiveFolderBrowser
+                      dir={dir}
+                      onDirChange={setDir}
+                      onPick={openFile}
+                      fileAction="Open"
+                    />
+                  )}
+                </div>
+              )}
+
+              {doc.isFetching && file && !draft && (
+                <Loading className="py-6">Reading ComicInfo.xml…</Loading>
+              )}
+              {doc.error && file && (
+                <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+                  {errorMessage(doc.error)}
+                </div>
+              )}
+              {doc.data && draft && (
+                <>
+                  {!doc.data.hasEntry && (
+                    <p className="text-xs text-muted">
+                      This archive has no ComicInfo.xml yet — saving will create
+                      one.
+                    </p>
+                  )}
+                  {draft?.error && (
+                    <p
+                      role="alert"
+                      id="comicinfo-xml-error"
+                      className="text-sm text-danger"
+                    >
+                      {draft.error}
+                    </p>
+                  )}
+                  <div className="space-y-6">
+                    {FIELD_GROUPS.map((group) => (
+                      <fieldset key={group.title} className="min-w-0 space-y-3">
+                        <legend className="mb-3 text-sm font-semibold">
+                          {group.title}
+                        </legend>
+                        <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
+                          {group.fields.map(renderField)}
+                        </div>
+                      </fieldset>
+                    ))}
+                    {extraTags.length > 0 && (
+                      <Disclosure label="Other metadata fields">
+                        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          {extraTags.map(renderField)}
+                        </div>
+                      </Disclosure>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {!file && !doc.isLoading && (
+                <EmptyState
+                  icon={<FileText className="h-8 w-8" />}
+                  title="No file selected"
+                  description="Type a path or browse to pick a .cbz archive."
+                />
+              )}
+            </div>
+            <div className="flex shrink-0 flex-col gap-3 border-t border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="min-w-0 text-xs text-muted" role="status">
+                <p>
+                  {draft?.error
+                    ? "Cannot save unreadable metadata."
+                    : currentDirty
+                      ? `${changedFields.length} changed field${changedFields.length === 1 ? "" : "s"}`
+                      : "No unsaved changes in this archive."}
+                </p>
+                {file && queuedFiles[file] && (
+                  <p className="mt-1">
+                    Save queued as task #{queuedFiles[file]}.{" "}
+                    <a
+                      href={`/jobs?job=${queuedFiles[file]}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary underline underline-offset-4"
+                    >
+                      Check write progress
+                    </a>
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 justify-end gap-2">
+                {onClose && (
+                  <Button variant="outline" size="sm" onClick={requestClose}>
+                    Close
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (file && draft)
+                      save.mutate({ path: file, snapshot: draft });
+                  }}
+                  disabled={!canSave || save.isPending}
+                >
+                  {save.isPending ? (
+                    <Spinner />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}{" "}
+                  {save.isPending ? "Queueing…" : "Queue save"}
+                </Button>
+              </div>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={
+          confirmDiscard ||
+          (blocker.state === "blocked" && dirty && !save.isPending)
+        }
+        title="Discard unsaved changes?"
+        description="Unsaved drafts in all opened archives will be discarded. Saves already queued in Tasks are not cancelled."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        danger
+        onOpenChange={(open) => {
+          if (!open) keepEditing();
+        }}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          if (blocker.state === "blocked") blocker.proceed();
+          onClose?.();
+        }}
+      />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { readableWatchLabel } from "../downloader/GalleryCard";
 import type { Job } from "../../lib/api/jobs";
 import type { JobType } from "../../../../server/src/contracts/jobs";
-import { isActive } from "../../lib/jobStatus";
+import { isActive } from "../../lib/api/jobs";
 import { normalizeArtist } from "../../../../server/src/contracts/recommendationFeedback";
 
 /**

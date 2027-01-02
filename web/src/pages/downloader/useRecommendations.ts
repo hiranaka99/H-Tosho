@@ -34,8 +34,8 @@ import { keyOf } from "../../../../server/src/contracts/doujinProviders/referenc
 
 /** One empty list, so pages memoized on the picks keep it while none are loaded. */
 const EMPTY_RECS: RecommendationItem[] = [];
-const SETTINGS_KEY = ["recommendation-settings"] as const;
-const FEEDBACK_KEY = ["recommendation-feedback"] as const;
+const SETTINGS_KEY = queryKeys.recommendationSettings();
+const FEEDBACK_KEY = queryKeys.recommendationFeedback();
 
 export function useRecommendations(tab: DownloaderTab) {
   const qc = useQueryClient();
@@ -56,7 +56,7 @@ export function useRecommendations(tab: DownloaderTab) {
     setRecsRefreshing(true);
     try {
       const refreshed = await refreshRecommendations();
-      qc.setQueryData(["recommendations"], refreshed);
+      qc.setQueryData(queryKeys.recommendations(), refreshed);
       toast({ tone: "success", title: "Fresh picks ready" });
     } catch (e) {
       notifyError("Could not refresh recommendations")(e);

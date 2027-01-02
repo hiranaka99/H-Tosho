@@ -7,11 +7,12 @@ import {
   settings,
   type Settings,
 } from "../../lib/api/settings";
+import { queryKeys } from "../../lib/queryKeys";
 
 export function UsageNotice() {
   const qc = useQueryClient();
   const { data, isFetchedAfterMount } = useQuery({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(),
     queryFn: settings,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -52,9 +53,9 @@ export function UsageNotice() {
     mutationFn: (action: "off" | "dismiss") =>
       action === "off" ? saveUsageData(false) : recordUsageNotice("dismiss"),
     onSuccess: async (_, action) => {
-      await qc.cancelQueries({ queryKey: ["settings"] });
+      await qc.cancelQueries({ queryKey: queryKeys.settings() });
       qc.setQueryData<Settings>(
-        ["settings"],
+        queryKeys.settings(),
         (current) =>
           current && {
             ...current,

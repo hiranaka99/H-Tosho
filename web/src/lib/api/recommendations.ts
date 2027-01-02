@@ -13,7 +13,6 @@ import type {
 } from "../../../../server/src/contracts/replies";
 import {
   type GetRequestOptions,
-  request,
   requestGet,
   requestRefresh,
   send,
@@ -40,9 +39,7 @@ export const recommendations = (options?: GetRequestOptions) =>
 
 /** Re-roll today's picks with a fresh seed. */
 export const refreshRecommendations = () =>
-  request<RecommendationSet>("/recommendations/refresh", {
-    method: "POST",
-  });
+  send<RecommendationSet>("POST", "/recommendations/refresh");
 
 /** Exclude a gallery from recommendations, optionally linking it to a local .cbz archive. */
 export const dismissGallery = (body: {

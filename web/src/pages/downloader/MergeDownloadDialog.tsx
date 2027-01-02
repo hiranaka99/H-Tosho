@@ -188,7 +188,7 @@ export function MergeDownloadDialog({
                     }
                     disabled={pending || settledKeys.includes(key)}
                     onChange={(e) => setNumber(i, e.target.value)}
-                    className="h-7 w-20 px-2 text-right text-base sm:text-base lg:text-xs pointer-coarse:text-base"
+                    className="h-7 w-20 px-2 text-right text-base lg:text-xs pointer-coarse:text-base"
                   />
                 </div>
               );

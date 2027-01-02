@@ -1,7 +1,7 @@
 /**
  * Dismissing stored Better Edition finds and restoring them. Part of the
- * Better Edition Search module: callers reach these functions through
- * `betterEditionSearch.ts`, which lists the finds in their two views.
+ * Better Edition Search module alongside `betterEditionSearch.ts`, which lists
+ * the finds in their two views.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import type { BetterEditionFindRef } from "../contracts/betterEditionSearch.js";

@@ -11,7 +11,6 @@ import {
   selectUncheckedGalleries,
   type LibraryMatchCacheEntry,
 } from "../../lib/libraryMatchBatcher";
-import { useStableValue } from "../../lib/useStableValue";
 import {
   galleryOwnership,
   libraryMatchFor,
@@ -209,6 +208,13 @@ export function useLibraryMatchReports(
   }, [items, cache]);
 
   return useStableValue(nextResult, sameReports);
+}
+
+function useStableValue<T>(next: T, same: (a: T, b: T) => boolean): T {
+  const [stable, setStable] = React.useState(next);
+  const keep = stable === next || same(stable, next);
+  if (!keep) setStable(next);
+  return keep ? stable : next;
 }
 
 /**

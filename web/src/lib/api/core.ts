@@ -4,8 +4,14 @@ import {
   VERSION_HEADER,
   WEB_APP_HEADER,
 } from "../../../../server/src/contracts/webApp";
-import { APP_VERSION } from "../appVersion";
 import { writeAuthSessionHint } from "../authSessionHint";
+
+/** Replaced at build time by Vite's `define` (root package.json version). */
+declare const HTOSHO_APP_VERSION: string | null | undefined;
+
+/** App version shown in the UI, inlined at build time. */
+export const APP_VERSION: string | null =
+  typeof HTOSHO_APP_VERSION === "string" ? HTOSHO_APP_VERSION : null;
 
 export class ApiError extends Error {
   public readonly details: Record<string, unknown>;
@@ -100,10 +106,10 @@ export async function apiFetch(
   return res;
 }
 
-export async function request<T>(
+export async function checkedFetch(
   path: string,
   init: InternalRequestInit = {}
-): Promise<T> {
+): Promise<Response> {
   const { suppressUnauthorized, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   if (
@@ -123,17 +129,29 @@ export async function request<T>(
     window.dispatchEvent(new Event("htosho:unauthorized"));
   }
   if (!res.ok) throw await apiError(res);
+  return res;
+}
+
+export async function request<T>(
+  path: string,
+  init: InternalRequestInit = {}
+): Promise<T> {
+  const res = await checkedFetch(path, init);
   return asReply<T>(await res.json());
 }
 
-/** Sends `body` as JSON. */
+/** Sends a mutation request, serializing `body` as JSON when provided. */
 export function send<T>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
-  body: unknown,
+  body?: unknown,
   signal?: AbortSignal
 ): Promise<T> {
-  return request<T>(path, { method, body: JSON.stringify(body), signal });
+  return request<T>(path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  });
 }
 
 function getRequestInit({

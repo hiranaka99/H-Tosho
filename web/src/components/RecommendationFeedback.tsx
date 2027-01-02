@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import {
+  BOILERPLATE_UI_TAGS,
   normalizeArtist,
   normalizeTag,
   type DismissReason,
@@ -23,7 +24,8 @@ import {
   type FeedbackRequest,
   type RecommendationFeedback,
 } from "../lib/api/recommendations";
-import { cn, errorMessage } from "../lib/utils";
+import { queryKeys } from "../lib/queryKeys";
+import { cn, errorMessage, fileBasename } from "../lib/utils";
 import { ArchiveFolderBrowser } from "./ArchiveFolderBrowser";
 import { Badge, Button, Input, Loading, SegmentedControl } from "./ui";
 import {
@@ -32,36 +34,6 @@ import {
   DialogDescription,
   DialogTitle,
 } from "./dialog";
-
-const fileNameOf = (filePath: string): string =>
-  filePath.split(/[\\/]/).pop() ?? filePath;
-
-const BOILERPLATE_UI_TAGS = new Set([
-  "sole female",
-  "sole male",
-  "mosaic censorship",
-  "full censorship",
-  "uncensored",
-  "decensored",
-  "censored",
-  "translated",
-  "rewrite",
-  "digital",
-  "multi-work series",
-  "story arc",
-  "anthology",
-  "tankoubon",
-  "incomplete",
-  "english",
-  "japanese",
-  "chinese",
-  "korean",
-  "raw",
-  "text cleaned",
-  "oneshot",
-  "one-shot",
-  "original",
-]);
 
 function OwnedArchivePicker({
   item,
@@ -88,12 +60,11 @@ function OwnedArchivePicker({
   }, [query]);
 
   const archivesQuery = useQuery({
-    queryKey: [
-      "recommendation-library-archives",
+    queryKey: queryKeys.recommendationLibraryArchives(
       item.source,
       item.galleryId,
-      debouncedQuery,
-    ],
+      debouncedQuery
+    ),
     queryFn: ({ signal }) =>
       recommendationLibraryArchives(
         { source: item.source, galleryId: item.galleryId, q: debouncedQuery },
@@ -258,7 +229,7 @@ function OwnedArchivePicker({
           title={selectedPath}
         >
           <p className="font-medium text-foreground">
-            Selected: {fileNameOf(selectedPath)}
+            Selected: {fileBasename(selectedPath)}
           </p>
           <p className="mt-0.5 truncate font-mono text-2xs text-muted">
             {selectedPath}

@@ -5,6 +5,38 @@
  * read them here. Pure module: no I/O.
  */
 
+/**
+ * Structural/meta tags hidden from the recommendation feedback tag-mute list
+ * (and excluded from recommendation profiling) because they describe format,
+ * language, or censorship rather than content taste.
+ */
+export const BOILERPLATE_UI_TAGS: ReadonlySet<string> = new Set([
+  "sole female",
+  "sole male",
+  "mosaic censorship",
+  "full censorship",
+  "uncensored",
+  "decensored",
+  "censored",
+  "translated",
+  "rewrite",
+  "digital",
+  "multi-work series",
+  "story arc",
+  "anthology",
+  "tankoubon",
+  "incomplete",
+  "english",
+  "japanese",
+  "chinese",
+  "korean",
+  "raw",
+  "text cleaned",
+  "oneshot",
+  "one-shot",
+  "original",
+]);
+
 /** `normalizeArtist` for a name that is already in NFKC form. */
 export const foldArtist = (name: string) =>
   name.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");

@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { RefreshCw } from "lucide-react";
 import { checkWatchedSearches } from "../../lib/api/following";
-import { type Job } from "../../lib/api/jobs";
-import { isActive } from "../../lib/jobStatus";
+import { isActive, type Job } from "../../lib/api/jobs";
+import { DATE_TIME_FORMAT } from "../../lib/format";
 import { cn, timeAgo } from "../../lib/utils";
 import { notifyError } from "../../lib/toast";
 import { Button } from "../../components/ui";
@@ -13,10 +13,6 @@ import { readField } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
 import { useJobsSelector } from "../../lib/jobsQuery";
 
-export const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "short",
-  timeStyle: "medium",
-});
 const TIME_SHORT_FMT = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
@@ -112,7 +108,7 @@ export function FollowingCheckStatus({
         Checked{" "}
         <time
           dateTime={lastChecked}
-          title={DATE_TIME_FMT.format(new Date(lastChecked))}
+          title={DATE_TIME_FORMAT.format(new Date(lastChecked))}
         >
           {timeAgo(lastChecked)}
         </time>
@@ -127,7 +123,7 @@ export function FollowingCheckStatus({
       next{" "}
       <time
         dateTime={nextCheck}
-        title={DATE_TIME_FMT.format(new Date(nextCheck))}
+        title={DATE_TIME_FORMAT.format(new Date(nextCheck))}
       >
         {TIME_SHORT_FMT.format(new Date(nextCheck))}
       </time>
@@ -156,7 +152,7 @@ export function FollowingCheckStatus({
       </p>
       {checkJob && !checkActive && (
         <Link
-          className="inline-flex min-h-11 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11"
+          className="inline-flex min-h-11 items-center text-primary underline underline-offset-4"
           to={`/jobs?job=${checkJob.id}`}
         >
           View check

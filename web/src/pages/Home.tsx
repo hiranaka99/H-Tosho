@@ -35,7 +35,7 @@ import {
   type MatchSuggestion,
   type MatchUpdate,
 } from "../lib/api/home";
-import { cancelJob, enqueue, type Job } from "../lib/api/jobs";
+import { cancelJob, enqueue, isActive, type Job } from "../lib/api/jobs";
 import { lowConfidenceCount } from "../lib/api/libraries";
 import { cn, timeAgo, toIsoUtc } from "../lib/utils";
 import { toast, notifyError } from "../lib/toast";
@@ -93,7 +93,6 @@ import { RecommendationsSection } from "./home/RecommendationsSection";
 import { ActivitySection } from "./home/ActivitySection";
 import { UsageNotice } from "./home/UsageNotice";
 import { useJobsSelector } from "../lib/jobsQuery";
-import { isActive } from "../lib/jobStatus";
 import { keyOf } from "../../../server/src/contracts/doujinProviders/reference";
 
 /** A scan older than this has missed its daily run. */
@@ -173,7 +172,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   );
   const [review, setReview] = React.useState<ReviewItem | null>(null);
   const [openedIds, setOpenedIds] = React.useState<ReadonlySet<number>>(
-    new Set()
+    () => new Set()
   );
   const [recUndoHidden, setRecUndoHidden] = React.useState(false);
   const [retryingSeriesIds, markRetrying] = usePendingSet<number>();

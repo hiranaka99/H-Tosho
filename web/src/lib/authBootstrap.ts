@@ -74,12 +74,12 @@ const DOWNLOADER_PREFETCH: readonly RoutePrefetchEntry[] = [
 
 const SETTINGS_PREFETCH: readonly RoutePrefetchEntry[] = [
   {
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(),
     load: settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
-    queryKey: ["library-path-mappings"],
+    queryKey: queryKeys.libraryPathMappings(),
     load: getLibraryPathMappings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },

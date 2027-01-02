@@ -1,4 +1,12 @@
 import type { CoverRepairOutcome } from "../../../../server/src/contracts/coverRepair";
+import type {
+  MergeProtectionPreview,
+  MergeProtectionRequest,
+} from "../../../../server/src/contracts/mergeProtection";
+import type {
+  FieldPolicy,
+  ProtectedField,
+} from "../../../../server/src/contracts/metadata";
 import type { SeriesCandidateMetadata } from "../../../../server/src/contracts/providerResults";
 import type {
   AppliedCoverReply,
@@ -11,7 +19,6 @@ import type { UnmatchReply } from "../../../../server/src/contracts/unmatch";
 import type { SeriesVolumeCovers } from "../../../../server/src/contracts/volumeCovers";
 import {
   type GetRequestOptions,
-  request,
   requestGet,
   requestRefresh,
   send,
@@ -73,15 +80,11 @@ export const apply = (
 
 /** "Use first page": restore a missing series cover in Kavita. */
 export const repairSeriesCover = (id: number) =>
-  request<CoverRepairOutcome>(`/series/${id}/cover-repair`, {
-    method: "POST",
-  });
+  send<CoverRepairOutcome>("POST", `/series/${id}/cover-repair`);
 
 /** Manually unmatch a series (drops the local match row, then repairs the cover). */
 export const unmatch = (id: number) =>
-  request<UnmatchReply>(`/series/${id}/match`, {
-    method: "DELETE",
-  });
+  send<UnmatchReply>("DELETE", `/series/${id}/match`);
 
 /** A candidate's metadata for one series, with its title choices (Edition Label kept). */
 export const seriesCandidateMetadata = (
@@ -93,4 +96,26 @@ export const seriesCandidateMetadata = (
   requestGet<SeriesCandidateMetadata>(
     `/series/${seriesId}/candidates/${encodeURIComponent(providerId)}/${encodeURIComponent(providerSeriesId)}`,
     options
+  );
+
+export const fieldPolicy = (id: number, options?: GetRequestOptions) =>
+  requestRefresh<FieldPolicy>(`/series/${id}/field-locks`, options);
+
+export const saveFieldPolicy = (
+  id: number,
+  body: {
+    lockedFields: ProtectedField[];
+    expectedRevision: number;
+  }
+) => send<FieldPolicy>("PUT", `/series/${id}/field-locks`, body);
+
+export const mergeProtectionPreview = (
+  body: MergeProtectionRequest,
+  signal?: AbortSignal
+) =>
+  send<MergeProtectionPreview>(
+    "POST",
+    "/merge-protection/preview",
+    body,
+    signal
   );

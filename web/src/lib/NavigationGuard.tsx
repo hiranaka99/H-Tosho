@@ -2,6 +2,7 @@ import * as React from "react";
 import { useBlocker } from "react-router";
 import { lazyDialog } from "./lazyPart";
 import { useSettingsNavigation } from "./SettingsDrafts";
+import { useBeforeUnload } from "./useBeforeUnload";
 
 const NavigationGuardDialog = lazyDialog(
   () => import("./NavigationGuardDialog"),
@@ -19,17 +20,7 @@ export function NavigationGuard() {
       [drafts.dirty]
     )
   );
-  // A beforeunload listener makes the page ineligible for the back/forward
-  // cache, so attach it only while there are unsaved drafts to protect.
-  React.useEffect(() => {
-    if (!drafts.dirty) return undefined;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [drafts.dirty]);
+  useBeforeUnload(drafts.dirty);
   // Mount the dialog once navigation is first blocked, then keep it mounted so it can animate closed.
   const [needed, setNeeded] = React.useState(false);
   if (blocker.state === "blocked" && !needed) setNeeded(true);

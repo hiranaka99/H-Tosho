@@ -12,7 +12,7 @@ import type {
   TestProviderReply,
 } from "../../../../server/src/contracts/replies";
 import type { TitleLanguage } from "../../../../server/src/contracts/titleLanguage";
-import { type GetRequestOptions, request, requestGet, send } from "./core";
+import { type GetRequestOptions, requestGet, send } from "./core";
 
 export type {
   ProviderInfo,
@@ -30,9 +30,7 @@ export const saveProvider = (
 ) => send<SaveProviderReply>("PUT", `/providers/${id}`, setting);
 
 export const testProvider = (id: string) =>
-  request<TestProviderReply>(`/providers/${id}/test`, {
-    method: "POST",
-  });
+  send<TestProviderReply>("POST", `/providers/${id}/test`);
 
 export const settings = (options?: GetRequestOptions) =>
   requestGet<Settings>("/settings", options);

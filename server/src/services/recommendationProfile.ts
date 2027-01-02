@@ -14,6 +14,7 @@ import {
 } from "./recommendationSignals.js";
 import { getRecommendationFeedback } from "./recommendationFeedback.js";
 import {
+  BOILERPLATE_UI_TAGS,
   normalizeArtist,
   normalizeTag,
 } from "../contracts/recommendationFeedback.js";
@@ -28,32 +29,10 @@ import { remoteRootKey } from "../contracts/remoteRoots.js";
  * tags drive discovery.
  */
 const BOILERPLATE_TAGS = new Set([
-  "sole female",
-  "sole male",
-  "mosaic censorship",
-  "full censorship",
-  "uncensored",
-  "decensored",
-  "censored",
-  "translated",
-  "rewrite",
-  "digital",
-  "multi-work series",
-  "story arc",
-  "anthology",
-  "tankoubon",
+  ...BOILERPLATE_UI_TAGS,
   "webtoon",
-  "incomplete",
   "non-h",
   "speechless",
-  "text cleaned",
-  "oneshot",
-  "one-shot",
-  "english",
-  "japanese",
-  "chinese",
-  "korean",
-  "raw",
   "scanmark",
   "watermarked",
   "variant set",
@@ -70,7 +49,6 @@ const BOILERPLATE_TAGS = new Set([
   "rough translation",
   "mtled",
   "ai generated",
-  "original",
   "n/a",
 ]);
 

@@ -9,8 +9,7 @@ import {
   PROTECTED_FIELD_LABELS,
   type ProtectedField,
 } from "../../../server/src/contracts/metadata";
-import { saveFieldPolicy } from "../lib/api/fieldPolicy";
-import { mergeProtectionPreview } from "../lib/api/mergeProtection";
+import { mergeProtectionPreview, saveFieldPolicy } from "../lib/api/series";
 import { queryKeys } from "../lib/queryKeys";
 import { Button, Loading } from "./ui";
 import { errorMessage } from "../lib/utils";
@@ -56,7 +55,7 @@ export function useMergeProtectionReview(
   // or while a new target's archives are still being inspected.
   const isDebouncing = enabled && debouncedKey !== requestKey;
   const active = enabled && !isDebouncing;
-  const queryKey = ["merge-protection", active ? requestKey : null] as const;
+  const queryKey = queryKeys.mergeProtection(active ? requestKey : null);
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => mergeProtectionPreview(request, signal),
@@ -83,7 +82,7 @@ export function useMergeProtectionReview(
       qc.setQueryData(policyKey, saved);
       // The target may have changed during the save. Only refresh live reviews.
       await qc.refetchQueries({
-        queryKey: ["merge-protection"],
+        queryKey: queryKeys.mergeProtection(),
         type: "active",
       });
     },

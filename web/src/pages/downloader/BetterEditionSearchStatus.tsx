@@ -3,11 +3,10 @@ import { Link } from "react-router";
 import { newFindsLabel } from "../../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../../server/src/contracts/betterEditionSearchProgress";
 import { hasWarnings } from "../../../../server/src/contracts/jobAttention";
-import { type Job } from "../../lib/api/jobs";
-import { isActive } from "../../lib/jobStatus";
+import { isActive, type Job } from "../../lib/api/jobs";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
+import { DATE_TIME_FORMAT } from "../../lib/format";
 import { BetterEditionSearchLanes } from "../../components/BetterEditionSearchLanes";
-import { DATE_TIME_FMT } from "./FollowingCheckStatus";
 import { useJobsSelector } from "../../lib/jobsQuery";
 
 /** The queued or running search, else the latest one: the Task list always carries it. */
@@ -78,7 +77,7 @@ function SearchStatus() {
                   {" "}
                   <time
                     dateTime={toIsoUtc(task.finishedAt)}
-                    title={DATE_TIME_FMT.format(
+                    title={DATE_TIME_FORMAT.format(
                       new Date(toIsoUtc(task.finishedAt))
                     )}
                   >

@@ -7,7 +7,7 @@ import type {
   OkReply,
   QueuedJobReply,
 } from "../../../../server/src/contracts/replies";
-import { type GetRequestOptions, request, requestGet, send } from "./core";
+import { type GetRequestOptions, requestGet, send } from "./core";
 
 export type {
   MatchSuggestion,
@@ -22,9 +22,7 @@ export const homeMatches = (options?: GetRequestOptions) =>
   requestGet<HomeMatches>("/home/matches", options);
 
 export const scanMatchable = () =>
-  request<QueuedJobReply>("/home/matches/scan", {
-    method: "POST",
-  });
+  send<QueuedJobReply>("POST", "/home/matches/scan");
 
 export const rejectMatchCandidate = (item: MatchSuggestion) =>
   send<OkReply>("POST", `/home/matches/${item.seriesId}/reject`, {
@@ -45,14 +43,13 @@ export const homeUpdates = (options?: GetRequestOptions) =>
   requestGet<HomeUpdates>("/home/updates", options);
 
 export const refreshMatchedSeries = () =>
-  request<QueuedJobReply>("/home/updates/refresh", {
-    method: "POST",
-  });
+  send<QueuedJobReply>("POST", "/home/updates/refresh");
 
 export const dismissMatchUpdate = (seriesId: number, dismissed: boolean) =>
-  request<OkReply>(`/home/updates/${seriesId}/dismiss`, {
-    method: dismissed ? "POST" : "DELETE",
-  });
+  send<OkReply>(
+    dismissed ? "POST" : "DELETE",
+    `/home/updates/${seriesId}/dismiss`
+  );
 
 /** How many Better Edition finds are waiting to be reviewed: the total of the waiting list. */
 export const betterEditionWaitingCount = (options?: GetRequestOptions) =>

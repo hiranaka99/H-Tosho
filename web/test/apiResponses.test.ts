@@ -4,12 +4,11 @@ import { authStatus, login } from "../src/lib/api/auth.js";
 import { ApiError } from "../src/lib/api/core.js";
 import { unifiedSearch } from "../src/lib/api/doujin.js";
 import { duplicateCheckOf, startDownload } from "../src/lib/api/downloads.js";
-import { fieldPolicy } from "../src/lib/api/fieldPolicy.js";
 import { watchedSearchSummaries } from "../src/lib/api/following.js";
 import { jobs } from "../src/lib/api/jobs.js";
 import { kavitaStatus, librarySeries } from "../src/lib/api/libraries.js";
 import { recommendations } from "../src/lib/api/recommendations.js";
-import { identify, series } from "../src/lib/api/series.js";
+import { fieldPolicy, identify, series } from "../src/lib/api/series.js";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;

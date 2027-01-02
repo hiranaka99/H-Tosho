@@ -273,7 +273,7 @@ function SectionStatus({
 }
 
 const patchSettings = (qc: QueryClient, patch: Partial<SettingsType>) =>
-  qc.setQueryData<SettingsType>(["settings"], (current) =>
+  qc.setQueryData<SettingsType>(queryKeys.settings(), (current) =>
     current ? { ...current, ...patch } : current
   );
 
@@ -691,7 +691,7 @@ const UsageDataCard = React.memo(function UsageDataCard({
   const toggle = useMutation({
     mutationFn: (next: boolean) => saveUsageData(next),
     onMutate: async (next) => {
-      await qc.cancelQueries({ queryKey: ["settings"] });
+      await qc.cancelQueries({ queryKey: queryKeys.settings() });
       setSaved(next);
       return { previous: !next };
     },
@@ -737,6 +737,18 @@ const UsageDataCard = React.memo(function UsageDataCard({
   );
 });
 
+/** Opens a disclosure once when `shouldOpen` becomes true across `deps`, then lets the user close it. */
+function useAutoOpen(
+  initial: boolean,
+  shouldOpen: boolean,
+  deps: readonly unknown[]
+): [boolean, React.Dispatch<React.SetStateAction<boolean>>] {
+  const [open, setOpen] = React.useState(initial);
+  const changed = useDepsChanged(deps);
+  if (changed && shouldOpen && !open) setOpen(true);
+  return [open, setOpen];
+}
+
 const AccountSettingsCard = React.memo(function AccountSettingsCard() {
   const auth = useAuth();
   const { touched, onBlur } = useFieldTouched();
@@ -781,10 +793,10 @@ const AccountSettingsCard = React.memo(function AccountSettingsCard() {
   const { currentPassword, username, password, confirmPassword } =
     account.value;
   const show = (key: string) => touched[key] || revealed;
-  const [open, setOpen] = React.useState(false);
-  // Invalid fields open the section once, then it can be closed again.
-  const accountCheckChanged = useDepsChanged([revealed, account.valid]);
-  if (accountCheckChanged && revealed && !account.valid && !open) setOpen(true);
+  const [open, setOpen] = useAutoOpen(false, revealed && !account.valid, [
+    revealed,
+    account.valid,
+  ]);
   const setField =
     (key: keyof typeof account.value) =>
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1250,7 +1262,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
     enabled: connected,
   });
   const mappings = useQuery({
-    queryKey: ["library-path-mappings"],
+    queryKey: queryKeys.libraryPathMappings(),
     queryFn: getLibraryPathMappings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
@@ -1267,7 +1279,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
       ),
     save: async (value) => {
       const { libraryPathMappings } = await saveLibraryPathMappings(value);
-      qc.setQueryData(["library-path-mappings"], { libraryPathMappings });
+      qc.setQueryData(queryKeys.libraryPathMappings(), { libraryPathMappings });
       void qc.invalidateQueries({ queryKey: queryKeys.cbzRoots() });
       void qc.invalidateQueries({ queryKey: queryKeys.cbzSeriesFiles() });
       return libraryPathMappings;
@@ -1676,11 +1688,7 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
           patchProvider(current, v.id, { enabled: context.previous })
         );
-      toast({
-        tone: "danger",
-        title: `Could not update ${v.name}`,
-        description: errorMessage(error),
-      });
+      notifyError(`Could not update ${v.name}`)(error);
     },
     onSettled: (_res, _error, v) => setToggling(v.id, false),
   });
@@ -1830,11 +1838,11 @@ function ProviderRow({
   });
   const creds = credentials.value;
   const needsSaved = provider.requiresCredentials && !provider.hasCredentials;
-  const [open, setOpen] = React.useState(needsSaved && provider.enabled);
-  // Invalid fields open the section once, then it can be closed again.
-  const credentialsCheckChanged = useDepsChanged([revealed, credentials.valid]);
-  if (credentialsCheckChanged && revealed && !credentials.valid && !open)
-    setOpen(true);
+  const [open, setOpen] = useAutoOpen(
+    needsSaved && provider.enabled,
+    revealed && !credentials.valid,
+    [revealed, credentials.valid]
+  );
   const test = useMutation({
     mutationFn: () => testProvider(provider.id),
     onSuccess: (r) => setTestMsg(r),
@@ -2132,7 +2140,7 @@ async function saveDownloaderFields(
     Object.entries(settings).filter(([field]) => field in patch)
   );
   qc.setQueryData<DownloaderSettings>(
-    ["downloader-settings"],
+    queryKeys.downloaderSettings(),
     (current) => current && { ...current, ...saved }
   );
   return settings;
@@ -2262,7 +2270,7 @@ const toDraft = (settings: DownloaderSettings): DownloadDraft => {
 const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
   const qc = useQueryClient();
   const dl = useQuery({
-    queryKey: ["downloader-settings"],
+    queryKey: queryKeys.downloaderSettings(),
     queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
@@ -2317,7 +2325,6 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     setDlSettings((current) =>
       current ? { ...current, [key]: next } : current
     );
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [exclusionsOpen, setExclusionsOpen] = React.useState(false);
   // A field shows its error once the user changed it, left it, or tried to save.
   const changed = (key: keyof DownloadDraft) =>
@@ -2329,18 +2336,11 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     PERFORMANCE_FIELDS.some((field) => performanceError(dlSettings, field))
   );
   // Invalid advanced fields open the section once, then it can be closed again.
-  const advancedCheckChanged = useDepsChanged([
-    advancedInvalid,
-    revealRequests,
-    downloader.dirty,
-  ]);
-  if (
-    advancedCheckChanged &&
-    advancedInvalid &&
-    (revealed || downloader.dirty) &&
-    !advancedOpen
-  )
-    setAdvancedOpen(true);
+  const [advancedOpen, setAdvancedOpen] = useAutoOpen(
+    false,
+    advancedInvalid && (revealed || downloader.dirty),
+    [advancedInvalid, revealRequests, downloader.dirty]
+  );
 
   if (dl.isError)
     return (
@@ -2514,7 +2514,7 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
 const NhentaiCard = React.memo(function NhentaiCard() {
   const qc = useQueryClient();
   const dl = useQuery({
-    queryKey: ["downloader-settings"],
+    queryKey: queryKeys.downloaderSettings(),
     queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
@@ -2626,22 +2626,14 @@ const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
   });
   const [removeOpen, setRemoveOpen] = React.useState(false);
   const [removeError, setRemoveError] = React.useState("");
-  const [connectOpen, setConnectOpen] = React.useState(false);
   const draftSession = sessionOf(draft.value);
   const partialCookies = hasPartialCookies(draft.value);
   // Half a cookie pair opens the connect form once, then it can be closed again.
-  const cookiesCheckChanged = useDepsChanged([
-    partialCookies,
-    draft.dirty,
-    revealed,
-  ]);
-  if (
-    cookiesCheckChanged &&
-    partialCookies &&
-    (draft.dirty || revealed) &&
-    !connectOpen
-  )
-    setConnectOpen(true);
+  const [connectOpen, setConnectOpen] = useAutoOpen(
+    false,
+    partialCookies && (draft.dirty || revealed),
+    [partialCookies, draft.dirty, revealed]
+  );
   const [testResult, setTestResult] = React.useState<Awaited<
     ReturnType<typeof testEhentaiAccount>
   > | null>(null);
@@ -3166,7 +3158,7 @@ export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const settings = useQuery({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(),
     queryFn: fetchSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });

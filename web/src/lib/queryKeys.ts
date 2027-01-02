@@ -31,6 +31,14 @@ export const QUERY_STALE_TIME = {
 export const queryKeys = {
   /** The saved Kavita connection and its last test. */
   kavitaStatus: () => ["kavita-status"] as const,
+  /** App settings (poll/refresh/watch intervals, notifications, preferences). */
+  settings: () => ["settings"] as const,
+  /** Downloader configuration (directory, format, concurrency). */
+  downloaderSettings: () => ["downloader-settings"] as const,
+  /** Kavita-to-host library path mappings. */
+  libraryPathMappings: () => ["library-path-mappings"] as const,
+  /** Latest GitHub release check status. */
+  appUpdateStatus: () => ["app-update-status"] as const,
   /** Metadata Providers with their switches and credentials. */
   providers: () => ["providers"] as const,
   ehentaiAccount: () => ["ehentai-account"] as const,
@@ -58,6 +66,13 @@ export const queryKeys = {
     [...queryKeys.cbzSeriesFiles(seriesId), "preview"] as const,
   /** The editable ComicInfo.xml document in an archive. */
   cbzComicInfo: (file?: string | null) => scoped("cbz-comicinfo", file),
+  /** Folder listing when browsing CBZ roots. */
+  cbzBrowse: (dir: string | null) => ["cbz-browse", dir] as const,
+  /** Page image listing for an archive preview. */
+  cbzImages: (file: string | null) => ["cbz-images", file] as const,
+  /** Merge protection preview queries (call with no args as an invalidation prefix). */
+  mergeProtection: (...scope: unknown[]) =>
+    ["merge-protection", ...scope] as const,
   identify: (seriesId?: number | null) => scoped("identify", seriesId),
   /** Series-scoped candidate preview metadata. */
   identifyPreview: (
@@ -83,10 +98,33 @@ export const queryKeys = {
   homeMatches: () => ["home-matches"] as const,
   homeUpdates: () => ["home-updates"] as const,
   homeActivity: () => ["home-activity"] as const,
+  /** Active download queue, kept live by SSE events. */
+  downloads: () => ["downloads"] as const,
   downloadsCompleted: () => ["downloads-completed"] as const,
   downloadsHistory: () => ["downloads-history"] as const,
   /** Kavita import state for one completed download. */
   downloadsLibrary: (id?: number) => scoped("downloads-library", id),
+  /** Local .cbz files on disk for a gallery being merged into a series. */
+  galleryFiles: (
+    source: string,
+    galleryId: string,
+    title: string,
+    outputPath: string | null
+  ) => ["gallery-files", source, galleryId, title, outputPath] as const,
+  /** Daily recommendation picks. */
+  recommendations: () => ["recommendations"] as const,
+  recommendationSettings: () => ["recommendation-settings"] as const,
+  recommendationFeedback: () => ["recommendation-feedback"] as const,
+  recommendationLibraryArchives: (
+    source: string,
+    galleryId: string,
+    query: string
+  ) => ["recommendation-library-archives", source, galleryId, query] as const,
+  /** Provider artist search and works browser. */
+  providerArtists: (provider: string, query: string, page: number) =>
+    ["provider-artists", provider, query, page] as const,
+  artistWorks: (provider: string, artistId: string | null, page: number) =>
+    ["artist-works", provider, artistId, page] as const,
   /** Every watch listing; invalidate this to refresh both of them. */
   watchedSearches: () => ["watched-searches"] as const,
   /** Watches without their latest finds: for screens that never show those finds. */

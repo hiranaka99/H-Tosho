@@ -8,7 +8,6 @@ import {
   asReply,
   apiError,
   type GetRequestOptions,
-  request,
   requestGet,
   send,
 } from "./core";
@@ -51,10 +50,7 @@ export const setup = (username: string, password: string) =>
 export const login = (username: string, password: string) =>
   send<SignedInReply>("POST", "/auth/login", { username, password });
 
-export const logout = () =>
-  request<LoggedOutReply>("/auth/logout", {
-    method: "POST",
-  });
+export const logout = () => send<LoggedOutReply>("POST", "/auth/logout");
 
 export const changeCredentials = (
   currentPassword: string,

@@ -21,6 +21,7 @@ import {
   type ProviderArtist,
 } from "../lib/api/artists";
 import type { MatchCandidate } from "../lib/api/series";
+import { queryKeys } from "../lib/queryKeys";
 import { PROVIDER_NAMES, cn } from "../lib/utils";
 import { Button, Input, Label, SegmentedTabs, Skeleton, Spinner } from "./ui";
 import { Cover } from "./Cover";
@@ -137,7 +138,7 @@ const ProviderResults = React.memo(function ProviderResults({
   const effectiveArtistId =
     artist?.artistId ?? (directActive ? directRef?.artistId : undefined);
   const search = useQuery({
-    queryKey: ["provider-artists", provider, query, artistPage],
+    queryKey: queryKeys.providerArtists(provider, query, artistPage),
     queryFn: ({ signal }) =>
       providerArtists(provider, query, artistPage, { signal }),
     enabled: active && !!query,
@@ -145,7 +146,11 @@ const ProviderResults = React.memo(function ProviderResults({
     staleTime: ARTIST_STALE_TIME_MS,
   });
   const works = useQuery({
-    queryKey: ["artist-works", provider, effectiveArtistId, worksPage],
+    queryKey: queryKeys.artistWorks(
+      provider,
+      effectiveArtistId ?? null,
+      worksPage
+    ),
     queryFn:
       effectiveArtistId != null
         ? ({ signal }) =>
@@ -177,7 +182,7 @@ const ProviderResults = React.memo(function ProviderResults({
   };
   const prefetchArtistWorks = (artistId: string, page = 1) => {
     void qc.prefetchQuery({
-      queryKey: ["artist-works", provider, artistId, page],
+      queryKey: queryKeys.artistWorks(provider, artistId, page),
       queryFn: ({ signal }) =>
         artistWorks(provider, artistId, page, { signal }),
       staleTime: ARTIST_STALE_TIME_MS,
@@ -186,7 +191,7 @@ const ProviderResults = React.memo(function ProviderResults({
   const prefetchArtistSearchPage = (nextPage: number) => {
     if (!query) return;
     void qc.prefetchQuery({
-      queryKey: ["provider-artists", provider, query, nextPage],
+      queryKey: queryKeys.providerArtists(provider, query, nextPage),
       queryFn: ({ signal }) =>
         providerArtists(provider, query, nextPage, { signal }),
       staleTime: ARTIST_STALE_TIME_MS,

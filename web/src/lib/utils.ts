@@ -14,6 +14,33 @@ export function eventElement(target: EventTarget | null): Element | null {
   return target instanceof Element ? target : null;
 }
 
+/** Final path segment (filename or directory name) for both `/` and `\` paths. */
+export function fileBasename(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+}
+
+/** Read a validated JSON object from sessionStorage, returning `{}` if missing, invalid, or blocked. */
+export function readSessionJson<T extends Record<string, unknown>>(
+  key: string,
+  guard: (value: unknown) => value is T
+): T | Record<string, never> {
+  try {
+    const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? "{}");
+    return guard(stored) ? stored : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Write a JSON value to sessionStorage, ignoring storage quota or privacy-mode errors. */
+export function writeSessionJson(key: string, value: unknown): void {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable: fall back to fresh state next visit */
+  }
+}
+
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }

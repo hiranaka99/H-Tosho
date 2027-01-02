@@ -8,7 +8,8 @@ import {
 import { ImageOff } from "lucide-react";
 import { cbzImages, cbzPageUrl } from "../lib/api/cbz";
 import { seriesPreviewQuery } from "../lib/libraryPrefetch";
-import { QUERY_STALE_TIME } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { fileBasename } from "../lib/utils";
 import { Select, Spinner, EmptyState, ErrorState } from "./ui";
 import { Dialog, DialogContent, DialogTitle } from "./dialog";
 
@@ -18,7 +19,7 @@ const EMPTY_PAGES: string[] = [];
 
 function chapterImagesQuery(file: string | undefined) {
   return queryOptions({
-    queryKey: ["cbz-images", file] as const,
+    queryKey: queryKeys.cbzImages(file ?? null),
     queryFn: file ? ({ signal }) => cbzImages(file, { signal }) : skipToken,
     staleTime: QUERY_STALE_TIME.SHORT,
   });
@@ -99,7 +100,7 @@ export function SeriesPreviewModal({
           >
             {files.data.files.map((f, i) => (
               <option key={f} value={i}>
-                {f.split(/[\\/]/).pop()}
+                {fileBasename(f)}
               </option>
             ))}
           </Select>

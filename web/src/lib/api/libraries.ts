@@ -11,7 +11,6 @@ import type {
 } from "../../../../server/src/contracts/replies";
 import {
   type GetRequestOptions,
-  request,
   requestGet,
   requestRefresh,
   send,
@@ -43,9 +42,7 @@ export const testConnection = (conn: Partial<KavitaConnection>) =>
   send<TestConnectionReply>("POST", "/kavita/connection/test", conn);
 
 export const restoreConnection = () =>
-  request<RestoreConnectionReply>("/kavita/connection/restore", {
-    method: "POST",
-  });
+  send<RestoreConnectionReply>("POST", "/kavita/connection/restore");
 
 export const libraries = (options?: GetRequestOptions) =>
   requestGet<KavitaLibrary[]>("/kavita/libraries", options);
