@@ -28,7 +28,7 @@ import {
 } from "../../services/settings.js";
 import { errMsg } from "../../lib/errors.js";
 import { connectedClient } from "../../services/kavitaClient.js";
-import { enqueueWithContext, intParam } from "./helpers.js";
+import { enqueueWithContext, intParam, positiveIdParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
@@ -115,8 +115,8 @@ api.delete("/jobs/failed", async (c) =>
 );
 
 api.delete("/jobs/:id", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
+  const id = positiveIdParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid job id" }, 400);
   const removed = await jobQueue.clearFailed(id);
   if (removed) return c.json<RemovedCountReply>({ removed });
   const found = getDb()
@@ -149,8 +149,8 @@ api.get("/jobs/:id", (c) => {
 });
 
 api.get("/jobs/:id/undo-preview", async (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0) return c.json({ error: "Invalid Task id" }, 400);
+  const id = positiveIdParam(c.req.param("id"));
+  if (id === null) return c.json({ error: "Invalid Task id" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Task not found" }, 404);
   if (!canPreviewUndo(job))
@@ -170,9 +170,9 @@ api.get("/jobs/:id/undo-preview", async (c) => {
 });
 
 api.post("/jobs/:id/undo", async (c) => {
-  const id = intParam(c.req.param("id"));
+  const id = positiveIdParam(c.req.param("id"));
   const body = await readJsonObject(c);
-  if (!id || id < 0 || !isUndoApproval(body))
+  if (id === null || !isUndoApproval(body))
     return c.json({ error: "Invalid Task undo approval" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Task not found" }, 404);
@@ -206,8 +206,8 @@ function attentionChange(
   ineligibleError: string
 ) {
   return (c: Context) => {
-    const id = intParam(c.req.param("id"));
-    if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
+    const id = positiveIdParam(c.req.param("id"));
+    if (id === null) return c.json({ error: "Invalid job id" }, 400);
     const result = change(id);
     if (result.ok) return c.json<OkReply | DismissJobReply>(result);
     return result.reason === "missing"

@@ -33,7 +33,7 @@ import {
 import { FOLLOWING_TARGET_LIMIT } from "../../contracts/following.js";
 import { parseJobCommand } from "../../contracts/jobs.js";
 
-import { intParam } from "./helpers.js";
+import { intParam, parsePageQuery } from "./helpers.js";
 import {
   hasFields,
   hasOnlyKeys,
@@ -118,21 +118,17 @@ api.get("/watched-searches/feed", (c) => {
   const includeWatches = c.req.query("includeWatches") ?? "true";
   const source = c.req.query("source"),
     watch = c.req.query("searchId");
-  const offset = Number(c.req.query("offset") ?? 0),
-    limit = Number(c.req.query("limit") ?? 25);
+  const paging = parsePageQuery(c, { defaultLimit: 25, maxLimit: 100 });
   if (
+    !paging ||
     !isOneOf(FEED_VIEWS, view) ||
     !isOneOf(["true", "false"], includeWatches) ||
     (source && !canWatchDoujinSource(source)) ||
     (watch !== undefined &&
-      (!Number.isSafeInteger(Number(watch)) || Number(watch) < 1)) ||
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    !Number.isSafeInteger(limit) ||
-    limit < 1 ||
-    limit > 100
+      (!Number.isSafeInteger(Number(watch)) || Number(watch) < 1))
   )
     return c.json({ error: "Invalid feed filters or page." }, 400);
+  const { offset, limit } = paging;
   return followingResponse(c, () => {
     const read = includeWatches === "false" ? listGalleryPage : listGalleryFeed;
     const feed = read({
@@ -154,7 +150,6 @@ api.post("/watched-searches/review", async (c) => {
     (item): item is { source: DoujinSource; galleryId: string } =>
       hasFields(item, { source: "string", galleryId: "string" }) &&
       canWatchDoujinSource(item.source) &&
-      isDoujinSource(item.source) &&
       !!item.galleryId.trim()
   );
   if (

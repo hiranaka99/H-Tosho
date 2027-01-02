@@ -7,6 +7,7 @@ import {
   rowsOf,
 } from "../contracts/guards.js";
 import { kavitaConnectionKey } from "../kavita/connectionKey.js";
+import { parseSqliteUtcMs } from "./tableInfo.js";
 
 /**
  * The `library_id` of a `library_baselines` row that is not a library: it marks
@@ -38,11 +39,7 @@ export function seedUpgradeBaselines(sqlite: Database.Database): void {
   const seed = (connectionKey: string, scans: CompletedScan[]) => {
     for (const { payloadJson, stateJson, finishedAt } of scans) {
       // SQLite's own timestamps are UTC without saying so.
-      const finished = Date.parse(
-        finishedAt.includes("T")
-          ? finishedAt
-          : `${finishedAt.replace(" ", "T")}Z`
-      );
+      const finished = parseSqliteUtcMs(finishedAt);
       const payload = parseJsonRecord(payloadJson);
       if (Number.isNaN(finished) || !payload) continue;
       // rememberLibraries persisted the only library even on a global

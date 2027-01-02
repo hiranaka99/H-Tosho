@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { parseEhentaiGalleryUrl } from "../contracts/doujinProviders/ehentai.js";
 import { ehentaiPreviewRef } from "../downloader/ehentai.js";
-import { etagMatches, toUint8Array } from "../lib/httpCompress.js";
+import { serveBinaryWithEtag } from "./api/helpers.js";
 import { mediaProxyUrl } from "../downloader/publicCovers.js";
 import { doujinFeaturesOn, DOUJIN_FEATURES_OFF } from "../services/settings.js";
 import { fetchCover, isDoujinMedia } from "../downloader/coverFetch.js";
@@ -48,18 +48,12 @@ export function mediaRouter(): Hono {
         { error: result.error },
         result.reason === "not-allowed" ? 400 : 502
       );
-    const { etag } = result;
-    const headers = {
-      "Cache-Control": "private, max-age=86400",
-      ETag: etag,
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-    };
-    if (etagMatches(c.req.header("if-none-match"), etag))
-      return c.body(null, 304, headers);
-    return c.body(toUint8Array(result.bytes), 200, {
-      "Content-Type": result.type,
-      ...headers,
+    return serveBinaryWithEtag(c, {
+      data: result.bytes,
+      contentType: result.type,
+      etag: result.etag,
+      cacheControl: "private, max-age=86400",
+      sandbox: true,
     });
   });
 
