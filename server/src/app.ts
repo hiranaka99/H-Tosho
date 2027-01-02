@@ -47,7 +47,7 @@ const YEAR = "public, max-age=31536000, immutable";
  * those are immutable. Stable fonts and public images get bounded caching;
  * anything else revalidates.
  */
-export function staticCacheControl(
+function staticCacheControl(
   requestPath: string,
   version: string | undefined
 ): string {

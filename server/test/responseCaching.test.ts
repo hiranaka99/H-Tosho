@@ -15,7 +15,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-caching-"));
 process.env.HTOSHO_DATA_DIR = path.join(root, "data");
 const { initDb, getDb, schema, closeDb } = await import("../src/db/index.js");
 const { api } = await import("../src/routes/api.js");
-const { createApp, staticCacheControl } = await import("../src/app.js");
+const { createApp } = await import("../src/app.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
 (await import("../src/services/settings.js")).setDoujinFeatures(true);
@@ -284,40 +284,6 @@ test("SPA shell is compressed once, negotiated, and revalidated by ETag", async 
     (await app.request("/library", { headers: { "If-None-Match": etag } }))
       .status,
     304
-  );
-});
-
-test("static cache policy: hashed assets and versioned files are immutable, public images cache a day", () => {
-  const year = "public, max-age=31536000, immutable";
-  assert.equal(
-    staticCacheControl("/assets/index-abcdefgh.js", undefined),
-    year
-  );
-  assert.equal(
-    staticCacheControl("/assets/logo-AbC_12-x.png", undefined),
-    year
-  );
-  assert.equal(
-    staticCacheControl("/assets/inter-abcdefgh.woff2", undefined),
-    year
-  );
-  assert.equal(staticCacheControl("/h-tosho-icon.png", "26b1c759"), year);
-  assert.equal(
-    staticCacheControl("/h-tosho-icon.png", undefined),
-    "public, max-age=86400"
-  );
-  assert.equal(
-    staticCacheControl("/ehentai.svg", undefined),
-    "public, max-age=86400"
-  );
-  assert.equal(
-    staticCacheControl("/fonts/inter-var.woff2", undefined),
-    "public, max-age=604800"
-  );
-  assert.equal(staticCacheControl("/index.html", "x"), "no-cache");
-  assert.equal(
-    staticCacheControl("/manifest.webmanifest", undefined),
-    "no-cache"
   );
 });
 

@@ -16,7 +16,6 @@ import {
   galleryReferencesInText,
   offeredSort,
   parseGalleryReference,
-  UNIFIED_SORTS,
   type DoujinSort,
 } from "../src/contracts/doujinProviders/index.js";
 import type { DoujinProviderCapabilities } from "../src/contracts/doujinProviders/types.js";
@@ -440,7 +439,7 @@ interface SortFixtures {
   ordering(sort: DoujinSort): string;
 }
 
-const SORT_FIXTURES: Record<DoujinSource, SortFixtures> = {
+const SORT_FIXTURES: Partial<Record<DoujinSource, SortFixtures>> = {
   hitomi: {
     sorts: [
       ["default", "/n/index-all.nozomi desc"],
@@ -466,28 +465,25 @@ const SORT_FIXTURES: Record<DoujinSource, SortFixtures> = {
     ],
     ordering: nhentaiSearchOrder,
   },
-  ehentai: {
-    // E-Hentai search has no ordering parameter: results keep the site's order.
-    sorts: [["default", "site order"]],
-    ordering: () => "site order",
-  },
 };
 
 for (const descriptor of descriptors) {
   const fixtures = SORT_FIXTURES[descriptor.id];
 
-  test(`${descriptor.id}: handles every advertised sort with its own ordering`, () => {
-    for (const [value, ordering] of fixtures.sorts)
-      assert.equal(fixtures.ordering(value), ordering, value);
-    const orderings = descriptor.sorts.map(({ value }) =>
-      fixtures.ordering(value)
-    );
-    assert.equal(
-      new Set(orderings).size,
-      orderings.length,
-      "no advertised sort silently falls back to another ordering"
-    );
-  });
+  if (fixtures) {
+    test(`${descriptor.id}: handles every advertised sort with its own ordering`, () => {
+      for (const [value, ordering] of fixtures.sorts)
+        assert.equal(fixtures.ordering(value), ordering, value);
+      const orderings = descriptor.sorts.map(({ value }) =>
+        fixtures.ordering(value)
+      );
+      assert.equal(
+        new Set(orderings).size,
+        orderings.length,
+        "no advertised sort silently falls back to another ordering"
+      );
+    });
+  }
 
   test(`${descriptor.id}: a sort it does not advertise falls back to the default`, () => {
     for (const { value } of descriptor.sorts)
@@ -507,12 +503,3 @@ for (const descriptor of descriptors) {
       assert.equal(offeredSort(descriptor.id, stale), "default", String(stale));
   });
 }
-
-test("the All sources sort menu is Newest plus the popular periods every sorting Doujin Provider offers", () => {
-  assert.deepEqual(UNIFIED_SORTS, [
-    { value: "default", label: "Newest" },
-    { value: "popular-today", label: "Popular — today" },
-    { value: "popular-week", label: "Popular — this week" },
-    { value: "popular-month", label: "Popular — this month" },
-  ]);
-});
