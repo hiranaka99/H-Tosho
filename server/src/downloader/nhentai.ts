@@ -40,6 +40,7 @@ import {
 import type { DoujinSuggestion } from "../contracts/replies.js";
 import { pageSizeOf } from "../contracts/pageSize.js";
 import { awaitWithSignal } from "../lib/abort.js";
+import { AbortableSingleflight } from "../lib/singleflight.js";
 import { boundedSet, deleteOldest } from "../lib/collections.js";
 import { createSlots } from "../lib/slots.js";
 import {
@@ -681,7 +682,7 @@ interface Inflight<T> {
   ac: AbortController;
   waiters: number;
 }
-const suggestInflight = new Map<string, Inflight<ApiTag[] | null>>();
+const suggestInflight = new AbortableSingleflight<ApiTag[] | null>();
 
 async function awaitInflight<T>(
   entry: Inflight<T>,
@@ -750,25 +751,24 @@ async function searchTagsCached(
   }
   const narrowed = narrowCachedTags(request);
   if (narrowed) return narrowed;
-  let entry = suggestInflight.get(body);
   // A caller with a deadline skips a lookup it could not start in time,
   // without queueing for (and so delaying the next) suggestion slot.
-  if (!entry)
+  if (!suggestInflight.has(body))
     ensureStartsWithinBudget(waitBudgetMs, () =>
       estimatedSlotWaitMs("suggest")
     );
-  if (!entry) {
-    const ac = new AbortController();
-    const promise = (async () => {
+  return suggestInflight.run(
+    body,
+    async (acSignal) => {
       // With an API key, go straight through the official POST endpoint
       // (authenticated requests are usually waved through Cloudflare); without
       // one, Node's fetch() on POST endpoints gets challenged, so curl goes
       // first and the in-process POST is only the last resort.
       const answer: TagSearchAnswer | null = getApiKey()
-        ? ((await postTagSearch(request, ac.signal)) ??
-          (await fetchTagsViaCurl(request, ac.signal)))
-        : ((await fetchTagsViaCurl(request, ac.signal)) ??
-          (await postTagSearch(request, ac.signal)));
+        ? ((await postTagSearch(request, acSignal)) ??
+          (await fetchTagsViaCurl(request, acSignal)))
+        : ((await fetchTagsViaCurl(request, acSignal)) ??
+          (await postTagSearch(request, acSignal)));
       if (answer)
         boundedSet(suggestCache, SUGGEST_CACHE_MAX, body, {
           at: Date.now(),
@@ -777,13 +777,9 @@ async function searchTagsCached(
         });
       else suggestCache.delete(body);
       return answer?.tags ?? null;
-    })().finally(() => {
-      if (suggestInflight.get(body) === entry) suggestInflight.delete(body);
-    });
-    entry = { promise, ac, waiters: 0 };
-    suggestInflight.set(body, entry);
-  }
-  return awaitInflight(entry, signal);
+    },
+    signal
+  );
 }
 
 interface ApiGalleryListItem {
@@ -1110,7 +1106,7 @@ async function fetchSearchPage(
 }
 
 const slugTags = new Map<string, KnownTag>();
-const slugTagInflight = new Map<string, Inflight<KnownTag | null>>();
+const slugTagInflight = new AbortableSingleflight<KnownTag | null>();
 /** A tag by its slug; null when nHentai has none. Lookups at the same time share one request. */
 async function tagBySlug(
   type: string,
@@ -1120,21 +1116,11 @@ async function tagBySlug(
   const key = `${type}/${slug}`;
   const cached = slugTags.get(key);
   if (cached) return cached;
-  signal?.throwIfAborted();
-  let entry = slugTagInflight.get(key);
-  if (!entry || entry.ac.signal.aborted) {
-    const ac = new AbortController();
-    const started: Inflight<KnownTag | null> = {
-      promise: fetchTagBySlug(type, slug, ac.signal).finally(() => {
-        if (slugTagInflight.get(key) === started) slugTagInflight.delete(key);
-      }),
-      ac,
-      waiters: 0,
-    };
-    slugTagInflight.set(key, started);
-    entry = started;
-  }
-  return awaitInflight(entry, signal);
+  return slugTagInflight.run(
+    key,
+    (acSignal) => fetchTagBySlug(type, slug, acSignal),
+    signal
+  );
 }
 
 async function fetchTagBySlug(

@@ -21,6 +21,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { topicRevision } from "../../db/revisions.js";
 import { etagMatches } from "../../lib/httpCompress.js";
+import { Singleflight } from "../../lib/singleflight.js";
 import { pathExists } from "../../lib/paths.js";
 import { revisionTag } from "./revalidation.js";
 import {
@@ -731,17 +732,10 @@ api.get("/downloads/:id/cover", async (c) => {
 type CoverImage = NonNullable<Awaited<ReturnType<typeof readCoverImage>>>;
 
 /** Requests for one archive's first page that arrive together share one read. */
-const archiveCoverReads = new Map<string, Promise<CoverImage | null>>();
+const archiveCoverReads = new Singleflight<CoverImage | null>();
 
-function readArchiveCover(outputPath: string, etag: string) {
-  const pending = archiveCoverReads.get(etag);
-  if (pending) return pending;
-  const read = readCoverImage(outputPath).finally(() =>
-    archiveCoverReads.delete(etag)
-  );
-  archiveCoverReads.set(etag, read);
-  return read;
-}
+const readArchiveCover = (outputPath: string, etag: string) =>
+  archiveCoverReads.run(etag, () => readCoverImage(outputPath));
 
 const COVER_CACHE_CONTROL = "private, max-age=86400";
 /** A first-page fallback whose thumbnail may still arrive: kept, but always revalidated. */

@@ -52,10 +52,16 @@ export class BoundedTtlCache<V> {
       this.entries.delete(key);
   }
 
-  /** Drop every entry whose value `matches`. */
-  deleteWhere(matches: (value: V) => boolean): void {
+  /** Whether `key` holds a fresh entry, without changing recency order. */
+  has(key: string): boolean {
+    const entry = this.entries.get(key);
+    return entry !== undefined && entry.expiresAt > Date.now();
+  }
+
+  /** Drop every entry whose value/key `matches`. */
+  deleteWhere(matches: (value: V, key: string) => boolean): void {
     for (const [key, { value }] of this.entries)
-      if (matches(value)) this.entries.delete(key);
+      if (matches(value, key)) this.entries.delete(key);
   }
 
   clear(): void {

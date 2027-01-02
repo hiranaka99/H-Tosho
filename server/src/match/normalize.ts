@@ -1,4 +1,4 @@
-import { boundedSet } from "../lib/collections.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 /**
  * Title normalization utilities for the auto-matcher.
  * Converts arbitrary manga/comic series titles into a canonical comparable
@@ -213,7 +213,9 @@ interface TitleForms {
 }
 
 const FORMS_CACHE_MAX = 2048;
-const formsCache = new Map<string, TitleForms>();
+const formsCache = new BoundedTtlCache<TitleForms>({
+  maxEntries: FORMS_CACHE_MAX,
+});
 
 function readTitle(raw: string): TitleForms {
   const canonical = canonicalize(normalizeTitle(stripVolumeMarkers(raw)));
@@ -242,13 +244,9 @@ function readTitle(raw: string): TitleForms {
 
 function titleForms(raw: string): TitleForms {
   const hit = formsCache.get(raw);
-  if (hit !== undefined) {
-    formsCache.delete(raw);
-    formsCache.set(raw, hit);
-    return hit;
-  }
+  if (hit !== undefined) return hit;
   const value = readTitle(raw);
-  boundedSet(formsCache, FORMS_CACHE_MAX, raw, value);
+  formsCache.set(raw, value);
   return value;
 }
 

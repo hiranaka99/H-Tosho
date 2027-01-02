@@ -7,6 +7,7 @@ import {
   readBodyWithCap,
 } from "../lib/http.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { Singleflight } from "../lib/singleflight.js";
 import { createSlots } from "../lib/slots.js";
 import { onSettingChange } from "../services/settings.js";
 import { isSameLink, splitWebLinks } from "../contracts/metadata.js";
@@ -134,7 +135,7 @@ onSettingChange("kavita-connection", () => {
   libraryCache.clear();
   serverInfoCache.clear();
 });
-const inflightPeople = new Map<string, Promise<KavitaPersonDto>>();
+const inflightPeople = new Singleflight<KavitaPersonDto>();
 /** Scan task methods reported by /Server/is-task-running?methodName= (ScannerService, as enqueued by TaskScheduler). */
 const SCAN_TASK_METHODS = [
   "ScanLibrary",
@@ -711,25 +712,16 @@ export class KavitaClient {
     const resolvedByKey = new Map<string, KavitaPersonDto>();
     await mapLimit([...unique.entries()], 6, async ([lower, name]) => {
       const key = `${this.baseUrl}|${lower}`;
-      const cached = personCache.get(key);
-      if (cached) {
-        resolvedByKey.set(lower, cached);
-        return;
-      }
-      let lookup = inflightPeople.get(key);
-      if (!lookup) {
-        lookup = (async () => {
+      const person =
+        personCache.get(key) ??
+        (await inflightPeople.run(key, async () => {
           const found = await this.findPerson(name);
           if (!found || found.id <= 0) return { id: 0, name };
           const entry = { id: found.id, name: found.name ?? name };
           personCache.set(key, entry);
           return entry;
-        })().finally(() => {
-          if (inflightPeople.get(key) === lookup) inflightPeople.delete(key);
-        });
-        inflightPeople.set(key, lookup);
-      }
-      resolvedByKey.set(lower, await lookup);
+        }));
+      resolvedByKey.set(lower, person);
     });
     return trimmed.map((name) => {
       const person = resolvedByKey.get(name.toLowerCase());

@@ -13,46 +13,24 @@
  * - Errors are never cached.
  */
 
-import { awaitWithSignal } from "../lib/abort.js";
-import { boundedSet } from "../lib/collections.js";
-
-interface CacheEntry<V> {
-  at: number;
-  value: V;
-}
-
-interface InflightEntry<V> {
-  promise: Promise<V>;
-  controller: AbortController;
-  subscribers: number;
-}
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { AbortableSingleflight } from "../lib/singleflight.js";
 
 export class ProviderLookupCache<V> {
-  private readonly entries = new Map<string, CacheEntry<V>>();
-  private readonly inflight = new Map<string, InflightEntry<V>>();
-  private readonly options: {
-    ttlMs: number;
-    maxEntries: number;
-  };
+  private readonly cache: BoundedTtlCache<V>;
+  private readonly inflight = new AbortableSingleflight<V>();
 
   constructor(options: { ttlMs: number; maxEntries: number }) {
-    this.options = options;
+    this.cache = new BoundedTtlCache<V>(options);
   }
 
   private read(key: string): V | undefined {
-    const hit = this.entries.get(key);
-    if (!hit) return undefined;
-    this.entries.delete(key);
-    if (Date.now() - hit.at >= this.options.ttlMs) return undefined;
-    this.entries.set(key, hit);
-    return structuredClone(hit.value);
+    const hit = this.cache.get(key);
+    return hit === undefined ? undefined : structuredClone(hit);
   }
 
   private write(key: string, value: V): void {
-    boundedSet(this.entries, this.options.maxEntries, key, {
-      at: Date.now(),
-      value: structuredClone(value),
-    });
+    this.cache.set(key, structuredClone(value));
   }
 
   async getOrLoad(
@@ -69,54 +47,25 @@ export class ProviderLookupCache<V> {
     const cached = this.read(key);
     if (cached !== undefined) return cached;
 
-    let entry = this.inflight.get(key);
-    if (!entry) {
-      const controller = new AbortController();
-      const promise = load(controller.signal).then((value) => {
+    const result = await this.inflight.run(
+      key,
+      async (signal) => {
+        const value = await load(signal);
         this.write(key, value);
         return value;
-      });
-      entry = { promise, controller, subscribers: 0 };
-      const tracked = entry;
-      this.inflight.set(key, tracked);
-      // Clean up after settlement; attach a noop rejection handler so an
-      // all-aborted upstream rejection never triggers unhandledRejection.
-      void promise
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.inflight.get(key) === tracked) this.inflight.delete(key);
-        });
-    }
-
-    const active = entry;
-    let waiting = true;
-    active.subscribers++;
-    try {
-      const result = await awaitWithSignal(active.promise, opts?.signal, () => {
-        waiting = false;
-        if (--active.subscribers > 0) return;
-        active.controller.abort();
-        // A caller arriving before the aborted load settles starts afresh
-        // rather than inheriting the cancellation.
-        if (this.inflight.get(key) === active) this.inflight.delete(key);
-      });
-      return structuredClone(result);
-    } finally {
-      if (waiting) active.subscribers--;
-    }
+      },
+      opts?.signal
+    );
+    return structuredClone(result);
   }
 
   /** Whether `getOrLoad(key)` would answer without starting a new load:
    * a fresh entry or a read already in flight. */
   has(key: string): boolean {
-    const hit = this.entries.get(key);
-    return (
-      (hit !== undefined && Date.now() - hit.at < this.options.ttlMs) ||
-      this.inflight.has(key)
-    );
+    return this.cache.has(key) || this.inflight.has(key);
   }
 
   clear(): void {
-    this.entries.clear();
+    this.cache.clear();
   }
 }

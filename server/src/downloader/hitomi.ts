@@ -11,6 +11,7 @@ import {
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { Singleflight } from "../lib/singleflight.js";
 import {
   BROWSER_USER_AGENT,
   discardBody,
@@ -482,20 +483,6 @@ const RANGE_TIMEOUT_MS = 15_000;
 const NOZOMI_TIMEOUT_MS = 30_000;
 const SUGGEST_TIMEOUT_MS = 10_000;
 
-/** The read under `key` already in flight, else the one `load` starts. */
-function shareInflight<T>(
-  inflight: Map<string, Promise<T>>,
-  key: string,
-  load: () => Promise<T>
-): Promise<T> {
-  let pending = inflight.get(key);
-  if (!pending) {
-    pending = load().finally(() => inflight.delete(key));
-    inflight.set(key, pending);
-  }
-  return pending;
-}
-
 async function rangeFetch(
   url: string,
   start: number,
@@ -600,7 +587,7 @@ async function getGalleriesIndexVersion(): Promise<string> {
 const btreeNodeCache = new BoundedTtlCache<BTreeNode>({
   maxEntries: 256,
 });
-const btreeNodeInflight = new Map<string, Promise<BTreeNode>>();
+const btreeNodeInflight = new Singleflight<BTreeNode>();
 
 async function loadBTreeNode(
   indexUrl: string,
@@ -610,7 +597,7 @@ async function loadBTreeNode(
   const nodeKey = `${version}:${addr}`;
   return (
     btreeNodeCache.get(nodeKey) ??
-    shareInflight(btreeNodeInflight, nodeKey, async () => {
+    btreeNodeInflight.run(nodeKey, async () => {
       const start = Number(addr);
       const node = decodeNode(
         await rangeFetch(indexUrl, start, start + MAX_NODE_SIZE - 1)
@@ -754,17 +741,14 @@ const nozomiCache = new BoundedTtlCache<{ ids: Int32Array; set?: IdLookup }>({
   maxWeight: 3_000_000,
   weight: ({ ids }) => ids.length,
 });
-const nozomiInflight = new Map<
-  string,
-  Promise<{ status: number; ids: Int32Array }>
->();
+const nozomiInflight = new Singleflight<{ status: number; ids: Int32Array }>();
 
 async function loadNozomi(
   url: string
 ): Promise<{ status: number; ids: Int32Array }> {
   const cached = nozomiCache.get(url);
   if (cached) return { status: 200, ids: cached.ids };
-  return shareInflight(nozomiInflight, url, async () => {
+  return nozomiInflight.run(url, async () => {
     const r = await fetch(url, {
       headers: headers(),
       signal: AbortSignal.timeout(NOZOMI_TIMEOUT_MS),
@@ -1252,7 +1236,7 @@ async function resolveHitomiTagInfo(
 }
 
 const HITOMI_HYDRATE_CONCURRENCY = 12;
-const galleryInfoInflight = new Map<string, Promise<HitomiGalleryInfo>>();
+const galleryInfoInflight = new Singleflight<HitomiGalleryInfo>();
 
 /**
  * Fetch a gallery's details, sharing a request already in flight. Every caller
@@ -1264,7 +1248,7 @@ async function loadGalleryInfo(
   signal?: AbortSignal
 ): Promise<HitomiGalleryInfo> {
   const key = String(id);
-  const pending = shareInflight(galleryInfoInflight, key, async () => {
+  const pending = galleryInfoInflight.run(key, async () => {
     const info = parseGalleryInfo(
       await fetchText(`${API_BASE}/galleries/${key}.js`)
     );

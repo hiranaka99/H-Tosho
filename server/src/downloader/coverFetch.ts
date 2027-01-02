@@ -13,8 +13,8 @@ import {
   readBodyWithCap,
   SizeCapError,
 } from "../lib/http.js";
-import { awaitWithSignal } from "../lib/abort.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { AbortableSingleflight } from "../lib/singleflight.js";
 import {
   HITOMI_CDN,
   HITOMI_IMAGE_HOST,
@@ -57,12 +57,7 @@ async function withDigest(type: string, buf: Buffer): Promise<Media> {
   return { type, buf, digest: Buffer.from(digest) };
 }
 
-interface InflightMedia {
-  promise: Promise<MediaResult>;
-  controller: AbortController;
-  waiters: number;
-}
-const inflight = new Map<string, InflightMedia>();
+const inflight = new AbortableSingleflight<MediaResult>();
 const CACHE_TTL_MS = 60 * 60_000; // covers are stable once a gallery exists
 /**
  * Enough entries for several pages of cover grids across tabs; the total byte
@@ -664,39 +659,16 @@ async function loadMedia(
 
   const signal =
     cancelFetch || isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
-  if (signal?.aborted) return unavailable("Request cancelled");
-  let entry = inflight.get(key);
-  if (!entry) {
-    const controller = new AbortController();
-    const started: InflightMedia = {
-      controller,
-      waiters: 0,
-      promise: loadMediaUncached(
-        key,
-        target,
-        parsed,
-        controller.signal,
-        keep
-      ).finally(() => {
-        if (inflight.get(key) === started) inflight.delete(key);
-      }),
-    };
-    entry = started;
-    inflight.set(key, entry);
-  }
-  const shared = entry;
-  shared.waiters++;
   try {
-    return await awaitWithSignal(shared.promise, signal);
+    return await inflight.run(
+      key,
+      (upstreamSignal) =>
+        loadMediaUncached(key, target, parsed, upstreamSignal, keep),
+      signal
+    );
   } catch (error) {
     if (signal?.aborted) return unavailable("Request cancelled");
     throw error;
-  } finally {
-    if (--shared.waiters === 0 && signal?.aborted) {
-      // A later request starts afresh instead of joining the cancelled load.
-      if (inflight.get(key) === shared) inflight.delete(key);
-      shared.controller.abort();
-    }
   }
 }
 
