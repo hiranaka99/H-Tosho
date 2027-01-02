@@ -187,13 +187,13 @@ export interface EhentaiGate {
  *  most two in flight (a sustainable rate under the default 250-images/10min
  *  quota even when several galleries download concurrently). A preview burst
  *  covers the page on screen and the three the reader loads around it. */
-export const EHENTAI_GATE_DEFAULTS = {
+const EHENTAI_GATE_DEFAULTS = {
   html: { minGapMs: 3000, maxConcurrent: 1, previewBurst: 4 },
   api: { minGapMs: 3000, maxConcurrent: 1 },
   image: { minGapMs: 3000, maxConcurrent: 2, previewBurst: 4 },
 } as const;
 
-export interface LaneConfig {
+interface LaneConfig {
   minGapMs: number;
   maxConcurrent: number;
   /** Starts a preview may make close together on an unused lane (default 1:

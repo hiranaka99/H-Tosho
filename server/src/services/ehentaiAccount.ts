@@ -305,7 +305,7 @@ function viewFrom(record: StoredRecord): EhentaiAccountView {
 }
 
 /** Request fields as they arrived; saving validates them. */
-export interface EhentaiSaveInput {
+interface EhentaiSaveInput {
   site?: unknown;
   /** Full session replacement. `undefined` preserves the stored session;
    *  empty/invalid values are an error, never a deletion. */
@@ -362,7 +362,7 @@ export function removeEhentaiAccount(
   return viewFrom(next);
 }
 
-export interface EhentaiAccessUpdate {
+interface EhentaiAccessUpdate {
   eHentai?: EhentaiSiteAccess;
   exHentai?: EhentaiSiteAccess;
 }

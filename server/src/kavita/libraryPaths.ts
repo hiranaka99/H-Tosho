@@ -19,8 +19,7 @@ import type { LibraryPathMapping } from "../contracts/replies.js";
 import type { KavitaLibrary } from "./types.js";
 
 /** Where a translator reads its Library Path Mappings from, once. */
-export type LibraryPathMappingSource = () =>
-  readonly LibraryPathMapping[] | undefined;
+type LibraryPathMappingSource = () => readonly LibraryPathMapping[] | undefined;
 
 /**
  * The Library Path Mapping module's translator, answering from the mappings
@@ -165,7 +164,7 @@ const isDirAsync = async (p: string) => {
  * - `not-applicable`: no mapping applies and Kavita's path is not here, so a
  *   read-only caller may still use {@link discoverSeriesHostDirectory}.
  */
-export type ExactSeriesFolder =
+type ExactSeriesFolder =
   | { kind: "mapped"; dir: string }
   | { kind: "mapped-unavailable"; mappedPath: string }
   | { kind: "kavita-path"; dir: string }

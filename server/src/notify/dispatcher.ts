@@ -4,12 +4,12 @@ import { errMsg } from "../lib/errors.js";
 import { parseRetryAfterMs, sleep } from "../lib/http.js";
 import { readField } from "../contracts/guards.js";
 
-export interface EmbedField {
+interface EmbedField {
   name: string;
   value: string;
 }
 
-export interface Notification {
+interface Notification {
   title: string;
   /** Plain description line rendered above the fields. */
   description?: string;
@@ -67,7 +67,7 @@ export function formatPushedFields(pushed: string[]): string {
     .join(", ");
 }
 
-export type NotificationOutcome = { status: "disabled" | "delivered" };
+type NotificationOutcome = { status: "disabled" | "delivered" };
 export class NotificationFailure extends Error {
   readonly outcome: "failed" | "unknown";
   /** Set only when Discord refused the message with a 429: the wait it asked for. */

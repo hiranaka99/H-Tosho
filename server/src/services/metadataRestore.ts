@@ -232,7 +232,7 @@ function schedulePreviewExpiry(): void {
 
 /** A Task undo holds the series boundary throughout preview, approval and execution.
  * Its unlocks apply only to this restore, never to the saved policy. */
-export interface TaskRestore {
+interface TaskRestore {
   installationId: string;
   unlock: string[];
   archives: ApprovedArchiveRestore[];

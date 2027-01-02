@@ -170,7 +170,7 @@ export interface RecommendationItem extends DoujinSearchResult {
   reasons: string[];
 }
 
-export interface RecommendationProfile {
+interface RecommendationProfile {
   /** Terms that matched today's picks (top 8 per kind by match count). */
   artists: string[];
   tags: string[];
@@ -178,7 +178,7 @@ export interface RecommendationProfile {
   language: string | null;
 }
 
-export interface RecommendationSet {
+interface RecommendationSet {
   date: string;
   generatedAt: string;
   /** How the visible set was composed. */
@@ -1275,7 +1275,7 @@ async function generateFor(
 }
 
 /** Daily set plus fresh ownership state for the UI (owned picks filtered out). */
-export interface RecommendationResponse extends RecommendationSet {
+interface RecommendationResponse extends RecommendationSet {
   /** Keys (`source:galleryId`) of every owned gallery, for the UI's owned badges. */
   ownedKeys: string[];
   dismissedKeys: string[];
@@ -1355,7 +1355,7 @@ export async function getRecommendations({
 }
 
 /** Cover warmer injected by the server (the media proxy's prefetch). */
-export type CoverWarmer = (
+type CoverWarmer = (
   urls: string[],
   signal: AbortSignal
 ) => Promise<{ loaded: number; failed: number }>;
@@ -1494,7 +1494,7 @@ function servedItem(
   return item;
 }
 
-export interface DismissResponse extends RecommendationResponse {
+interface DismissResponse extends RecommendationResponse {
   /** For a gallery the user already has: the title of the closest owned copy, or null. */
   closestCopy?: string | null;
   /** The local archive this gallery was linked to, when the user chose one. */

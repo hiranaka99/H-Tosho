@@ -1,5 +1,5 @@
 import { isOneOf } from "../contracts/guards.js";
-export const JOB_ERROR_CODES = [
+const JOB_ERROR_CODES = [
   "review-required",
   "path-too-long",
   "conflicting-title",

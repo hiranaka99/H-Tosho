@@ -159,7 +159,7 @@ const toTarget = ({
   providerEntries,
 });
 
-export interface JobResult {
+interface JobResult {
   [key: string]:
     | number
     | string

@@ -44,12 +44,7 @@ export interface OwnedCopyRef {
  * `pages-different` is a title match whose inside pages were compared and look
  * different: another work, or the same one redrawn or recoloured.
  */
-export const EDITION_MATCHES = [
-  "cover",
-  "pages",
-  "pages-different",
-  "title",
-] as const;
+const EDITION_MATCHES = ["cover", "pages", "pages-different", "title"] as const;
 export type EditionMatch = (typeof EDITION_MATCHES)[number];
 
 /** How a find's card states what its match rests on. */

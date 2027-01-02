@@ -7,7 +7,7 @@
 import type { SeriesMetadata } from "../providers/types.js";
 import { releaseYear, type ProtectedField } from "./metadata.js";
 
-export type MatchUpdateField = ProtectedField | "volumeCovers";
+type MatchUpdateField = ProtectedField | "volumeCovers";
 export interface MatchUpdateChange {
   field: MatchUpdateField;
   summary: string;

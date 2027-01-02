@@ -105,7 +105,7 @@ export class EhentaiUpstreamError extends Error {
 
 /** The exact Cookie header for one family host. The metadata API and image
  *  hosts never receive forum cookies. */
-export function buildEhentaiCookies(
+function buildEhentaiCookies(
   session: EhentaiSessionInput,
   site: EhentaiSite
 ): string {
@@ -584,7 +584,7 @@ const MIN_IMAGE_BYTES = 1024;
  * placeholders even on HTTP 200. Returns the detected format (drives the
  * persisted page extension).
  */
-export function validateImageHead(
+function validateImageHead(
   head: Buffer,
   size: number,
   contentType: string | null
@@ -759,7 +759,7 @@ const CONTENT_WARNING_MARKERS = [
   "age verification",
 ];
 
-export interface EhentaiAccessEvidence {
+interface EhentaiAccessEvidence {
   state:
     | "verified"
     | "denied"
@@ -828,7 +828,7 @@ export function classifyAccessEvidence(
   };
 }
 
-export interface EhentaiAccessTestResult {
+interface EhentaiAccessTestResult {
   eHentai: EhentaiAccessEvidence;
   exHentai: EhentaiAccessEvidence;
   testedAt: string;

@@ -25,7 +25,7 @@ import { fieldPolicy } from "./api/fieldPolicy";
 export const LIBRARY_STALE_TIME = QUERY_STALE_TIME.CONFIG;
 
 /** How many covers of the next shelf page hovering Next warms: its first row. */
-export const NEXT_PAGE_WARM_COVERS = 6;
+const NEXT_PAGE_WARM_COVERS = 6;
 
 /** The preview listing includes the first archive's pages. */
 export function seriesPreviewQuery(seriesId: number) {

@@ -319,7 +319,7 @@ export async function mapLimit<T, R>(
   return results;
 }
 
-export interface FetchToFileOptions {
+interface FetchToFileOptions {
   /** Reject HTML/XHTML bodies returned with HTTP 200 (e.g. CDN error or challenge pages). */
   rejectHtml?: boolean;
 }

@@ -3,7 +3,7 @@ import type { LibraryEntry } from "./libraryShelf";
 
 /** Selecting series on a Libraries shelf for bulk actions. */
 
-export interface ShelfToggle {
+interface ShelfToggle {
   /** The series toggled last, where a range starts. */
   anchor: number | null;
   /** Shift+click: toggle every series from the anchor to the clicked one. */
@@ -52,7 +52,7 @@ export function selectedShelfRows(
     .map((entry) => entry.row);
 }
 
-export interface BulkUnmatchResult {
+interface BulkUnmatchResult {
   unmatched: number[];
   failed: number[];
   /** Unmatched, but their covers could not be restored. */

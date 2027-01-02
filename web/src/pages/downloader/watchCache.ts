@@ -15,7 +15,7 @@ const WATCH_LISTINGS = [
 ] as const;
 
 /** The fields a watch edit can change; never its latest finds. */
-export type WatchFields = Partial<Omit<WatchedSearchSummary, "id">>;
+type WatchFields = Partial<Omit<WatchedSearchSummary, "id">>;
 
 /**
  * Merges fields into one watch in every cached listing, keeping the identity

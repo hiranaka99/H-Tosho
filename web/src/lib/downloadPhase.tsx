@@ -15,7 +15,7 @@ import {
 import { cn } from "./utils";
 import type { BadgeTone } from "../components/ui";
 
-export interface PhaseLook {
+interface PhaseLook {
   /** The phase's one name on every screen. Screens may add detail after it, never rename it. */
   label: string;
   icon: LucideIcon;
@@ -54,7 +54,7 @@ export const DOWNLOAD_PHASE_LOOK: Readonly<Record<DownloadPhase, PhaseLook>> = {
 };
 
 /** The text colour of a Badge tone, for an icon or label shown outside a Badge. */
-export const TONE_TEXT: Readonly<Record<BadgeTone, string>> = {
+const TONE_TEXT: Readonly<Record<BadgeTone, string>> = {
   default: "text-foreground",
   success: "text-success",
   warning: "text-warning",

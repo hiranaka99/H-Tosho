@@ -9,7 +9,7 @@ import { errorMessage } from "./utils";
  * section back its own value type.
  */
 export interface SettingsDraftValues {}
-export type SettingsDraftId = Extract<keyof SettingsDraftValues, string>;
+type SettingsDraftId = Extract<keyof SettingsDraftValues, string>;
 
 type DraftStatus = "clean" | "dirty" | "pending" | "saved" | "error";
 interface DraftEntry<T> {

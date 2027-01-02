@@ -76,7 +76,7 @@ const isDownloaderState = objectOf({
   /** The All sources sort, remembered like a source's own sort. */
   unifiedSort: optional(isUnifiedSort),
 });
-export type DownloaderStateCache = Guarded<typeof isDownloaderState>;
+type DownloaderStateCache = Guarded<typeof isDownloaderState>;
 
 /**
  * The downloader's session state. Session storage outlives deploys, so state

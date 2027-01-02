@@ -8,7 +8,7 @@ import { myAnimeListProvider } from "./myanimelist.js";
  * are available. Adding a new provider = create a module exporting a
  * MetadataProvider instance + register it here.
  */
-export const PROVIDERS: MetadataProvider[] = [
+const PROVIDERS: MetadataProvider[] = [
   anilistProvider,
   mangaDexProvider,
   myAnimeListProvider,

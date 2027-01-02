@@ -67,7 +67,7 @@ export interface JobLogEntry {
   level: Parameters<LogFn>[0];
   message: string;
 }
-export type JobHandler = (
+type JobHandler = (
   job: Job,
   log: LogFn,
   signal?: AbortSignal
@@ -86,11 +86,10 @@ export class JobConflict extends Error {
 export type AttentionRefusal = { ok: false; reason: "missing" | "ineligible" };
 
 /** Outcome of dismissing a task. */
-export type DismissResult =
-  { ok: true; dismissedAt: string } | AttentionRefusal;
+type DismissResult = { ok: true; dismissedAt: string } | AttentionRefusal;
 
 /** Outcome of restoring a task to Needs attention. */
-export type UndismissResult = { ok: true } | AttentionRefusal;
+type UndismissResult = { ok: true } | AttentionRefusal;
 
 const CONCURRENCY = 2;
 /** Hydrated Settled Tasks kept for list polls: a full Task list plus margin. */

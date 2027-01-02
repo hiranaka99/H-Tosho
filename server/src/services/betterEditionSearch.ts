@@ -136,7 +136,7 @@ export interface BetterEditionSearchScope {
   honoursMemory: boolean;
 }
 
-export interface BetterEditionSearchOptions {
+interface BetterEditionSearchOptions {
   scope: BetterEditionSearchScope;
   /** Ignore the memory of what was searched, whatever the scope; the search still records what it covers. */
   searchEverythingAgain?: boolean;

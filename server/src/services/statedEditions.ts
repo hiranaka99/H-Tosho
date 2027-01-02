@@ -30,7 +30,7 @@ import {
  * about those downloads, not a capability: E-Hentai isn't known to be affected.
  */
 const CUT_OFF_SOURCES = ["hitomi", "nhentai"] as const;
-export type CutOffSource = (typeof CUT_OFF_SOURCES)[number];
+type CutOffSource = (typeof CUT_OFF_SOURCES)[number];
 export const isCutOffSource = (source: string): source is CutOffSource =>
   isOneOf(CUT_OFF_SOURCES, source);
 

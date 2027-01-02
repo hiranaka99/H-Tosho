@@ -24,7 +24,7 @@ export interface PendingDownloads {
   subscribe: (listener: () => void) => () => void;
 }
 
-export function createPendingDownloads(): PendingDownloads {
+function createPendingDownloads(): PendingDownloads {
   const pending = new Set<number>();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
@@ -108,7 +108,7 @@ function insertById(list: DownloadTask[], task: DownloadTask): DownloadTask[] {
   return index < 0 ? [...list, task] : list.toSpliced(index, 0, task);
 }
 
-export interface OptimisticDownloads {
+interface OptimisticDownloads {
   pending: PendingDownloads;
   /** Claim one download for a control; false while another is in flight. */
   claim: (id: number) => boolean;

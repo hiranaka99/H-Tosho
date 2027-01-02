@@ -15,7 +15,7 @@ import type Database from "better-sqlite3";
  */
 
 /** What a revision is kept for. */
-export type TrackedTopic =
+type TrackedTopic =
   | "match_suggestions"
   | "rejected_match_candidates"
   | "series_matches"
@@ -65,7 +65,7 @@ function changed(topic: unknown, id: unknown): null {
   return null;
 }
 
-export interface Trigger {
+interface Trigger {
   table: string;
   event: "INSERT" | "UPDATE" | "DELETE";
   /** For an UPDATE: only writes to these columns are reported. */

@@ -58,7 +58,7 @@ export function seriesTitleChoices(input: {
 }
 
 /** What applying a title says about the series' plain-title choice. */
-export type PlainTitleChoice =
+type PlainTitleChoice =
   /** It drops the Edition Label its labelled version would keep. */
   | "plain"
   /** It keeps the Edition Label. */

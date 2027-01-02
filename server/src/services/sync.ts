@@ -54,7 +54,7 @@ import {
 } from "./titlePreferences.js";
 
 /** What an apply wrote to a Kavita series. */
-export interface ApplyResult {
+interface ApplyResult {
   pushed: string[];
   coverUpdated: boolean;
   /** Number of volume covers successfully pushed. */
@@ -355,7 +355,7 @@ export async function applyVolumeCovers(
   };
 }
 
-export interface ApplySeriesOptions {
+interface ApplySeriesOptions {
   seriesId: number;
   jobId?: number;
   providerId: string;

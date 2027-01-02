@@ -12,10 +12,10 @@
 import { INSTALL_MODES } from "./appUpdate.js";
 
 export const USAGE_REPORT_SCHEMA = 1;
-export const USAGE_ARCHES = ["x64", "arm64", "arm", "other"] as const;
-export const USAGE_PLATFORMS = ["linux", "win32", "darwin", "other"] as const;
+const USAGE_ARCHES = ["x64", "arm64", "arm", "other"] as const;
+const USAGE_PLATFORMS = ["linux", "win32", "darwin", "other"] as const;
 /** Large counts (series, galleries) are reported as a band, never as the number. */
-export const SIZE_BANDS = [
+const SIZE_BANDS = [
   "0",
   "1-49",
   "50-199",
@@ -24,16 +24,16 @@ export const SIZE_BANDS = [
   "1000+",
 ] as const;
 /** Followed searches are fewer, so their bands are narrower. */
-export const FOLLOW_BANDS = ["0", "1-9", "10-49", "50-199", "200+"] as const;
+const FOLLOW_BANDS = ["0", "1-9", "10-49", "50-199", "200+"] as const;
 /** Library Path Mappings are counted up to 10; `10` means 10 or more. */
 export const MAX_REPORTED_MAPPINGS = 10;
-export const DOWNLOAD_FORMATS = ["cbz", "folder"] as const;
-export const EHENTAI_ACCOUNT_SITES = ["none", "e-hentai", "exhentai"] as const;
+const DOWNLOAD_FORMATS = ["cbz", "folder"] as const;
+const EHENTAI_ACCOUNT_SITES = ["none", "e-hentai", "exhentai"] as const;
 /** `image_version` when the install does not run from the Docker image. */
 export const NO_IMAGE = "none";
 
-export type SizeBand = (typeof SIZE_BANDS)[number];
-export type FollowBand = (typeof FOLLOW_BANDS)[number];
+type SizeBand = (typeof SIZE_BANDS)[number];
+type FollowBand = (typeof FOLLOW_BANDS)[number];
 
 export interface UsageReport {
   schema: typeof USAGE_REPORT_SCHEMA;

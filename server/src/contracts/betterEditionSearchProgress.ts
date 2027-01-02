@@ -25,7 +25,7 @@ import {
  * - `stopped`: it gave up before its last artist; `reason` says why.
  * - `skipped`: it sends no query at all in this search; `reason` says why.
  */
-export const BETTER_EDITION_LANE_STATES = [
+const BETTER_EDITION_LANE_STATES = [
   "searching",
   "done",
   "stopped",

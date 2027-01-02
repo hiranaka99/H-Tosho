@@ -23,7 +23,7 @@ export interface MatchBaseline {
   ids: ReadonlySet<number>;
 }
 
-export interface LibraryActivityProps {
+interface LibraryActivityProps {
   /** The library whose shelf is open. */
   libraryId: number | null;
   /** The series on that shelf: Tasks naming one of them belong to it. */

@@ -27,7 +27,7 @@ interface CachedReleaseCheck {
   release: UpdateReleaseInfo | null;
 }
 
-export interface AppUpdateManagerOptions {
+interface AppUpdateManagerOptions {
   appRoot?: string;
   dataDir?: string;
   currentVersion?: string;

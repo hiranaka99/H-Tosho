@@ -3,7 +3,7 @@ import { queryTerms } from "../contracts/doujinProviders/index.js";
 import { NHENTAI_DEFAULT_LANGUAGE } from "../contracts/doujinProviders/nhentai.js";
 
 /** Namespace aliases used by the official nHentai search bar. */
-export const NHENTAI_TAG_NAMESPACES: Record<string, string> = {
+const NHENTAI_TAG_NAMESPACES: Record<string, string> = {
   tag: "tag",
   tags: "tag",
   artist: "artist",

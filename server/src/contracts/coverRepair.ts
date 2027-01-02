@@ -1,5 +1,5 @@
 /** Which step restored a missing series cover. */
-export type CoverRepairPath = "kavita-refresh" | "first-page";
+type CoverRepairPath = "kavita-refresh" | "first-page";
 
 export type CoverRepairOutcome =
   /** Kavita already has a series cover; nothing was done. */

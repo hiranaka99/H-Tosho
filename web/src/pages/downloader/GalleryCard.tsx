@@ -186,7 +186,7 @@ const INBOX_WORDING: ReviewWording = {
   restoreName: (title) => `Return ${title} to inbox`,
 };
 
-export interface WatchOrigin {
+interface WatchOrigin {
   searchId: number;
   label: string;
   query: string;

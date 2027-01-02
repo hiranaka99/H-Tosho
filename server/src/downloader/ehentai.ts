@@ -279,7 +279,7 @@ export interface EhentaiListGallery {
   uploadedAt: string | null;
 }
 
-export interface EhentaiListPage {
+interface EhentaiListPage {
   galleries: EhentaiListGallery[];
   /** Absolute URL of the "Next" continuation, when the list has more pages. */
   nextUrl: string | null;
@@ -1760,7 +1760,7 @@ export function parseEhentaiViewerImage(
 }
 
 /** Extract the viewer's H@H node-switch token from `nl('<token>')`, if present. */
-export function parseEhentaiReloadToken(html: string): string | null {
+function parseEhentaiReloadToken(html: string): string | null {
   const match = /\bnl\(\s*['"]([0-9a-zA-Z-]{1,64})['"]\s*\)/.exec(html);
   return match ? match[1] : null;
 }

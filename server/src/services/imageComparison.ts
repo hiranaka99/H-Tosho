@@ -65,7 +65,7 @@ export function isNotCompared({ cover, pages }: ImageVerdict): boolean {
 }
 
 /** An Owned Copy to compare a gallery with. */
-export interface ComparedCopy {
+interface ComparedCopy {
   archivePath: string;
   /**
    * Whether the titles already say they are one work. A matching cover then

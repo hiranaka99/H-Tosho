@@ -87,7 +87,7 @@ async function refreshStaleListingSeries(client: KavitaClient): Promise<void> {
 }
 
 /** Round-robin sampling prevents the first large library starving later libraries. */
-export function balancedSeries(
+function balancedSeries(
   libraries: KavitaSeries[][],
   limit = SERIES_LIMIT
 ): KavitaSeries[] {

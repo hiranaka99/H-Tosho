@@ -16,10 +16,7 @@ import {
 import { getDownloaderSettings } from "./settings.js";
 
 /** The Kavita libraries a series is looked up in, as the caller holds them. */
-export type SeriesLibraries = readonly Pick<
-  KavitaLibrary,
-  "id" | "path" | "paths"
->[];
+type SeriesLibraries = readonly Pick<KavitaLibrary, "id" | "path" | "paths">[];
 
 type SeriesFolder = { folderPath?: string | null };
 type UnavailableSeriesDirectory = { dir: null; reason: string };
@@ -33,7 +30,7 @@ type SeriesDirectory =
     }
   | UnavailableSeriesDirectory;
 
-export type SeriesArchives = SeriesDirectory & {
+type SeriesArchives = SeriesDirectory & {
   /** Its CBZ files in name order; empty when the folder cannot be reached. */
   files: string[];
 };
@@ -64,7 +61,7 @@ function unavailableDirectory(
  * subfolder to be readable, so a partly readable series is reported
  * unavailable rather than half listed.
  */
-export type SeriesArchiveDepth = "root" | "recursive";
+type SeriesArchiveDepth = "root" | "recursive";
 
 type SeriesToLocate = SeriesFolder & { libraryId: number };
 
@@ -105,7 +102,7 @@ export const noRecordedFiles = (dir: string) =>
   `Kavita does not list any file in "${dir}" under this series. Scan the library in Kavita, check the Library Path Mapping in Settings → Kavita → Kavita library folders, then try again.`;
 
 /** A series' own archives; `unlisted` are the others in its folder. */
-export type OwnSeriesArchives = SeriesArchives & { unlisted: string[] };
+type OwnSeriesArchives = SeriesArchives & { unlisted: string[] };
 
 type IdentifiedSeries = SeriesToLocate & { id: number };
 type ChapterSource = Pick<KavitaClient, "getChaptersBySeries">;

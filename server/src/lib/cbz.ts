@@ -52,7 +52,7 @@ function archiveChanged(file: string): void {
  * comic archives do not approach those limits.
  */
 
-export interface ZipEntryInfo {
+interface ZipEntryInfo {
   name: string;
   /** 0 = stored, 8 = deflated. */
   method: number;
@@ -652,7 +652,7 @@ export async function captureArchiveSnapshot(
   }
 }
 
-export function sameArchiveSnapshot(
+function sameArchiveSnapshot(
   expected: ArchiveSnapshot,
   current: ArchiveSnapshot
 ): boolean {
@@ -896,7 +896,7 @@ async function readEntryPayload(
 }
 
 /** The pages of an open archive, in reading order. */
-export interface PageImages {
+interface PageImages {
   count: number;
   /** One page's bytes, by its position counted from 0. Rejects when it cannot be read. */
   read: (position: number) => Promise<Buffer>;
@@ -1071,7 +1071,7 @@ export async function listCbzFilesAsync(
   return out.toSorted((a, b) => a.localeCompare(b));
 }
 
-export interface MergeCbzOutcome {
+interface MergeCbzOutcome {
   /** Destination paths of every file that ended up in the target folder. */
   moved: string[];
   /** Destination paths whose ComicInfo.Number was stamped. */
@@ -1258,7 +1258,7 @@ async function setComicInfoFieldsUnlocked(
   );
 }
 
-export interface SeriesTitleRewriteResult {
+interface SeriesTitleRewriteResult {
   changed: number;
   verified: number;
 }

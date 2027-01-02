@@ -87,7 +87,7 @@ export interface MatchOutcome {
   errors: Record<string, string>;
 }
 
-export interface AutoMatchOptions {
+interface AutoMatchOptions {
   /** Enabled provider ids, in the order to evaluate them. */
   providerOrder: string[];
   /** Media type hint (MANGA | NOVEL | COMIC | WEBTOON). */

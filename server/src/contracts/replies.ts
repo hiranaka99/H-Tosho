@@ -214,14 +214,14 @@ export interface KavitaSeriesMetadata {
   webLinks?: string | null;
 }
 
-export interface KavitaSeriesView {
+interface KavitaSeriesView {
   id: number;
   libraryId: number;
   name: string;
   cover?: string;
 }
 
-export interface SearchResult {
+interface SearchResult {
   providerId: string;
   providerSeriesId: string;
   title: string;
@@ -580,7 +580,7 @@ export interface RecommendationFeedback {
 }
 
 /** One local .cbz archive the user can link an owned pick to. */
-export interface LibraryArchiveOption {
+interface LibraryArchiveOption {
   path: string;
   fileName: string;
   folder: string;

@@ -314,7 +314,7 @@ export function editionLabels(title: string): string[] {
   return labels;
 }
 
-export interface LabelledProviderTitle {
+interface LabelledProviderTitle {
   title: string;
   /** The Edition Label appended to it, or null. */
   label: string | null;
@@ -357,7 +357,7 @@ export function labelProviderTitle(input: {
     : { title: providerTitle, label: null };
 }
 
-export interface TitledGallery {
+interface TitledGallery {
   title: string;
   titleAlt?: string;
   /** Its artists and circles. */

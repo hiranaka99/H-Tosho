@@ -3,7 +3,7 @@ import { Disclosure, ErrorState } from "../../components/ui";
 import { errorMessage } from "../../lib/utils";
 
 /** Names the problem and the recovery; the raw server message stays one click away. */
-export function describeFailure(error: unknown, subject: string): string {
+function describeFailure(error: unknown, subject: string): string {
   if (error instanceof ApiError && error.status === 429)
     return `${subject} is limiting requests right now. Wait a minute, then try again.`;
   if (error instanceof ApiError && error.status >= 500)

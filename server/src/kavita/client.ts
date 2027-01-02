@@ -186,7 +186,7 @@ export function kavitaNormalizeName(name: string): string {
     .toLowerCase();
 }
 
-export interface UpdateMetadataOptions {
+interface UpdateMetadataOptions {
   /**
    * Series metadata the caller already read (e.g. for tag merging) — skips
    * this method's own GET /Series/metadata re-read. Still normalized here.

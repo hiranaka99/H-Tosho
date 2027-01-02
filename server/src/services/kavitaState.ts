@@ -10,7 +10,7 @@ import { isTableRow } from "../db/tableInfo.js";
 import { parseJsonRecord } from "../contracts/guards.js";
 import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
-export interface ConnectionState {
+interface ConnectionState {
   /** The ID the server had reported; absent when it never did. */
   installId?: string;
   matches: (typeof schema.seriesMatches.$inferInsert)[];

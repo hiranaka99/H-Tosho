@@ -41,7 +41,7 @@ export type ComparedGallery = Pick<
 >;
 
 /** The Doujin Provider lists no such image, so nothing was asked for and nothing failed. */
-export type NotOffered = "not-offered";
+type NotOffered = "not-offered";
 
 export interface GalleryImages {
   cover(): Promise<Fingerprint | NotOffered | null>;

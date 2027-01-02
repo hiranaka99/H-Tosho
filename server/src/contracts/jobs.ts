@@ -77,7 +77,7 @@ export function isSampledContext(
 /** Newest log lines returned for one job; long library jobs can write many thousands. */
 export const JOB_LOG_LIMIT = 2000;
 
-export interface SeriesTargets {
+interface SeriesTargets {
   libraryId?: number;
   seriesId?: number;
   seriesIds?: number[];
@@ -87,7 +87,7 @@ export interface DownloadDiscoveryCommand {
   connectionKey: string;
   seriesName?: string;
 }
-export interface ApplySeriesCommand {
+interface ApplySeriesCommand {
   seriesId: number;
   providerId: string;
   providerSeriesId: string;
@@ -96,13 +96,13 @@ export interface ApplySeriesCommand {
   cover?: boolean;
   score?: number;
 }
-export interface EditComicInfoCommand {
+interface EditComicInfoCommand {
   path: string;
   seriesId?: number;
   xml?: string;
   fields?: Record<string, string>;
 }
-export interface MergeSeriesCommand {
+interface MergeSeriesCommand {
   seriesId?: number;
   targetDir?: string;
   sourceFiles?: string[];
