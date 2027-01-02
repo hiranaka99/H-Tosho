@@ -14,7 +14,7 @@ import {
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
 
 // Gallery identity and link parsing are covered by the descriptor contract
-// suite (doujinProviderDescriptors.test.ts).
+// suite (doujinProviders.test.ts).
 
 test("family site lookup accepts only the exact hosts", () => {
   assert.equal(ehentaiSiteForHost("EXHENTAI.ORG"), "exhentai");

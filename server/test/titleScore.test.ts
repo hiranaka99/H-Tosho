@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   AUTO_MATCH_THRESHOLD,
   compareTitles,
+  levenshtein,
   titleScore,
+  titleSearchParts,
 } from "../src/match/normalize.js";
 
 /** Both directions, since either side can carry the marker or the longer title. */
@@ -121,5 +123,83 @@ describe("title scores for real title pairs", () => {
     assert.equal(parts("JoJo Part 4", "JoJo 04"), "same");
     assert.equal(parts("JoJo Part 4", "JoJo"), "one-sided");
     assert.equal(parts("Berserk Vol. 3", "Berserk Vol. 4"), "none");
+  });
+});
+
+describe("title normalization helpers", () => {
+  it("levenshtein computes exact edit distances across edge cases", () => {
+    const cases: [string, string, number][] = [
+      ["", "", 0],
+      ["", "abc", 3],
+      ["abc", "", 3],
+      ["same-prefix-alpha-tail", "same-prefix-beta-tail", 4],
+      ["abc", "axcy", 2],
+      ["cafe\u0301", "café", 2],
+      ["kimetsu no yaiba", "kimetsu yaiba", 3],
+      ["short title", "the short title volume 3", 13],
+    ];
+    for (const [a, b, expected] of cases) {
+      assert.equal(
+        levenshtein(a, b),
+        expected,
+        `levenshtein mismatch for (${a}, ${b})`
+      );
+      assert.equal(
+        levenshtein(b, a),
+        expected,
+        `levenshtein symmetry mismatch for (${b}, ${a})`
+      );
+    }
+  });
+
+  it("splits compound names into search parts", () => {
+    assert.deepEqual(titleSearchParts("Aizome - Fill With LOVE"), [
+      "Aizome",
+      "Fill With LOVE",
+    ]);
+    assert.deepEqual(titleSearchParts("Title: Subtitle"), [
+      "Title",
+      "Subtitle",
+    ]);
+    assert.deepEqual(titleSearchParts("Houkai Kazoku | Dysfunctional Family"), [
+      "Houkai Kazoku",
+      "Dysfunctional Family",
+    ]);
+    assert.deepEqual(titleSearchParts("Plain Title"), []);
+    assert.deepEqual(titleSearchParts("Naruto"), []);
+    // Short parts are dropped; the list is capped at three.
+    assert.deepEqual(titleSearchParts("x - Aizome"), ["Aizome"]);
+    assert.deepEqual(titleSearchParts("Alpha - Beta - Gamma - Delta"), [
+      "Alpha",
+      "Beta",
+      "Gamma",
+    ]);
+  });
+
+  it("scores a title by its own letters, whatever the script", () => {
+    for (const title of [
+      "琥珀の郵便局",
+      "ソラギツネ",
+      "주황빛 우체국",
+      "Янтарный почтальон",
+      "琥珀郵局",
+    ])
+      assert.equal(titleScore(title, title), 1, title);
+    // Width and composed forms of the same letters are one title.
+    assert.equal(titleScore("ﾏﾒﾊﾞｽ", "マメバス"), 1);
+    assert.equal(titleScore("琥珀の郵便局　第２巻", "琥珀の郵便局 第2巻"), 1);
+    assert.equal(titleScore("琥珀の郵便局 Vol. 3", "琥珀の郵便局"), 1);
+    for (const [one, other] of [
+      ["琥珀の郵便局", "青空時計"],
+      ["ソラギツネ", "マメバス"],
+      ["주황빛 우체국", "푸른 시계탑"],
+    ])
+      assert.ok(
+        titleScore(one, other) < AUTO_MATCH_THRESHOLD,
+        `${one} / ${other}: ${titleScore(one, other)}`
+      );
+    // Latin titles compare as before.
+    assert.equal(titleScore("Café Story Vol. 2", "Cafe Story (12)"), 1);
+    assert.equal(titleScore("The Girl's Story!", "girls story"), 1);
   });
 });

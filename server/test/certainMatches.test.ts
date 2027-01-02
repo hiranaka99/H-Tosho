@@ -3,8 +3,9 @@ import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, describe, it, test } from "node:test";
 import type { SearchResult } from "../src/providers/types.js";
+import { mangaDexProvider } from "../src/providers/mangadex.js";
 import { webAppHeaders } from "./helpers/webApp.js";
 import { readJson } from "./helpers/json.js";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
@@ -692,4 +693,420 @@ test("Identify returns the current score but leaves a prior match in Needs revie
       1
     );
   }
+});
+
+/** MangaDex's cover lookup with no covers, so autoMatch never retries it with backoff. */
+function emptyMangaDexCovers(url: string): Response | undefined {
+  if (url.startsWith("https://api.mangadex.org/cover?"))
+    return Response.json({ result: "ok", response: "collection", data: [] });
+  return undefined;
+}
+
+const matchOnMangaDex = (name: string) =>
+  autoMatch(
+    { id: 1, name },
+    {
+      providerOrder: ["mangadex"],
+      credentials: {},
+    }
+  );
+
+const mangaDexEntry = (id: string, en: string, alt?: string) => ({
+  id,
+  attributes: {
+    title: { en },
+    altTitles: alt ? [{ "ja-ro": alt }] : [],
+    originalLanguage: "ja",
+  },
+  relationships: [],
+});
+
+const mangaDexFinds = (data: unknown[]) => {
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    const covers = emptyMangaDexCovers(url);
+    if (covers) return covers;
+    if (url.startsWith("https://api.mangadex.org/manga?"))
+      return Response.json({ result: "ok", response: "collection", data });
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+};
+
+describe("autoMatch candidate matching and tie-breaking", () => {
+  beforeEach(() => {
+    for (const { provider, ...original } of originals)
+      Object.assign(provider, original);
+    mangaDexProvider.clearCache();
+  });
+
+  it("collapses the same title returned by repeated provider searches", async () => {
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      const covers = emptyMangaDexCovers(url);
+      if (covers) return covers;
+      if (url.startsWith("https://api.mangadex.org/manga?")) {
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            {
+              id: "dup-1",
+              attributes: {
+                title: { en: "Gamma" },
+                year: 2025,
+                description: { en: "live desc" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const outcome = await autoMatch(
+      { id: 1, name: "Alpha - Beta" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+      }
+    );
+
+    assert.equal(
+      outcome.candidates.filter((c) => c.providerSeriesId === "dup-1").length,
+      1
+    );
+  });
+
+  it("breaks exact score ties by token overlap with the series name", async () => {
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      const covers = emptyMangaDexCovers(url);
+      if (covers) return covers;
+      if (url.startsWith("https://api.mangadex.org/manga?")) {
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            // Lower overlap listed first: must not win the 0.92 tie by position.
+            {
+              id: "low-1",
+              attributes: {
+                title: { en: "Romance 101" },
+                year: 2018,
+                description: { en: "d" },
+              },
+              relationships: [],
+            },
+            {
+              id: "high-1",
+              attributes: {
+                title: {
+                  en: "The Quintessential Quintuplets - A Fifth of Romance (Doujinshi)",
+                },
+                year: 2024,
+                description: { en: "d" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const outcome = await autoMatch(
+      { id: 1, name: "A Fifth of Romance" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+      }
+    );
+
+    assert.equal(outcome.best?.providerSeriesId, "high-1");
+  });
+
+  it("retries separator-delimited parts when the full name matches nothing, scoring title variants", async () => {
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      const covers = emptyMangaDexCovers(url);
+      if (covers) return covers;
+      if (!url.startsWith("https://api.mangadex.org/manga?"))
+        throw new Error(`Unexpected fetch: ${url}`);
+      if (url.includes("title=Aizome&")) {
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            {
+              id: "aizome-1",
+              attributes: {
+                title: { "ja-ro": "Aizome" },
+                altTitles: [{ en: "Filled with LOVE" }],
+                year: 2020,
+                description: { en: "d" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      return Response.json({
+        result: "ok",
+        response: "collection",
+        data: [
+          {
+            id: "noise-1",
+            attributes: {
+              title: {
+                en: "A Picky Eater Wants to Fill Her Stomach with Love",
+              },
+              year: 2016,
+              description: { en: "d" },
+            },
+            relationships: [],
+          },
+        ],
+      });
+    }) as typeof fetch;
+
+    const outcome = await autoMatch(
+      { id: 1, name: "Aizome - Fill With LOVE" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+      }
+    );
+
+    assert.equal(outcome.matched, true);
+    assert.equal(outcome.best?.providerSeriesId, "aizome-1");
+    assert.equal(outcome.best?.title, "Aizome");
+  });
+
+  it("finds Houkai Kazoku through a pipe-separated alias when the full search returns another work", async () => {
+    const queries: string[] = [];
+    globalThis.fetch = (async (input: unknown) => {
+      const covers = emptyMangaDexCovers(String(input));
+      if (covers) return covers;
+      const url = new URL(String(input));
+      assert.equal(url.origin + url.pathname, "https://api.mangadex.org/manga");
+      const query = url.searchParams.get("title")!;
+      queries.push(query);
+      const data =
+        query === "Houkai Kazoku"
+          ? [
+              {
+                id: "8b05c633-d42c-443f-a75b-e0e44c5b09f6",
+                attributes: {
+                  title: { en: "Kazoku Soukanzu" },
+                  altTitles: [
+                    { "ja-ro": "Houkai Kazoku" },
+                    { "ja-ro": "Ketsuen" },
+                    { en: "Hankouki" },
+                  ],
+                },
+                relationships: [],
+              },
+            ]
+          : [
+              {
+                id: "3e6911b1-7294-4cfe-bff0-81e9ca0be8b6",
+                attributes: { title: { en: "Daraku Kazokuron" } },
+                relationships: [],
+              },
+            ];
+      return Response.json({ data });
+    }) as typeof fetch;
+    const outcome = await autoMatch(
+      { id: 1, name: "Houkai Kazoku | Dysfunctional Family" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+      }
+    );
+    assert.equal(outcome.matched, true);
+    assert.equal(
+      outcome.best?.providerSeriesId,
+      "8b05c633-d42c-443f-a75b-e0e44c5b09f6"
+    );
+    assert.equal(outcome.best?.title, "Houkai Kazoku");
+    assert.ok(queries.includes("Houkai Kazoku"));
+    assert.equal(
+      queries.includes("Dysfunctional Family"),
+      false,
+      "background matching exits fallback parts once threshold is met"
+    );
+  });
+
+  it("exits compound fallback parts early at >= 0.97 in searchAll mode and still checks later parts below that bar", async () => {
+    const highQueries: string[] = [];
+    globalThis.fetch = (async (input: unknown) => {
+      const covers = emptyMangaDexCovers(String(input));
+      if (covers) return covers;
+      const query = new URL(String(input)).searchParams.get("title") ?? "";
+      highQueries.push(query);
+      if (query === "Exact First Part") {
+        return Response.json({
+          data: [
+            {
+              id: "exact-1",
+              attributes: {
+                title: { en: "Exact First Part - Unused Subtitle" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      return Response.json({ data: [] });
+    }) as typeof fetch;
+
+    const high = await autoMatch(
+      { id: 1, name: "Exact First Part - Unused Subtitle" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+        searchAll: true,
+      }
+    );
+    assert.equal(high.matched, true);
+    assert.equal(high.best?.score, 1);
+    assert.ok(highQueries.includes("Exact First Part"));
+    assert.equal(highQueries.includes("Unused Subtitle"), false);
+
+    // When part 1 only hits below 0.97, searchAll continues to part 2.
+    const lowQueries: string[] = [];
+    globalThis.fetch = (async (input: unknown) => {
+      const covers = emptyMangaDexCovers(String(input));
+      if (covers) return covers;
+      const query = new URL(String(input)).searchParams.get("title") ?? "";
+      lowQueries.push(query);
+      if (query === "First Segment") {
+        return Response.json({
+          data: [
+            {
+              id: "partial-1",
+              attributes: { title: { en: "First Segment" } },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      if (query === "Second Segment") {
+        return Response.json({
+          data: [
+            {
+              id: "exact-2",
+              attributes: {
+                title: { en: "First Segment - Second Segment" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      return Response.json({ data: [] });
+    }) as typeof fetch;
+
+    const low = await autoMatch(
+      { id: 2, name: "First Segment - Second Segment" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+        searchAll: true,
+      }
+    );
+    assert.equal(low.best?.providerSeriesId, "exact-2");
+    assert.ok(lowQueries.includes("First Segment"));
+    assert.ok(lowQueries.includes("Second Segment"));
+  });
+
+  it("matches a series named in its own script to the candidate carrying that title", async () => {
+    mangaDexFinds([
+      {
+        id: "clock",
+        attributes: {
+          title: { en: "Sky Clock" },
+          altTitles: [{ ja: "青空時計" }],
+          originalLanguage: "ja",
+        },
+        relationships: [],
+      },
+      {
+        id: "post",
+        attributes: {
+          title: { en: "Amber Post Office" },
+          altTitles: [{ ja: "琥珀の郵便局" }],
+          originalLanguage: "ja",
+        },
+        relationships: [],
+      },
+    ]);
+    const outcome = await matchOnMangaDex("琥珀の郵便局");
+    assert.equal(outcome.matched, true);
+    assert.equal(outcome.best?.providerSeriesId, "post");
+    assert.equal(outcome.best?.score, 1);
+    assert.equal(outcome.best?.title, "琥珀の郵便局");
+    const other = outcome.candidates.find(
+      (candidate) => candidate.providerSeriesId === "clock"
+    );
+    assert.ok(other && other.score < 0.2, String(other?.score));
+  });
+
+  it("does not match through the few Latin letters such a name also has", async () => {
+    mangaDexFinds([
+      {
+        id: "quartz",
+        attributes: { title: { en: "Re:Quartz" }, originalLanguage: "ja" },
+        relationships: [],
+      },
+    ]);
+    const outcome = await matchOnMangaDex("北風旅団 re");
+    assert.equal(outcome.matched, false);
+  });
+
+  it("picks the named part whatever order the provider lists them in", async () => {
+    const jojo = "JoJo's Bizarre Adventure";
+    const found = [
+      mangaDexEntry("part-7", `${jojo} Part 7`),
+      mangaDexEntry("series", jojo),
+      mangaDexEntry("part-4", `${jojo} Part 4`),
+    ];
+    for (const list of [found, found.toReversed()]) {
+      mangaDexProvider.clearCache();
+      mangaDexFinds(list);
+      const part = await matchOnMangaDex(`${jojo} Part 4`);
+      assert.equal(part.best?.providerSeriesId, "part-4");
+
+      const series = await matchOnMangaDex(jojo);
+      assert.equal(series.best?.providerSeriesId, "series");
+    }
+  });
+
+  it("compares ties by the alternate title closest to the series name", async () => {
+    const jojo = "JoJo's Bizarre Adventure";
+    const found = [
+      mangaDexEntry("series", jojo),
+      mangaDexEntry("part-4", jojo, `${jojo} Part 4`),
+    ];
+    for (const list of [found, found.toReversed()]) {
+      mangaDexProvider.clearCache();
+      mangaDexFinds(list);
+      const { best } = await matchOnMangaDex(`${jojo} Part 4`);
+      assert.equal(best?.providerSeriesId, "part-4");
+      assert.equal(best?.title, `${jojo} Part 4`);
+    }
+  });
+
+  it("is not certain when another candidate fits as well as the best one", async () => {
+    mangaDexFinds([
+      mangaDexEntry("one", "Monster"),
+      mangaDexEntry("two", "Monster"),
+      mangaDexEntry("musume", "Monster Musume"),
+    ]);
+    const outcome = await matchOnMangaDex("Monster");
+    assert.equal(outcome.best?.providerSeriesId, "one");
+    assert.equal(outcome.best?.score, 1);
+    assert.equal(outcome.certain, false);
+  });
 });

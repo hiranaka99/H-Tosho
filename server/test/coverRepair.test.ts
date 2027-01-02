@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
 import { readJson, sendJson } from "./helpers/json.js";
+import { emptyKavitaMetadata } from "./helpers/kavita.js";
 
 const { initDb } = await import("../src/db/index.js");
 const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
@@ -32,32 +33,7 @@ const regenerated = coverImage(20, 200, 40);
 const firstPage = coverImage(200, 30, 30, 4, 6);
 const secondPage = coverImage(30, 30, 200);
 
-const EMPTY_METADATA = {
-  id: 1,
-  summary: "",
-  genres: [],
-  tags: [],
-  writers: [],
-  coverArtists: [],
-  publishers: [],
-  characters: [],
-  pencillers: [],
-  inkers: [],
-  imprints: [],
-  colorists: [],
-  letterers: [],
-  editors: [],
-  translators: [],
-  teams: [],
-  locations: [],
-  ageRating: 0,
-  releaseYear: 0,
-  language: "",
-  maxCount: 0,
-  totalCount: 0,
-  publicationStatus: 0,
-  webLinks: "",
-};
+const EMPTY_METADATA = emptyKavitaMetadata();
 
 let nextSeriesId = 300;
 

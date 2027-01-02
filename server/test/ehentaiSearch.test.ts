@@ -1,11 +1,11 @@
 import { readJson, sendJson } from "./helpers/json.js";
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import dns from "node:dns";
-import https from "node:https";
-import { EventEmitter } from "node:events";
-import { Readable } from "node:stream";
 import { after, mock, test } from "node:test";
+import {
+  installEhentaiTransport,
+  type EhentaiTransportResponse,
+} from "./helpers/ehentaiTransport.js";
 
 const { initDb } = await import("../src/db/index.js");
 const { getDownloaderSettings, setDownloaderSettings } =
@@ -34,101 +34,23 @@ if (!searchChunk)
   throw new Error("ehentaiProvider must implement the searchChunk seam");
 
 // ---------------- fake family transport ----------------
-//
-// The client pins IPs via dns.lookup and connects over node:https directly,
-// so the fixture routes by (servername, path) through a patched
-// https.request. No real network is touched.
 
-type FakeResponse = { status: number; body: string; contentType?: string };
 type Router = (
   hostname: string,
   pathAndQuery: string,
   method: string,
   formBody: string | null
-) => FakeResponse;
+) => EhentaiTransportResponse;
 
 let route: Router = () => ({ status: 404, body: "no route" });
-const requests: Array<{
-  hostname: string;
-  path: string;
-  method: string;
-  body: string | null;
-  headers: Record<string, string>;
-}> = [];
 
-const realRequest = https.request;
-const realLookup = dns.lookup;
-
-function fakeRequest(
-  options: {
-    servername?: string;
-    path?: string;
-    method?: string;
-    headers?: Record<string, string>;
-  },
-  onResponse: (res: Readable) => void
-): unknown {
-  const reqEvents = new EventEmitter();
-  const req = {
-    end(body?: string): unknown {
-      const hostname = options.servername ?? "";
-      const requestPath = options.path ?? "/";
-      const method = options.method ?? "GET";
-      const formBody = method === "POST" && body ? body : null;
-      requests.push({
-        hostname,
-        path: requestPath,
-        method,
-        body: formBody,
-        headers: options.headers ?? {},
-      });
-      let response: FakeResponse;
-      try {
-        response = route(hostname, requestPath, method, formBody);
-      } catch (error) {
-        process.nextTick(() => reqEvents.emit("error", error));
-        return req;
-      }
-      process.nextTick(() => {
-        onResponse(
-          Object.assign(Readable.from([Buffer.from(response.body)]), {
-            statusCode: response.status,
-            headers: {
-              "content-type":
-                response.contentType ?? "text/html; charset=utf-8",
-              "content-length": String(Buffer.byteLength(response.body)),
-            },
-          })
-        );
-      });
-      return req;
-    },
-    destroy(): void {
-      /* fixture: nothing in flight */
-    },
-    on(event: "error" | "timeout", cb: (error?: Error) => void): unknown {
-      return reqEvents.on(event, cb);
-    },
-  };
-  return req;
-}
-
-(https as unknown as { request: unknown }).request = fakeRequest;
-(dns as unknown as { lookup: unknown }).lookup = (
-  _hostname: string,
-  _options: unknown,
-  callback: (
-    error: null,
-    addresses: Array<{ address: string; family: number }>
-  ) => void
-): void => {
-  callback(null, [{ address: "93.184.216.34", family: 4 }]);
-};
+const transport = installEhentaiTransport((req) =>
+  route(req.hostname, req.path, req.method, req.body)
+);
+const { requests } = transport;
 
 after(() => {
-  (https as unknown as { request: unknown }).request = realRequest;
-  (dns as unknown as { lookup: unknown }).lookup = realLookup;
-  // The data dir is left in place: Windows locks the open SQLite file.
+  transport.restore();
 });
 
 // Fast pacing: the fixtures must not wait out the production 3s gaps.
@@ -340,7 +262,7 @@ test("E-Hentai autocomplete uses native tag completion with scoped session cooki
     text: "artist:mana",
   });
   assert.ok(
-    requests[0].headers.Cookie.includes(
+    String(requests[0].headers.Cookie ?? "").includes(
       `ipb_member_id=${SESSION.ipb_member_id}`
     )
   );

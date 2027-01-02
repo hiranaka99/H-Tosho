@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { after, test } from "node:test";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { serve } from "@hono/node-server";
+import { makeTempDir } from "./helpers/tempDir.js";
 import { webAppHeaders } from "./helpers/webApp.js";
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-http-"));
+const root = makeTempDir("htosho-http-");
 process.env.HTOSHO_DATA_DIR = path.join(root, "data");
 const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");

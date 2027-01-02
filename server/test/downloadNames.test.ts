@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tempDir.js";
 import {
   galleryArchivePath,
   galleryFilesystemName,
@@ -48,8 +48,8 @@ test("a long Korean merge folder name fits 255 bytes", () => {
 // stores as U+FFFD. The current rule drops the whole emoji instead.
 const splitTitle = `${"a".repeat(219)}😀`;
 
-test("a merged series keeps using the folder the old rule created", async () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-merge-folder-"));
+test("a merged series keeps using the folder the old rule created", async (t) => {
+  const base = makeTempDir("htosho-merge-folder-", t);
   assert.equal(
     await mergeFolderPath(base, splitTitle),
     path.join(base, "a".repeat(219))
@@ -65,8 +65,8 @@ test("a merged series keeps using the folder the old rule created", async () => 
   );
 });
 
-test("a re-downloaded chapter replaces the archive the old rule wrote", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-archive-name-"));
+test("a re-downloaded chapter replaces the archive the old rule wrote", async (t) => {
+  const dir = makeTempDir("htosho-archive-name-", t);
   const title = `${"a".repeat(208)}😀`;
   assert.equal(
     await galleryArchivePath(dir, title, "hitomi", "1", 3),

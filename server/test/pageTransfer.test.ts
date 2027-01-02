@@ -2,11 +2,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test, type TestContext } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
 import { EhentaiUpstreamError } from "../src/downloader/ehentaiClient.js";
 import { createPageTransfer } from "../src/downloader/pageTransfer.js";
+import { downloadPages } from "../src/downloader/transfer.js";
+import { padPage } from "../src/downloader/util.js";
 import type { DoujinGallery } from "../src/downloader/types.js";
+import type { RunContext } from "../src/downloader/runtime.js";
+import { onePageGallery } from "./helpers/downloads.js";
+
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
 
 const gallery: DoujinGallery = {
   source: "hitomi",
@@ -255,4 +264,179 @@ test("a mirror round waits for both cooldowns and passes the longer one to the q
       960_000,
     ]
   );
+});
+
+function transferSettings(
+  overrides: Partial<{
+    maxConcurrentDownloads: number;
+    maxImageConcurrency: number;
+    requestDelayMs: number;
+  }> = {}
+) {
+  return {
+    downloadDirectory: "",
+    format: "cbz" as const,
+    maxConcurrentDownloads: 1,
+    maxImageConcurrency: 1,
+    requestDelayMs: 0,
+    nhentaiApiKey: "",
+    nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
+    ...overrides,
+  };
+}
+
+function runCtx(): RunContext {
+  return {
+    cancelled: false,
+    paused: false,
+    shuttingDown: false,
+    committing: false,
+    controller: new AbortController(),
+  };
+}
+
+test("a retry drops the failed attempt's bytes while another worker reports progress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const refreshing = Promise.withResolvers<void>();
+  const reported = Promise.withResolvers<void>();
+  const bytes: number[] = [];
+  const retryGallery: DoujinGallery = onePageGallery("progress", {
+    source: "ehentai",
+    title: "Retry progress",
+    pages: ["https://cdn.test/a.jpg", "https://cdn.test/b.jpg"],
+    async downloadPage(index, dest, opts) {
+      if (index === 0 && !opts.forceRefresh) {
+        opts.onAttemptStart?.();
+        opts.onProgress?.(10, null);
+        throw new EhentaiUpstreamError("Stale node", "unavailable", 404);
+      }
+      if (index === 0) {
+        refreshing.resolve();
+        await reported.promise;
+      } else {
+        await refreshing.promise;
+        t.mock.timers.tick(100);
+      }
+      opts.onAttemptStart?.();
+      opts.onProgress?.(3, 3);
+      if (index === 1) reported.resolve();
+      fs.writeFileSync(dest, "img");
+      return { bytes: 3, ext: "jpg" };
+    },
+  });
+  await downloadPages(
+    retryGallery,
+    1,
+    transferSettings({ maxImageConcurrency: 2 }),
+    runCtx(),
+    scratch(t),
+    (_id, patch) => {
+      if (typeof patch.bytesCurrent === "number")
+        bytes.push(patch.bytesCurrent);
+    }
+  );
+  assert.deepEqual(bytes.slice(0, 2), [10, 3]);
+  assert.equal(bytes.at(-1), 6);
+});
+
+test("the last failed mirror decides whether a page gets a route refresh", async (t) => {
+  for (const [first, last] of [
+    [404, 403],
+    [403, 404],
+  ]) {
+    const calls: string[] = [];
+    const startedAt = Date.now();
+    globalThis.fetch = async (input) => {
+      const { pathname } = new URL(String(input));
+      calls.push(pathname);
+      if (pathname === "/fresh.webp") return new Response("image");
+      return new Response(null, { status: pathname === "/a" ? first : last });
+    };
+    const mixedGallery: DoujinGallery = onePageGallery("mixed", {
+      source: "nhentai",
+      title: "Mixed mirror errors",
+      pages: ["https://cdn.test/static.jpg"],
+      async resolvePageUrl(_index, opts) {
+        return opts?.forceRefresh
+          ? ["https://cdn.test/fresh.webp"]
+          : ["https://cdn.test/a", "https://cdn.test/b", "https://cdn.test/c"];
+      },
+    });
+    const result = downloadPages(
+      mixedGallery,
+      1,
+      transferSettings(),
+      runCtx(),
+      scratch(t),
+      () => {}
+    );
+    if (last === 403) {
+      await assert.rejects(result, /HTTP 403/);
+      assert.deepEqual(calls, ["/a", "/b", "/c"]);
+    } else {
+      assert.equal((await result)[0].name, "01.webp");
+      assert.deepEqual(calls, ["/a", "/b", "/c", "/fresh.webp"]);
+      assert.ok(Date.now() - startedAt < 2000, "a 404 waits for no retry");
+    }
+  }
+});
+
+test("resumed progress is reported before the next page finishes", async (t) => {
+  const resumeDir = scratch(t);
+  fs.writeFileSync(path.join(resumeDir, "0"), Buffer.alloc(120, 1));
+  fs.writeFileSync(path.join(resumeDir, "1"), Buffer.alloc(130, 2));
+  const releasePage2 = Promise.withResolvers<void>();
+  const startedPage2 = Promise.withResolvers<void>();
+  const progressEvents: Array<{
+    current: number;
+    total: number;
+    bytes: number;
+  }> = [];
+  globalThis.fetch = (async () => {
+    startedPage2.resolve();
+    await releasePage2.promise;
+    return new Response(Buffer.alloc(100, 3), {
+      status: 200,
+      headers: { "content-type": "image/jpeg" },
+    });
+  }) as typeof fetch;
+  const resumeGallery: DoujinGallery = onePageGallery("res-imm", {
+    title: "Resume Imm",
+    pages: [
+      "https://cdn.test/0.jpg",
+      "https://cdn.test/1.jpg",
+      "https://cdn.test/2.jpg",
+    ],
+  });
+  const promise = downloadPages(
+    resumeGallery,
+    4,
+    transferSettings(),
+    runCtx(),
+    resumeDir,
+    (_id, patch) => {
+      progressEvents.push({
+        current: patch.progressCurrent ?? -1,
+        total: patch.progressTotal ?? -1,
+        bytes: patch.bytesCurrent ?? -1,
+      });
+    }
+  );
+  await startedPage2.promise;
+  assert.ok(
+    progressEvents.length >= 1,
+    "resumed progress must be emitted before page 2 finishes"
+  );
+  assert.equal(progressEvents[0].current, 2);
+  assert.equal(progressEvents[0].total, 3);
+  assert.equal(progressEvents[0].bytes, 250);
+  releasePage2.resolve();
+  await promise;
+});
+
+test("page names sort numerically even at five digits", () => {
+  assert.equal(padPage(1, 5), "01");
+  assert.ok(padPage(9999, 10000) < padPage(10000, 10000));
 });

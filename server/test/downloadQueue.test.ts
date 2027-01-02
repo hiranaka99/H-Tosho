@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, afterEach, describe, test } from "node:test";
 import type { DownloadTask } from "../src/contracts/downloads.js";
 import { galleryFilesystemName } from "../src/downloader/util.js";
 
@@ -14,13 +14,17 @@ const noop = (): void => {};
 
 const outputDir = path.join(dataDir, "output");
 
-const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { DownloadQueue } = await import("../src/downloader/engine.js");
+const { initDb, getDb, getTmpDir, schema } = await import("../src/db/index.js");
+const { DownloadQueue, downloadQueue: singletonQueue } =
+  await import("../src/downloader/engine.js");
+const { DEFAULT_DOWNLOADER } = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const originalHitomi = doujinProviders.hitomi;
+const savedFetch = globalThis.fetch;
 
 initDb();
 after(() => {
+  globalThis.fetch = savedFetch;
   doujinProviders.hitomi = originalHitomi;
 });
 
@@ -638,4 +642,502 @@ test("a re-download writes into the folder the 220-character rule created", asyn
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+const byId = (a: number, b: number) => a - b;
+
+function makeSettings(overrides: Partial<typeof DEFAULT_DOWNLOADER> = {}) {
+  return {
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: outputDir,
+    format: "cbz" as const,
+    maxConcurrentDownloads: 1,
+    maxImageConcurrency: 1,
+    requestDelayMs: 0,
+    ...overrides,
+  };
+}
+
+function waitForIdle(
+  queue: InstanceType<typeof DownloadQueue>,
+  id: number
+): Promise<void> {
+  return new Promise((resolve) => {
+    let unsubscribe = noop;
+    const finish = (): void => {
+      unsubscribe();
+      resolve();
+    };
+    unsubscribe = queue.subscribe((task) => {
+      if (task.id === id && !queue.isRunning(id)) finish();
+    });
+    if (!queue.isRunning(id)) finish();
+  });
+}
+
+describe("DownloadQueue lifecycle, pause/resume, prioritization, and shutdown", () => {
+  afterEach(() => {
+    globalThis.fetch = savedFetch;
+    doujinProviders.hitomi = originalHitomi;
+    getDb().delete(schema.downloadQueue).run();
+    getDb().delete(schema.ownedGalleries).run();
+  });
+
+  test("pausing an active download frees its concurrency slot for queued work and preserves partial pages for resume", async () => {
+    fs.mkdirSync(outputDir, { recursive: true });
+    getDb().delete(schema.downloadQueue).run();
+    const fetchCounts = new Map<string, number>();
+    const page1Reached = Promise.withResolvers<void>();
+    let blockPage1 = true;
+
+    doujinProviders.hitomi = {
+      ...originalHitomi,
+      async getGallery(idOrUrl) {
+        return onePageGallery(idOrUrl, {
+          pages: [
+            `https://cdn.test/${idOrUrl}/0.jpg`,
+            `https://cdn.test/${idOrUrl}/1.jpg`,
+          ],
+        });
+      },
+    };
+    globalThis.fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
+      if (url === "https://cdn.test/slot-a/1.jpg" && blockPage1) {
+        page1Reached.resolve();
+        await new Promise<void>((_, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () =>
+              reject(
+                init.signal?.reason instanceof Error
+                  ? init.signal.reason
+                  : new Error("aborted")
+              ),
+            { once: true }
+          );
+        });
+      }
+      return new Response(Buffer.from(`img-${url}`), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    }) as typeof fetch;
+
+    const queue = new DownloadQueue(() =>
+      makeSettings({ maxConcurrentDownloads: 1, maxImageConcurrency: 1 })
+    );
+    const idA = queue.enqueue("hitomi", "slot-a", "Slot A", "cbz");
+    const idB = queue.enqueue("hitomi", "slot-b", "Slot B", "cbz");
+
+    await page1Reached.promise;
+    assert.equal(queue.pause(idA), true);
+    await waitForIdle(queue, idA);
+
+    const pausedA = queue.get(idA)!;
+    assert.equal(pausedA.status, "paused");
+    assert.equal(pausedA.speed, 0);
+    assert.equal(pausedA.phase, null);
+    assert.equal(pausedA.currentFile, null);
+    assert.ok(
+      fs.existsSync(path.join(getTmpDir(), "downloads", String(idA), "0")),
+      "page 0 must survive pause"
+    );
+
+    // Because pausing A freed the single concurrency slot, B must complete while A stays paused!
+    await waitForStatus(queue, idB, "completed");
+    assert.equal(queue.get(idB)!.status, "completed");
+    assert.equal(queue.get(idA)!.status, "paused");
+
+    // Resume A: page 0 is NOT re-fetched, only page 1 is fetched, and A completes.
+    blockPage1 = false;
+    assert.equal(await queue.resume(idA), true);
+    await waitForStatus(queue, idA, "completed");
+    assert.equal(
+      fetchCounts.get("https://cdn.test/slot-a/0.jpg"),
+      1,
+      "saved page 0 must not be re-fetched on resume"
+    );
+    assert.equal(fetchCounts.get("https://cdn.test/slot-a/1.jpg"), 2);
+  });
+
+  test("retry bumps revision and broadcasts queued state immediately even when all download slots are occupied", async () => {
+    fs.mkdirSync(outputDir, { recursive: true });
+    getDb().delete(schema.downloadQueue).run();
+    const slotBlocked = Promise.withResolvers<void>();
+    const releaseSlot = Promise.withResolvers<void>();
+
+    doujinProviders.hitomi = {
+      ...originalHitomi,
+      async getGallery(idOrUrl) {
+        if (idOrUrl === "holder") {
+          slotBlocked.resolve();
+          await releaseSlot.promise;
+        }
+        return onePageGallery(idOrUrl, {
+          title: idOrUrl,
+          pages: [`https://cdn.test/${idOrUrl}/0.jpg`],
+        });
+      },
+    };
+    globalThis.fetch = (async () =>
+      new Response(Buffer.from("image-bytes"), {
+        status: 200,
+      })) as typeof fetch;
+
+    const queue = new DownloadQueue(() =>
+      makeSettings({ maxConcurrentDownloads: 1 })
+    );
+    const failedId = Number(
+      getDb()
+        .insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: "retry-full",
+          status: "failed",
+          outputFormat: "cbz",
+          errorMessage: "HTTP 403",
+          errorCode: "access-denied",
+          phase: "downloading",
+          revision: 5,
+        })
+        .run().lastInsertRowid
+    );
+
+    const holderId = queue.enqueue("hitomi", "holder", "Holder", "cbz");
+    await slotBlocked.promise;
+
+    const broadcasted: Array<{
+      status: string;
+      revision: number;
+      phase: string | null;
+    }> = [];
+    const unsub = queue.subscribe((task) => {
+      if (task.id === failedId)
+        broadcasted.push({
+          status: task.status,
+          revision: task.revision,
+          phase: task.phase,
+        });
+    });
+    try {
+      assert.equal(await queue.retry(failedId), true);
+      assert.ok(
+        broadcasted.length >= 1,
+        "retry must broadcast immediately even when slots are full"
+      );
+      assert.equal(broadcasted[0].status, "queued");
+      assert.equal(broadcasted[0].phase, null);
+      assert.ok(
+        broadcasted[0].revision > 5,
+        "revision must increase so mergeDownloadPoll keeps the new state"
+      );
+
+      releaseSlot.resolve();
+      await Promise.all([
+        waitForStatus(queue, holderId, "completed"),
+        waitForStatus(queue, failedId, "completed"),
+      ]);
+    } finally {
+      releaseSlot.resolve();
+      unsub();
+    }
+  });
+
+  test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsChanged, shutdown, and orphan cleanup work cleanly", async () => {
+    fs.mkdirSync(outputDir, { recursive: true });
+    getDb().delete(schema.downloadQueue).run();
+    const claimedOrder: string[] = [];
+    const gates = new Map<string, PromiseWithResolvers<void>>();
+    const reached = new Map<string, PromiseWithResolvers<void>>();
+
+    doujinProviders.hitomi = {
+      ...originalHitomi,
+      async getGallery(idOrUrl) {
+        claimedOrder.push(idOrUrl);
+        reached.get(idOrUrl)?.resolve();
+        const gate = gates.get(idOrUrl);
+        if (gate) await gate.promise;
+        return onePageGallery(idOrUrl, {
+          title: idOrUrl,
+          pages: [`https://cdn.test/${idOrUrl}/0.jpg`],
+        });
+      },
+    };
+    globalThis.fetch = (async () =>
+      new Response(Buffer.from("ok-image"), { status: 200 })) as typeof fetch;
+
+    let maxConcurrent = 1;
+    const queue = new DownloadQueue(() =>
+      makeSettings({ maxConcurrentDownloads: maxConcurrent })
+    );
+
+    // 1. Startup orphan cleanup removes stale scratch + staging dirs while keeping active task scratch dir.
+    const orphanScratch = path.join(getTmpDir(), "downloads", "999999");
+    const orphanStaging = path.join(outputDir, ".htosho-download-orphan");
+    fs.mkdirSync(orphanScratch, { recursive: true });
+    fs.writeFileSync(path.join(orphanScratch, "0"), "stale");
+    fs.mkdirSync(orphanStaging, { recursive: true });
+    fs.writeFileSync(path.join(orphanStaging, "001.jpg"), "stale");
+
+    const keepPausedId = Number(
+      getDb()
+        .insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: "keep-paused",
+          status: "paused",
+          outputFormat: "cbz",
+        })
+        .run().lastInsertRowid
+    );
+    const keepScratch = path.join(
+      getTmpDir(),
+      "downloads",
+      String(keepPausedId)
+    );
+    fs.mkdirSync(keepScratch, { recursive: true });
+    fs.writeFileSync(path.join(keepScratch, "0"), "keep");
+
+    queue.start();
+    for (
+      let i = 0;
+      i < 50 && (fs.existsSync(orphanScratch) || fs.existsSync(orphanStaging));
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(
+      fs.existsSync(orphanScratch),
+      false,
+      "orphaned tmp/downloads/<id> must be removed on startup"
+    );
+    assert.equal(
+      fs.existsSync(orphanStaging),
+      false,
+      "orphaned .htosho-download-* dir must be removed on startup"
+    );
+    assert.equal(
+      fs.existsSync(keepScratch),
+      true,
+      "paused task scratch dir must be preserved"
+    );
+    queue.cancel(keepPausedId);
+    queue.remove(keepPausedId);
+
+    // 2. Prioritize moves a queued item ahead of earlier queued items.
+    gates.set("first", Promise.withResolvers<void>());
+    reached.set("first", Promise.withResolvers<void>());
+    const firstId = queue.enqueue("hitomi", "first", "First", "cbz");
+    await reached.get("first")!.promise;
+    const secondId = queue.enqueue("hitomi", "second", "Second", "cbz");
+    const thirdId = queue.enqueue("hitomi", "third", "Third", "cbz");
+    assert.equal(queue.prioritize(thirdId), true);
+    assert.equal(
+      queue.prioritize(firstId),
+      false,
+      "cannot prioritize an already downloading task"
+    );
+
+    // 3. onSettingsChanged wakes queued work immediately when concurrency increases.
+    gates.set("third", Promise.withResolvers<void>());
+    reached.set("third", Promise.withResolvers<void>());
+    maxConcurrent = 2;
+    queue.onSettingsChanged();
+    await reached.get("third")!.promise;
+    assert.deepEqual(
+      claimedOrder.slice(0, 2),
+      ["first", "third"],
+      "prioritized task must claim next when slot opens"
+    );
+
+    // 4. pauseAll pauses queued tasks before active tasks so `second` is never claimed mid-sweep.
+    assert.deepEqual(
+      queue.pauseAll().toSorted(byId),
+      [firstId, secondId, thirdId].toSorted(byId),
+      "pauseAll names every download it paused"
+    );
+    gates.get("first")!.resolve();
+    gates.get("third")!.resolve();
+    await Promise.all([
+      waitForIdle(queue, firstId),
+      waitForIdle(queue, thirdId),
+    ]);
+    assert.equal(queue.get(firstId)!.status, "paused");
+    assert.equal(queue.get(secondId)!.status, "paused");
+    assert.equal(queue.get(thirdId)!.status, "paused");
+    assert.equal(
+      claimedOrder.includes("second"),
+      false,
+      "pauseAll must pause queued tasks first so slots do not refill"
+    );
+
+    // 5. resumeAll resumes every paused task.
+    gates.clear();
+    reached.clear();
+    assert.deepEqual(
+      queue.resumeAll().toSorted(byId),
+      [firstId, secondId, thirdId].toSorted(byId)
+    );
+    await Promise.all([
+      waitForStatus(queue, firstId, "completed"),
+      waitForStatus(queue, secondId, "completed"),
+      waitForStatus(queue, thirdId, "completed"),
+    ]);
+
+    // 6. retryFailed retries permanent failures, skips cancelled & retry-wait; clearCancelled removes only cancelled.
+    const failedPermanent = Number(
+      getDb()
+        .insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: "perm-fail",
+          status: "failed",
+          outputFormat: "cbz",
+          errorCode: "access-denied",
+          errorMessage: "403",
+        })
+        .run().lastInsertRowid
+    );
+    const cancelledRow = Number(
+      getDb()
+        .insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: "cancelled-row",
+          status: "failed",
+          outputFormat: "cbz",
+          errorCode: "cancelled",
+          errorMessage: "Cancelled by user",
+        })
+        .run().lastInsertRowid
+    );
+    const retryWaitRow = Number(
+      getDb()
+        .insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: "retry-wait-row",
+          status: "failed",
+          outputFormat: "cbz",
+          errorCode: "network",
+          retryAt: new Date(Date.now() + 60_000).toISOString(),
+          retryCount: 1,
+        })
+        .run().lastInsertRowid
+    );
+    const cancelledScratch = path.join(
+      getTmpDir(),
+      "downloads",
+      String(cancelledRow)
+    );
+    fs.mkdirSync(cancelledScratch, { recursive: true });
+    fs.writeFileSync(path.join(cancelledScratch, "0"), "partial");
+
+    assert.deepEqual(await queue.retryFailed(), [failedPermanent]);
+    await waitForStatus(queue, failedPermanent, "completed");
+    assert.equal(queue.get(cancelledRow)!.state.type, "cancelled");
+    assert.equal(queue.get(retryWaitRow)!.state.type, "retry-wait");
+
+    assert.equal(queue.clearCancelled(), 1);
+    assert.equal(queue.get(cancelledRow), null);
+    assert.ok(
+      queue.get(failedPermanent),
+      "completed row must remain after clearCancelled"
+    );
+    assert.ok(
+      queue.get(retryWaitRow),
+      "retry-wait row must remain after clearCancelled"
+    );
+    for (let i = 0; i < 50 && fs.existsSync(cancelledScratch); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(
+      fs.existsSync(cancelledScratch),
+      false,
+      "clearCancelled must remove scratch dirs"
+    );
+
+    // 7. shutdown aborts active work cleanly and leaves it queued for next startup.
+    const shutStarted = Promise.withResolvers<void>();
+    globalThis.fetch = (async (
+      _input: string | URL | Request,
+      init?: RequestInit
+    ) => {
+      shutStarted.resolve();
+      await new Promise<void>((_, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () =>
+            reject(
+              init.signal?.reason instanceof Error
+                ? init.signal.reason
+                : new Error("aborted")
+            ),
+          { once: true }
+        );
+      });
+      return new Response(Buffer.from("never"));
+    }) as typeof fetch;
+    const shutId = queue.enqueue("hitomi", "shut-task", "Shut Task", "cbz");
+    await shutStarted.promise;
+    await queue.shutdown(1000);
+    assert.equal(queue.get(shutId)!.status, "queued");
+    assert.equal(queue.isRunning(shutId), false);
+  });
+
+  test("a download cancelled just before shutdown stays cancelled", async () => {
+    fs.mkdirSync(outputDir, { recursive: true });
+    getDb().delete(schema.downloadQueue).run();
+    const fetching = Promise.withResolvers<void>();
+    doujinProviders.hitomi = {
+      ...originalHitomi,
+      getGallery: async (idOrUrl) => onePageGallery(idOrUrl),
+    };
+    globalThis.fetch = (_input, init) =>
+      new Promise((_, reject) => {
+        fetching.resolve();
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("aborted"))
+        );
+      });
+    const queue = new DownloadQueue(() => makeSettings());
+    const id = queue.enqueue("hitomi", "cancel-shutdown", "Cancelled", "cbz");
+    await fetching.promise;
+
+    assert.equal(queue.cancel(id), true);
+    assert.equal(queue.isRunning(id), true, "the run has not stopped yet");
+    await queue.shutdown(1000);
+
+    assert.equal(queue.isRunning(id), false);
+    assert.equal(queue.get(id)?.status, "failed");
+    assert.equal(queue.get(id)?.errorCode, "cancelled");
+  });
+
+  test("the manager keeps old failed and paused downloads behind 2,000 newer ones", () => {
+    const db = getDb();
+    db.delete(schema.downloadQueue).run();
+    db.transaction((tx) => {
+      for (let i = 0; i < 2002; i++)
+        tx.insert(schema.downloadQueue)
+          .values({
+            source: "hitomi",
+            galleryId: String(i),
+            status: i === 0 ? "failed" : i === 1 ? "paused" : "queued",
+            outputFormat: "cbz",
+          })
+          .run();
+    });
+    assert.deepEqual(
+      singletonQueue
+        .listForManager()
+        .slice(-2)
+        .map((row) => row.status),
+      ["paused", "failed"]
+    );
+  });
 });

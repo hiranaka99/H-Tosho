@@ -2,7 +2,7 @@ import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
-const { coverCacheSettled, fetchCover } =
+const { coverCacheSettled, fetchCover, safeMediaType } =
   await import("../src/downloader/coverFetch.js");
 
 const originalFetch = globalThis.fetch;
@@ -147,5 +147,31 @@ describe("fetchCover", () => {
 
     assert.ok(!result.ok);
     assert.equal(result.reason, "unavailable");
+  });
+});
+
+describe("safeMediaType", () => {
+  it("never serves non-raster upstream types", () => {
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d,
+    ]);
+    const html = Buffer.from("<html><script>alert(1)</script></html>");
+    const avif = Buffer.concat([
+      Buffer.from([0, 0, 0, 0x1c]),
+      Buffer.from("ftypavif"),
+    ]);
+    assert.equal(safeMediaType("text/html; charset=utf-8", html), null);
+    assert.equal(safeMediaType("image/svg+xml", html), null);
+    assert.equal(
+      safeMediaType("text/html", png),
+      "image/png",
+      "a mislabeled real image is served as what it is"
+    );
+    assert.equal(safeMediaType(null, avif), "image/avif");
+    assert.equal(
+      safeMediaType("IMAGE/AVIF", Buffer.from([1, 2])),
+      "image/avif",
+      "declared raster types stay (served with nosniff)"
+    );
   });
 });

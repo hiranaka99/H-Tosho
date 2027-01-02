@@ -1,5 +1,6 @@
 import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
+import { makeTempDir } from "./helpers/tempDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { watchArchiveIo } from "./helpers/archiveIo.js";
 
 const { initDb } = await import("../src/db/index.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
-const { readComicInfo, setSeriesTitleInCbzFiles } =
+const { readComicInfo, setComicInfoFields, setSeriesTitleInCbzFiles } =
   await import("../src/lib/cbz.js");
 const { comicInfoSeries } = await import("../src/lib/comicInfoRestore.js");
 const { runJob } = await import("../src/jobs/executor.js");
@@ -343,4 +344,21 @@ test("an edit of another series' archive in a shared folder changes nothing", as
   );
   assert.equal(await readComicInfo(file), xml);
   assert.ok(!requests.some((url) => /update|scan/i.test(url)));
+});
+
+test("concurrent ComicInfo field edits preserve both changes and every image", async (t) => {
+  const dir = makeTempDir("htosho-concurrent-archives-", t);
+  const file = path.join(dir, "book.cbz");
+  writeCbz(file, {
+    comicInfo: "<ComicInfo><Series>Original</Series></ComicInfo>",
+  });
+  await Promise.all([
+    setComicInfoFields(file, { Number: "3" }),
+    setComicInfoFields(file, { Title: "Chapter" }),
+  ]);
+  const fields = parseComicInfo((await readComicInfo(file))!).fields;
+  assert.equal(fields.Series, "Original");
+  assert.equal(fields.Number, "3");
+  assert.equal(fields.Title, "Chapter");
+  assert.deepEqual(fs.readdirSync(dir), ["book.cbz"]);
 });

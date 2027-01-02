@@ -1,13 +1,7 @@
 import { pathContains } from "../src/lib/paths.js";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import fs, {
-  mkdtempSync,
-  writeFileSync,
-  readFileSync,
-  readdirSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import fs, { writeFileSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { describe, it } from "node:test";
@@ -16,18 +10,20 @@ import {
   listCbzImages,
   readCoverImage,
   readComicInfo,
+  readComicInfoAndImageCount,
   readZipEntryFromDisk,
   rewriteZipEntry,
   mergeCbzFiles,
 } from "../src/lib/cbz.js";
 import { buildZipFromFiles } from "../src/downloader/zip.js";
 import { buildZip, zipEntries } from "./helpers/zip.js";
+import { makeTempDir } from "./helpers/tempDir.js";
 import {
   parseComicInfo,
   renderComicInfoXml,
 } from "../src/downloader/comicinfo.js";
 
-const dir = mkdtempSync(path.join(tmpdir(), "htosho-cbz-"));
+const dir = makeTempDir("htosho-cbz-");
 const cbzPath = path.join(dir, "sample.cbz");
 
 /** A few realistic-looking entries: compressible text, incompressible bytes, and the metadata file. */
@@ -69,36 +65,29 @@ describe("pathContains", () => {
 });
 
 describe("file-based archive replacement", () => {
-  it("preserves the previous archive on packing failure and replaces it on success", async () => {
-    const fixture = mkdtempSync(path.join(tmpdir(), "htosho-zip-replace-"));
-    try {
-      const destination = path.join(fixture, "existing.cbz");
-      const previous = buildZip([
-        { name: "001.jpg", data: Buffer.from("old image") },
-      ]);
-      writeFileSync(destination, previous);
-      await assert.rejects(
-        buildZipFromFiles(
-          [{ name: "001.jpg", path: path.join(fixture, "missing") }],
-          destination
-        ),
-        { code: "ENOENT" }
-      );
-      assert.deepEqual(readFileSync(destination), previous);
-      const page = path.join(fixture, "page");
-      writeFileSync(page, "replacement image");
-      await buildZipFromFiles([{ name: "001.jpg", path: page }], destination);
-      assert.equal(
-        (await readZipEntryFromDisk(destination, "001.jpg")).toString(),
-        "replacement image"
-      );
-      assert.deepEqual(readdirSync(fixture).toSorted(), [
-        "existing.cbz",
-        "page",
-      ]);
-    } finally {
-      fs.rmSync(fixture, { recursive: true, force: true });
-    }
+  it("preserves the previous archive on packing failure and replaces it on success", async (t) => {
+    const fixture = makeTempDir("htosho-zip-replace-", t);
+    const destination = path.join(fixture, "existing.cbz");
+    const previous = buildZip([
+      { name: "001.jpg", data: Buffer.from("old image") },
+    ]);
+    writeFileSync(destination, previous);
+    await assert.rejects(
+      buildZipFromFiles(
+        [{ name: "001.jpg", path: path.join(fixture, "missing") }],
+        destination
+      ),
+      { code: "ENOENT" }
+    );
+    assert.deepEqual(readFileSync(destination), previous);
+    const page = path.join(fixture, "page");
+    writeFileSync(page, "replacement image");
+    await buildZipFromFiles([{ name: "001.jpg", path: page }], destination);
+    assert.equal(
+      (await readZipEntryFromDisk(destination, "001.jpg")).toString(),
+      "replacement image"
+    );
+    assert.deepEqual(readdirSync(fixture).toSorted(), ["existing.cbz", "page"]);
   });
 });
 
@@ -191,8 +180,8 @@ describe("cbz zip reader", () => {
 });
 
 describe("cbz rewrite", () => {
-  it("rewrites maximum-length ASCII and Unicode archive names without extending them", async () => {
-    const fixture = mkdtempSync(path.join(tmpdir(), "htosho-long-cbz-"));
+  it("rewrites maximum-length ASCII and Unicode archive names without extending them", async (t) => {
+    const fixture = makeTempDir("htosho-long-cbz-", t);
     const names = ["a".repeat(251) + ".cbz", "界".repeat(83) + "aa.cbz"];
     const image = Buffer.from("image data must survive");
     const metadata = Buffer.from(
@@ -225,8 +214,8 @@ describe("cbz rewrite", () => {
     );
   });
 
-  it("preserves a long-named source and removes staging files when rewriting fails", async () => {
-    const fixture = mkdtempSync(path.join(tmpdir(), "htosho-long-fail-"));
+  it("preserves a long-named source and removes staging files when rewriting fails", async (t) => {
+    const fixture = makeTempDir("htosho-long-fail-", t);
     const name = "b".repeat(251) + ".cbz",
       file = path.join(fixture, name);
     writeFileSync(file, "invalid archive");
@@ -375,7 +364,7 @@ function makeCbz(p: string, comicInfoXml?: string): void {
 }
 
 describe("mergeCbzFiles", () => {
-  const base = mkdtempSync(path.join(tmpdir(), "htosho-merge-"));
+  const base = makeTempDir("htosho-merge-");
   const srcDir = path.join(base, "sources");
 
   it("moves files into one folder and stamps chapter numbers, preserving other fields", async () => {
@@ -735,5 +724,94 @@ describe("readCoverImage", () => {
     fs.mkdirSync(f, { recursive: true });
     writeFileSync(path.join(f, "ComicInfo.xml"), Buffer.from("<ComicInfo/>"));
     assert.equal(await readCoverImage(f), null);
+  });
+});
+
+describe("archives packed on macOS", () => {
+  const firstPage = Buffer.from("FIRST-PAGE-IMAGE");
+  const appleDouble = Buffer.from("\x00\x05\x16\x07AppleDouble resource fork");
+  const archive = path.join(dir, "packed-on-macos.cbz");
+  fs.writeFileSync(
+    archive,
+    buildZip([
+      { name: "001.jpg", data: firstPage },
+      { name: "002.jpg", data: Buffer.from("SECOND-PAGE-IMAGE") },
+      { name: "__MACOSX/._001.jpg", data: appleDouble },
+      { name: "__MACOSX/._002.jpg", data: appleDouble },
+      { name: "._cover.jpg", data: appleDouble },
+    ])
+  );
+
+  it("takes the cover from the first real page, not a resource fork", async () => {
+    const cover = await readCoverImage(archive);
+    assert.ok(cover);
+    assert.deepEqual(cover.data, firstPage);
+  });
+
+  it("lists and counts only the real pages", async () => {
+    assert.deepEqual(await listCbzImages(archive), ["001.jpg", "002.jpg"]);
+    assert.equal((await readComicInfoAndImageCount(archive)).imageCount, 2);
+  });
+
+  it("takes a folder's cover from the first real page", async () => {
+    const folder = path.join(dir, "copied-from-macos");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "001.jpg"), firstPage);
+    fs.writeFileSync(path.join(folder, "._001.jpg"), appleDouble);
+    const cover = await readCoverImage(folder);
+    assert.ok(cover);
+    assert.deepEqual(cover.data, firstPage);
+  });
+});
+
+describe("CBZ zip safety and abort", () => {
+  it("cover reads cap inflate output instead of trusting the declared size", async (t) => {
+    const workDir = makeTempDir("htosho-cbz-bomb-", t);
+    const bomb = path.join(workDir, "bomb.cbz");
+    const zip = buildZip([
+      { name: "01.png", data: Buffer.alloc(33 * 1024 * 1024) },
+    ]);
+    // Lie in the central directory: claim the 33 MiB page is 100 bytes.
+    const eocd = zip.length - 22;
+    const central = zip.readUInt32LE(eocd + 16);
+    zip.writeUInt32LE(100, central + 24);
+    fs.writeFileSync(bomb, zip);
+    assert.equal(await readCoverImage(bomb), null);
+    await assert.rejects(
+      readZipEntryFromDisk(bomb, "01.png", 1024 * 1024),
+      /limit|exceeds|buffer/i
+    );
+
+    const truncated = path.join(workDir, "truncated.cbz");
+    const small = buildZip([
+      { name: "01.png", data: Buffer.from("not really an image but fine") },
+    ]);
+    const cd = small.readUInt32LE(small.length - 22 + 16);
+    small.writeUInt32LE(0x7fffffff, cd + 20); // compressed size far past EOF
+    fs.writeFileSync(truncated, small);
+    await assert.rejects(
+      readZipEntryFromDisk(truncated, "01.png"),
+      /exceeds|past end/
+    );
+  });
+
+  it("buildZipFromFiles aborts cleanly when signal is aborted", async (t) => {
+    const workDir = makeTempDir("htosho-zip-abort-", t);
+    const img = path.join(workDir, "001.jpg");
+    const dest = path.join(workDir, "out.cbz");
+    fs.writeFileSync(img, Buffer.from("image-data"));
+
+    const controller = new AbortController();
+    controller.abort(new Error("Cancelled by user"));
+    await assert.rejects(
+      buildZipFromFiles(
+        [{ name: "001.jpg", path: img }],
+        dest,
+        [],
+        controller.signal
+      ),
+      /Cancelled by user/
+    );
+    assert.equal(fs.existsSync(dest), false);
   });
 });

@@ -548,7 +548,7 @@ behaviour is documented in the [README](../README.md) and the
   states the Doujin Provider's own facts: its id, display name and colour,
   how its gallery references parse, and how many of its watches a Following
   check searches at once (`watchCheckConcurrency`; Hitomi 3, others 1). It never imports server I/O, and the
-  contract suite (`test/doujinProviderDescriptors.test.ts`) checks this. Facts
+  contract suite (`test/doujinProviders.test.ts`) checks this. Facts
   that change at runtime, such as the active E-Hentai site, stay on
   the server.
 - Gallery references: `parseGalleryReference(input, source?)` turns an ID or

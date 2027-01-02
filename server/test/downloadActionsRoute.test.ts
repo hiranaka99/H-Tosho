@@ -1,20 +1,28 @@
+import { writeCbz } from "./helpers/archives.js";
 import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, describe, test } from "node:test";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
 import { readJson, sendJson } from "./helpers/json.js";
 import {
   archiveMutations,
   archiveResourceAsync,
 } from "../src/lib/mutations.js";
+import type { DoujinSearchResult } from "../src/downloader/types.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { downloadQueue } = await import("../src/downloader/engine.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
+const { KavitaClient } = await import("../src/kavita/client.js");
 const { api } = await import("../src/routes/api.js");
-const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
-  await import("../src/services/settings.js");
+const {
+  DEFAULT_DOWNLOADER,
+  getDownloaderSettings,
+  setDownloaderSettings,
+  setKavitaConnection,
+} = await import("../src/services/settings.js");
 const { saveEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
@@ -245,4 +253,185 @@ test("a queued download cannot be retried or resumed", async () => {
   const id = insert({ status: "queued" });
   assert.equal((await post(id, "retry")).status, 409);
   assert.equal((await post(id, "resume")).status, 409);
+});
+
+const sampleGallery = (id = "123"): DoujinSearchResult => ({
+  source: "hitomi",
+  galleryId: id,
+  title: "A precise title",
+  artists: ["Sample Artist"],
+  tags: ["adventure"],
+  language: "English",
+  pageCount: 20,
+});
+
+describe("download route preflight, bulk controls, and cover ordering", () => {
+  test("downloads reject missing output folders before queuing or fetching gallery metadata", async (t) => {
+    const previous = getDownloaderSettings();
+    const enqueue = t.mock.method(downloadQueue, "enqueue", () => 100);
+    const getGallery = t.mock.method(
+      doujinProviders.hitomi,
+      "getGallery",
+      async () => {
+        throw new Error("Must not fetch metadata");
+      }
+    );
+    try {
+      for (const downloadDirectory of ["", "   "]) {
+        setDownloaderSettings({ ...previous, downloadDirectory });
+        const response = await sendJson(api, "POST", "/downloads", {
+          source: "hitomi",
+          galleryId: "no-folder",
+        });
+        assert.equal(response.status, 400);
+        assert.match((await readJson(response)).error, /output folder/);
+      }
+      assert.equal(enqueue.mock.callCount(), 0);
+      assert.equal(getGallery.mock.callCount(), 0);
+    } finally {
+      setDownloaderSettings(previous);
+    }
+  });
+
+  test("downloads preflight source metadata without checking Kavita, including when Kavita is unavailable", async (t) => {
+    const previous = getDownloaderSettings();
+    const originalGetLibraries = KavitaClient.prototype.getLibraries;
+    let kavitaCalls = 0;
+    KavitaClient.prototype.getLibraries = async () => {
+      kavitaCalls++;
+      return [];
+    };
+    setKavitaConnection({ baseUrl: "http://kavita.test", apiKey: "test-key" });
+    setDownloaderSettings({
+      ...DEFAULT_DOWNLOADER,
+      downloadDirectory: dataDir,
+    });
+    const enqueue = t.mock.method(downloadQueue, "enqueue", () => 100);
+    const getGallery = t.mock.method(
+      doujinProviders.hitomi,
+      "getGallery",
+      async () => ({
+        ...sampleGallery(),
+        pages: ["https://fixture.invalid/page.jpg"],
+      })
+    );
+    try {
+      for (const unavailable of [false, true]) {
+        if (unavailable)
+          KavitaClient.prototype.getLibraries = async () => {
+            kavitaCalls++;
+            throw new Error("HTTP 503");
+          };
+        const response = await sendJson(api, "POST", "/downloads", {
+          source: "hitomi",
+          galleryId: "123",
+        });
+        assert.equal(response.status, 202);
+        assert.deepEqual(await readJson(response), {
+          id: 100,
+          status: "queued",
+        });
+      }
+      assert.equal(enqueue.mock.callCount(), 2);
+      assert.equal(
+        getGallery.mock.callCount(),
+        1,
+        "Fresh metadata is reused for duplicate preflights"
+      );
+      assert.equal(kavitaCalls, 0);
+    } finally {
+      KavitaClient.prototype.getLibraries = originalGetLibraries;
+      setKavitaConnection({ baseUrl: "", apiKey: "" });
+      setDownloaderSettings(previous);
+    }
+  });
+
+  test("new download API endpoints and cover natural sorting + nosniff work properly", async () => {
+    const outputDir = path.join(dataDir, "actions-output");
+    fs.mkdirSync(outputDir, { recursive: true });
+    setDownloaderSettings({
+      ...DEFAULT_DOWNLOADER,
+      downloadDirectory: outputDir,
+    });
+    getDb().delete(schema.downloadQueue).run();
+
+    const cancelledId = insert({
+      galleryId: "api-cancel",
+      status: "failed",
+      errorCode: "cancelled",
+      errorMessage: "Cancelled by user",
+    });
+    const pausedId = insert({
+      galleryId: "api-paused",
+      status: "paused",
+    });
+
+    const pauseRes = await api.request("/downloads/pause-all", {
+      method: "POST",
+    });
+    assert.equal(pauseRes.status, 200);
+    assert.deepEqual(await pauseRes.json(), { ok: true, count: 0, ids: [] });
+
+    const clearRes = await api.request("/downloads/clear-cancelled", {
+      method: "POST",
+    });
+    assert.equal(clearRes.status, 200);
+    assert.deepEqual(await clearRes.json(), { ok: true, removed: 1 });
+    assert.equal(downloadQueue.get(cancelledId), null);
+
+    const badPrio = await api.request(`/downloads/${pausedId}/prioritize`, {
+      method: "POST",
+    });
+    assert.equal(badPrio.status, 400);
+
+    const retryRes = await api.request("/downloads/retry-failed", {
+      method: "POST",
+    });
+    assert.equal(retryRes.status, 200);
+    assert.deepEqual(await retryRes.json(), { ok: true, count: 0, ids: [] });
+
+    // Cover endpoint: natural order (page 2 before page 10) for BOTH CBZ and folder downloads, with X-Content-Type-Options: nosniff.
+    const cbzPath = path.join(outputDir, "natural-order.cbz");
+    writeCbz(cbzPath, {
+      pages: [
+        { name: "10.jpg", data: Buffer.from("page-ten") },
+        { name: "2.jpg", data: Buffer.from("page-two") },
+      ],
+    });
+    const cbzTaskId = insert({
+      galleryId: "cover-cbz",
+      status: "completed",
+      outputFormat: "cbz",
+      outputPath: cbzPath,
+    });
+    const cbzCover = await api.request(`/downloads/${cbzTaskId}/cover`);
+    assert.equal(cbzCover.status, 200);
+    assert.equal(cbzCover.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(
+      Buffer.from(await cbzCover.arrayBuffer()).toString("utf8"),
+      "page-two"
+    );
+
+    const folderPath = path.join(outputDir, "natural-folder");
+    fs.mkdirSync(folderPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(folderPath, "10.png"),
+      Buffer.from("folder-ten")
+    );
+    fs.writeFileSync(path.join(folderPath, "2.png"), Buffer.from("folder-two"));
+    const folderTaskId = insert({
+      galleryId: "cover-folder",
+      status: "completed",
+      outputFormat: "folder",
+      outputPath: folderPath,
+    });
+    const folderCover = await api.request(`/downloads/${folderTaskId}/cover`);
+    assert.equal(folderCover.status, 200);
+    assert.equal(folderCover.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(folderCover.headers.get("content-type"), "image/png");
+    assert.equal(
+      Buffer.from(await folderCover.arrayBuffer()).toString("utf8"),
+      "folder-two"
+    );
+  });
 });

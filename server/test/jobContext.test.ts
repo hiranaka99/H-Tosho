@@ -11,6 +11,7 @@ import { readJson, sendJson } from "./helpers/json.js";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
+const { jobRecovery } = await import("../src/jobs/recovery.js");
 const { api } = await import("../src/routes/api.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { setKavitaConnection, setProviderSetting } =
@@ -502,4 +503,55 @@ test("local-history names upgrade once live series resolves, then preserve the o
     libraryId: 7,
   });
   assert.equal(jobQueue.get(id)?.context?.series[0].name, "Live original");
+});
+
+test("known failures offer relevant safe destinations, unknown failures are not misdiagnosed", () => {
+  const job = {
+    status: "failed",
+    type: "apply-series",
+    payload: { seriesId: 315 },
+    errorMessage:
+      "Could not locate the series folder for title on this machine",
+  };
+  assert.equal(
+    jobRecovery(job)?.actions[0].href,
+    "/settings?tab=kavita#library-folders"
+  );
+  const conflict = jobRecovery({
+    ...job,
+    errorMessage:
+      "HTTP 400 - A series with this name already exists in this library",
+  });
+  assert.equal(
+    conflict?.actions[0].href,
+    "/libraries?series=315&action=identify"
+  );
+  const editor = jobRecovery({
+    ...job,
+    type: "edit-comicinfo",
+    payload: { path: "/books/a.cbz" },
+    errorMessage:
+      "Update series 492 failed: A series with this name already exists in this library",
+  });
+  assert.ok(editor?.actions[0].href.includes("series=492&action=comicinfo"));
+  assert.ok(
+    jobRecovery({
+      ...job,
+      errorMessage: "HTTP 401 - Invalid admin Auth Key",
+    })?.actions[0].href.includes("kavita-connection")
+  );
+  assert.equal(
+    jobRecovery({ ...job, errorMessage: "Random failure https://evil.test" }),
+    undefined
+  );
+  assert.equal(jobRecovery({ ...job, status: "completed" }), undefined);
+  const longPath = jobRecovery({
+    ...job,
+    errorCode: "missing-files",
+    errorMessage:
+      "ENAMETOOLONG: name too long, open '/mnt/library/book.cbz.cbztmp-id'",
+  });
+  assert.match(longPath!.explanation, /filesystem limit/);
+  assert.ok(!longPath!.explanation.includes("mounted"));
+  assert.equal(longPath!.actions[0].href, "/libraries?series=315");
 });

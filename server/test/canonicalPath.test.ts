@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { canonicalPathAsync } from "../src/lib/paths.js";
 import { archiveResourceAsync } from "../src/lib/mutations.js";
+import { makeTempDir } from "./helpers/tempDir.js";
 
-test("canonicalPathAsync spells paths as the filesystem does", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-canonical-"));
+test("canonicalPathAsync spells paths as the filesystem does", async (t) => {
+  const root = makeTempDir("htosho-canonical-", t);
   const dir = path.join(root, "Series Folder");
   fs.mkdirSync(dir);
   const onDisk = fs.realpathSync.native(dir);
@@ -21,8 +21,8 @@ test("canonicalPathAsync spells paths as the filesystem does", async () => {
     );
 });
 
-test("an archive resource keeps one identity whether or not it exists yet, also below a link", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-resource-"));
+test("an archive resource keeps one identity whether or not it exists yet, also below a link", async (t) => {
+  const root = makeTempDir("htosho-resource-", t);
   const real = path.join(root, "real");
   const link = path.join(root, "link");
   fs.mkdirSync(real);
