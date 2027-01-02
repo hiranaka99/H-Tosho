@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
-import { recommendationSet } from "./fixtures";
+import { requestsSettled } from "./libraryPage";
 import { navigate } from "./navigation";
 
 // Unified-search surface over the harness's deterministic provider fixtures
@@ -24,12 +25,6 @@ async function openUnifiedTab(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  // Keep third-party catalog availability independent of local UI checks.
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await authenticate(page);
 });
 
@@ -101,6 +96,7 @@ test("unified and E-Hentai autocomplete replace the active term without submitti
 test("autocomplete keeps the previous suggestions while typing and answers backspaces from cache", async ({
   page,
 }) => {
+  await page.clock.install();
   const requests: string[] = [];
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const names: Record<string, string> = {
@@ -130,11 +126,13 @@ test("autocomplete keeps the previous suggestions while typing and answers backs
   // A burst of keystrokes is one debounced lookup.
   await input.click();
   await input.pressSequentially("artist:sam");
+  await page.clock.runFor(500);
   await expect(early).toBeVisible();
   expect(requests).toEqual(["artist:sam"]);
 
   // While the next lookup is pending the previous list stays put.
   await input.press("p");
+  await page.clock.runFor(500);
   await expect.poll(() => requests).toEqual(["artist:sam", "artist:samp"]);
   await expect(early).toBeVisible();
   await expect(searching).toBeHidden();
@@ -147,7 +145,7 @@ test("autocomplete keeps the previous suggestions while typing and answers backs
   await expect(early).toBeVisible();
   await expect(searching).toBeHidden();
   // Longer than the debounce, so a lookup would have been sent by now.
-  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   expect(requests).toEqual(["artist:sam", "artist:samp"]);
 
   // Refocusing shows the cached list straight away, too.
@@ -155,7 +153,7 @@ test("autocomplete keeps the previous suggestions while typing and answers backs
   await expect(early).toBeHidden();
   await input.focus();
   await expect(early).toBeVisible();
-  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   expect(requests).toEqual(["artist:sam", "artist:samp"]);
 
   // Cached suggestions select from the keyboard.
@@ -296,8 +294,7 @@ test("Back to an All sources search shows its cards at once without searching ag
   await expect(
     page.getByRole("combobox", { name: "Search galleries", exact: true })
   ).toHaveValue("artist:e2e-unified");
-  // Longer than any restart would take to send its request.
-  await page.waitForTimeout(500);
+  await requestsSettled(page);
   expect(searches).toHaveLength(1);
   expect(errors).toEqual([]);
 });

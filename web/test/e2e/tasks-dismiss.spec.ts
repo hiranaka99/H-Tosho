@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
 import {
   taskPanel,
@@ -6,8 +7,11 @@ import {
   openTask,
   sidebarAttention,
   listedIds,
+  serveJobRoutes,
 } from "./tasksPage";
-import { jobFixture, recommendationSet } from "./fixtures";
+import { jobFixture } from "./fixtures";
+import { requestsSettled } from "./libraryPage";
+import { renderStamp } from "./renderStamp";
 import type { Job } from "../../src/lib/api/jobs";
 
 const anthology = "Summer anthology";
@@ -59,11 +63,6 @@ const fixture = (): Job[] => [
 ];
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
   await authenticate(page);
 });
 
@@ -71,34 +70,30 @@ test.beforeEach(async ({ page }) => {
 async function serveTasks(page: Page) {
   const jobs = fixture();
   const dismissed: number[] = [];
-  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
-  await page.route("**/api/jobs/*", (route) => {
-    const id = Number(new URL(route.request().url()).pathname.split("/").pop());
-    const job = jobs.find((entry) => entry.id === id);
-    if (!job) return route.fulfill({ status: 404, json: {} });
-    return route.fulfill({
-      json: {
-        job,
-        logs: [
-          {
-            id: id * 10,
-            jobId: id,
-            level: "info",
-            message: `Starting task #${id}`,
-            createdAt: "2026-11-28T08:00:00Z",
-          },
-          {
-            id: id * 10 + 1,
-            level: job.status === "failed" ? "error" : "warn",
-            jobId: id,
-            message:
-              job.errorMessage ?? "Chapter 3 archive could not be opened",
-            createdAt: "2026-11-28T08:05:00Z",
-          },
-        ],
-      },
-    });
-  });
+  await serveJobRoutes(
+    page,
+    () => jobs,
+    (id) => {
+      const job = jobs.find((entry) => entry.id === id);
+      if (!job) return [];
+      return [
+        {
+          id: id * 10,
+          jobId: id,
+          level: "info",
+          message: `Starting task #${id}`,
+          createdAt: "2026-11-28T08:00:00Z",
+        },
+        {
+          id: id * 10 + 1,
+          level: job.status === "failed" ? "error" : "warn",
+          jobId: id,
+          message: job.errorMessage ?? "Chapter 3 archive could not be opened",
+          createdAt: "2026-11-28T08:05:00Z",
+        },
+      ];
+    }
+  );
   await page.route("**/api/jobs/*/dismiss", (route) => {
     const id = Number(new URL(route.request().url()).pathname.split("/")[3]);
     const job = jobs.find((entry) => entry.id === id)!;
@@ -315,17 +310,17 @@ async function serveLargeTask(page: Page) {
     id: 900 + index,
     name: `Archive volume ${index + 1}`,
   }));
-  const job = {
+  const job = jobFixture({
     ...base,
     id: 410,
     type: "scan-new",
-    payload: { libraryId: 7, requestedBy: "schedule" },
+    payload: { libraryId: 7 },
     status: "completed",
     result: { processed: 40, matched: 38, failed: 0, notes: "Batch finished" },
     errorMessage: null,
     context: { series, libraryId: 7, libraryName: "Doujinshi" },
-  };
-  const other = {
+  });
+  const other = jobFixture({
     ...base,
     id: 409,
     type: "match-series",
@@ -334,7 +329,7 @@ async function serveLargeTask(page: Page) {
     result: { processed: 1, matched: 1, failed: 0 },
     errorMessage: null,
     context: { series: [{ id: 12, name: "Evening collection" }] },
-  };
+  });
   const logs = Array.from({ length: 400 }, (_, index) => ({
     id: 5000 + index,
     jobId: job.id,
@@ -342,16 +337,11 @@ async function serveLargeTask(page: Page) {
     message: `Scanned archive ${index + 1}`,
     createdAt: "2026-11-28T08:01:00Z",
   }));
-  await page.route("**/api/jobs", (route) =>
-    route.fulfill({ json: [job, other] })
+  await serveJobRoutes(
+    page,
+    () => [job, other],
+    (id) => (id === job.id ? logs : [])
   );
-  await page.route("**/api/jobs/*", (route) => {
-    const id = Number(new URL(route.request().url()).pathname.split("/").pop());
-    if (id === job.id) return route.fulfill({ json: { job, logs } });
-    if (id === other.id)
-      return route.fulfill({ json: { job: other, logs: [] } });
-    return route.fulfill({ status: 404, json: {} });
-  });
 }
 
 /** The disclosure in the Task panel whose summary reads `label`. */
@@ -362,24 +352,6 @@ const disclosure = (panel: Locator, label: string | RegExp) =>
 /** Everything a disclosure has mounted besides its summary. */
 const disclosureContent = (details: Locator) =>
   details.locator(":scope > :not(summary)");
-
-/**
- * Which props object React last committed to an element. A component that
- * renders again hands its elements new props objects, so the stamp changes
- * exactly when the component rendering this element rendered again.
- */
-function renderStamp(locator: Locator): Promise<number> {
-  return locator.evaluate((element) => {
-    const key = Object.keys(element).find((name) =>
-      name.startsWith("__reactProps$")
-    );
-    if (!key) throw new Error("not rendered by React");
-    const props: unknown = Reflect.get(element, key);
-    const seen = ((window as { renderStamps?: unknown[] }).renderStamps ??= []);
-    if (!seen.includes(props)) seen.push(props);
-    return seen.indexOf(props);
-  });
-}
 
 test("a Settled task with a long history opens without mounting its collapsed sections", async ({
   page,
@@ -425,7 +397,7 @@ test("typing in Task search filters the list without re-rendering the open task"
   const panel = taskPanel(page);
   const summary = panel.getByRole("heading", { name: "Summary", exact: true });
   await expect(summary).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await requestsSettled(page);
   const before = await renderStamp(summary);
 
   await page.getByLabel("Search tasks", { exact: true }).fill("Doujinshi");
@@ -433,4 +405,137 @@ test("typing in Task search filters the list without re-rendering the open task"
   await expect(openTask(page, 410, "Doujinshi · 40 series")).toBeVisible();
 
   expect(await renderStamp(summary)).toBe(before);
+});
+
+async function serveDismissAllTasks(page: Page, fixtures: Job[]) {
+  const jobs = structuredClone(fixtures);
+  const calls = { dismissAll: 0 };
+  await serveJobRoutes(page, () => jobs);
+  // Registered last so it wins over the "/api/jobs/*" details route.
+  await page.route("**/api/jobs/dismiss", (route) => {
+    expect(route.request().method()).toBe("POST");
+    calls.dismissAll++;
+    let dismissed = 0;
+    for (const job of jobs)
+      if (
+        !job.dismissedAt &&
+        (job.status === "failed" ||
+          (job.result as { warnings?: number } | null)?.warnings)
+      ) {
+        job.dismissedAt = "2026-11-29T10:00:00.000Z";
+        dismissed++;
+      }
+    return route.fulfill({ json: { dismissed } });
+  });
+  return { calls, jobs };
+}
+
+const dismissAllContext = {
+  series: [],
+  libraryId: 7,
+  libraryName: "Doujinshi",
+};
+const dismissAllClean = jobFixture({
+  ...base,
+  id: 410,
+  type: "scan-new",
+  result: { processed: 4 },
+  context: dismissAllContext,
+});
+const dismissAllWarning = (id: number) =>
+  jobFixture({
+    ...base,
+    id,
+    type: "apply-series",
+    // Older Apply & Sync tasks only kept a warning count for kept Protected Fields.
+    result: { processed: 1, matched: 1, warnings: 1 },
+    context: {
+      ...dismissAllContext,
+      series: [{ id, name: `Anthology ${id}` }],
+    },
+  });
+const dismissAllFailed = jobFixture({
+  ...base,
+  id: 401,
+  type: "scan-new",
+  status: "failed",
+  errorMessage: "Kavita did not answer the library scan",
+  context: dismissAllContext,
+});
+
+test("Dismiss all clears a warnings-only Needs attention backlog", async ({
+  page,
+}, testInfo) => {
+  const { calls } = await serveDismissAllTasks(page, [
+    dismissAllClean,
+    dismissAllWarning(409),
+    dismissAllWarning(408),
+    dismissAllWarning(407),
+  ]);
+  await page.goto("/jobs");
+  await expect(
+    page.getByRole("tab", { name: /^Needs attention/ })
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect(
+    page.getByText("3 with warnings", { exact: true })
+  ).toBeVisible();
+  // There is nothing failed to permanently clear.
+  await expect(
+    page.getByRole("button", { name: "Clear failed", exact: true })
+  ).toHaveCount(0);
+
+  const dismissAll = page.getByRole("button", {
+    name: "Dismiss all",
+    exact: true,
+  });
+  if (testInfo.project.name === "mobile")
+    expect((await dismissAll.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Keyboard users can reach and press it.
+  await dismissAll.focus();
+  await page.keyboard.press("Enter");
+
+  await expect(page.getByText("All clear", { exact: true })).toBeVisible();
+  await expect(sidebarAttention(page)).toHaveCount(0);
+  await expect(page.getByText("3 tasks dismissed")).toBeVisible();
+  expect(calls.dismissAll).toBe(1);
+
+  // Dismissed tasks stay in history with their original outcome.
+  await page.getByRole("tab", { name: /^Finished/ }).click();
+  for (const id of [409, 408, 407])
+    await expect(
+      row(page, id).getByText("Completed with warnings")
+    ).toBeVisible();
+});
+
+test("a failed Dismiss all puts every task back in Needs attention", async ({
+  page,
+}) => {
+  const { jobs } = await serveDismissAllTasks(page, [
+    dismissAllClean,
+    dismissAllWarning(409),
+    dismissAllWarning(408),
+    dismissAllFailed,
+  ]);
+  // The server goes away mid-click, so the list cannot be refetched either.
+  let down = false;
+  await page.route("**/api/jobs", (route) =>
+    down
+      ? route.fulfill({ status: 503, json: { error: "Unavailable" } })
+      : route.fulfill({ json: jobs })
+  );
+  await page.route("**/api/jobs/dismiss", (route) => {
+    down = true;
+    return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+  });
+  await page.goto("/jobs");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+
+  await page.getByRole("button", { name: "Dismiss all", exact: true }).click();
+  await expect(page.getByText("Could not dismiss tasks")).toBeVisible();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect(
+    page.getByText("1 failed · 2 with warnings", { exact: true })
+  ).toBeVisible();
+  for (const id of [409, 408, 401]) await expect(row(page, id)).toBeVisible();
 });

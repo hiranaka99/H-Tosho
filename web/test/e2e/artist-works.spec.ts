@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { loadedChunksMatching, saveData } from "./chunks";
-import { recommendationSet, seriesDetail, seriesRow } from "./fixtures";
+import { seriesDetail, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
 import { mockKavita } from "./libraryPage";
 import { expectNoSidewaysScroll } from "./overflow";
@@ -64,11 +65,6 @@ test.beforeEach(async ({ page }) => {
         libraryId: 7,
         autoMatch: false,
       },
-    })
-  );
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
     })
   );
   await page.route("**/api/series/11", (route) =>

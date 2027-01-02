@@ -1,8 +1,10 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
+import { test } from "./webApp";
 import type { DownloadTask } from "../../../server/src/contracts/downloads";
 import type { DownloadEvent } from "../../src/lib/api/downloads";
 import { authenticate } from "./auth";
 import { downloaderSettings, downloadTask } from "./fixtures";
+import { requestsSettled } from "./libraryPage";
 import { renderStamp } from "./renderStamp";
 
 const download = (id: number, overrides: Partial<DownloadTask> = {}) =>
@@ -146,11 +148,12 @@ test("progress ticks leave settled history sections untouched", async ({
   const stamps = async () =>
     Promise.all((await settledHeadings.all()).map(renderStamp));
   // The app shell re-renders once its sidebar status loads after sign-in; wait
-  // until the sections hold still on their own before sending progress.
+  // for pending requests and committed frames before sending progress.
+  await requestsSettled(page);
   await expect
     .poll(async () => {
       const before = await stamps();
-      await page.waitForTimeout(300);
+      await requestsSettled(page);
       return String(await stamps()) === String(before);
     })
     .toBe(true);
@@ -693,6 +696,6 @@ test("Remove and Clear take history entries out without refetching completed dow
   await sendFrame(page, { type: "removed", ids: [8, 6, 5, 4, 3, 1] });
   await clear.answer({ json: { ok: true, removed: 6 } });
   await expect(region).toHaveCount(0);
-  await page.waitForTimeout(300);
+  await requestsSettled(page);
   expect(fetched.slice(settledFetches)).toEqual([]);
 });

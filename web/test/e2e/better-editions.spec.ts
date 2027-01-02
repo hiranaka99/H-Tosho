@@ -2,12 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { holdChunk, saveData } from "./chunks";
 import { acceptEnqueuesAfterReview } from "./enqueue";
-import {
-  downloaderSettings,
-  jobFixture,
-  recommendationSet,
-  seriesRow,
-} from "./fixtures";
+import { downloaderSettings, jobFixture, seriesRow } from "./fixtures";
 import { authenticate } from "./auth";
 import { mockKavita } from "./libraryPage";
 import { expectNoSidewaysScroll } from "./overflow";
@@ -82,9 +77,6 @@ const lane = (page: Page, provider: string) =>
   searchStatus(page).getByRole("listitem").filter({ hasText: provider });
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
   await page.route("**/api/settings/downloader", (route) =>
     route.fulfill({ json: downloaderSettings() })
   );

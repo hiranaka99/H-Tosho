@@ -1,7 +1,8 @@
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { AuthContext } from "../src/lib/appContexts";
@@ -44,9 +45,7 @@ function openStale(
       return reply ? json(reply) : json({ error: "not used here" }, 404);
     }
   );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
+  const client = createTestQueryClient();
   const router = createMemoryRouter(
     [{ path: "/settings", element: <Settings /> }],
     { initialEntries: [`/settings?tab=${options.tab}`] }

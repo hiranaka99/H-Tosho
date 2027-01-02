@@ -1,6 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
 import { recommendationSet } from "./fixtures";
+import { animationsSettled } from "./libraryPage";
 
 // Discover tab switches, streaming and paging stay cheap: a tab switch runs
 // the panel's one animation without measuring every card, streaming appends
@@ -159,7 +161,7 @@ test("a tab switch runs one panel animation, measures no cards and writes sessio
   await switchTab(page, "For you");
   await expect(page.getByText("Motion pick 6", { exact: true })).toBeVisible();
   // Let the deep link settle before measuring the switches themselves.
-  await page.waitForTimeout(500);
+  await animationsSettled(page);
 
   for (const [name, title] of [
     ["Search", "Motion result 1"],
@@ -174,11 +176,11 @@ test("a tab switch runs one panel animation, measures no cards and writes sessio
       probe.animations.map((animation) => animation.target),
       `${name}: animations`
     ).toEqual(["panel"]);
-    // The debounced search-state writer gets its window too.
+    // Wait past the 300ms debounced search-state writer so a duplicate write fails.
     await page.waitForTimeout(400);
     expect((await readProbe(page)).stateWrites, `${name}: writes`).toBe(1);
     // Nor are the cards measured once the panel's entrance has settled.
-    await page.waitForTimeout(400);
+    await animationsSettled(page);
     expect(
       (await readProbe(page)).cardReads,
       `${name}: settled card measurements`
@@ -195,7 +197,7 @@ test("after a tab switch, a user reorder still slides the cards", async ({
   await switchTab(page, "For you");
   await switchTab(page, "Search");
   await expect(page.getByRole("article")).toHaveCount(PAGE_SIZE);
-  await page.waitForTimeout(800);
+  await animationsSettled(page);
 
   // The other sort returns the same galleries in reverse: page 1 becomes
   // results 60..36, so the cards that stay on screen move.
@@ -308,7 +310,7 @@ test("streaming All sources cards neither animates nor re-measures existing card
   await expect(
     page.getByRole("radio", { name: "All sources", exact: true })
   ).toBeChecked();
-  await page.waitForTimeout(500);
+  await animationsSettled(page);
   await resetProbe(page);
 
   await page

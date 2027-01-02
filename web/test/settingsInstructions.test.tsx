@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import { createTestQueryClient } from "./render.tsx";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { AuthContext } from "../src/lib/appContexts";
 import { SettingsDraftsProvider } from "../src/lib/SettingsDrafts";
@@ -12,8 +13,8 @@ import { Settings } from "../src/pages/Settings";
 
 test("instructions in docs and server messages name real Settings tabs", () => {
   // Downloads is only visible with doujinshi features on.
-  const client = new QueryClient({
-    defaultOptions: { queries: { enabled: false, gcTime: Infinity } },
+  const client = createTestQueryClient({
+    defaultOptions: { queries: { enabled: false } },
   });
   const router = createMemoryRouter(
     [{ path: "/settings", element: <Settings /> }],

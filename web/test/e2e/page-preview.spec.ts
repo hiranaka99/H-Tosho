@@ -1,5 +1,6 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
-import { recommendationSet, seriesRow } from "./fixtures";
+import { expect, type Page, type Route } from "@playwright/test";
+import { test } from "./webApp";
+import { seriesRow } from "./fixtures";
 import { animationsSettled, requestsSettled, mockKavita } from "./libraryPage";
 import { authenticate } from "./auth";
 
@@ -75,9 +76,6 @@ function isPage(url: string, name: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
   await authenticate(page);
 });
 

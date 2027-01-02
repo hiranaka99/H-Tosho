@@ -1,15 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { authenticate } from "./auth";
-import { recommendationSet } from "./fixtures";
 import { expectNoSidewaysScroll } from "./overflow";
 import { openNavigation } from "./navigation";
 
-async function signIn(page: Page) {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({
-      json: recommendationSet(),
-    })
-  );
+async function openHome(page: Page) {
   await authenticate(page);
   await page.goto("/");
   await expect(
@@ -57,7 +52,7 @@ test("Docker installs show an update notice with a command to copy", async ({
   );
   await recordCopies(page);
 
-  await signIn(page);
+  await openHome(page);
 
   await openNavigation(page);
   const sidebarNotice = page.getByRole("link", {
@@ -94,7 +89,7 @@ test("A Git checkout shows the command that moves it to the new release", async 
     route.fulfill({ json: updateStatus("git", "/srv/h-tosho/server/data") })
   );
   await recordCopies(page);
-  await signIn(page);
+  await openHome(page);
   await page.goto("/settings?tab=account");
 
   const card = page.locator("#app-updates");

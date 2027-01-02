@@ -1,12 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import { seriesDetail, candidatePreview, matchedRow } from "./fixtures";
 import { authenticate } from "./auth";
 import { mockKavita } from "./libraryPage";
 
-async function signInToLibrary(page: import("@playwright/test").Page) {
+test.beforeEach(async ({ page }) => {
   await authenticate(page);
-  await page.goto("/libraries/7");
-}
+});
 
 test("Library tools saves a per-library title language override and Keep current title", async ({
   page,
@@ -28,7 +28,7 @@ test("Library tools saves a per-library title language override and Keep current
     ),
   ]);
 
-  await signInToLibrary(page);
+  await page.goto("/libraries/7");
 
   const openTools = async () => {
     const button = page.getByRole("button", {
@@ -120,7 +120,7 @@ test("Identify leaves Title unchecked under Keep current title, and still lets t
     }),
   ]);
 
-  await signInToLibrary(page);
+  await page.goto("/libraries/7");
 
   const openReview = async () => {
     await page

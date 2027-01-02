@@ -1,8 +1,8 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
+import { test } from "./webApp";
 import type { SeriesRow } from "../../src/lib/api/libraries";
 import {
   jobFixture,
-  recommendationSet,
   seriesDetail,
   candidatePreview,
   matchedRow,
@@ -108,9 +108,6 @@ async function cardMenu(page: Page, name: string, item: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/recommendations", (route) =>
-    route.fulfill({ json: recommendationSet() })
-  );
   for (const id of [MANGA, OTHER])
     await page.route(`**/api/libraries/${id}/override`, (route) =>
       route.request().method() === "GET"

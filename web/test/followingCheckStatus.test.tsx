@@ -2,11 +2,8 @@ import "./dom.ts";
 import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import {
-  QueryClient,
-  QueryClientProvider,
-  QueryObserver,
-} from "@tanstack/react-query";
+import { QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { createTestQueryClient } from "./render.tsx";
 import { MemoryRouter } from "react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { jobFixture, watchedSearch } from "./e2e/fixtures.ts";
@@ -52,9 +49,7 @@ afterEach(() => {
  * makes is recorded.
  */
 async function following(initial: Job[]) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
+  const qc = createTestQueryClient();
   let jobs = initial;
   serve("GET /api/jobs", () => jobs);
   serve("POST /api/watched-searches/check", () => {

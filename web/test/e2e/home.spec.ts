@@ -16,6 +16,7 @@ import {
 } from "./fixtures";
 import { navigate, openNavigation } from "./navigation";
 import { authenticate } from "./auth";
+import { requestsSettled } from "./libraryPage";
 import { taskPanel } from "./tasksPage";
 import { expectNoSidewaysScroll } from "./overflow";
 
@@ -2275,7 +2276,7 @@ test.describe("Home answers before the server does", () => {
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
-    await page.waitForTimeout(500);
+    await requestsSettled(page);
     expect(reads).toEqual(before);
   });
 
@@ -2339,7 +2340,7 @@ test.describe("Home answers before the server does", () => {
       await expect(heading).toBeVisible();
       if (title.startsWith("Identify"))
         await expect(dialog.getByText("Retry preview")).toBeVisible();
-      await page.waitForLoadState("networkidle");
+      await requestsSettled(page);
       const before = await renderStamp(heading);
       progress++;
       await expect(
@@ -2608,7 +2609,9 @@ test.describe("Home answers before the server does", () => {
     await send({ type: "removed", ids: [downloaded.id] });
     await expect(owned).toHaveCount(0);
     await expect.poll(() => checks).toEqual([[gallery.galleryId]]);
-    await page.waitForTimeout(200);
+    // Wait past the 50ms library-match coalescing timer to confirm no extra check fires.
+    await page.waitForTimeout(100);
+    await requestsSettled(page);
     expect(checks).toEqual([[gallery.galleryId]]);
   });
 });

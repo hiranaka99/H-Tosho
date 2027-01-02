@@ -143,3 +143,23 @@ test("a progress-only tick updates progress without undoing a phase the server h
     "a frame that changes the phase is the server's word and replaces it"
   );
 });
+
+test("late polls and events cannot overwrite a newer snapshot or a new attempt", () => {
+  const newest = task({
+    attempt: 2,
+    revision: 8,
+    currentFile: "Arbitrary translated display label",
+  });
+  assert.equal(
+    mergeDownloadSnapshot([newest], [task({ attempt: 2, revision: 7 })])[0],
+    newest
+  );
+  assert.equal(
+    mergeDownloadSnapshot([newest], [task({ attempt: 1, revision: 999 })])[0],
+    newest
+  );
+  const retry = task({ attempt: 3, revision: 1 });
+  assert.equal(mergeDownloadSnapshot([newest], [retry])[0], retry);
+  const completed = task({ attempt: 2, revision: 9, status: "completed" });
+  assert.equal(mergeDownloadSnapshot([newest], [completed])[0], completed);
+});

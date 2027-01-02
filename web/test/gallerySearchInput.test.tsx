@@ -1,8 +1,8 @@
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
+import { renderWithProviders } from "./render.tsx";
 import { GallerySearchInput } from "../src/components/GallerySearchInput.tsx";
 
 afterEach(() => mock.restoreAll());
@@ -16,20 +16,15 @@ function renderSearchInput(value: string) {
     lookups.push(JSON.parse(init.body));
     return Response.json([]);
   });
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <GallerySearchInput
-        value={value}
-        onChange={() => undefined}
-        source="hitomi"
-        label="Search galleries"
-        placeholder="Search"
-        clearLabel="Clear search"
-      />
-    </QueryClientProvider>
+  renderWithProviders(
+    <GallerySearchInput
+      value={value}
+      onChange={() => undefined}
+      source="hitomi"
+      label="Search galleries"
+      placeholder="Search"
+      clearLabel="Clear search"
+    />
   );
   const input = screen.getByLabelText("Search galleries");
   assert.ok(input instanceof HTMLInputElement);
