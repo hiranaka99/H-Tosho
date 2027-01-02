@@ -607,74 +607,32 @@ behaviour is documented in the [README](../README.md) and the
   ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md)). The query
   names its language itself, because an adapter's paged search takes no
   language option. The artist is written with that Doujin Provider's filter
-  term writer. The wording comes from a live probe of the public sites on
-  2026-12-02, without an account:
+  term writer:
 
-  |                                | Hitomi                                                       | nHentai                                            | E-Hentai                                                          |
-  | ------------------------------ | ------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------- |
-  | A plain keyword reads          | titles and tags                                              | titles and tags                                    | titles and tags                                                   |
-  | Uncensored tag filter          | `tag:uncensored`                                             | `tag:"uncensored"`                                 | `other:"uncensored$"`                                             |
-  | A `decensored` tag             | none                                                         | none                                               | none; the keyword `decensored` also finds `other:uncensored`      |
-  | Either word in one query       | `uncensored or decensored`                                   | not possible                                       | `~uncensored ~decensored`                                         |
-  | Query for artist "Two Words"   | `artist:two_words uncensored or decensored language:english` | `artist:"Two Words" uncensored language:"english"` | `artist:"Two Words$" ~uncensored ~decensored language:"english$"` |
-  | A title-only marking is missed | no                                                           | when the title says only "decensored"              | no                                                                |
+  - **Hitomi**: `artist:two_words uncensored or decensored language:english`.
+    Plain keywords cover both titles and tags; `keywordIdsCache` in
+    `downloader/hitomi.ts` caches each keyword's gallery-id list for 15 minutes
+    per index version so searches read the lists once rather than per artist.
+  - **nHentai**: `artist:"Two Words" uncensored language:"english"`. Because
+    nHentai has no OR operator, title-only "decensored" markings without the
+    `uncensored` tag or keyword are not matched. The adapter also stops reading
+    an artist listing (`/galleries/tagged`) at the first page that isn't full,
+    since the listing can report more pages than it populates.
+  - **E-Hentai**: single-artist descriptor queries use `uncensored` /
+    `decensored` with `language:"english$"`. For multi-artist Better Edition
+    searches, `uncensoredArtistsQueries()` in `downloader/ehentai.ts` batches
+    artists with one query per marking (`uncensored l:"english$" ~a:"one$" ...`
+    and `decensored -o:uncensored$ l:"english$" ~a:"one$" ...`) within
+    E-Hentai's 200-character query limit (including banned tags), since
+    E-Hentai supports only one `~` OR-group per query. ExHentai is assumed to
+    search like E-Hentai.
 
-  What the probe saw:
-  - Hitomi: the keyword index lists 79,098 galleries under `uncensored` and
-    the `uncensored` tag 78,405, all but 2 of them in the keyword list. The
-    695 others are marked only in the title. `decensored` lists 33,704, all
-    from titles. The site's own `results.js` reads `or` between two terms as
-    "either". Each keyword's whole id list is one read (about 320 KB and
-    135 KB). A list never changes within a galleries index version, so the
-    adapter keeps a read for 15 minutes per version (`keywordIdsCache` in
-    `downloader/hitomi.ts`): a search reads the two lists once, not once per
-    artist, on top of each artist's and the language's lists.
-  - nHentai (English galleries): `uncensored` returns 11,614, `tag:"uncensored"`
-    11,518, `uncensored -tag:"uncensored"` 96 (marked only in the title) and
-    `tag:"uncensored" -uncensored` none, so the keyword alone covers the tag.
-    `decensored -tag:"uncensored"` returns 294: those are the galleries the
-    query misses, about 2.5% of the marked English ones. A second query per
-    artist would find them and is not sent. The search has no "either"
-    operator: `|` is ignored and `OR` is searched as a word. Because the query
-    holds a keyword, the site's search engine answers it, not the exact artist
-    listing, which can't filter by marking.
-  - E-Hentai: result counts are estimates, so the rows were read instead.
-    `uncensored -other:uncensored$` and `decensored -other:uncensored$` return
-    galleries marked only in the title (their metadata holds no censorship
-    tag), and `other:uncensored$ -uncensored` returns none. The first page for
-    `decensored` held 21 galleries without the word in their title, all tagged
-    `other:uncensored`. `~uncensored ~decensored` is accepted (but see the
-    probe of 2026-12-24 below), and the full
-    query for one artist returned only that artist's tagged or title-marked
-    English galleries. ExHentai needs an account and was not probed; it is
-    assumed to search like E-Hentai.
-  - E-Hentai, probed again on 2026-12-24: `~uncensored ~decensored` returns
-    only what `uncensored` does. One artist had 17 galleries under it and 35
-    under `decensored`; the other 18 say so only in their title. `~` before
-    artist terms does ask for any of them, at least ten, and one query has one
-    such group, so the marking can't be a second one. The query is read up to
-    200 characters: at 219 the last artist was dropped without a word. So
-    `uncensoredArtistsQueries()` in `downloader/ehentai.ts` asks for several
-    artists with one query per marking, `uncensored l:"english$" ~a:"one$" ~a:"two$"`
-    and `decensored -o:uncensored$ l:"english$" ~a:"one$" ~a:"two$"`, and counts
-    banned tags towards the 200. For six artists the two found all 47
-    galleries that six single queries did, and 21 more, each marked only
-    "decensored" in its title.
-  - nHentai, probed on 2026-12-24: the listing of an artist
-    (`/galleries/tagged`), filtered by language and by the `uncensored` tag or
-    title word, held exactly what the search returned, for all seven artists
-    compared. A listing can state more pages than it fills: three artists had
-    41, 30 and 90 galleries both in it and in the search, but 4, 3 and 7 pages.
-    So the adapter ends a listing at the first page that isn't full.
-
-  On every Doujin Provider, a spelling the Better Edition check accepts but
-  the query doesn't ask for, such as "un-censored", is missed, and so is a
-  gallery that is uncensored but marked nowhere. These gaps are accepted
-  (ADR 0001). Results marked only in the title are part of the adapters'
-  fixtures (`test/hitomi.test.ts`, `test/nhentai.test.ts`,
-  `test/ehentaiSearch.test.ts`); the contract suite checks the artist term and
-  the language of every descriptor's query, not its wording. When a site's
-  search changes, probe again, change the descriptor and update this record.
+  On every Doujin Provider, alternate spellings not requested by the query
+  (such as "un-censored") and unmarked uncensored galleries are accepted gaps
+  (ADR 0001). Title-only markings are covered by the adapter test fixtures
+  (`test/hitomi.test.ts`, `test/nhentai.test.ts`, `test/ehentaiSearch.test.ts`);
+  the contract suite checks the artist term and language of every descriptor's
+  query.
 
 - `downloader/hitomi.ts`, `nhentai.ts`, `ehentai.ts` (with `ehentaiClient.ts` and
   `ehentaiGdata.ts`) are the adapters. They take their identity from their
@@ -1080,7 +1038,7 @@ behaviour is documented in the [README](../README.md) and the
     archive belongs to the library with the innermost folder that contains it
     (`owningLibraryMatcher()` in `kavita/libraryPaths.ts`), so an unticked
     library inside a ticked one's folder stays out, and an archive outside every
-    library folder is never in scope. `libraryPathMatcher()`, which download
+    library folder is never in scope. `libraryContainingPath()`, which download
     discovery uses, names the first library that contains a path instead.
   - Owned Copies: `snapshotLibrary()` in `services/galleryDuplicates.ts` runs
     the duplicate-library scan once per search, within its usual cache, and
@@ -1272,23 +1230,24 @@ behaviour is documented in the [README](../README.md) and the
   sources lanes, the add-watch form, Suggested Follows, the feed filter, review
   (alone or in mixed batches), Home and Discord all include it through the
   `watch` capability. Its other watch rules live in one shared module,
-  `contracts/watchRules.ts`, which server and web both import. Its functions
-  are keyed by source (`watchNeedsAccount`, `watchAccountReason`,
-  `watchWaitingForAccountNote`, `watchRequestLimitWarning`,
-  `normalizeWatchQuery`, `sameWatchQuery`) and hold the UI strings, and no
+  `contracts/watchRules.ts`, which server and web both import. `watchRulesFor()`
+  returns each source's rules (`account.reason`, `account.waiting`,
+  `requestLimitWarning`, `normalizeQuery`), alongside `watchNeedsAccount`,
+  `ACCOUNT_WATCH_SOURCES`, `normalizeWatchQuery`, and `sameWatchQuery`, and no
   other watch code checks the E-Hentai name. A check reads one list page, the
   same `FOLLOWING_SEARCH_LIMIT` (50) as other Doujin Providers, and shares the
   E-Hentai request gate with downloads and searches, so the web shows
-  `watchRequestLimitWarning()` next to Watch on an E-Hentai search, whether or
-  not Watch is enabled, and under the add-watch form while E-Hentai is chosen.
+  `watchRulesFor(source).requestLimitWarning` next to Watch on an E-Hentai
+  search, whether or not Watch is enabled, and under the add-watch form while
+  E-Hentai is chosen.
   There is no extra cap or pacing for E-Hentai watches. Watches follow the
   account's selected site; switching to ExHentai may bring one batch of
   ExHentai-only finds. An updated gallery version has a new identity, so it
   is a new find that the title-based duplicate check flags against the owned
   earlier version.
 - E-Hentai watches need a saved E-Hentai account (`watchNeedsAccount`).
-  `addWatchedSearch` refuses one without it (`watchAccountReason`), which
-  covers the route and Suggested Follows; the web's add-watch form and Watch
+  `addWatchedSearch` refuses one without it (`watchRulesFor(source).account?.reason`),
+  which covers the route and Suggested Follows; the web's add-watch form and Watch
   button show the same reason (`useWatchAccountReason`). Suggested Follows
   counts E-Hentai as a candidate only while an account is saved; otherwise the
   artist is offered on Hitomi or nHentai, and a suggestion fetched before the

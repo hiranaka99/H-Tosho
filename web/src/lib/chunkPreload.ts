@@ -1,6 +1,6 @@
 /**
- * Shared plumbing for warming lazy JS chunks ahead of need: a memoized import
- * that `React.lazy` and a preload can both call, and an idle-time pump.
+ * Shared plumbing for warming lazy JS chunks ahead of need: fire-and-forget
+ * preloading and an idle-time pump.
  */
 
 /** Start a chunk download without waiting; `React.lazy` surfaces any failure on render. */

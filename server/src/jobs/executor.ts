@@ -762,7 +762,6 @@ async function runMatchingJob(
       if (jobQueue.isCancelRequested(job.id)) throw new JobCancelled();
       for (const { lib, series } of listings) {
         for (const s of series) {
-          // O(1) lookup instead of a per-series rows.find scan.
           if (statusBySeries.get(s.id) !== "matched")
             targets.push(toTarget({ ...s, libraryId: lib.id }));
         }
