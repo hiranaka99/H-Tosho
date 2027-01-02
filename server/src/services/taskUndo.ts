@@ -69,44 +69,78 @@ async function unchangedArchives(
     .where(eq(steps.operationId, operationId))
     .all();
   if (!recorded.length) return [];
+  const parsed = recorded.map((row) => ({
+    id: row.id,
+    target: row.target,
+    expected: parseJson(row.after),
+    before: parseJson(row.before),
+  }));
+  let files: string[];
   try {
-    const files = await resolveRestoreArchiveTargets(client, current);
-    if (files.length !== recorded.length) return null;
-    const targets = new Map(
-      await mapLimit(
-        files,
-        4,
-        async (file) => [await archiveResourceAsync(file), file] as const
-      )
+    files = await resolveRestoreArchiveTargets(client, current);
+  } catch (error) {
+    console.warn(
+      `[h-tosho] could not resolve archive targets for operation ${operationId}:`,
+      error
     );
-    const unchanged = await mapLimit(recorded, 4, async (row) => {
+    return null;
+  }
+  if (files.length !== parsed.length) return null;
+  const targets = new Map(
+    await mapLimit(
+      files,
+      4,
+      async (file) => [await archiveResourceAsync(file), file] as const
+    )
+  );
+  const verified: (ApprovedArchiveRestore | null)[] = await mapLimit(
+    parsed,
+    4,
+    async (row): Promise<ApprovedArchiveRestore | null> => {
       const target = targets.get(await archiveResourceAsync(row.target));
-      const expected = parseJson(row.after);
-      const before = parseJson(row.before);
       if (
         !target ||
-        !isArchiveSnapshot(expected) ||
-        !isArchiveSnapshot(before) ||
-        before.contentHash !== expected.contentHash ||
-        !(await verifyArchiveSnapshot(target, expected))
+        !isArchiveSnapshot(row.expected) ||
+        !isArchiveSnapshot(row.before) ||
+        row.before.contentHash !== row.expected.contentHash
       )
-        throw new Error("Unverified archive");
-      validateRestoreXml(before.xml);
+        return null;
+      let intact: boolean;
+      try {
+        intact = await verifyArchiveSnapshot(target, row.expected);
+      } catch (error) {
+        console.warn(
+          `[h-tosho] could not verify archive ${target} for operation ${operationId}:`,
+          error
+        );
+        return null;
+      }
+      if (!intact) return null;
+      try {
+        validateRestoreXml(row.before.xml);
+      } catch (error) {
+        console.warn(
+          `[h-tosho] recorded archive XML for ${target} is no longer restorable:`,
+          error
+        );
+        return null;
+      }
       // A matching Task only rewrites Series. Restore its exact input, including
       // the absence of ComicInfo.xml when the match created it.
       return {
         sourceId: row.id,
         target,
-        expected,
-        desiredXml: before.xml,
+        expected: row.expected,
+        desiredXml: row.before.xml,
         mode: "title" as const,
         fields: ["Series"],
       };
-    });
-    return unchanged;
-  } catch {
-    return null;
-  }
+    }
+  );
+  if (verified.some((item) => item === null)) return null;
+  return verified.filter(
+    (item): item is ApprovedArchiveRestore => item !== null
+  );
 }
 
 export function reviewedAll(id: number, reviews: UndoCommand["reviews"]) {
@@ -198,104 +232,111 @@ export async function previewTaskUndo(
         return skip("Metadata history no longer covers this series.");
       if (superseded) return skip("Series edited since this Task.");
       if (!afterJson) return skip("The Task's changes could not be verified.");
+      if (!matchBefore || !matchAfter)
+        return skip("The earlier match was not recorded.");
+      if (matchAfter !== matchSnapshot(key, seriesId))
+        return skip("Match edited since this Task.");
+      const previous = previousMatch(matchBefore, seriesId);
+      if (execution) execution.previous = previous;
+      const beforeSnapshot = parseMetadataSnapshot(beforeJson);
+      const after = parseMetadataSnapshot(afterJson);
+      if (
+        !installationId ||
+        !(beforeSnapshot.installationId || configured) ||
+        [configured, beforeSnapshot.installationId, after.installationId].some(
+          (saved) => saved && saved !== installationId
+        )
+      )
+        return skip("Kavita installation changed or could not be verified.");
+      let current: MetadataSnapshot;
+      let series: Awaited<
+        ReturnType<typeof captureMetadataSnapshotWithRaw>
+      >["series"];
       try {
-        if (!matchBefore || !matchAfter)
-          return skip("The earlier match was not recorded.");
-        if (matchAfter !== matchSnapshot(key, seriesId))
-          return skip("Match edited since this Task.");
-        const previous = previousMatch(matchBefore, seriesId);
-        if (execution) execution.previous = previous;
-        const beforeSnapshot = parseMetadataSnapshot(beforeJson);
-        const after = parseMetadataSnapshot(afterJson);
-        if (
-          !installationId ||
-          !(beforeSnapshot.installationId || configured) ||
-          [
-            configured,
-            beforeSnapshot.installationId,
-            after.installationId,
-          ].some((saved) => saved && saved !== installationId)
-        )
-          return skip("Kavita installation changed or could not be verified.");
-        const { snapshot: current, series } =
-          await captureMetadataSnapshotWithRaw(client, seriesId, true);
-        if (
-          beforeSnapshot.series.libraryId !== after.series.libraryId ||
-          beforeSnapshot.series.folderPath !== after.series.folderPath ||
-          current.series.libraryId !== after.series.libraryId ||
-          current.series.folderPath !== after.series.folderPath ||
-          (after.titleContext?.coverFingerprint !== undefined &&
-            after.titleContext.coverFingerprint !==
-              current.titleContext?.coverFingerprint) ||
-          current.titleContext?.coverImageLocked !==
-            after.titleContext?.coverImageLocked ||
-          changedMetadataFields(after, current).length
-        )
-          return skip("Series edited since this Task.");
-        const archives = await unchangedArchives(client, current, operationId);
-        if (archives === null)
-          return skip(
-            "Archive edited since this Task or no longer verifiable."
-          );
-        const archiveCount = archives.length;
-        if (execution) {
-          execution.archives = archives;
-          execution.libraryId = current.series.libraryId;
-        }
-        const policy = getFieldPolicy(seriesId);
-        const changed = changedMetadataFields(beforeSnapshot, after);
-        // Kavita can reject the rename after ComicInfo was already rewritten.
-        const archiveOnly =
-          !changed.includes("title") &&
-          archives.some((a) => a.desiredXml !== a.expected.xml);
-        if (archiveOnly) changed.push("title");
-        const fields = changed.map((field) => {
-          const before = beforeSnapshot.fields[field];
-          const reason =
-            field === "title" && archiveOnly
-              ? null
-              : (getMetadataRestoreFieldAvailability(field, before).reason ??
-                (field === "title"
-                  ? archiveCount || before.value === after.fields.title.value
-                    ? titleRestoreCapability(current.titleContext)
-                    : "No recorded archives to pair with this title."
-                  : null));
-          return {
-            field,
-            before,
-            protected: policy.lockedFields.some((f) => f === field),
-            reason,
-          };
-        });
-        const item = {
-          ...base,
-          matchAction: previous.match?.providerId
-            ? `Restore the previous ${providerName(previous.match.providerId)} match${previous.match.providerSeriesId ? ` (${previous.match.providerSeriesId})` : ""}.`
-            : "Clear the new match.",
-          skipReason: null,
-          archiveCount,
-          archiveOnly,
-          fields,
-          keptCovers: writtenCoverCount(operationId),
-        };
-        // Bind the review to the installation and the visible restore options.
-        const review = createHash("sha256")
-          .update(
-            JSON.stringify([
-              id,
-              installationId,
-              series.coverImage,
-              item,
-              policy.revision,
-              matchBefore,
-              matchAfter,
-            ])
-          )
-          .digest("hex");
-        return { ...item, review };
-      } catch {
+        ({ snapshot: current, series } = await captureMetadataSnapshotWithRaw(
+          client,
+          seriesId,
+          true
+        ));
+      } catch (error) {
+        console.warn(
+          `[h-tosho] could not verify Kavita series ${seriesId} for Task ${id}:`,
+          error
+        );
         return skip("Could not verify the current series in Kavita.");
       }
+      if (
+        beforeSnapshot.series.libraryId !== after.series.libraryId ||
+        beforeSnapshot.series.folderPath !== after.series.folderPath ||
+        current.series.libraryId !== after.series.libraryId ||
+        current.series.folderPath !== after.series.folderPath ||
+        (after.titleContext?.coverFingerprint !== undefined &&
+          after.titleContext.coverFingerprint !==
+            current.titleContext?.coverFingerprint) ||
+        current.titleContext?.coverImageLocked !==
+          after.titleContext?.coverImageLocked ||
+        changedMetadataFields(after, current).length
+      )
+        return skip("Series edited since this Task.");
+      const archives = await unchangedArchives(client, current, operationId);
+      if (archives === null)
+        return skip("Archive edited since this Task or no longer verifiable.");
+      const archiveCount = archives.length;
+      if (execution) {
+        execution.archives = archives;
+        execution.libraryId = current.series.libraryId;
+      }
+      const policy = getFieldPolicy(seriesId);
+      const changed = changedMetadataFields(beforeSnapshot, after);
+      // Kavita can reject the rename after ComicInfo was already rewritten.
+      const archiveOnly =
+        !changed.includes("title") &&
+        archives.some((a) => a.desiredXml !== a.expected.xml);
+      if (archiveOnly) changed.push("title");
+      const fields = changed.map((field) => {
+        const before = beforeSnapshot.fields[field];
+        const reason =
+          field === "title" && archiveOnly
+            ? null
+            : (getMetadataRestoreFieldAvailability(field, before).reason ??
+              (field === "title"
+                ? archiveCount || before.value === after.fields.title.value
+                  ? titleRestoreCapability(current.titleContext)
+                  : "No recorded archives to pair with this title."
+                : null));
+        return {
+          field,
+          before,
+          protected: policy.lockedFields.some((f) => f === field),
+          reason,
+        };
+      });
+      const item = {
+        ...base,
+        matchAction: previous.match?.providerId
+          ? `Restore the previous ${providerName(previous.match.providerId)} match${previous.match.providerSeriesId ? ` (${previous.match.providerSeriesId})` : ""}.`
+          : "Clear the new match.",
+        skipReason: null,
+        archiveCount,
+        archiveOnly,
+        fields,
+        keptCovers: writtenCoverCount(operationId),
+      };
+      // Bind the review to the installation and the visible restore options.
+      const review = createHash("sha256")
+        .update(
+          JSON.stringify([
+            id,
+            installationId,
+            series.coverImage,
+            item,
+            policy.revision,
+            matchBefore,
+            matchAfter,
+          ])
+        )
+        .digest("hex");
+      return { ...item, review };
     }
   );
   return currentConnectionKey() === key

@@ -951,12 +951,8 @@ async function resolveDeletion(
   const seriesId = job.payload.seriesId;
   if (seriesId == null) throw new Error("seriesId required");
   const client = requireKavitaClient();
-  let series: KavitaSeries;
-  try {
-    series = await client.getSeriesById(seriesId);
-  } catch {
-    throw new Error(`Kavita series ${seriesId} not found`);
-  }
+  const series = await client.findSeries(seriesId);
+  if (!series) throw new Error(`Kavita series ${seriesId} not found`);
   rememberTargets(job, [series]);
   const libraries = await client.getLibraries({ fresh: true });
   const lib = libraries.find((l) => l.id === series.libraryId);

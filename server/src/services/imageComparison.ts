@@ -254,8 +254,13 @@ export async function openImageComparison(
     try {
       // Cancelling doesn't wait for an archive that is slow to answer.
       return await awaitWithSignal(work(), signal);
-    } catch {
-      return failed();
+    } catch (error) {
+      if (
+        signal?.aborted ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        return failed();
+      throw error;
     } finally {
       // What a query asks for runs together and is written together.
       if (--underway === 0) store.save();

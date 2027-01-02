@@ -666,6 +666,7 @@ function makeFixture(
     targetDir,
     targetFile,
     kavita: kavita.state,
+    kavitaPort: kavita.port,
     downloads,
     discoveryQueued,
     merge,
@@ -3362,5 +3363,62 @@ test("a Field Policy read recovers a merge whose target folder Kavita regrouped 
   assert.equal(
     jobQueue.get(jobId)!.payload.mergeProtection!.completedTargetSeriesId,
     regrouped
+  );
+});
+
+test("rescanAndVerifyMerge aborts immediately when moved archives are indexed under multiple series", async () => {
+  const { rescanAndVerifyMerge } = await import("../src/merge/verification.js");
+  const f = makeFixture("verify-multi-series-conflict");
+  const extraId = nextId++;
+  f.kavita.series.push({
+    id: extraId,
+    libraryId: 7,
+    name: "Duplicate",
+    folderPath: f.targetDir,
+  });
+  // Both series index the moved archive; no target seriesId is passed so lookup
+  // resolves by indexed ownership.
+  f.kavita.files.set(f.targetId, [f.source]);
+  f.kavita.files.set(extraId, [f.source]);
+  const jobId = jobQueue.enqueue("merge-series", {
+    targetDir: f.targetDir,
+    sourceFiles: [f.source],
+    seriesName: "Target",
+  });
+  const baseClient = f.kavitaPort.current()!;
+  let scanned = 0;
+  const client = {
+    ...baseClient,
+    scanSeries: async () => {
+      scanned++;
+    },
+    scanLibrary: async () => {
+      scanned++;
+    },
+  };
+  await assert.rejects(
+    rescanAndVerifyMerge(
+      client,
+      {
+        mergeVerifyTimeoutMs: 60_000,
+        scanPollMs: 5,
+        scanGraceMs: 20,
+        scanSettleMs: 1,
+        kavitaCacheTtlMs: 0,
+        downloadFallbackPollMs: 5,
+        now: Date.now,
+        sleep: async () => {},
+      },
+      f.targetDir,
+      [f.source],
+      () => {},
+      { jobId, libraryId: 7, seriesName: "Target" }
+    ),
+    /multiple series/i
+  );
+  assert.equal(
+    scanned,
+    0,
+    "conflict must abort verification before rescanning/polling"
   );
 });

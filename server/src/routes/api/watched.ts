@@ -30,10 +30,8 @@ import {
   listSuggestedFollows,
   setSuggestedFollowDismissed,
 } from "../../services/suggestedFollows.js";
-import {
-  FOLLOWING_TARGET_LIMIT,
-  type CheckWatchedSearchesCommand,
-} from "../../contracts/following.js";
+import { FOLLOWING_TARGET_LIMIT } from "../../contracts/following.js";
+import { parseJobCommand } from "../../contracts/jobs.js";
 
 import { intParam } from "./helpers.js";
 import {
@@ -232,7 +230,9 @@ api.post("/watched-searches/check", async (c) => {
   const active = jobQueue.active();
   const same = active.find((job) => {
     if (job.type !== "check-watched-searches") return false;
-    const command = job.payload as CheckWatchedSearchesCommand;
+    const parsed = parseJobCommand(job.type, job.payload);
+    if (parsed.type !== "check-watched-searches") return false;
+    const command = parsed.payload;
     return (
       command.mode !== "due" &&
       JSON.stringify(command.watchIds) === JSON.stringify(watchIds)
