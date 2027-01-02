@@ -1,6 +1,6 @@
 import "./helpers/dataDir.js";
 import assert from "node:assert/strict";
-import { after, beforeEach, describe, it, test } from "node:test";
+import { beforeEach, describe, it, test } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import { isJobType } from "../src/contracts/jobs.js";
 import { readJson, sendJson } from "./helpers/json.js";
@@ -11,33 +11,38 @@ const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
 
-const originalFetch = globalThis.fetch;
-after(() => {
-  globalThis.fetch = originalFetch;
-});
-
 function clearJobTables() {
   getDb().delete(schema.jobLogs).run();
   getDb().delete(schema.jobs).run();
   getDb().delete(schema.syncHistory).run();
 }
 
-/** A Task row that is never pumped, so it stays exactly as inserted. */
-function insertRevalidationTask(
+/** A static Task row that is never pumped, so its status stays as inserted. */
+function insertJob(
   status: string,
-  extra: { resultJson?: string } = {}
-) {
-  return Number(
-    getDb()
-      .insert(schema.jobs)
-      .values({
-        type: "match-unmatched",
-        payloadJson: JSON.stringify({ libraryId: 1 }),
-        status,
-        ...extra,
-      })
-      .run().lastInsertRowid
-  );
+  extra: {
+    type?: string;
+    payload?: object;
+    state?: object;
+    result?: unknown;
+    withLog?: boolean;
+  } = {}
+): number {
+  const row = getDb()
+    .insert(schema.jobs)
+    .values({
+      type: extra.type ?? "match-series",
+      payloadJson: JSON.stringify(extra.payload ?? { seriesIds: [5] }),
+      stateJson: JSON.stringify(extra.state ?? {}),
+      status,
+      ...(extra.result === undefined
+        ? {}
+        : { resultJson: JSON.stringify(extra.result) }),
+    })
+    .run();
+  const id = Number(row.lastInsertRowid);
+  if (extra.withLog) jobQueue.log(id, "info", `History for ${status}`);
+  return id;
 }
 
 /** The ETag of an unconditional Task list read, after checking how it may be cached. */
@@ -66,87 +71,20 @@ async function assertInvalidates(
   assert.equal((await pollTasks(etag)).status, 200, `${what} changes the list`);
 }
 
-/** A static running Task; it is never pumped, so its status stays as inserted. */
-function runningJob(): number {
-  const row = getDb()
-    .insert(schema.jobs)
-    .values({
-      type: "scan-new",
-      payloadJson: "{}",
-      status: "running",
-      stateJson: "{}",
-    })
-    .run();
-  return Number(row.lastInsertRowid);
-}
-
-/** A Task row that is never pumped, so it stays exactly as inserted. */
-function insertSettledTask(
-  status: string,
-  extra: { type?: string; payload?: object; state?: object } = {}
-): number {
-  return Number(
-    getDb()
-      .insert(schema.jobs)
-      .values({
-        type: extra.type ?? "match-series",
-        payloadJson: JSON.stringify(extra.payload ?? { seriesIds: [5] }),
-        stateJson: JSON.stringify(extra.state ?? {}),
-        status,
-      })
-      .run().lastInsertRowid
-  );
-}
-
 const manySeries = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
     id: index + 1,
     name: `Library title ${index + 1}`,
   }));
 
-// Static rows are never pumped, so statuses stay exactly as inserted.
-const insertRetryJob = (
-  status: string,
-  payload: Record<string, unknown>
-): number => {
-  const res = getDb()
-    .insert(schema.jobs)
-    .values({
-      type: "match-unmatched",
-      payloadJson: JSON.stringify(payload),
-      status,
-    })
-    .run();
-  return Number(res.lastInsertRowid);
-};
-
-function historyJob(status: string, result?: unknown): number {
-  const row = getDb()
-    .insert(schema.jobs)
-    .values({
-      type: "scan-new",
-      status,
-      resultJson: result === undefined ? null : JSON.stringify(result),
-    })
-    .run();
-  const id = Number(row.lastInsertRowid);
-  jobQueue.log(id, "info", `History for ${status}`);
-  return id;
-}
-
-function insertStaticJob(status: string): number {
-  const res = getDb()
-    .insert(schema.jobs)
-    .values({ type: "scan-new", payloadJson: "{}", status })
-    .run();
-  return Number(res.lastInsertRowid);
-}
-
 describe("Task list revalidation", () => {
   beforeEach(clearJobTables);
 
   test("an unchanged Task list poll answers 304 with no body", async () => {
-    insertRevalidationTask("completed");
+    insertJob("completed", {
+      type: "match-unmatched",
+      payload: { libraryId: 1 },
+    });
     const etag = await etagOfTasks();
     const reply = await pollTasks(etag);
     assert.equal(reply.status, 304);
@@ -156,7 +94,10 @@ describe("Task list revalidation", () => {
   });
 
   test("a matching validator is answered before the Task list is read", async (t) => {
-    insertRevalidationTask("completed");
+    insertJob("completed", {
+      type: "match-unmatched",
+      payload: { libraryId: 1 },
+    });
     const etag = await etagOfTasks();
     t.mock.method(jobQueue, "list", () => {
       throw new Error("an unchanged poll must not read Task rows");
@@ -165,9 +106,15 @@ describe("Task list revalidation", () => {
   });
 
   test("a stale validator receives the current Task list and its ETag", async () => {
-    const first = insertRevalidationTask("completed");
+    const first = insertJob("completed", {
+      type: "match-unmatched",
+      payload: { libraryId: 1 },
+    });
     const stale = await etagOfTasks();
-    const second = insertRevalidationTask("queued");
+    const second = insertJob("queued", {
+      type: "match-unmatched",
+      payload: { libraryId: 1 },
+    });
     const reply = await pollTasks(stale);
     assert.equal(reply.status, 200);
     const current = reply.headers.get("etag") ?? "";
@@ -182,9 +129,15 @@ describe("Task list revalidation", () => {
 
   test("a Task or sync history write invalidates the Task list", async () => {
     await assertInvalidates("an insert", () =>
-      insertRevalidationTask("failed")
+      insertJob("failed", {
+        type: "match-unmatched",
+        payload: { libraryId: 1 },
+      })
     );
-    const id = insertRevalidationTask("failed");
+    const id = insertJob("failed", {
+      type: "match-unmatched",
+      payload: { libraryId: 1 },
+    });
     await assertInvalidates("an update", () =>
       api.request(`/jobs/${id}/dismiss`, { method: "POST" })
     );
@@ -218,8 +171,8 @@ describe("Task log tail", () => {
   }
 
   test("without a cursor, a Task's detail returns its full retained log history", async () => {
-    const id = runningJob();
-    const other = runningJob();
+    const id = insertJob("running", { type: "scan-new", payload: {} });
+    const other = insertJob("running", { type: "scan-new", payload: {} });
     jobQueue.log(id, "info", "first");
     jobQueue.log(other, "info", "someone else's line");
     jobQueue.log(id, "warn", "second");
@@ -237,8 +190,8 @@ describe("Task log tail", () => {
   });
 
   test("with afterLogId, only this Task's newer entries come back, oldest first", async () => {
-    const id = runningJob();
-    const other = runningJob();
+    const id = insertJob("running", { type: "scan-new", payload: {} });
+    const other = insertJob("running", { type: "scan-new", payload: {} });
     jobQueue.log(id, "info", "seen 1");
     jobQueue.log(id, "info", "seen 2");
     const full = await read(String(id));
@@ -267,7 +220,7 @@ describe("Task log tail", () => {
   });
 
   test("with a cursor at the newest entry, the tail is empty but the Task is current", async () => {
-    const id = runningJob();
+    const id = insertJob("running", { type: "scan-new", payload: {} });
     jobQueue.log(id, "info", "only line");
     const full = await read(String(id));
     const cursor = full.body.logs.at(-1)!.id;
@@ -284,7 +237,7 @@ describe("Task log tail", () => {
   });
 
   test("afterLogId=0 returns the full history, and a malformed cursor is refused", async () => {
-    const id = runningJob();
+    const id = insertJob("running", { type: "scan-new", payload: {} });
     jobQueue.log(id, "info", "a");
     jobQueue.log(id, "info", "b");
 
@@ -327,10 +280,10 @@ describe("Task settled cache", () => {
 
   test("the shared Task poll retains the latest Better Edition Search through settlement beyond page one", async () => {
     const search = { type: "find-better-editions", payload: { seriesId: 5 } };
-    insertSettledTask("completed", search);
-    const id = insertSettledTask("running", search);
+    insertJob("completed", search);
+    const id = insertJob("running", search);
     const newer = Array.from({ length: 100 }, () =>
-      insertSettledTask("completed")
+      insertJob("completed")
     ).toReversed();
     jobQueue.setProgressWithDetail(id, 3, 10, { phase: "searching" });
     const running = await listTasks();
@@ -345,7 +298,7 @@ describe("Task settled cache", () => {
       .where(eq(schema.jobs.id, id))
       .run();
     assert.equal((await task(id))?.status, "completed");
-    const next = insertSettledTask("queued", search);
+    const next = insertJob("queued", search);
     const latest = await listTasks();
     assert.deepEqual(
       latest.map((row) => row.id),
@@ -354,8 +307,8 @@ describe("Task settled cache", () => {
   });
 
   test("polls while an active Task progresses reuse hydrated Settled Tasks", () => {
-    const settled = insertSettledTask("completed");
-    const active = insertSettledTask("running");
+    const settled = insertJob("completed");
+    const active = insertJob("running");
     const first = jobQueue.list(100);
     jobQueue.setProgressWithDetail(active, 3, 10, { phase: "matching" });
     const second = jobQueue.list(100);
@@ -373,7 +326,7 @@ describe("Task settled cache", () => {
   });
 
   test("dismissing and restoring a Settled Task show in the next poll", async () => {
-    const failed = insertSettledTask("failed");
+    const failed = insertJob("failed");
     assert.equal((await task(failed))?.dismissedAt, null);
     const dismissed = await api.request(`/jobs/${failed}/dismiss`, {
       method: "POST",
@@ -387,7 +340,7 @@ describe("Task settled cache", () => {
   });
 
   test("recorded-state writes to a Settled Task show in the next poll", async () => {
-    const settled = insertSettledTask("completed", {
+    const settled = insertJob("completed", {
       payload: { seriesIds: [5] },
       state: { context: { series: [{ id: 5, name: "First name" }] } },
     });
@@ -417,7 +370,7 @@ describe("Task settled cache", () => {
   });
 
   test("a Settled Task named only by id picks up later sync history", async () => {
-    const settled = insertSettledTask("completed", {
+    const settled = insertJob("completed", {
       payload: { seriesIds: [41] },
     });
     assert.deepEqual((await task(settled))?.context?.series, [
@@ -453,7 +406,7 @@ describe("Task settled cache", () => {
   }
 
   test("a large discovered target list is recorded as a sample with its full count", async () => {
-    const id = insertSettledTask("running", {
+    const id = insertJob("running", {
       type: "match-unmatched",
       payload: { libraryId: 3 },
     });
@@ -501,7 +454,7 @@ describe("Task settled cache", () => {
   });
 
   test("a later discovery on a sampled Task keeps the full count", async () => {
-    const id = insertSettledTask("running", {
+    const id = insertJob("running", {
       type: "match-unmatched",
       payload: { libraryId: 3 },
     });
@@ -516,7 +469,7 @@ describe("Task settled cache", () => {
   });
 
   test("existing history with a full target list stays readable", async () => {
-    const id = insertSettledTask("completed", {
+    const id = insertJob("completed", {
       type: "match-unmatched",
       payload: { libraryId: 3 },
       state: { context: { series: manySeries(120), libraryId: 3 } },
@@ -526,6 +479,31 @@ describe("Task settled cache", () => {
     assert.equal(job.context?.seriesCount, undefined);
     const listed = await task(id);
     assert.equal(listed?.context?.series.length, 120);
+  });
+});
+
+describe("Task request validation and queue state", () => {
+  beforeEach(clearJobTables);
+
+  it("rejects unsupported job types before enqueueing", async () => {
+    assert.equal(isJobType("scan-new"), true);
+    assert.equal(isJobType("not-a-job"), false);
+    const res = await sendJson(api, "POST", "/jobs", { type: "not-a-job" });
+    assert.equal(res.status, 400);
+  });
+
+  it("active() includes queued and running jobs", () => {
+    const q = insertJob("queued", { type: "scan-new", payload: {} });
+    const r = insertJob("running", { type: "scan-new", payload: {} });
+    insertJob("completed", { type: "scan-new", payload: {} });
+    const ids = jobQueue.active().map((j) => j.id);
+    assert.ok(ids.includes(q));
+    assert.ok(ids.includes(r));
+  });
+
+  it("cancel of a finished job returns false", () => {
+    const id = insertJob("completed", { type: "scan-new", payload: {} });
+    assert.equal(jobQueue.cancel(id), false);
   });
 });
 
@@ -565,16 +543,28 @@ describe("Task retry and failed clearing", () => {
   test("retryJob rejects missing and non-failed jobs", async () => {
     assert.equal(jobQueue.retryJob(999_999), null, "missing job");
 
-    const runningId = insertRetryJob("running", { libraryId: 7 });
-    const completedId = insertRetryJob("completed", { libraryId: 7 });
-    const cancelledId = insertRetryJob("cancelled", { libraryId: 7 });
+    const runningId = insertJob("running", {
+      type: "match-unmatched",
+      payload: { libraryId: 7 },
+    });
+    const completedId = insertJob("completed", {
+      type: "match-unmatched",
+      payload: { libraryId: 7 },
+    });
+    const cancelledId = insertJob("cancelled", {
+      type: "match-unmatched",
+      payload: { libraryId: 7 },
+    });
     assert.equal(jobQueue.retryJob(runningId), null, "running job");
     assert.equal(jobQueue.retryJob(completedId), null, "completed job");
     assert.equal(jobQueue.retryJob(cancelledId), null, "cancelled job");
   });
 
   test("POST /api/jobs/:id/retry returns the new id; non-retryable gets 409", async () => {
-    const failedId = insertRetryJob("failed", { libraryId: 7 });
+    const failedId = insertJob("failed", {
+      type: "match-unmatched",
+      payload: { libraryId: 7 },
+    });
 
     const res = await api.request(`/jobs/${failedId}/retry`, {
       method: "POST",
@@ -597,8 +587,16 @@ describe("Task retry and failed clearing", () => {
   });
 
   test("DELETE /jobs/:id removes only a failed job and its logs", async () => {
-    const failed = historyJob("failed");
-    const retained = historyJob("completed");
+    const failed = insertJob("failed", {
+      type: "scan-new",
+      payload: {},
+      withLog: true,
+    });
+    const retained = insertJob("completed", {
+      type: "scan-new",
+      payload: {},
+      withLog: true,
+    });
     const response = await api.request(`/jobs/${failed}`, { method: "DELETE" });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { removed: 1 });
@@ -620,7 +618,12 @@ describe("Task retry and failed clearing", () => {
 
   test("failed-job clearing rejects queued, running, completed, warning, and cancelled rows", async () => {
     for (const status of ["queued", "running", "completed", "cancelled"]) {
-      const id = historyJob(status, { warnings: ["Keep this warning"] });
+      const id = insertJob(status, {
+        type: "scan-new",
+        payload: {},
+        result: { warnings: ["Keep this warning"] },
+        withLog: true,
+      });
       assert.equal(await jobQueue.clearFailed(id), 0);
       assert.equal(
         (await api.request(`/jobs/${id}`, { method: "DELETE" })).status,
@@ -632,9 +635,13 @@ describe("Task retry and failed clearing", () => {
   });
 
   test("bulk clearing includes failed jobs beyond loaded history and preserves other statuses", async () => {
-    const oldFailure = historyJob("failed");
+    const oldFailure = insertJob("failed", {
+      type: "scan-new",
+      payload: {},
+      withLog: true,
+    });
     const completed = Array.from({ length: 105 }, () =>
-      historyJob("completed")
+      insertJob("completed", { type: "scan-new", payload: {}, withLog: true })
     );
     assert.equal(
       jobQueue.list(100).some((job) => job.id === oldFailure),
@@ -671,7 +678,11 @@ describe("Task retry and failed clearing", () => {
   });
 
   test("failed-job clearing rolls log removal back if history deletion fails", async () => {
-    const id = historyJob("failed");
+    const id = insertJob("failed", {
+      type: "scan-new",
+      payload: {},
+      withLog: true,
+    });
     const db = getDb();
     db.run(
       sql`CREATE TRIGGER reject_job_delete BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'test rollback'); END`
@@ -683,30 +694,5 @@ describe("Task retry and failed clearing", () => {
     } finally {
       db.run(sql`DROP TRIGGER reject_job_delete`);
     }
-  });
-});
-
-describe("Task request validation and queue state", () => {
-  beforeEach(clearJobTables);
-
-  it("rejects unsupported job types before enqueueing", async () => {
-    assert.equal(isJobType("scan-new"), true);
-    assert.equal(isJobType("not-a-job"), false);
-    const res = await sendJson(api, "POST", "/jobs", { type: "not-a-job" });
-    assert.equal(res.status, 400);
-  });
-
-  it("active() includes queued and running jobs", () => {
-    const q = insertStaticJob("queued");
-    const r = insertStaticJob("running");
-    insertStaticJob("completed");
-    const ids = jobQueue.active().map((j) => j.id);
-    assert.ok(ids.includes(q));
-    assert.ok(ids.includes(r));
-  });
-
-  it("cancel of a finished job returns false", () => {
-    const id = insertStaticJob("completed");
-    assert.equal(jobQueue.cancel(id), false);
   });
 });

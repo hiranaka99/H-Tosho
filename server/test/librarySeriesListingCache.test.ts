@@ -6,6 +6,7 @@ import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
+import { emptyKavitaMetadata } from "./helpers/kavita.js";
 
 // DATA_DIR is read when the db module loads, so set it before importing.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-listing-cache-"));
@@ -329,16 +330,11 @@ test("a pending retry cannot repopulate the cache after a connection change", as
 });
 
 const libraryMetadata = (patch: Partial<KavitaSeriesMetadataDto> = {}) =>
-  ({
+  emptyKavitaMetadata({
     writers: [{ id: 1, name: "Sample Artist" }],
-    pencillers: [],
-    inkers: [],
-    tags: [],
-    genres: [],
-    webLinks: "",
     language: "English",
     ...patch,
-  }) as KavitaSeriesMetadataDto;
+  });
 
 describe("Library tags cache and library picker", () => {
   const originalMethods = {
@@ -416,10 +412,21 @@ describe("Library tags cache and library picker", () => {
 
   test("switching Kavita connections clears cached library tags", async () => {
     setKavitaConnection({
-      baseUrl: "http://other-library-tags.test",
+      baseUrl: "http://first-library-tags.test",
       apiKey: "test-key",
     });
     KavitaClient.prototype.getSeries = async () => [{ ...series, id: 4101 }];
+    KavitaClient.prototype.getSeriesMetadata = async () =>
+      libraryMetadata({ tags: [{ id: 1, title: "First Server Tag" }] });
+    const before = await readJson(
+      await api.request("/kavita/libraries/7/series")
+    );
+    assert.deepEqual(before[0].tags, ["First Server Tag"]);
+
+    setKavitaConnection({
+      baseUrl: "http://other-library-tags.test",
+      apiKey: "test-key",
+    });
     KavitaClient.prototype.getSeriesMetadata = async () =>
       libraryMetadata({ tags: [{ id: 2, title: "Other Server Tag" }] });
     const rows = await readJson(

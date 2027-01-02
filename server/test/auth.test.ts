@@ -306,10 +306,27 @@ test("only one concurrent change can replace the same credentials", async () => 
   );
 });
 
-describe("concurrent setup and login throttling", () => {
-  let owner = { username: "owner", password: "owner password" };
-  let session = "";
+async function resetAndSetupAccount(
+  credentials = { username: "owner", password: "owner password" }
+): Promise<{
+  owner: { username: string; password: string };
+  session: string;
+}> {
+  getDb()
+    .delete(schema.keyValueStore)
+    .where(eq(schema.keyValueStore.key, "app-auth"))
+    .run();
+  getDb().delete(schema.authSessions).run();
+  resetLoginThrottle();
+  const response = await app.request(
+    "/api/auth/setup",
+    json("POST", credentials)
+  );
+  assert.equal(response.status, 201);
+  return { owner: credentials, session: cookie(response) };
+}
 
+describe("concurrent setup and login throttling", () => {
   test("concurrent setup admits exactly one account", async () => {
     getDb()
       .delete(schema.keyValueStore)
@@ -332,15 +349,10 @@ describe("concurrent setup and login throttling", () => {
       [first.status, second.status].toSorted((a, b) => a - b),
       [201, 409]
     );
-    owner =
-      first.status === 201
-        ? { username: "owner", password: "owner password" }
-        : { username: "intruder", password: "intruder password" };
-    session = cookie(first.status === 201 ? first : second);
   });
 
   test("repeated failed logins are throttled, even for the right password", async () => {
-    resetLoginThrottle();
+    const { owner } = await resetAndSetupAccount();
     for (let i = 0; i < 6; i++) {
       const response = await app.request(
         "/api/auth/login",
@@ -363,7 +375,7 @@ describe("concurrent setup and login throttling", () => {
   });
 
   test("failed logins sent in parallel are throttled like sequential ones", async () => {
-    resetLoginThrottle();
+    const { owner, session } = await resetAndSetupAccount();
     try {
       const statuses = await Promise.all(
         Array.from({ length: 20 }, async (_, i) => {

@@ -54,7 +54,7 @@ const { checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, DEFAULT_DOWNLOADER } =
+const { getDownloaderSettings, setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { nhentaiSearchOrder } = await import("../src/downloader/nhentai.js");
@@ -62,6 +62,9 @@ const { api } = await import("../src/routes/api.js");
 initDb();
 
 const originalProviders = { ...doujinProviders };
+afterEach(() => {
+  Object.assign(doujinProviders, originalProviders);
+});
 
 describe("Doujin Provider descriptors", () => {
   interface Fixtures {
@@ -680,10 +683,6 @@ describe("Doujin Provider capabilities over HTTP", () => {
     removeEhentaiAccount(getAccountRevision());
   });
 
-  afterEach(() => {
-    Object.assign(doujinProviders, originalProviders);
-  });
-
   test("creating an E-Hentai watch needs a saved account, like no other provider", async () => {
     const refused = await postApi("/watched-searches", {
       source: "ehentai",
@@ -805,7 +804,9 @@ describe("Doujin Provider capabilities over HTTP", () => {
 
   test("an updated E-Hentai gallery version is a possible duplicate of the owned earlier version", async (t) => {
     // The earlier version was downloaded into the library.
+    const previousSettings = getDownloaderSettings();
     const folder = makeTempDir("htosho-eh-library-", t);
+    t.after(() => setDownloaderSettings(previousSettings));
     setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: folder });
     writeCbz(path.join(folder, "Moth and Flame.cbz"), {
       comicInfo:
@@ -879,10 +880,6 @@ describe("Doujin Provider capabilities over HTTP", () => {
 });
 
 describe("Doujin Provider sorts over HTTP", () => {
-  afterEach(() => {
-    Object.assign(doujinProviders, originalProviders);
-  });
-
   test("a search passes every advertised sort through to the provider", async () => {
     const hitomi = recordingProvider("hitomi");
     const nhentai = recordingProvider("nhentai");
@@ -910,10 +907,6 @@ describe("Doujin Provider sorts over HTTP", () => {
 });
 
 describe("Doujin Provider paged search bounds", () => {
-  afterEach(() => {
-    Object.assign(doujinProviders, originalProviders);
-  });
-
   test("paged search exposes full totals, validates page bounds and avoids bulk hydration", async () => {
     let pageCalls = 0;
     doujinProviders.hitomi = {

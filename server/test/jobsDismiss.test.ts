@@ -107,6 +107,7 @@ test("upgrading Task history indexes only undismissed failures and completed war
 
 describe("Dismiss all tasks", () => {
   beforeEach(() => {
+    initDb();
     getDb().delete(schema.jobLogs).run();
     getDb().delete(schema.jobs).run();
   });
@@ -205,6 +206,7 @@ describe("Dismiss all tasks", () => {
 
 describe("Dismiss and restore individual tasks", () => {
   beforeEach(() => {
+    initDb();
     getDb().delete(schema.jobLogs).run();
     getDb().delete(schema.jobs).run();
   });

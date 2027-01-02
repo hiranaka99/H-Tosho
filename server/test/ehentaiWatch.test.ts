@@ -39,6 +39,9 @@ const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
 initDb();
 
 const originalProviders = { ...doujinProviders };
+afterEach(() => {
+  Object.assign(doujinProviders, originalProviders);
+});
 
 function saveAccount(): void {
   saveEhentaiAccount({
@@ -120,10 +123,6 @@ describe("E-Hentai watch account requirements", () => {
       db.delete(table).run();
     setWatchedSearchIntervalMinutes(15);
     removeAccount();
-  });
-
-  afterEach(() => {
-    Object.assign(doujinProviders, originalProviders);
   });
 
   test("following a suggested artist on E-Hentai needs a saved account too", () => {
@@ -242,10 +241,6 @@ describe("E-Hentai watch search language", () => {
     getDb().delete(schema.watchedSearchSeen).run();
     getDb().delete(schema.watchedSearches).run();
     for (const key of Object.keys(searched)) delete searched[key];
-  });
-
-  afterEach(() => {
-    Object.assign(doujinProviders, originalProviders);
   });
 
   test("an E-Hentai watch from a search that names its language keeps that term", () => {

@@ -2,7 +2,7 @@ import { dataDir } from "./helpers/dataDir.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, test } from "node:test";
+import { after, afterEach, beforeEach, describe, test } from "node:test";
 import Database from "better-sqlite3";
 import {
   followBand,
@@ -473,6 +473,10 @@ describe("the usage notice", () => {
   afterEach(() => {
     closeDb();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  after(() => {
+    initDb();
   });
 
   const account = { username: "reader", password: "example password" };

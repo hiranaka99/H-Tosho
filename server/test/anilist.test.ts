@@ -18,17 +18,19 @@ afterEach(() => {
 const mediaPayload = (media: Record<string, unknown>) =>
   Response.json({ data: { Media: media } });
 
-describe("AniListProvider title options", () => {
+/** Pace the shared AniList client in milliseconds for the duration of a suite. */
+function useFastAniListPacing(): void {
   const savedPacing = { ...anilistPacing };
-
   before(() => {
-    // Pace the shared AniList client in milliseconds instead of seconds.
     Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
   });
-
   after(() => {
     Object.assign(anilistPacing, savedPacing);
   });
+}
+
+describe("AniListProvider title options", () => {
+  useFastAniListPacing();
 
   it("offers every known title (main fields + synonyms) as titleOptions, deduped and trimmed (captured manga 142089)", async () => {
     globalThis.fetch = async () =>
@@ -571,15 +573,7 @@ describe("AniList search", () => {
 });
 
 describe("AniListProvider batch metadata and error handling", () => {
-  const savedPacing = { ...anilistPacing };
-
-  before(() => {
-    Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
-  });
-
-  after(() => {
-    Object.assign(anilistPacing, savedPacing);
-  });
+  useFastAniListPacing();
 
   test("AniListProvider.getSeriesMetadataBatch chunks requests and maps results by ID", async () => {
     const postPayloads: Record<string, unknown>[] = [];

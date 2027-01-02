@@ -44,17 +44,16 @@ export interface EhentaiTransportOptions {
 }
 
 /**
- * Install a file-scoped stub for E-Hentai's pinned DNS + node:https transport.
- * Call `restore()` in `after()`.
+ * Install a stub for E-Hentai's pinned DNS + node:https transport.
+ * Call `restore()` in `after()` (or pass `t` via `stubEhentaiTransport`).
  */
 export function installEhentaiTransport(
-  initialRoute: EhentaiTransportRouter = () => ({
+  route: EhentaiTransportRouter = () => ({
     status: 404,
     body: "no route",
   }),
   options: EhentaiTransportOptions = {}
 ) {
-  let currentRoute = initialRoute;
   const requests: EhentaiTransportRequest[] = [];
   const dnsLookups: string[] = [];
 
@@ -106,7 +105,7 @@ export function installEhentaiTransport(
           requests.push(entry);
           let response: EhentaiTransportResponse;
           try {
-            response = currentRoute(entry);
+            response = route(entry);
           } catch (error) {
             process.nextTick(() => reqEvents.emit("error", error));
             return req;
@@ -146,9 +145,6 @@ export function installEhentaiTransport(
   return {
     requests,
     dnsLookups,
-    setRoute(next: EhentaiTransportRouter): void {
-      currentRoute = next;
-    },
     restore(): void {
       requestMock.mock.restore();
       lookupMock.mock.restore();
@@ -156,57 +152,27 @@ export function installEhentaiTransport(
   };
 }
 
-/** Stub the pinned transport so the real Doujin Provider and HTTP routes can run offline. */
+/** Stub the pinned transport for a single test so real Doujin Provider and HTTP routes run offline. */
 export function stubEhentaiTransport(
   t: TestContext,
   route: (request: Request) => Reply | undefined
 ): Request[] {
   const requests: Request[] = [];
-  t.mock.method(
-    dns,
-    "lookup",
-    (
-      _host: string,
-      _options: unknown,
-      callback: (
-        error: null,
-        addresses: { address: string; family: number }[]
-      ) => void
-    ) => {
-      callback(null, [{ address: "93.184.216.34", family: 4 }]);
-    }
-  );
-  t.mock.method(
-    https,
-    "request",
-    (
-      options: { servername: string; path: string; method: string },
-      onResponse: (response: Readable) => void
-    ) => {
-      const request = Object.assign(new EventEmitter(), {
-        end(body?: string) {
-          const entry = {
-            host: options.servername,
-            path: options.path,
-            method: options.method,
-            body,
-          };
-          requests.push(entry);
-          const reply = route(entry);
-          const bytes = Buffer.from(reply?.body ?? "Unexpected request");
-          const response = Object.assign(Readable.from([bytes]), {
-            statusCode: reply ? (reply.status ?? 200) : 404,
-            headers: {
-              "content-type": reply?.contentType ?? "text/html; charset=utf-8",
-              "content-length": String(bytes.length),
-            },
-          });
-          process.nextTick(() => onResponse(response));
-        },
-        destroy() {},
-      });
-      return request;
-    }
-  );
+  const transport = installEhentaiTransport((entry) => {
+    const request: Request = {
+      host: entry.hostname,
+      path: entry.path,
+      method: entry.method,
+      body: entry.body ?? undefined,
+    };
+    requests.push(request);
+    const reply = route(request);
+    return {
+      status: reply ? (reply.status ?? 200) : 404,
+      body: reply?.body ?? "Unexpected request",
+      contentType: reply?.contentType,
+    };
+  });
+  t.after(() => transport.restore());
   return requests;
 }

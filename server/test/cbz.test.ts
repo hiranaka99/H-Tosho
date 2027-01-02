@@ -65,36 +65,29 @@ describe("pathContains", () => {
 });
 
 describe("file-based archive replacement", () => {
-  it("preserves the previous archive on packing failure and replaces it on success", async () => {
-    const fixture = makeTempDir("htosho-zip-replace-");
-    try {
-      const destination = path.join(fixture, "existing.cbz");
-      const previous = buildZip([
-        { name: "001.jpg", data: Buffer.from("old image") },
-      ]);
-      writeFileSync(destination, previous);
-      await assert.rejects(
-        buildZipFromFiles(
-          [{ name: "001.jpg", path: path.join(fixture, "missing") }],
-          destination
-        ),
-        { code: "ENOENT" }
-      );
-      assert.deepEqual(readFileSync(destination), previous);
-      const page = path.join(fixture, "page");
-      writeFileSync(page, "replacement image");
-      await buildZipFromFiles([{ name: "001.jpg", path: page }], destination);
-      assert.equal(
-        (await readZipEntryFromDisk(destination, "001.jpg")).toString(),
-        "replacement image"
-      );
-      assert.deepEqual(readdirSync(fixture).toSorted(), [
-        "existing.cbz",
-        "page",
-      ]);
-    } finally {
-      fs.rmSync(fixture, { recursive: true, force: true });
-    }
+  it("preserves the previous archive on packing failure and replaces it on success", async (t) => {
+    const fixture = makeTempDir("htosho-zip-replace-", t);
+    const destination = path.join(fixture, "existing.cbz");
+    const previous = buildZip([
+      { name: "001.jpg", data: Buffer.from("old image") },
+    ]);
+    writeFileSync(destination, previous);
+    await assert.rejects(
+      buildZipFromFiles(
+        [{ name: "001.jpg", path: path.join(fixture, "missing") }],
+        destination
+      ),
+      { code: "ENOENT" }
+    );
+    assert.deepEqual(readFileSync(destination), previous);
+    const page = path.join(fixture, "page");
+    writeFileSync(page, "replacement image");
+    await buildZipFromFiles([{ name: "001.jpg", path: page }], destination);
+    assert.equal(
+      (await readZipEntryFromDisk(destination, "001.jpg")).toString(),
+      "replacement image"
+    );
+    assert.deepEqual(readdirSync(fixture).toSorted(), ["existing.cbz", "page"]);
   });
 });
 
@@ -187,8 +180,8 @@ describe("cbz zip reader", () => {
 });
 
 describe("cbz rewrite", () => {
-  it("rewrites maximum-length ASCII and Unicode archive names without extending them", async () => {
-    const fixture = makeTempDir("htosho-long-cbz-");
+  it("rewrites maximum-length ASCII and Unicode archive names without extending them", async (t) => {
+    const fixture = makeTempDir("htosho-long-cbz-", t);
     const names = ["a".repeat(251) + ".cbz", "界".repeat(83) + "aa.cbz"];
     const image = Buffer.from("image data must survive");
     const metadata = Buffer.from(
@@ -221,8 +214,8 @@ describe("cbz rewrite", () => {
     );
   });
 
-  it("preserves a long-named source and removes staging files when rewriting fails", async () => {
-    const fixture = makeTempDir("htosho-long-fail-");
+  it("preserves a long-named source and removes staging files when rewriting fails", async (t) => {
+    const fixture = makeTempDir("htosho-long-fail-", t);
     const name = "b".repeat(251) + ".cbz",
       file = path.join(fixture, name);
     writeFileSync(file, "invalid archive");
