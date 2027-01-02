@@ -57,7 +57,7 @@ const archiveValue = (
     <pre
       tabIndex={0}
       aria-label={`${label} complete XML for ${archive.target}`}
-      className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
+      className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]"
     >
       {recordedValue(cell)}
     </pre>

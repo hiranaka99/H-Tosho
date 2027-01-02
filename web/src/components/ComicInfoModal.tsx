@@ -12,7 +12,7 @@ import { cbzComicInfo, cbzSeriesFiles } from "../lib/api/cbz";
 import { enqueue } from "../lib/api/jobs";
 import { cn, errorMessage, fileBasename } from "../lib/utils";
 import { toast, notifyError } from "../lib/toast";
-import { useBeforeUnload } from "../lib/NavigationGuard";
+import { useBeforeUnload } from "../lib/useBeforeUnload";
 import {
   Button,
   Input,

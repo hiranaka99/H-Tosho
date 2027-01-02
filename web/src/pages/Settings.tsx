@@ -2325,7 +2325,6 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     setDlSettings((current) =>
       current ? { ...current, [key]: next } : current
     );
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [exclusionsOpen, setExclusionsOpen] = React.useState(false);
   // A field shows its error once the user changed it, left it, or tried to save.
   const changed = (key: keyof DownloadDraft) =>
@@ -2337,18 +2336,11 @@ const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
     PERFORMANCE_FIELDS.some((field) => performanceError(dlSettings, field))
   );
   // Invalid advanced fields open the section once, then it can be closed again.
-  const advancedCheckChanged = useDepsChanged([
-    advancedInvalid,
-    revealRequests,
-    downloader.dirty,
-  ]);
-  if (
-    advancedCheckChanged &&
-    advancedInvalid &&
-    (revealed || downloader.dirty) &&
-    !advancedOpen
-  )
-    setAdvancedOpen(true);
+  const [advancedOpen, setAdvancedOpen] = useAutoOpen(
+    false,
+    advancedInvalid && (revealed || downloader.dirty),
+    [advancedInvalid, revealRequests, downloader.dirty]
+  );
 
   if (dl.isError)
     return (

@@ -17,7 +17,6 @@ import {
   requestRefresh,
   send,
 } from "./core";
-import { queryKeys } from "../queryKeys";
 
 export type {
   RecommendationItem,
@@ -37,20 +36,6 @@ export interface FeedbackRequest {
 /** Today's recommendation set (cached per local date server-side). */
 export const recommendations = (options?: GetRequestOptions) =>
   requestRefresh<RecommendationSet>("/recommendations", options);
-
-/** Load once when the authenticated app opens; all pages share the same picks. */
-export const recommendationQuery = {
-  queryKey: queryKeys.recommendations(),
-  queryFn: recommendations,
-  staleTime: Infinity,
-  gcTime: Infinity,
-  refetchOnMount: false,
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
-  refetchInterval: false as const,
-  retry: false as const,
-  retryOnMount: false,
-};
 
 /** Re-roll today's picks with a fresh seed. */
 export const refreshRecommendations = () =>

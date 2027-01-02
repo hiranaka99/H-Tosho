@@ -62,7 +62,7 @@ import { cn } from "./lib/utils";
 import { useAuth } from "./lib/AuthContext";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
-import { recommendationQuery } from "./lib/api/recommendations";
+import { recommendationQuery } from "./lib/recommendationQuery";
 import { REVIEW_THRESHOLD } from "../../server/src/contracts/metadata";
 
 const DESKTOP_BREAKPOINT = "(min-width: 1024px)";

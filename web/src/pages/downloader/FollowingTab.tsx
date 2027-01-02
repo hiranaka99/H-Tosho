@@ -402,8 +402,10 @@ export function FollowingTab({
                   })}
                 </div>
                 <p className="hidden text-center text-xs text-muted pointer-fine:lg:block">
-                  Keyboard: <Kbd>j</Kbd> / <Kbd>k</Kbd> move between finds ·{" "}
-                  <Kbd>d</Kbd> dismiss · <Kbd>u</Kbd> return to Inbox
+                  Keyboard: <Kbd decorative={false}>j</Kbd> /{" "}
+                  <Kbd decorative={false}>k</Kbd> move between finds ·{" "}
+                  <Kbd decorative={false}>d</Kbd> dismiss ·{" "}
+                  <Kbd decorative={false}>u</Kbd> return to Inbox
                 </p>
                 <Pager
                   page={feedCurPage}

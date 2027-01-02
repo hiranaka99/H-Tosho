@@ -38,18 +38,21 @@ const INSTALL_MODE_LABELS: Record<InstallMode, string> = {
 
 function CopyCommand({ label, command }: { label: string; command: string }) {
   const [copied, setCopied] = React.useState(false);
+  const mountedRef = React.useRef(true);
   const timerRef = React.useRef<number | null>(null);
 
-  React.useEffect(
-    () => () => {
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    []
-  );
+    };
+  }, []);
 
   const onCopy = async () => {
     try {
       await navigator.clipboard.writeText(command);
+      if (!mountedRef.current) return;
       setCopied(true);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
@@ -57,6 +60,7 @@ function CopyCommand({ label, command }: { label: string; command: string }) {
         setCopied(false);
       }, 2000);
     } catch {
+      if (!mountedRef.current) return;
       toast({
         tone: "danger",
         title: "Could not copy command",

@@ -194,7 +194,7 @@ const TargetGrid = React.memo(function TargetGrid({
                 title=""
                 priority={index < EAGER_TARGET_COVERS}
                 fallback={NO_COVER_FALLBACK}
-                className="aspect-[3/4] w-full rounded-md"
+                className="aspect-[3/4] w-full overflow-hidden rounded-md bg-surface-2"
               />
               {selected && (
                 <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 rounded-b-md bg-primary-button px-1 py-1.5 font-medium text-white">
@@ -807,7 +807,7 @@ export function MergeIntoSeriesDialog({
                     url={target.cover}
                     title=""
                     fallback={NO_COVER_FALLBACK}
-                    className="aspect-[3/4] w-12 shrink-0 rounded-md"
+                    className="aspect-[3/4] w-12 shrink-0 overflow-hidden rounded-md bg-surface-2"
                   />
                   <div className="min-w-0 flex-1">
                     <h3 className="break-words font-sans text-sm font-semibold">

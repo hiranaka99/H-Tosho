@@ -6,7 +6,6 @@ import { libraries } from "../../lib/api/libraries";
 import {
   dismissGallery,
   recommendationFeedback,
-  recommendationQuery,
   recommendationSettings,
   refreshRecommendations,
   saveRecommendationFeedback,
@@ -20,6 +19,7 @@ import {
 } from "../../lib/api/recommendations";
 import { withFeedback, withoutMuted } from "../../lib/recommendationFeedback";
 import { queryKeys } from "../../lib/queryKeys";
+import { recommendationQuery } from "../../lib/recommendationQuery";
 import { toast, notifyError } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
 import { invalidateLibraryMatches } from "./useLibraryMatches";
