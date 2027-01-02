@@ -62,8 +62,6 @@ const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
 // f_cats excludes categories: enable only Doujinshi (2), Manga (4), Artist CG (8).
 const SEARCH_CATEGORY_MASK = "1009"; // 1023 & ~(2 | 4 | 8)
 
-// ---------------- account/session ----------------
-
 interface ResolvedSession {
   site: EhentaiSite;
   revision: number;
@@ -107,8 +105,6 @@ function currentSession(): ResolvedSession {
   }
   return { site, revision, session };
 }
-
-// ---------------- query construction ----------------
 
 /** Supported language names; the site filters through language tags. */
 export const EHENTAI_LANGUAGES = new Set([
@@ -273,8 +269,6 @@ function buildListUrl(site: EhentaiSite, compiled: CompiledSearch): URL {
   return url;
 }
 
-// ---------------- list page parsing ----------------
-
 export interface EhentaiListGallery {
   gid: string;
   token: string;
@@ -434,8 +428,6 @@ export function parseEhentaiListPage(
 
   return { galleries, nextUrl };
 }
-
-// ---------------- gdata hydration ----------------
 
 /** A gallery's tags, each beside its namespace, with the named kinds apart. */
 interface TagFields {
@@ -658,8 +650,6 @@ async function fetchGdataBatch(
   return entries;
 }
 
-// ---------------- search result assembly ----------------
-
 /** Drop results carrying a banned tag: a namespaced ban matches only that
  *  namespace, a bare ban matches the tag name in any namespace. */
 function applyBans<
@@ -732,8 +722,6 @@ async function buildSearchResults(
   );
 }
 
-// ---------------- direct gallery lookup ----------------
-
 async function fetchGalleryGdata(
   { gid, token }: EhentaiGalleryIdentity,
   signal?: AbortSignal
@@ -781,8 +769,6 @@ async function directGalleryLookup(
     },
   ];
 }
-
-// ---------------- list pages ----------------
 
 /** Validate that a continued list URL is still the same search on the same
  *  family host — never follow a foreign continuation. */
@@ -928,8 +914,6 @@ function temporaryBan(body: string): EhentaiUpstreamError | null {
   );
 }
 
-// ---------------- paged search ----------------
-
 /** One compiled search's walked list-page sequence: its filtered rows in
  *  site order and the continuation link the walk resumes from. */
 interface PagedWalk {
@@ -1062,8 +1046,6 @@ async function readNextListPage(
       ? page.nextUrl
       : null;
 }
-
-// ---------------- getGallery: info page + lazy page refs ----------------
 
 interface ParsedGalleryInfo extends TagFields {
   title: string;
@@ -1412,8 +1394,6 @@ export async function ehentaiPreviewRef(
   return refs[page - 1];
 }
 
-// ---------------- tag suggestions ----------------
-
 const SUGGEST_NAMESPACES = new Set([
   "artist",
   "group",
@@ -1496,8 +1476,6 @@ async function readTagSuggestions(
   }
   return out;
 }
-
-// ---------------- provider ----------------
 
 export const ehentaiProvider: DoujinProvider = {
   ...descriptorIdentity(ehentaiDescriptor),
@@ -1724,7 +1702,6 @@ export const ehentaiProvider: DoujinProvider = {
   },
 };
 
-// ---------------- media proxy lane ----------------
 // Viewer refs are resolved through the gated, session-aware client, and image
 // bytes come only from the URL the viewer page exposed (magic-byte checked, no
 // cookies on image hosts), so quota or denial HTML is never published.

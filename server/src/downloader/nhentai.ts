@@ -325,8 +325,6 @@ function curlAuthArgs(): string[] {
   return key ? ["-H", `Authorization: Key ${key}`] : [];
 }
 
-// ---- CDN config cache -------------------------------------------------------
-
 interface CdnConfig {
   imageServers: string[];
   thumbServers: string[];
@@ -395,8 +393,6 @@ interface NhentaiSearchRow extends DoujinSearchResult {
   characters?: string[];
   tagNamespaces?: (string | undefined)[];
 }
-
-// ---- search-row tag resolution ----------------------------------------------
 
 /**
  * Search rows carry numeric `tag_ids` only. Resolve them to named tags via
@@ -505,8 +501,6 @@ async function resolveTags(
   return out;
 }
 
-// ---- tag taxonomy -----------------------------------------------------------
-
 interface SplitTags {
   tags: string[];
   /** Parallel to `tags`: each tag's own search namespace (its nHentai type). */
@@ -552,20 +546,10 @@ function splitTags(apiTags: ApiTag[]): SplitTags {
   return out;
 }
 
-// ---- tag taxonomy (type mapping) --------------------------------------------
-
 /** Map an nHentai v2 tag `type` onto our normalized tag category. */
 function mapTagType(type: string): string {
   const t = (type || "").trim().toLowerCase();
-  if (!t) return "other";
-  if (t === "artist" || t === "artists") return "artist";
-  if (t === "character") return "character";
-  if (t === "parody") return "parody";
-  if (t === "group") return "group";
-  if (t === "language") return "language";
-  if (t === "series") return "series";
-  if (t === "category") return "category";
-  return t;
+  return !t ? "other" : t === "artists" ? "artist" : t;
 }
 
 const KNOWN_LANGUAGES = [
@@ -806,8 +790,6 @@ async function searchTagsCached(
   return awaitInflight(entry, signal);
 }
 
-// ---- API shapes -------------------------------------------------------------
-
 interface ApiGalleryListItem {
   id: number;
   media_id?: string | number;
@@ -871,7 +853,6 @@ interface KnownTag extends ApiTag {
 /** An artist listing row, which always carries its tag ids. */
 type ArtistRow = ApiGalleryListItem & { tag_ids: number[] };
 
-// ---- API parsing --------------------------------------------------------------
 // nHentai responses are external data: each field is kept only when it has the
 // documented type, so a changed or broken response cannot pass as a valid one.
 
@@ -1024,7 +1005,6 @@ async function fetchGalleryDetail(
   return { status, detail, retryAfterMs };
 }
 
-// ---- upload date estimates ----------------------------------------------------
 // Search rows carry no upload date, but gallery IDs are given out in upload
 // order, so a date is read off between two galleries whose dates are known.
 

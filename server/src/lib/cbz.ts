@@ -1074,8 +1074,6 @@ export async function listCbzFilesAsync(
 export interface MergeCbzOutcome {
   /** Destination paths of every file that ended up in the target folder. */
   moved: string[];
-  /** Sources skipped because they are missing or not .cbz files. */
-  skipped: string[];
   /** Destination paths whose ComicInfo.Number was stamped. */
   chaptered: string[];
   failed: { file: string; error: string }[];
@@ -1108,7 +1106,6 @@ export async function mergeCbzFiles(
     throw new Error("targetDir must be an absolute path");
   const out: MergeCbzOutcome = {
     moved: [],
-    skipped: [],
     chaptered: [],
     failed: [],
   };

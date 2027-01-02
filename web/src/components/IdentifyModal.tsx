@@ -1099,7 +1099,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const userExcluded = new Set(excluded);
   if (!titleIncluded) userExcluded.add("title");
   else userExcluded.delete("title");
-  // ---- Guided review model --------------------------------------------------
   // Sort every field into what it will do. The dialog leads with the changes,
   // keeps protected fields visibly apart, and folds away what needs no decision.
   const titleChoices = preview.data?.titleChoices.options ?? [];

@@ -65,8 +65,6 @@ interface StoredRecord {
 
 const untested: EhentaiSiteAccess = { state: "untested", testedAt: null };
 
-// ---------------- key material ----------------
-
 let cachedKey: Buffer | null = null;
 
 /** Load the 256-bit envelope key, creating it (exclusively) on first use.
@@ -142,8 +140,6 @@ function decrypt(
   }
 }
 
-// ---------------- record read/write ----------------
-
 function parseAccess(raw: unknown): EhentaiSiteAccess {
   if (!isRecord(raw)) return { ...untested };
   const value = raw;
@@ -218,15 +214,11 @@ function requireRevision(
   }
 }
 
-// ---------------- change notification ----------------
-
 const accountChange = createEmitter("E-Hentai account");
 
 /** Subscribe to account identity changes (site/session save, delete).
  *  Used to invalidate preflight and media caches. */
 export const onEhentaiAccountChange = accountChange.on;
-
-// ---------------- public API ----------------
 
 /** Public account view — never contains cookie values. */
 export function getEhentaiAccountView(): EhentaiAccountView {

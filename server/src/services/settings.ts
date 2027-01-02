@@ -760,8 +760,6 @@ export function setDownloaderSettings(s: DownloaderSettings): void {
   notifySettingChange("downloader");
 }
 
-// ---------------- Recommendations ----------------
-
 const recommendationsSetting = settingCache<RecommendationSettings>(
   (v) => structuredClone(v),
   () => {

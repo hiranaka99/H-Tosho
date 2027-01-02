@@ -29,17 +29,10 @@ import {
 const MIN_SEARCH_LENGTH = 3;
 const MAX_SEARCH_LENGTH = 64;
 
-const isMalImageSet = objectOf({
-  large_image_url: maybe(isString),
-  image_url: maybe(isString),
-});
-
 const isNamed = objectOf({ name: maybe(isString) });
 
-/** A manga node, in the approved-client (`mal_id`, `images`) or public stub (`id`, `main_picture`) shape. */
 const isMalNode = objectOf({
   id: maybe(anyOf(isNumber, isString)),
-  mal_id: maybe(anyOf(isNumber, isString)),
   title: maybe(isString),
   alternative_titles: maybe(
     objectOf({
@@ -52,12 +45,10 @@ const isMalNode = objectOf({
   type: maybe(isString),
   start_date: maybe(isString),
   synopsis: maybe(isString),
-  images: maybe(objectOf({ jpg: maybe(isMalImageSet) })),
   main_picture: maybe(
     objectOf({ large: maybe(isString), medium: maybe(isString) })
   ),
   genres: maybe(arrayOf(isNamed)),
-  tags: maybe(arrayOf(isNamed)),
   authors: maybe(
     arrayOf(
       objectOf({
@@ -75,9 +66,6 @@ type MalNode = Guarded<typeof isMalNode>;
 const isMalSearchPage = objectOf({
   data: maybe(arrayOf(objectOf({ node: maybe(isMalNode) }))),
 });
-
-/** Approved clients wrap the node in `data`; the public stub returns it directly. */
-const isMalDetail = anyOf(objectOf({ data: isMalNode }), isMalNode);
 
 const LOOKUP_CACHE_TTL_MS = 3 * 60_000;
 const LOOKUP_CACHE_MAX = 200;
@@ -126,15 +114,8 @@ class MyAnimeListProvider extends BaseProvider {
       throw new Error("MyAnimeList: bad response (check Client ID)");
   }
 
-  /** Cover URL from either the approved-client `images.jpg` shape or the stub `main_picture` shape. */
   private coverUrl(node: MalNode | undefined): string | undefined {
-    return (
-      node?.images?.jpg?.large_image_url ??
-      node?.images?.jpg?.image_url ??
-      node?.main_picture?.large ??
-      node?.main_picture?.medium ??
-      undefined
-    );
+    return node?.main_picture?.large ?? node?.main_picture?.medium ?? undefined;
   }
 
   async search(
@@ -168,8 +149,7 @@ class MyAnimeListProvider extends BaseProvider {
           const a = m.node ?? {};
           return {
             providerId: this.id,
-            // Approved clients expose `mal_id`; the public stub exposes `id`.
-            providerSeriesId: String(a.mal_id ?? a.id ?? ""),
+            providerSeriesId: String(a.id ?? ""),
             title: a.title ?? "Unknown",
             altTitles: distinctTitles([
               a.alternative_titles?.en,
@@ -205,21 +185,19 @@ class MyAnimeListProvider extends BaseProvider {
         // what the mapping below consumes so the payload stays small.
         const fields =
           "id,title,main_picture,alternative_titles,start_date,synopsis,genres,authors{first_name,last_name},status,media_type";
-        const data = await this.get(
+        const node = await this.get(
           `/manga/${providerSeriesId}?fields=${encodeURIComponent(fields)}`,
-          isMalDetail,
+          isMalNode,
           {
             headers: this.headers(),
             ...(fetchSignal ? { signal: fetchSignal } : {}),
           }
         );
-        const node: MalNode =
-          "data" in data && isMalNode(data.data) ? data.data : data;
-        if (node.id == null && node.mal_id == null) {
+        if (node.id == null) {
           throw new Error(`MyAnimeList: manga ${providerSeriesId} not found`);
         }
 
-        if (String(node.mal_id ?? node.id) !== providerSeriesId)
+        if (String(node.id) !== providerSeriesId)
           throw new Error(
             `MyAnimeList: received a different manga for ${providerSeriesId}`
           );
@@ -257,9 +235,7 @@ class MyAnimeListProvider extends BaseProvider {
           genres: (node.genres ?? [])
             .map((g) => g.name)
             .filter((name): name is string => Boolean(name)),
-          tags: (node.tags ?? [])
-            .map((t) => t.name)
-            .filter((name): name is string => Boolean(name)),
+          tags: [],
           writers: authors
             .filter((p) => p.role === "Story" || p.role === "Story & Art")
             .map((p) => p.name)

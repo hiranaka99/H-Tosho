@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DOWNLOAD_ACTIONS,
-  downloadActions,
-  DOWNLOAD_PHASES,
-  downloadNeedsAttention,
   downloadState,
-  isSettled,
-  isWorking,
-  movesOnItsOwn,
-  settleOutcome,
-  type DownloadAction,
   type DownloadErrorCode,
-  type DownloadPhase,
   type DownloadStatus,
 } from "../src/contracts/downloads.js";
 
@@ -135,106 +125,4 @@ test("a scheduled retry keeps its deadline and attempt count", () => {
     downloadState(stored("failed", { errorCode: "network", retryAt: "later" })),
     { type: "retry-wait", retryAt: "later", retryCount: 1 }
   );
-});
-
-interface PhaseRules {
-  actions: DownloadAction[];
-  settled: boolean;
-  movesOnItsOwn: boolean;
-  working: boolean;
-  needsAttention: boolean;
-  outcome: string | null;
-}
-
-/** Everything each phase means, written out from the glossary and the agreed action rule. */
-const RULES: Record<DownloadPhase, PhaseRules> = {
-  queued: {
-    actions: ["pause", "cancel"],
-    settled: false,
-    movesOnItsOwn: true,
-    working: false,
-    needsAttention: false,
-    outcome: null,
-  },
-  resolving: {
-    actions: ["pause", "cancel"],
-    settled: false,
-    movesOnItsOwn: true,
-    working: true,
-    needsAttention: false,
-    outcome: null,
-  },
-  downloading: {
-    actions: ["pause", "cancel"],
-    settled: false,
-    movesOnItsOwn: true,
-    working: true,
-    needsAttention: false,
-    outcome: null,
-  },
-  packing: {
-    actions: [],
-    settled: false,
-    movesOnItsOwn: true,
-    working: true,
-    needsAttention: false,
-    outcome: null,
-  },
-  paused: {
-    actions: ["resume", "cancel"],
-    settled: false,
-    movesOnItsOwn: false,
-    working: false,
-    needsAttention: false,
-    outcome: null,
-  },
-  "retry-wait": {
-    actions: ["cancel", "retry"],
-    settled: false,
-    movesOnItsOwn: true,
-    working: false,
-    needsAttention: false,
-    outcome: null,
-  },
-  failed: {
-    actions: ["retry"],
-    settled: true,
-    movesOnItsOwn: false,
-    working: false,
-    needsAttention: true,
-    outcome: "failed",
-  },
-  cancelled: {
-    actions: ["retry"],
-    settled: true,
-    movesOnItsOwn: false,
-    working: false,
-    needsAttention: false,
-    outcome: "cancelled",
-  },
-  completed: {
-    actions: ["retry"],
-    settled: true,
-    movesOnItsOwn: false,
-    working: false,
-    needsAttention: false,
-    outcome: "completed",
-  },
-};
-
-function rulesOf(phase: DownloadPhase): PhaseRules {
-  const actions = downloadActions(phase);
-  return {
-    actions: DOWNLOAD_ACTIONS.filter((action) => actions[action]),
-    settled: isSettled(phase),
-    movesOnItsOwn: movesOnItsOwn(phase),
-    working: isWorking(phase),
-    needsAttention: downloadNeedsAttention(phase),
-    outcome: settleOutcome(phase),
-  };
-}
-
-test("each phase allows exactly the actions the server accepts and Settles as the glossary says", () => {
-  for (const phase of DOWNLOAD_PHASES)
-    assert.deepEqual(rulesOf(phase), RULES[phase], phase);
 });

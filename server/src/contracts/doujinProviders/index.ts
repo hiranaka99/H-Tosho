@@ -18,7 +18,6 @@ import type {
 export type {
   DoujinProviderDescriptor,
   DoujinSort,
-  DoujinSortOption,
   GalleryReference,
 } from "./types.js";
 export { galleryKey, keyOf, queryTerms, webUrl } from "./reference.js";

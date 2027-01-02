@@ -62,7 +62,7 @@
     "import/no-cycle": "error",
     "import/no-unassigned-import": [
       "warn",
-      { "allow": ["**/dom.ts", "**/*.css"] }
+      { "allow": ["**/dom.ts", "**/*.css", "**/helpers/dataDir.js"] }
     ],
     "import/no-duplicates": "error",
     "no-var": "error",

@@ -359,8 +359,6 @@ export class DownloadQueue {
     }
   }
 
-  // ---------------- Live update fan-out (SSE) ----------------
-
   /**
    * Subscribe to live task updates. Returns an unsubscribe function. The
    * second argument returns `JSON.stringify(task)`, computed at most once per
@@ -380,8 +378,6 @@ export class DownloadQueue {
   private broadcastRemovals(ids: number[]): void {
     if (ids.length) this.removals.emit(ids);
   }
-
-  // ---------------- CRUD / state machine ----------------
 
   enqueue(
     source: DoujinSource,
@@ -1086,8 +1082,6 @@ export class DownloadQueue {
       .map((row) => ({ ...row, source: parseDoujinSource(row.source) }));
   }
 
-  // ---------------- Pump / concurrency ----------------
-
   private claimNext(): DownloadRow | null {
     if (this.shuttingDown || this.held()) return null;
     const row = getDb()
@@ -1149,8 +1143,6 @@ export class DownloadQueue {
       this.pumping = false;
     }
   }
-
-  // ---------------- Execution ----------------
 
   /** Discover a merged series only once every sibling has settled. */
   private discoverCompletedDownload(

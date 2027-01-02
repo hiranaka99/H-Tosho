@@ -61,8 +61,6 @@ import {
 import { awaitWithSignal } from "../lib/abort.js";
 import { isOneOf } from "../contracts/guards.js";
 
-// ---------------- limits ----------------
-
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
 /** A lane slower than this is reported unavailable (and retryable), so the
@@ -109,7 +107,6 @@ function toPublicSearchResult(r: DoujinSearchResult): PublicDoujinSearchResult {
     ...(r.source === "ehentai" && r.site ? { site: r.site } : {}),
   };
 }
-// ---------------- typed errors ----------------
 
 export class UnifiedQueryError extends Error {}
 export class UnifiedSessionError extends Error {
@@ -121,8 +118,6 @@ export class UnifiedSessionError extends Error {
     this.kind = kind;
   }
 }
-
-// ---------------- raw query classification: URLs/IDs are not keywords ----------------
 
 type RawClassification =
   | { kind: "normal" }
@@ -139,8 +134,6 @@ function classifyRawQuery(raw: string): RawClassification {
   if (/^\d{1,7}$/.test(input)) return { kind: "ambiguous-id" };
   return { kind: "normal" };
 }
-
-// ---------------- lanes ----------------
 
 type LanePhase = "idle" | Exclude<ProviderLaneStatus, "searching">;
 
@@ -258,8 +251,6 @@ function settingsFingerprint(): string {
   ]);
 }
 
-// ---------------- identity & matching works ----------------
-
 /** What decides whether two galleries are copies of one work (see `sameWork`). */
 interface Work {
   titles: WorkTitles;
@@ -310,8 +301,6 @@ function sameWork(a: Work, b: Work): boolean {
     sameParts(a.titles.parts, b.titles.parts)
   );
 }
-
-// ---------------- session lifecycle ----------------
 
 function makeLane(source: DoujinSource): LaneState {
   return {
@@ -397,8 +386,6 @@ function registerKey(session: UnifiedSession, cursor: SearchCursor): void {
     sessions.delete(oldest);
   }
 }
-
-// ---------------- lane fetching ----------------
 
 function compileLanes(
   query: CommonSearchQuery
@@ -734,8 +721,6 @@ function laneChunkLimit(
     : limit;
 }
 
-// ---------------- grouping / placement ----------------
-
 function toVariant(
   pub: PublicDoujinSearchResult,
   rank: number
@@ -854,8 +839,6 @@ function deliverCandidate(
   return entry;
 }
 
-// ---------------- late details ----------------
-
 /** Receives the details of cards sent without them. */
 export interface UnifiedDetailsSink {
   onDetails(details: UnifiedSearchDetails): void;
@@ -936,8 +919,6 @@ function joinMatchingEntry(
   session.entries.delete(entry.entryId);
   return group;
 }
-
-// ---------------- page production ----------------
 
 /** Receives each provider's first results while the page is still running. */
 export type UnifiedProgressListener = (progress: UnifiedSearchProgress) => void;
@@ -1272,8 +1253,6 @@ function finishPage(
   return response;
 }
 
-// ---------------- URL/ID resolution (single-provider, no broadcast) ----------------
-
 async function produceUrlPage(
   source: DoujinSource,
   url: string,
@@ -1314,8 +1293,6 @@ async function produceUrlPage(
     totalUnique: 1,
   };
 }
-
-// ---------------- public entry point ----------------
 
 export interface UnifiedSearchRequest {
   query?: string;

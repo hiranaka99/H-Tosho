@@ -564,12 +564,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ScanButton
-            busy={scanBusy}
-            scanning={scanning}
-            disabled={!configured}
-            onScan={startScan}
-          />
+          <ScanButton busy={scanBusy} scanning={scanning} onScan={startScan} />
           <Button
             variant="outline"
             size="sm"

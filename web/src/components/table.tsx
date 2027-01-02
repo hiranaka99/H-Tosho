@@ -15,9 +15,6 @@ export function Table({ className, ...props }: ComponentProps<"table">) {
 export function TableHeader(props: ComponentProps<"thead">) {
   return <thead role="rowgroup" {...props} />;
 }
-export function TableBody(props: ComponentProps<"tbody">) {
-  return <tbody role="rowgroup" {...props} />;
-}
 export function TableRow(props: ComponentProps<"tr">) {
   return <tr role="row" {...props} />;
 }

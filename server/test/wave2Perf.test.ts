@@ -23,23 +23,6 @@ const {
   updateWatchedSearch,
 } = await import("../src/services/watchedSearches.js");
 
-function referenceLevenshtein(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  let curr = Array.from<number>({ length: b.length + 1 });
-  for (let i = 1; i <= a.length; i++) {
-    curr[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      curr[j] = Math.min(
-        prev[j] + 1,
-        curr[j - 1] + 1,
-        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-      );
-    }
-    [prev, curr] = [curr, prev];
-  }
-  return prev[b.length];
-}
-
 describe("Wave 2 backend performance primitives", () => {
   test("fetchCandidatesToFileWithRetry skips permanently failing mirrors on subsequent rounds while retrying transient ones", async () => {
     const tmpDir = mkdtempSync(path.join(dataDir, "mirrors-"));
@@ -94,26 +77,26 @@ describe("Wave 2 backend performance primitives", () => {
     }
   });
 
-  test("levenshtein matches exact reference semantics across edge cases", () => {
-    const pairs: [string, string][] = [
-      ["", ""],
-      ["", "abc"],
-      ["abc", ""],
-      ["same-prefix-alpha-tail", "same-prefix-beta-tail"],
-      ["abc", "axcy"],
-      ["cafe\u0301", "café"],
-      ["kimetsu no yaiba", "kimetsu yaiba"],
-      ["short title", "the short title volume 3"],
+  test("levenshtein computes exact edit distances across edge cases", () => {
+    const cases: [string, string, number][] = [
+      ["", "", 0],
+      ["", "abc", 3],
+      ["abc", "", 3],
+      ["same-prefix-alpha-tail", "same-prefix-beta-tail", 4],
+      ["abc", "axcy", 2],
+      ["cafe\u0301", "café", 2],
+      ["kimetsu no yaiba", "kimetsu yaiba", 3],
+      ["short title", "the short title volume 3", 13],
     ];
-    for (const [a, b] of pairs) {
+    for (const [a, b, expected] of cases) {
       assert.equal(
         levenshtein(a, b),
-        referenceLevenshtein(a, b),
+        expected,
         `levenshtein mismatch for (${a}, ${b})`
       );
       assert.equal(
         levenshtein(b, a),
-        referenceLevenshtein(b, a),
+        expected,
         `levenshtein symmetry mismatch for (${b}, ${a})`
       );
     }

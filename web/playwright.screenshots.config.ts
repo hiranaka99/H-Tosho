@@ -14,7 +14,7 @@ export default defineConfig({
     deviceScaleFactor: 1,
   },
   webServer: {
-    command: "node --import tsx test/e2e-server.ts",
+    command: "node --import ../scripts/ts-resolve-hook.mjs test/e2e-server.ts",
     url: `${E2E_ORIGIN}/api/auth/status`,
     reuseExistingServer: false,
   },

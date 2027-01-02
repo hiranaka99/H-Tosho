@@ -67,7 +67,8 @@ to jump to a particular results page.
    In library and Discover previews, click the right half of the page to go
    forward or the left half to go back. Arrow keys and page controls also work.
    Drag the slider to see the page number, then release to load that page.
-   Use **+** and **−** to zoom and **0** to reset.
+   Use **+** and **−** or the mouse wheel over the page to zoom, drag to pan
+   when zoomed in or fit to width, and press **0** to reset.
 2. Existing matches open directly in the comparison. Use **Back to matches**
    to select another candidate.
 3. Uncheck any fields you want to keep, and choose a title if alternatives are
@@ -463,7 +464,7 @@ the **Downloads** tab in Settings and the gallery account and key fields in
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Search**          | Search one source by keyword, tag, artist, or gallery ID, or choose **All sources** to run one query across Hitomi.la, nHentai, and E-Hentai/ExHentai at once. Preview a result, then download it or select several. |
 | **For you**         | Browse up to twelve picks, select the Kavita libraries that inform your preferences, and use **Refresh picks** for another set.                                                                                      |
-| **Following**       | Manage saved searches and browse new finds in **Recently added**.                                                                                                                                                    |
+| **Following**       | Manage saved searches and browse new finds in **Inbox** and **All finds**.                                                                                                                                           |
 | **Better editions** | Tick the Kavita libraries to search, choose **Find better editions**, and review the uncensored or decensored editions found for galleries you already own.                                                          |
 | **Downloads**       | Track progress, pause or resume downloads, retry failures, and view completed downloads.                                                                                                                             |
 

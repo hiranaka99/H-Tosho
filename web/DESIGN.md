@@ -200,16 +200,16 @@
 <!-- impeccable:design-map -->
 
 Name: H-Tosho
-Colors: primary: primary #aa386a; neutral: background #fcf4f7; semantic: success #066350; provider: provider-anilist #02b968; primary: primary-hover #902a57; primary: primary-button #aa386a (+34 more in the sidecar)
+Colors: primary: primary #aa386a; neutral: background #fcf4f7; semantic: success #066350; provider: provider-anilist #02b968; primary: primary-hover #902a57; primary: primary-button #aa386a (+34 more in frontmatter)
 Fonts: Rubik (headline, title, dialog-title); Figtree (body, label, micro-label, button, metric); JetBrains Mono (mono). Rubik and Figtree were chosen in #144 over Red Hat Display/Text and Source Sans 3, for warmth and a distinct heading voice, accepting some extra width.
 Spacing: 1 0.25rem, 2 0.5rem, 3 0.75rem, 4 1rem, 5 1.25rem, 8 2rem, 0.5 0.125rem, 1.5 0.375rem, 2.5 0.625rem
 Radius: sm 0.25rem, md 0.375rem, lg 0.5rem, xl 0.75rem, 2xl 1rem
 North Star: "The Sakura Library"
 Rules:
 
-- The The Two Pink Roles Rule. Use the semantic primary token for text, indicators, and translucent highlights; use primary-button for filled actions with white text.
-- The The Local Feedback Rule. Press feedback stays on the control.
-- The The Single Focus Rule. Use the shared keyboard focus outline.
+- The Two Pink Roles Rule. Use the semantic primary token for text, indicators, and translucent highlights; use primary-button for filled actions with white text.
+- The Local Feedback Rule. Press feedback stays on the control.
+- The Single Focus Rule. Use the shared keyboard focus outline.
   Elevation:
 - Control at rest: 0 1px 2px var(--control-shadow)
 - Raised control on hover: 0 3px 8px var(--control-shadow)
@@ -229,10 +229,9 @@ Rules:
 - Do use existing button, field, card, badge, tab, and disclosure primitives for consistent states.
 - Do retain visible keyboard focus, labeled icon actions, and text labels alongside status colors.
 - Do preserve the 44px minimum touch target rules and the reduced-motion behavior.
-- (+2 more)
+- Do allow long titles, paths, and errors to wrap; keep dense table truncation local to tables.
+- Do keep current and proposed metadata visibly distinct, with field selection before applying changes.
   Map: src/index.css
   Map: src/components/ui.tsx
   Map: src/App.tsx
   Map: src/pages/
-  Map: .impeccable/design.json
-  Full: .impeccable/design-full.md (read a section when you need its detail)

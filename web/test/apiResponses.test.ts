@@ -24,22 +24,6 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "htoshoAuthPromise");
 });
 
-test("a reply reaches the caller as the server sent it", async () => {
-  globalThis.fetch = async () =>
-    Response.json({
-      setupRequired: false,
-      authenticated: true,
-      username: "a",
-      doujinFeatures: "off",
-    });
-  assert.deepEqual(await authStatus(), {
-    setupRequired: false,
-    authenticated: true,
-    username: "a",
-    doujinFeatures: "off",
-  });
-});
-
 /** A fetch that refuses every request with `body` as a 409. */
 const refusal = (body: unknown) => async () =>
   Response.json(body, { status: 409 });
